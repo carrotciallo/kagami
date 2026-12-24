@@ -28,21 +28,21 @@ G6 needs Recast/Detour (Zlib), which the owner has to approve. No other stage ad
 
 **Order of a tick**
 
-1. Schedule: last placements, `Spin`, sequences (§7), clips and animation graphs (§6), playback times of
-   sounds.
+1. Schedule: last placements, `Spin`, clips (§6), playback times of sounds. Then sequences (§7.2), then
+   animation graphs.
 2. Scripts, per entity in index order: contacts of the last step, clip events of step 1, messages that are
    due, then `tick`.
 3. Root motion (§6.1) of what is no character.
 4. Physics: characters with their input and root motion, then bodies.
-5. Camera rigs (§7), which follow what physics moved.
+5. Camera rigs, which follow what physics moved, then the view (§7.1).
 
 Clip events and root motion therefore live for one tick only and are not part of the state. A parameter
 of an animation graph that a script writes takes effect in the next tick.
 
 ## 2. Assets that ticks read (G0)
 
-Ticks read colliders, physics materials, prefabs, scripts, clip events, root motion and animation graphs
-through **`SimulationLibrary`**; sequences and navmeshes join them. It has one loader per asset
+Ticks read colliders, physics materials, prefabs, scripts, clip events, root motion, animation graphs
+and sequences through **`SimulationLibrary`**; navmeshes join them. It has one loader per asset
 type and the rules of [physics.md §3.3](./physics.md#33-loading-and-lifetime): it loads an asset when a
 command, a scene or a script first names it, never reloads it, and keeps it for as long as the library
 lives. A snapshot records the content hash of the colliders and materials it uses and of every other asset
@@ -231,13 +231,16 @@ bend from the pose.
 
 ## 7. Cameras and sequences (G3)
 
+### 7.1 Cameras
+
 - A **camera entity** has a `Transform` and a `VirtualCamera` component: the lens fields of `Camera`,
   `priority`, `active` and `blendSeconds`. The active one with the highest priority, the lowest index among
   equals, is the view. When another becomes the view, position, rotation and lens blend over its
   `blendSeconds` with a smooth step, from what was shown at that moment; 0 is a cut.
 - The resource `CameraView` holds the state of this: the entity that is the view, the pose and lens that the
   blend started from, its elapsed time, and `cuts`, a counter. When `cuts` changed since the last frame,
-  `FrameBuilder` resets the temporal history, but not the particles.
+  `FrameBuilder` resets the temporal history, but not the particles. The first view of a world and a
+  teleport of the entity that is the view are cuts too.
 - `CameraRig` on the same entity moves it in the tick, after the physics step:
 
 | Kind | Placement |
@@ -248,29 +251,63 @@ bend from the pose.
 
 - **Damping** is exponential with a half-life in seconds, for position and for rotation. **Collision**: a
   sphere of `radius` swept from the target to the camera shortens the distance at once and lets it out again
-  with the half-life, from the distance that the component keeps. It tests the groups `collidesWith` and
-  ignores the target's own body. A rig whose target is gone stays where it is.
+  with the half-life, from the share of the distance that the component keeps. It tests the groups
+  `collidesWith` and ignores characters and the target's own body. A rig whose target is gone stays where
+  it is. A rig jumps to its place, which cuts, in its first tick and when its target teleports. Its entity
+  has no `RigidBody` or `Character`.
 - The simulation writes the view into the resource `Camera`, so MCP, audio and tests read it where they
   do today. The frame interpolates between the last two views (resource `PreviousCamera`); a cut, a
-  `SetCamera` and a loaded level set both. Without a `VirtualCamera`, `Camera` is what commands set.
-- **Sequences**: an asset `<name>.sequence.json` with a duration and tracks. A track names an entity by
-  `Name` (the lowest index among equals; none is an error of the component, logged once) and holds keys
-  sorted by time:
+  `SetCamera` and a loaded level set both. Without a `VirtualCamera`, `Camera` is what commands set, and
+  the viewer flies freely.
+
+### 7.2 Sequences
+
+- An asset `<name>.sequence.json` with a meta, cooked into a `.kseq`: a duration of up to 3600 s, the shots of the
+  view and up to 32 tracks. It names entities, so prefabs and levels need no ids in it. A name stands for
+  the entity with that `Name` and the lowest index. Placements are in world space.
+
+  ```json
+  {
+    "duration": 6,
+    "cameras": [{"time": 0, "camera": "Wide"}, {"time": 3.5, "camera": "Close", "blend": 0.8}],
+    "tracks": [
+      {"entity": "Wide",
+       "transform": [{"time": 0, "position": [0, 3, 9], "rotation": [0, 0, 0, 1], "ease": "smooth"},
+                     {"time": 3, "position": [4, 3, 9], "rotation": [0, 0.38, 0, 0.92]}],
+       "lens": [{"time": 0, "verticalFov": 0.9}, {"time": 3, "verticalFov": 0.6}]},
+      {"entity": "Hero",
+       "animation": [{"time": 1, "clip": "Wave", "loop": false}],
+       "sound": [{"time": 1.2, "sound": "<guid>", "gain": 0.8}],
+       "message": [{"time": 4, "name": "sit", "value": 1}]}]
+  }
+  ```
 
 | Track | Keys |
 | :--- | :--- |
-| `transform` | Position, rotation, `ease` (`step`, `linear`, `smooth`) |
-| `camera` | The entity whose `VirtualCamera` is the view from here on, with its blend |
-| `lens` | `verticalFov`, `focusDistance`, `ev100` |
-| `animation` | A clip of `Animator` or a state of `AnimationGraph` |
-| `sound` | A sound or sound event, at the entity |
-| `message` | A message to the entity's script (§3) |
+| `transform` | `position`, `rotation` or both. For entities without physics and kinematic bodies |
+| `lens` | `verticalFov`, `focusDistance`, `ev100` of the entity's `VirtualCamera`, any of them |
+| `animation` | `clip`, `speed`, `loop` for an `Animator`, or `state` and `fade` for an `AnimationGraph` |
+| `sound` | A sound at the entity, or with `"spatial": false` at the listener, with `gain`, `pitch`, `minDistance` |
+| `message` | `name` and `value`, sent to the entity's script (§3) |
 
-- The component `Sequence {asset, time, previousTime, speed, playing}` plays one. Transforms and lens are
-  functions of the time. `camera`, `animation`, `sound` and `message` keys fire when time passes them
-  forwards; writing `time` seeks and fires none of them. It stops at its duration and sends its own
-  entity, if it has a script, the message `ended`. While it plays, its camera overrides all priorities;
-  of several, that of the lowest index.
+- Keys ascend in time. `ease` (`step`, `linear`, `smooth`; `linear` by default) says how a `transform` or `lens`
+  key changes into the next; all keys of such a list have the same members. A jump is a teleport, not a
+  motion.
+- The component `Sequence {asset, time, reached, speed, playing}` plays one. **Functions of the time**, the same
+  whether it was played to or set: placements, lenses, and the view, which is the last shot that began,
+  blended from the shot before it. The first shot blends from the view that the sequence found.
+  **Keys that fire** when time passes them: `animation`, `sound` and `message`. A tick includes the start of its
+  interval, and the last one also the end.
+- Writing `time` seeks, which fires none of the keys between and cuts the view; the simulation notices it by
+  `reached`. `speed` 0 holds the time and shows it, for editing.
+- At its end a sequence sets `playing` to 0 and sends its own entity, if it has a script, the message `ended`.
+  Playing it again takes `time = 0` and `playing = 1`.
+- While it plays and has a shot, its camera is the view whatever the priorities and `active` say; of several
+  sequences, that of the lowest index. Afterwards the view blends back over the `blendSeconds` of the
+  camera that takes over.
+- What a sequence lacks in its world (an entity, a `VirtualCamera`, a state of the graph) becomes one
+  entry of the script errors when it starts or seeks. It plays the rest.
+- `kagami.set` changes `time`, `speed` and `playing`, but not the asset. MCP uses `sequence_set`.
 
 ## 8. Gameplay audio (G4)
 

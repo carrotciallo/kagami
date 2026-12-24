@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "level.hpp"
 
+#include "camera.hpp"
 #include "physics_sync.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
@@ -92,7 +93,10 @@ Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message
         std::memcpy(registry.resource(id), scene.resource(id), kResources[id].info->size);
     }
     registry.resource<Level>().scene = command.scene;
-    return spawnPrefab(registry, physics, scene, SpawnPrefab{.prefab = command.scene});
+    const Entity first =
+        spawnPrefab(registry, physics, scene, SpawnPrefab{.prefab = command.scene});
+    startView(registry, physics);
+    return first;
 }
 
 SavedState saveState(const Registry& registry, const Registry& scene) {

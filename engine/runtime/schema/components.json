@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 22,
+  "version": 24,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -82,6 +82,12 @@
      "values": [
        {"name": "Loop", "doc": "The clip or sound repeats."},
        {"name": "Once", "doc": "The first or last pose holds; a sound is silent."}
+     ]},
+    {"name": "CameraRigKind", "doc": "CameraRig::kind.",
+     "values": [
+       {"name": "Follow", "doc": "At offset in the frame of the target turned about +Y only, looking at the target plus lookOffset there."},
+       {"name": "Orbit", "doc": "At distance from the target plus lookOffset, in the direction of yaw and pitch."},
+       {"name": "Diorama", "doc": "As Orbit, with the target clamped to the box from boundsMin to boundsMax."}
      ]}
   ],
   "structs": [
@@ -300,7 +306,56 @@
       {"name": "weight", "type": "float", "default": 1, "doc": "In [0, 1]."},
       {"name": "reach", "type": "float", "default": 0.4, "doc": "How far above and below the entity a foot looks for the ground, meters, in [0.01, 10]."}
     ]},
-    {"name": "Camera", "resource": true, "doc": "The viewer.",
+    {"name": "VirtualCamera", "component": true,
+     "doc": ["A camera at the entity's Transform (docs/gameplay.md §7). The active one of the highest",
+             "priority, the lowest entity index among equals, is the view."],
+     "fields": [
+      {"name": "priority", "type": "uint32", "default": 0},
+      {"name": "active", "type": "uint32", "default": 1, "doc": "0 or 1."},
+      {"name": "blendSeconds", "type": "float", "default": 0.5, "doc": "How long the view takes to come here from the one before, in [0, 60]; 0 cuts."},
+      {"name": "verticalFov", "type": "float", "default": 1, "doc": "Radians."},
+      {"name": "ev100", "type": "float", "default": 0},
+      {"name": "focalLength", "type": "float", "default": 0.05, "doc": "This and the fields below as in Camera."},
+      {"name": "fNumber", "type": "float", "default": 0},
+      {"name": "focusDistance", "type": "float", "default": 10},
+      {"name": "shutterAngle", "type": "float", "default": 0},
+      {"name": "bladeCount", "type": "uint32", "default": 0},
+      {"name": "tiltShift", "type": "float2", "default": [0, 0]}
+    ]},
+    {"name": "CameraRig", "component": true,
+     "doc": ["Moves the entity, usually a VirtualCamera without physics, with a target",
+             "(docs/gameplay.md §7)."],
+     "fields": [
+      {"name": "target", "type": "entity", "doc": "0 for none: the entity stays where it is. Removing the target sets this to 0."},
+      {"name": "kind", "type": "CameraRigKind", "default": "Follow"},
+      {"name": "offset", "type": "float3", "default": [0, 2.5, 4], "doc": "Follow: from the target to the camera, meters."},
+      {"name": "lookOffset", "type": "float3", "default": [0, 1.5, 0], "doc": "From the target to the point that the camera looks at."},
+      {"name": "yaw", "type": "float", "default": 0, "doc": "Orbit, Diorama: radians about +Y; 0 looks to -Z."},
+      {"name": "pitch", "type": "float", "default": 0.4, "doc": "Orbit, Diorama: radians in [-1.5, 1.5]; positive looks down."},
+      {"name": "distance", "type": "float", "default": 5, "doc": "Orbit, Diorama: meters."},
+      {"name": "boundsMin", "type": "double3", "default": [0, 0, 0], "doc": "Diorama: world space."},
+      {"name": "boundsMax", "type": "double3", "default": [0, 0, 0]},
+      {"name": "positionHalfLife", "type": "float", "default": 0.05, "doc": "Seconds in which half of the way to a new place is done; 0 follows at once."},
+      {"name": "rotationHalfLife", "type": "float", "default": 0, "doc": "The same for the direction."},
+      {"name": "radius", "type": "float", "default": 0.2, "doc": "Meters that the camera keeps from what is between it and its target; 0 sees through walls."},
+      {"name": "collisionHalfLife", "type": "float", "default": 0.15, "doc": "As positionHalfLife, for going back out after an obstacle."},
+      {"name": "collidesWith", "type": "uint32", "default": 32767, "doc": "Collision groups that stand in its way, bits 0..14; never characters or the target."},
+      {"name": "share", "type": "float", "default": 1, "doc": "Written by the simulation, as all below: how much of its distance an obstacle leaves."},
+      {"name": "eye", "type": "double3", "default": [0, 0, 0], "doc": "Where the camera would be without obstacles."},
+      {"name": "settled", "type": "uint32", "default": 0, "doc": "0 places the camera at once in the next tick."},
+      {"name": "teleports", "type": "uint32", "default": 0, "doc": "PreviousTransform.teleports of the target."}
+    ]},
+    {"name": "Sequence", "component": true,
+     "doc": ["Plays a sequence of placements, camera shots, clips, sounds and messages",
+             "(docs/gameplay.md §7.2)."],
+     "fields": [
+      {"name": "asset", "type": "guid", "doc": "Manifest GUID of a sequence."},
+      {"name": "time", "type": "double", "default": 0, "doc": "Seconds; while playing, every tick adds speed / 60. Writing it seeks, which fires no key."},
+      {"name": "reached", "type": "double", "default": -1, "doc": "Written by the simulation: time after the latest tick."},
+      {"name": "speed", "type": "float", "default": 1, "doc": "In [0, 100]; 0 holds the time and shows it."},
+      {"name": "playing", "type": "uint32", "default": 1, "doc": "0 or 1; the end of the sequence sets it to 0."}
+    ]},
+    {"name": "Camera", "resource": true, "doc": "The viewer. The active VirtualCamera writes it every tick, if there is one.",
      "fields": [
       {"name": "position", "type": "double3", "default": [0, 0, 0]},
       {"name": "rotation", "type": "quat", "default": [0, 0, 0, 1]},
@@ -324,6 +379,21 @@
       {"name": "heightFalloff", "type": "float", "default": 0, "doc": "k in 1/m: extinction is density * exp(-k * y); 0 is homogeneous."},
       {"name": "albedo", "type": "float3", "default": [1, 1, 1], "doc": "Single-scattering albedo (scattering / extinction), linear Rec.2020."},
       {"name": "g", "type": "float", "default": 0, "doc": "Henyey-Greenstein anisotropy in (-1, 1)."}
+    ]},
+    {"name": "PreviousCamera", "resource": true, "doc": "Camera before the latest tick, for render interpolation. Set by loading.",
+     "fields": [
+      {"name": "value", "type": "Camera"}
+    ]},
+    {"name": "CameraView", "resource": true, "doc": "Which VirtualCamera is the view, and the blend to it. Set by loading; the value in a scene file does not count.",
+     "fields": [
+      {"name": "entity", "type": "entity"},
+      {"name": "sequence", "type": "entity", "doc": "The Sequence that chose it, or 0."},
+      {"name": "teleports", "type": "uint32", "default": 0, "doc": "PreviousTransform.teleports of the entity."},
+      {"name": "cuts", "type": "uint32", "default": 0, "doc": "How often the view changed without a blend; the renderer then drops its history."},
+      {"name": "jump", "type": "uint32", "default": 0, "doc": "1: the next tick cuts, because the sequence went to another time."},
+      {"name": "elapsed", "type": "float", "default": 0, "doc": "Seconds since the entity became the view."},
+      {"name": "duration", "type": "float", "default": 0, "doc": "Seconds that the blend takes."},
+      {"name": "from", "type": "Camera", "doc": "What was shown when it began."}
     ]},
     {"name": "Level", "resource": true, "doc": "The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.",
      "fields": [

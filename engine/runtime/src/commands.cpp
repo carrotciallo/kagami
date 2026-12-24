@@ -2,14 +2,17 @@
 #include "commands.hpp"
 
 #include "animate.hpp"
+#include "camera.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
+#include "sequence.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -110,11 +113,40 @@ template <typename T, typename F>
                 return validateIkTarget(registry, target);
             });
         })
+        .and_then([&] { return validateOptional(c.virtualCamera, validateVirtualCamera); })
+        .and_then([&] {
+            return validateOptional(c.cameraRig, [&](const CameraRig& rig) {
+                return c.rigidBody || c.character
+                           ? makeError(ErrorCode::InvalidArgument, std::string(kRigOrBody))
+                           : validateCameraRig(registry, Entity{}, rig);
+            });
+        })
         .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
         .and_then([&] {
             return validateOptional(
                 c.decal, [&](const Decal& decal) { return validateNewDecal(registry, decal); });
         });
+}
+
+template <typename T>
+void setOptional(Registry& registry, Entity entity, const std::optional<T>& component) {
+    if (component) {
+        registry.set(entity, *component);
+    }
+}
+
+/// Replaces or adds a component that nothing outside of the registry depends on.
+template <typename T>
+[[nodiscard]] Result<CommandResult> setComponent(Registry& registry, Entity entity,
+                                                 const T& component, const Result<void>& valid) {
+    if (!registry.alive(entity)) {
+        return makeError(ErrorCode::NotFound, "no entity with that id");
+    }
+    if (!valid) {
+        return std::unexpected(valid.error());
+    }
+    registry.set(entity, component);
+    return CommandResult{.entity = entity};
 }
 
 } // namespace
@@ -148,6 +180,12 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         !loaded) {
         return std::unexpected(loaded.error());
     }
+    if (auto loaded = validateOptional(
+            c.sequence,
+            [&](const Sequence& sequence) { return loadSequence(physics.library, sequence); });
+        !loaded) {
+        return std::unexpected(loaded.error());
+    }
     const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
     std::memcpy(registry.get<Name>(entity)->value.data(), c.name.data(), c.name.size());
     *registry.get<Transform>(entity) = *transform;
@@ -155,21 +193,11 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     if (c.model) {
         registry.set(entity, model);
     }
-    if (c.light) {
-        registry.set(entity, *c.light);
-    }
-    if (c.spin) {
-        registry.set(entity, *c.spin);
-    }
-    if (c.script) {
-        registry.set(entity, *c.script);
-    }
-    if (c.scriptState) {
-        registry.set(entity, *c.scriptState);
-    }
-    if (c.particleEmitter) {
-        registry.set(entity, *c.particleEmitter);
-    }
+    setOptional(registry, entity, c.light);
+    setOptional(registry, entity, c.spin);
+    setOptional(registry, entity, c.script);
+    setOptional(registry, entity, c.scriptState);
+    setOptional(registry, entity, c.particleEmitter);
     if (c.animator) {
         Animator animator = *c.animator;
         animator.previousTime = animator.time;
@@ -180,21 +208,18 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         settle(graph);
         registry.set(entity, graph);
     }
-    if (c.ikTarget) {
-        registry.set(entity, *c.ikTarget);
+    setOptional(registry, entity, c.ikTarget);
+    setOptional(registry, entity, c.footIk);
+    setOptional(registry, entity, c.virtualCamera);
+    if (c.cameraRig) {
+        CameraRig rig = *c.cameraRig;
+        rig.settled = 0;
+        registry.set(entity, rig);
     }
-    if (c.footIk) {
-        registry.set(entity, *c.footIk);
-    }
-    if (c.audioSource) {
-        registry.set(entity, *c.audioSource);
-    }
-    if (c.decal) {
-        registry.set(entity, *c.decal);
-    }
-    if (c.persistent) {
-        registry.set(entity, *c.persistent);
-    }
+    setOptional(registry, entity, c.sequence);
+    setOptional(registry, entity, c.audioSource);
+    setOptional(registry, entity, c.decal);
+    setOptional(registry, entity, c.persistent);
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);
         addBody(physics, entity, *c.rigidBody, *transform);
@@ -250,9 +275,9 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
     if (auto valid = validateCamera(c.camera); !valid) {
         return std::unexpected(valid.error());
     }
-    auto& camera = registry.resource<Camera>();
-    camera = c.camera;
+    Camera camera = c.camera;
     camera.rotation = placement->rotation;
+    placeCamera(registry, camera);
     return CommandResult{};
 }
 
@@ -349,38 +374,32 @@ Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physic
 
 Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
                                  const SetAudioSource& c) {
-    if (!registry.alive(c.entity)) {
-        return makeError(ErrorCode::NotFound, "no entity with that id");
-    }
-    if (auto valid = validateAudioSource(c.source); !valid) {
-        return std::unexpected(valid.error());
-    }
-    registry.set(c.entity, c.source);
-    return CommandResult{.entity = c.entity};
+    return setComponent(registry, c.entity, c.source, validateAudioSource(c.source));
 }
 
 Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
                                  const SetIkTarget& c) {
-    if (!registry.alive(c.entity)) {
-        return makeError(ErrorCode::NotFound, "no entity with that id");
-    }
-    if (auto valid = validateIkTarget(registry, c.target); !valid) {
-        return std::unexpected(valid.error());
-    }
-    registry.set(c.entity, c.target);
-    return CommandResult{.entity = c.entity};
+    return setComponent(registry, c.entity, c.target, validateIkTarget(registry, c.target));
 }
 
 Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
                                  const SetFootIk& c) {
-    if (!registry.alive(c.entity)) {
-        return makeError(ErrorCode::NotFound, "no entity with that id");
-    }
-    if (auto valid = validateFootIk(c.feet); !valid) {
-        return std::unexpected(valid.error());
-    }
-    registry.set(c.entity, c.feet);
-    return CommandResult{.entity = c.entity};
+    return setComponent(registry, c.entity, c.feet, validateFootIk(c.feet));
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetVirtualCamera& c) {
+    return setComponent(registry, c.entity, c.camera, validateVirtualCamera(c.camera));
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetCameraRig& c) {
+    return setComponent(registry, c.entity, c.rig, validateCameraRig(registry, c.entity, c.rig));
+}
+
+Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
+                                 const SetSequence& c) {
+    return setComponent(registry, c.entity, c.sequence, loadSequence(physics.library, c.sequence));
 }
 
 } // namespace kagami::runtime

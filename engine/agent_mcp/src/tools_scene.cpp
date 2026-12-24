@@ -250,6 +250,14 @@ template <typename T, typename Check, typename Make, typename Apply>
         return readIkTarget(registry, value, {}).transform([&](const runtime::IkTarget& target) {
             command.ikTarget = target;
         });
+    } else if (name == "VirtualCamera") {
+        into(command.virtualCamera.emplace(), runtime::reflection::kVirtualCameraInfo);
+    } else if (name == "CameraRig") {
+        return readCameraRig(registry, value, {}).transform([&](const runtime::CameraRig& rig) {
+            command.cameraRig = rig;
+        });
+    } else if (name == "Sequence") {
+        into(command.sequence.emplace(), runtime::reflection::kSequenceInfo);
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Persistent") {
@@ -302,6 +310,22 @@ template <typename Apply>
         apply(runtime::Command{runtime::SetIkTarget{.entity = *entity, .target = *target}}));
 }
 
+template <typename Apply>
+[[nodiscard]] ToolOutput setCameraRig(const runtime::Registry& registry, yyjson_val* args,
+                                      const Apply& apply) {
+    const auto entity = readId(args, registry);
+    if (!entity) {
+        return toolError("id must name a live entity");
+    }
+    const auto* current = registry.get<runtime::CameraRig>(*entity);
+    const auto rig = readCameraRig(registry, yyjson_obj_get(args, "value"),
+                                   current != nullptr ? *current : runtime::CameraRig{});
+    if (!rig) {
+        return toolError(rig.error().message);
+    }
+    return idResult(apply(runtime::Command{runtime::SetCameraRig{.entity = *entity, .rig = *rig}}));
+}
+
 } // namespace
 
 ToolOutput Session::describe() const {
@@ -346,6 +370,7 @@ ToolOutput Session::describe() const {
     yyjson_mut_obj_add_val(d, root, "sounds", cookedJson(d, manifest, AssetType::Sound));
     yyjson_mut_obj_add_val(d, root, "prefabs", cookedJson(d, manifest, AssetType::Scene));
     yyjson_mut_obj_add_val(d, root, "graphs", cookedJson(d, manifest, AssetType::MotionGraph));
+    yyjson_mut_obj_add_val(d, root, "sequences", cookedJson(d, manifest, AssetType::Sequence));
     yyjson_mut_obj_add_val(d, root, "scripts", cookedJson(d, manifest, AssetType::Script));
     yyjson_mut_val* entities = yyjson_mut_arr(d);
     for (const runtime::Entity entity : registry.entities()) {
@@ -531,6 +556,27 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
             [](runtime::Entity, const runtime::FootIk&) { return Result<void>{}; },
             [](runtime::Entity e, const runtime::FootIk& feet) {
                 return runtime::SetFootIk{.entity = e, .feet = feet};
+            },
+            applyCommand);
+    }
+    if (structName == "VirtualCamera") {
+        return setOrAddComponent<runtime::VirtualCamera>(
+            registry, call.args, runtime::reflection::kVirtualCameraInfo,
+            [](runtime::Entity, const runtime::VirtualCamera&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::VirtualCamera& camera) {
+                return runtime::SetVirtualCamera{.entity = e, .camera = camera};
+            },
+            applyCommand);
+    }
+    if (structName == "CameraRig") {
+        return setCameraRig(registry, call.args, applyCommand);
+    }
+    if (structName == "Sequence") {
+        return setOrAddComponent<runtime::Sequence>(
+            registry, call.args, runtime::reflection::kSequenceInfo,
+            [](runtime::Entity, const runtime::Sequence&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::Sequence& sequence) {
+                return runtime::SetSequence{.entity = e, .sequence = sequence};
             },
             applyCommand);
     }

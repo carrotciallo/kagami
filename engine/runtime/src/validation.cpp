@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "validation.hpp"
 
+#include "camera.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
+#include "sequence.hpp"
 
 #include <kagami/audio/mixer.hpp>
 #include <kagami/core/math.hpp>
@@ -158,6 +160,11 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
             registry, entity, "IkTarget",
             [&](const IkTarget& target) { return validateIkTarget(registry, target); }),
         checkComponent<FootIk>(registry, entity, "FootIk", validateFootIk),
+        checkComponent<VirtualCamera>(registry, entity, "VirtualCamera", validateVirtualCamera),
+        checkComponent<CameraRig>(
+            registry, entity, "CameraRig",
+            [&](const CameraRig& rig) { return validateCameraRig(registry, entity, rig); }),
+        checkComponent<Sequence>(registry, entity, "Sequence", validateSequence),
         checkComponent<AudioSource>(registry, entity, "AudioSource", validateAudioSource),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),

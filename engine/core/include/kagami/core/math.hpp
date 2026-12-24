@@ -116,6 +116,14 @@ struct Vec3d {
 
 /// Converts an absolute position to the float32 camera-relative space the GPU uses (§6.3).
 /// The subtraction happens in double, so precision is lost only in the final narrowing.
+[[nodiscard]] constexpr Vec3d lerp(const Vec3d& a, const Vec3d& b, double t) noexcept {
+    return {std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t)};
+}
+/// `t` in [0, 1] with a slow start and end.
+[[nodiscard]] constexpr double smoothStep(double t) noexcept {
+    return t * t * (3.0 - (2.0 * t));
+}
+
 [[nodiscard]] constexpr Vec3 toCameraRelative(const Vec3d& world, const Vec3d& origin) noexcept {
     const Vec3d relative = world - origin;
     return {static_cast<float>(relative.x), static_cast<float>(relative.y),
@@ -155,6 +163,21 @@ struct Quat {
 [[nodiscard]] inline Quat normalize(const Quat& q) noexcept {
     const float inv = 1.0F / std::sqrt((q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w));
     return {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
+}
+
+/// From `a` to `b` the short way.
+[[nodiscard]] inline Quat nlerp(const Quat& a, Quat b, float t) noexcept {
+    // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
+    // and the renderer keys lighting history on a light's bytes.
+    if (a == b) {
+        return b;
+    }
+    if ((a.x * b.x) + (a.y * b.y) + (a.z * b.z) + (a.w * b.w) < 0.0F) {
+        b = Quat{-b.x, -b.y, -b.z, -b.w};
+    }
+    const float s = 1.0F - t;
+    return normalize(Quat{(a.x * s) + (b.x * t), (a.y * s) + (b.y * t), (a.z * s) + (b.z * t),
+                          (a.w * s) + (b.w * t)});
 }
 
 /// Rotates `v` by the unit quaternion `q`.

@@ -2,6 +2,7 @@
 #include "animate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
+#include "sequence.hpp"
 #include "validation.hpp"
 
 #include <kagami/platform/system.hpp>
@@ -196,6 +197,28 @@ Result<const MotionGraph*> SimulationLibrary::motionGraph(const Guid& guid) {
     return &graphs_.emplace(guid, std::move(*graph)).first->second;
 }
 
+const Timeline* SimulationLibrary::findTimeline(const Guid& guid) const noexcept {
+    const auto it = timelines_.find(guid);
+    return it != timelines_.end() ? &it->second : nullptr;
+}
+
+Result<const Timeline*> SimulationLibrary::timeline(const Guid& guid) {
+    if (const Timeline* resident = findTimeline(guid); resident != nullptr) {
+        return resident;
+    }
+    const auto entry = find(guid);
+    if (!entry) {
+        return std::unexpected(entry.error());
+    }
+    auto timeline =
+        readArtifact(directory_, **entry, cooked::AssetType::Sequence)
+            .and_then([](const std::vector<std::byte>& bytes) { return readTimeline(bytes); });
+    if (!timeline) {
+        return named(**entry, timeline.error());
+    }
+    return &timelines_.emplace(guid, std::move(*timeline)).first->second;
+}
+
 Result<const Registry*> SimulationLibrary::prefab(const Guid& guid) {
     if (!prefabs_.contains(guid)) {
         if (auto loaded = loadPrefabs({guid}); !loaded) {
@@ -250,6 +273,10 @@ Result<void> SimulationLibrary::preload(const cooked::ManifestEntry& scene,
             if (const auto loaded = script(guid); !loaded) {
                 return std::unexpected(loaded.error());
             }
+        } else if ((*entry)->type == cooked::AssetType::Sequence) {
+            if (const auto loaded = timeline(guid); !loaded) {
+                return std::unexpected(loaded.error());
+            }
         }
     }
     return {};
@@ -298,6 +325,11 @@ Result<void> SimulationLibrary::loadAssets(const Registry& prefab, Entity entity
     if (auto loaded = loadMotion(this, MotionParts::of(prefab, entity)); !loaded) {
         return loaded;
     }
+    if (const auto* sequence = prefab.get<Sequence>(entity); sequence != nullptr) {
+        if (auto loaded = loadSequence(this, *sequence); !loaded) {
+            return loaded;
+        }
+    }
     const auto* named = prefab.get<Script>(entity);
     const std::optional<Guid> asset = named != nullptr ? scriptAsset(*named) : std::nullopt;
     if (!asset) {
@@ -343,6 +375,7 @@ SimulationLibrary::versions(const Registry& registry,
     resident(scripts_);
     resident(animations_);
     resident(graphs_);
+    resident(timelines_);
     std::ranges::sort(guids);
     guids.erase(std::ranges::unique(guids).begin(), guids.end());
     std::vector<AssetVersion> out;

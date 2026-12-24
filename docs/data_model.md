@@ -105,7 +105,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   component and the `Level` resource ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)); the
   cooker resets `Level`, which names the scene a world was loaded from. v21 adds `Animator.rootMotion` and
   the `AnimationGraph` component, v22 the `IkTarget` and `FootIk` components
-  ([gameplay.md §6](./gameplay.md#6-animation-g2)).
+  ([gameplay.md §6](./gameplay.md#6-animation-g2)), v23 the `VirtualCamera` and `CameraRig` components and the
+  resources `PreviousCamera` and `CameraView`, which loading sets, v24 the `Sequence` component
+  ([gameplay.md §7](./gameplay.md#7-cameras-and-sequences-g3)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -219,6 +221,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   - `.kanim`: the skeleton, skins and clips of a model (`animation::AnimationSet`,
     [animation.md §3](./animation.md#3-cooked-data)).
   - `.kgraph`: an animation graph ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)).
+  - `.kseq`: a sequence ([gameplay.md §7.2](./gameplay.md#72-sequences)). Its sounds are its dependencies.
   - `.kies`: an IES profile (IESNA LM-63, type C, `TILT=NONE`) resampled to 64 x 128 R16F
     values of candela / peak, with the peak candela and the profile's solid-angle integral
     (docs/rendering.md §3.5).
@@ -227,7 +230,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   - `.kaudio`: a sound at 48 kHz as 16-bit PCM or Opus ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)).
   - `.luau`: the source of a script, which the cooker checks by compiling it.
   - `.kscene`: see §3. Its manifest dependencies are the models, IES profiles, gobo textures, sounds,
-    colliders, physics materials, animation graphs and scripts its entities reference, and the `"preload"` list of its meta.
+    colliders, physics materials, animation graphs, sequences and scripts its entities reference, and the `"preload"` list of its meta.
     A scene also serves as a prefab ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)).
 - **Manifest.** `<out>/manifest.bin` holds `ManifestEntry {guid, type, dependency range,
   contentHash, size, path, name}` sorted by GUID, then the dependency GUID list. Runtime lookup
@@ -420,7 +423,7 @@ handlers:
 | Function | Meaning |
 | :--- | :--- |
 | `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
-| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `VirtualCamera`, `CameraRig`, `Sequence`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields; `Sequence` not its asset |
 | `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
 | `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
 | `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |

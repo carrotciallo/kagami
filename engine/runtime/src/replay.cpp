@@ -15,7 +15,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 19;        // 19: IK; 18: animation graphs
+constexpr std::uint32_t kSessionVersion = 21;        // 21: sequences; 20: cameras
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -71,6 +71,9 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.animationGraph);
     write(out, c.ikTarget);
     write(out, c.footIk);
+    write(out, c.virtualCamera);
+    write(out, c.cameraRig);
+    write(out, c.sequence);
     write(out, c.audioSource);
     write(out, c.persistent);
     write(out, c.transform);
@@ -91,6 +94,9 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.animationGraph);
     read(in, c.ikTarget);
     read(in, c.footIk);
+    read(in, c.virtualCamera);
+    read(in, c.cameraRig);
+    read(in, c.sequence);
     read(in, c.audioSource);
     read(in, c.persistent);
     read(in, c.transform);
@@ -264,6 +270,33 @@ void writeFields(BinaryWriter& out, const SetFootIk& c) {
 void readFields(BinaryReader& in, SetFootIk& c) {
     read(in, c.entity);
     read(in, c.feet);
+}
+
+void writeFields(BinaryWriter& out, const SetVirtualCamera& c) {
+    write(out, c.entity);
+    write(out, c.camera);
+}
+void readFields(BinaryReader& in, SetVirtualCamera& c) {
+    read(in, c.entity);
+    read(in, c.camera);
+}
+
+void writeFields(BinaryWriter& out, const SetCameraRig& c) {
+    write(out, c.entity);
+    write(out, c.rig);
+}
+void readFields(BinaryReader& in, SetCameraRig& c) {
+    read(in, c.entity);
+    read(in, c.rig);
+}
+
+void writeFields(BinaryWriter& out, const SetSequence& c) {
+    write(out, c.entity);
+    write(out, c.sequence);
+}
+void readFields(BinaryReader& in, SetSequence& c) {
+    read(in, c.entity);
+    read(in, c.sequence);
 }
 
 void writeFields(BinaryWriter& out, const SetAudioSource& c) {

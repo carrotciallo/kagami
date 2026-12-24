@@ -9,6 +9,7 @@
 #include "cook_motion_graph.hpp"
 #include "cook_procmesh.hpp"
 #include "cook_scene.hpp"
+#include "cook_timeline.hpp"
 #include "cook_toon.hpp"
 #include "cooker.hpp"
 #include "ingest_gltf.hpp"
@@ -71,7 +72,8 @@ enum class SourceKind : std::uint8_t {
     PhysicsMaterial,
     Sound,
     Script,
-    MotionGraph
+    MotionGraph,
+    Sequence
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -103,6 +105,9 @@ enum class SourceKind : std::uint8_t {
     if (name.ends_with(".animgraph.json")) {
         return SourceKind::MotionGraph;
     }
+    if (name.ends_with(".sequence.json")) {
+        return SourceKind::Sequence;
+    }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
 
@@ -130,6 +135,8 @@ enum class SourceKind : std::uint8_t {
         return "luau";
     case AssetType::MotionGraph:
         return "kgraph";
+    case AssetType::Sequence:
+        return "kseq";
     }
     return "bin";
 }
@@ -761,6 +768,18 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
         cooked = graph ? out.add(source.guid, {}, AssetType::MotionGraph,
                                  runtime::writeMotionGraph(*graph))
                        : std::unexpected(graph.error());
+        break;
+    }
+    case SourceKind::Sequence: {
+        const auto doc = parseJson(source.bytes, source.path.string());
+        if (!doc) {
+            return std::unexpected(doc.error());
+        }
+        const auto timeline = parseTimeline(yyjson_doc_get_root(doc->get()));
+        cooked = timeline
+                     ? out.add(source.guid, {}, AssetType::Sequence,
+                               runtime::writeTimeline(*timeline), timelineDependencies(*timeline))
+                     : std::unexpected(timeline.error());
         break;
     }
     }

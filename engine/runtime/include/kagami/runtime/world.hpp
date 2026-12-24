@@ -54,6 +54,9 @@ struct SpawnEntity {
     std::optional<AnimationGraph> animationGraph; ///< Instead of an Animator.
     std::optional<IkTarget> ikTarget;
     std::optional<FootIk> footIk;
+    std::optional<VirtualCamera> virtualCamera;
+    std::optional<CameraRig> cameraRig; ///< Without a RigidBody or Character.
+    std::optional<Sequence> sequence;
     std::optional<AudioSource> audioSource;
     std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
@@ -112,6 +115,21 @@ struct SetIkTarget {
 struct SetFootIk {
     Entity entity;
     FootIk feet;
+};
+/// Replaces or adds a VirtualCamera.
+struct SetVirtualCamera {
+    Entity entity;
+    VirtualCamera camera;
+};
+/// Replaces or adds a CameraRig.
+struct SetCameraRig {
+    Entity entity;
+    CameraRig rig;
+};
+/// Replaces or adds a Sequence.
+struct SetSequence {
+    Entity entity;
+    Sequence sequence;
 };
 /// Replaces or adds an AudioSource.
 struct SetAudioSource {
@@ -182,11 +200,11 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
-using Command =
-    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
-                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
-                 SetCharacter, SetAnimator, SetAnimationGraph, SetIkTarget, SetFootIk,
-                 SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
+                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetSequence,
+                             SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -205,7 +223,8 @@ inline constexpr std::size_t kMaxScriptBytes = std::size_t{64} * 1024;
 [[nodiscard]] Result<void> checkScript(std::string_view source);
 
 /// A script tick that failed (Luau error or instruction/memory budget overrun); only that
-/// entity's handler was aborted, and none of its writes of that tick were applied.
+/// entity's handler was aborted, and none of its writes of that tick were applied. Or what a
+/// Sequence cannot play in this world.
 struct ScriptError {
     std::uint64_t tick = 0;
     Entity entity;
@@ -223,7 +242,7 @@ struct Message {
 inline constexpr std::size_t kMaxMessages = 4096;
 inline constexpr std::size_t kMaxMessageName = 31;
 
-/// A sound that a script started with kagami.play_sound.
+/// A sound that a script started with kagami.play_sound, or a Sequence.
 struct SoundStart {
     std::uint64_t tick = 0; ///< That started it.
     Guid sound;
@@ -280,8 +299,8 @@ struct CharacterState {
 
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
-/// Moves every entity Transform, joint to the world and the Camera by `offset` (places a scene in
-/// the world).
+/// Moves every entity Transform, joint to the world, CameraRig box and the Camera by `offset`
+/// (places a scene in the world).
 void translateScene(Registry& registry, const Vec3d& offset);
 
 /// The Tier 1 physics world of a World and the physics ids of its entities. Ids are dense and
@@ -322,6 +341,8 @@ public:
 
     [[nodiscard]] const Registry& registry() const noexcept { return registry_; }
     [[nodiscard]] const Camera& camera() const noexcept { return registry_.resource<Camera>(); }
+    /// camera() between the last two ticks, as renderTransform().
+    [[nodiscard]] Camera renderCamera() const;
     [[nodiscard]] const Environment& environment() const noexcept {
         return registry_.resource<Environment>();
     }

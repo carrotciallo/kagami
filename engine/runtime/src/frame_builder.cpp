@@ -322,7 +322,16 @@ Result<void> FrameBuilder::resolveEmitters(const World& world, const AssetLibrar
     return {};
 }
 
-void FrameBuilder::addParticles(const World& world, float dt) {
+void FrameBuilder::addParticles(const World& world, bool restart) {
+    // They follow simulation time, so they freeze while ticks pause.
+    const double time = (static_cast<double>(world.tickIndex()) + world.interpolationAlpha()) /
+                        World::kTicksPerSecond;
+    if (restart) {
+        emitters_.clear();
+    }
+    const double step = restart || !particleTime_ ? 0.0 : time - *particleTime_;
+    particleTime_ = time;
+    const auto dt = static_cast<float>(std::clamp(step, 0.0, kMaxParticleStep));
     particles_.clear();
     for (auto& [key, state] : emitters_) {
         state.seen = false;
@@ -418,22 +427,16 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     std::ranges::sort(next_, {}, &Rendered::entity);
     std::swap(rendered_, next_);
 
-    const renderer::CameraDesc camera = cameraOf(world.camera());
+    const renderer::CameraDesc camera = cameraOf(world.renderCamera());
     const bool reset = revision_ != world.revision();
+    const std::uint32_t cuts = world.registry().resource<CameraView>().cuts;
+    const bool cut = std::exchange(viewCuts_, cuts) != cuts;
     revision_ = world.revision();
-    // Particles follow simulation time, so they freeze while ticks pause. They are not world
-    // state: a revision change (edit, commit, rollback) restarts them.
-    const double time = (static_cast<double>(world.tickIndex()) + world.interpolationAlpha()) /
-                        World::kTicksPerSecond;
-    if (reset) {
-        emitters_.clear();
-    }
-    const double step = reset || !particleTime_ ? 0.0 : time - *particleTime_;
-    particleTime_ = time;
-    addParticles(world, static_cast<float>(std::clamp(step, 0.0, kMaxParticleStep)));
+    // Particles are not world state: a revision change (edit, commit, rollback) restarts them.
+    addParticles(world, reset);
     renderer::FrameDesc frame{
         .camera = camera,
-        .previousCamera = previousCamera_.value_or(camera),
+        .previousCamera = cut ? camera : previousCamera_.value_or(camera),
         .instances = instances_,
         .poses = poses_,
         .lights = lights_,
@@ -441,7 +444,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .decals = decals_,
         .environment = environmentOf(world.environment()),
         .fog = fogOf(world.registry().resource<Fog>()),
-        .resetHistory = reset,
+        .resetHistory = reset || cut,
         .frameIndex = frameIndex_++,
     };
     previousCamera_ = camera;

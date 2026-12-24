@@ -242,6 +242,11 @@ Result<runtime::IkTarget> readIkTarget(const runtime::Registry& registry, yyjson
     return readReferring(registry, runtime::reflection::kIkTargetInfo, value, base);
 }
 
+Result<runtime::CameraRig> readCameraRig(const runtime::Registry& registry, yyjson_val const* value,
+                                         const runtime::CameraRig& base) {
+    return readReferring(registry, runtime::reflection::kCameraRigInfo, value, base);
+}
+
 Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,
                         runtime::Joint& joint) {
     const auto anchor = json::numbers<3>(frame, "anchor");

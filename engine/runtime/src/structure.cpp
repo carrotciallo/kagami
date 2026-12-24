@@ -75,6 +75,14 @@ void placeEntity(Registry& registry, Entity entity, const SpawnPrefab& spawn) {
     if (auto* graph = registry.get<AnimationGraph>(entity); graph != nullptr) {
         settle(*graph);
     }
+    if (auto* rig = registry.get<CameraRig>(entity); rig != nullptr) {
+        // Exact for quarter turns about the axes.
+        const Vec3d a = place(spawn, rig->boundsMin);
+        const Vec3d b = place(spawn, rig->boundsMax);
+        rig->boundsMin = {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
+        rig->boundsMax = {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
+        rig->settled = 0;
+    }
 }
 
 } // namespace
@@ -227,6 +235,14 @@ void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Messag
             target.model = {};
         }
     });
+    registry.each<CameraRig>([entity](Entity, CameraRig& rig) {
+        if (rig.target == entity) {
+            rig.target = {};
+        }
+    });
+    auto& view = registry.resource<CameraView>();
+    view.entity = view.entity == entity ? Entity{} : view.entity;
+    view.sequence = view.sequence == entity ? Entity{} : view.sequence;
     registry.destroy(entity);
     std::erase_if(messages, [entity](const Message& m) { return m.to == entity; });
 }
@@ -238,6 +254,27 @@ void teleportEntity(Registry& registry, EntityPhysics& physics, Entity entity,
     *registry.get<Transform>(entity) = transform;
     registry.set(entity, PreviousTransform{.value = transform, .teleports = teleports + 1});
     teleportPhysics(physics, registry, entity, transform);
+}
+
+bool placeable(const Registry& registry, Entity entity) {
+    const auto* body = registry.get<RigidBody>(entity);
+    return registry.get<Transform>(entity) != nullptr &&
+           registry.get<Character>(entity) == nullptr &&
+           (body == nullptr || body->motion == MotionType::Kinematic);
+}
+
+void pushSound(std::vector<SoundEvent>& sounds, const SoundStart& sound) {
+    if (sounds.size() == World::kMaxSoundEvents) {
+        sounds.erase(sounds.begin());
+    }
+    sounds.emplace_back(sound);
+}
+
+void pushError(std::vector<ScriptError>& errors, ScriptError error) {
+    if (errors.size() == World::kMaxScriptErrors) {
+        errors.erase(errors.begin());
+    }
+    errors.push_back(std::move(error));
 }
 
 Result<void> validateMessage(const Message& message) {

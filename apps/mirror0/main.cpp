@@ -279,7 +279,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (!frame) {
         return std::unexpected(frame.error());
     }
-    v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+    // The fly camera is for scenes without a camera of their own.
+    if (!v.world.registry().resource<runtime::CameraView>().entity.isValid()) {
+        v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+    }
     v.sound->player.update(v.world, v.assets, {frame->camera.position, frame->camera.rotation},
                            sinceLastFrame, &v.renderer->acoustics());
     frame->deltaSeconds = static_cast<float>(static_cast<double>(sinceLastFrame) * 1e-9);

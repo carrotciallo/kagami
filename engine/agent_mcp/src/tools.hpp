@@ -86,6 +86,9 @@ template <typename T>
 [[nodiscard]] Result<runtime::IkTarget> readIkTarget(const runtime::Registry& registry,
                                                      yyjson_val const* value,
                                                      const runtime::IkTarget& base);
+[[nodiscard]] Result<runtime::CameraRig> readCameraRig(const runtime::Registry& registry,
+                                                       yyjson_val const* value,
+                                                       const runtime::CameraRig& base);
 /// Gives `joint` the frames that hold its entities where they are now, from `frame`: {"anchor",
 /// "axis", "normal"} in world space.
 [[nodiscard]] Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,

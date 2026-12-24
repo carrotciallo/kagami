@@ -15,28 +15,6 @@ namespace {
 
 using runtime::MotionGraph;
 
-[[nodiscard]] std::unexpected<Error> invalid(const std::string& path, std::string_view message) {
-    return makeError(ErrorCode::InvalidArgument, std::format("{}: {}", path, message));
-}
-
-/// Calls `item(value, path)` for every element of the array `key` of `object`; no such member is
-/// an empty array.
-[[nodiscard]] Result<void> eachOf(const yyjson_val* object, const char* key,
-                                  const std::string& where, auto&& item) {
-    const yyjson_val* array = yyjson_obj_get(object, key);
-    const std::string path = where.empty() ? key : std::format("{}.{}", where, key);
-    if (array != nullptr && !yyjson_is_arr(array)) {
-        return invalid(path, "expected a list");
-    }
-    for (std::size_t i = 0; i < yyjson_arr_size(array); ++i) {
-        if (Result<void> done = item(yyjson_arr_get(array, i), std::format("{}[{}]", path, i));
-            !done) {
-            return done;
-        }
-    }
-    return {};
-}
-
 [[nodiscard]] Result<std::uint32_t> parameterOf(const MotionGraph& graph, Members& m) {
     const std::string_view name = m.text("parameter");
     if (auto valid = m.result(); !valid) {
@@ -72,16 +50,13 @@ using runtime::MotionGraph;
 [[nodiscard]] Result<void> parseState(MotionGraph& graph, const yyjson_val* json,
                                       const std::string& path) {
     Members m(json, path, {"name", "clip", "blend", "speed", "loop"});
-    MotionGraph::State state{.name = std::string(m.text("name")), .speed = m.number("speed", 1.0F)};
+    MotionGraph::State state{.name = std::string(m.text("name")),
+                             .speed = m.number("speed", 1.0F),
+                             .loop = m.flag("loop", true)};
     const std::string_view clip = m.text("clip");
     if (auto valid = m.result(); !valid) {
         return valid;
     }
-    const yyjson_val* loop = yyjson_obj_get(json, "loop");
-    if (loop != nullptr && !yyjson_is_bool(loop)) {
-        return invalid(path, "loop is true or false");
-    }
-    state.loop = loop == nullptr || yyjson_get_bool(loop);
     const yyjson_val* blend = yyjson_obj_get(json, "blend");
     if (clip.empty() == (blend == nullptr)) {
         return invalid(path, R"(needs either a "clip" or a "blend")");

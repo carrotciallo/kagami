@@ -82,7 +82,7 @@ private:
     /// build changes any history, so a failed build leaves the next one unaffected.
     [[nodiscard]] Result<void> resolveEmitters(const World& world, const AssetLibrary& assets);
     /// Advances every resolved emitter's particles by `dt` seconds and fills particles_.
-    void addParticles(const World& world, float dt);
+    void addParticles(const World& world, bool restart);
 
     renderer::MeshId panel_;
     std::vector<renderer::InstanceDesc> instances_;
@@ -90,6 +90,7 @@ private:
     std::vector<Rendered> rendered_; ///< The last frame, sorted by entity.
     std::vector<Rendered> next_;
     std::optional<renderer::CameraDesc> previousCamera_;
+    std::uint32_t viewCuts_ = 0; ///< CameraView::cuts of the last frame.
     struct ProxyMaterial {
         renderer::MaterialId id;
         std::array<float, 3> emission{};
