@@ -43,7 +43,10 @@ float cocAt(uint2 p)
     float t = dn > 1.0e-4 ? gParams.focusDistance * dot(gParams.forward, gParams.focusNormal) / dn : kFarFocus;
     float zf = min(t * dot(dir, gParams.forward), kFarFocus);
     float ratio = sky ? 0.0 : zf / dot(position.xyz, gParams.forward);
-    return gParams.cocScale * (1.0 - ratio) / (zf - gParams.focalLength);
+    // Tilt can put an off-axis intersection at or inside the focal length. Keep the
+    // denominator positive without moving the tilted plane or inverting near and far.
+    float focusGap = max(zf - gParams.focalLength, max(gParams.focalLength * 1.0e-4, 1.0e-6));
+    return gParams.cocScale * (1.0 - ratio) / focusGap;
 }
 
 [shader("compute")]

@@ -295,8 +295,10 @@ TEST_CASE("v8 Camera lens fields default off, round-trip, and reject out-of-rang
 
     for (const std::string_view bad :
          {R"({"focalLength": 0})", R"({"fNumber": 0.2})", R"({"focusDistance": -1})",
-          R"({"shutterAngle": 7})", R"({"bladeCount": 2})", R"({"tiltShift": [1.6, 0]})",
-          R"({"verticalFov": 0})", R"({"rotation": [0, 0, 0, 0]})"}) {
+          R"({"focalLength": 0.05, "focusDistance": 0.05})",
+          R"({"focalLength": 0.05, "focusDistance": 0.04})", R"({"shutterAngle": 7})",
+          R"({"bladeCount": 2})", R"({"tiltShift": [1.6, 0]})", R"({"verticalFov": 0})",
+          R"({"rotation": [0, 0, 0, 0]})"}) {
         CAPTURE(bad);
         CHECK(errorOf(std::format(R"({{"schema_version": 8, "resources": {{"Camera": {}}},
                                     "entities": []}})",
