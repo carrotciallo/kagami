@@ -299,23 +299,18 @@ ToolOutput Session::placeNextTo(const ToolCall& call) {
     if (!target || !anchor || target->entity == anchor->entity) {
         return toolError(std::format("id and anchor must differ and each {}", kNotPlaceable));
     }
-    const auto side = json::string(call.args, "side");
+    const std::string_view side = json::requireString(call.args, "side");
     const double gap = json::number(call.args, "gap").value_or(0.05);
-    const bool validSide =
-        side && (*side == "+x" || *side == "-x" || *side == "+z" || *side == "-z");
-    if (!validSide || gap < 0.0 || gap > 100.0 || std::isnan(gap)) {
-        return toolError("side must be one of +x, -x, +z, -z and gap in [0, 100] meters");
-    }
     const auto [anchorLo, anchorHi] = worldBounds(anchor->box, anchor->transform);
     const auto [lo, hi] = worldBounds(target->box, {.rotation = target->transform.rotation});
     // Align the entity's bounds center with the anchor's on the other axis.
     double x = ((anchorLo.x + anchorHi.x) - (lo.x + hi.x)) * 0.5;
     double z = ((anchorLo.z + anchorHi.z) - (lo.z + hi.z)) * 0.5;
-    if (*side == "+x") {
+    if (side == "+x") {
         x = anchorHi.x + gap - lo.x;
-    } else if (*side == "-x") {
+    } else if (side == "-x") {
         x = anchorLo.x - gap - hi.x;
-    } else if (*side == "+z") {
+    } else if (side == "+z") {
         z = anchorHi.z + gap - lo.z;
     } else {
         z = anchorLo.z - gap - hi.z;
@@ -329,25 +324,23 @@ ToolOutput Session::placeNextTo(const ToolCall& call) {
 
 ToolOutput Session::placeRow(const ToolCall& call) {
     runtime::World& world = *targets_.world;
-    const auto start = json::numbers<2>(call.args, "start");
-    const auto direction = json::numbers<2>(call.args, "direction");
-    const double spacing = json::number(call.args, "spacing").value_or(0.0);
+    const auto start = json::requireNumbers<2>(call.args, "start");
+    const auto direction = json::requireNumbers<2>(call.args, "direction");
+    const double spacing = json::requireNumber(call.args, "spacing");
     yyjson_val const* ids = yyjson_obj_get(call.args, "ids");
-    const std::size_t count = yyjson_is_arr(ids) ? yyjson_arr_size(ids) : 0;
-    const double length = direction ? std::hypot((*direction)[0], (*direction)[1]) : 0.0;
-    if (!start || !direction || length < 1e-9 || spacing <= 0.0 || spacing > 1000.0 || count == 0 ||
-        count > 64) {
-        return toolError("layout_row needs ids (1-64), start [x, z], a non-zero direction [x, z] "
-                         "and spacing in (0, 1000] meters");
+    const std::size_t count = yyjson_arr_size(ids);
+    const double length = std::hypot(direction[0], direction[1]);
+    if (length < 1e-9) {
+        return toolError("layout_row needs a non-zero direction [x, z]");
     }
-    const double ux = (*direction)[0] / length;
-    const double uz = (*direction)[1] / length;
+    const double ux = direction[0] / length;
+    const double uz = direction[1] / length;
     const auto targets = rowMembers(world, ids, *targets_.assets, ux, uz, spacing);
     if (!targets) {
         return toolError(targets.error().message);
     }
     const auto placements =
-        rowPlacements(world, *targets, {(*start)[0], (*start)[1]}, {ux * spacing, uz * spacing});
+        rowPlacements(world, *targets, {start[0], start[1]}, {ux * spacing, uz * spacing});
     if (!placements) {
         return toolError(placements.error().message);
     }

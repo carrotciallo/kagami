@@ -7,6 +7,7 @@
 // Usage: kagami_physics_bench [workers] [ticks]
 //
 // This is a measurement tool, not a gate: no wall-clock threshold is checked. Use a release build.
+#include <kagami/core/assert.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/random.hpp>
 #include <kagami/physics/collider.hpp>
@@ -133,7 +134,7 @@ struct Scene {
             }
         }
         const auto start = std::chrono::steady_clock::now();
-        world.step(kDt, moves);
+        KAGAMI_ASSERT(world.step(kDt, moves).has_value(), "benchmark step overflowed");
         const std::chrono::duration<double, std::milli> spent =
             std::chrono::steady_clock::now() - start;
         if (tick >= kWarmup) {

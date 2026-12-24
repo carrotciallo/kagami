@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
-#include <initializer_list>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -19,7 +18,6 @@ namespace {
 /// query_overlap reports bodies penetrated deeper than this, meters.
 constexpr float kOverlapTolerance = 0.01F;
 constexpr std::size_t kMaxContacts = 256;
-constexpr std::size_t kMaxIgnored = 256;
 
 [[nodiscard]] Vec3d toVec3d(const std::array<double, 3>& v) {
     return {v[0], v[1], v[2]};
@@ -44,21 +42,6 @@ constexpr std::size_t kMaxIgnored = 256;
 
 [[nodiscard]] bool inRange(const std::array<double, 3>& v) {
     return std::ranges::all_of(v, [](double x) { return std::abs(x) <= physics::kMaxCoordinate; });
-}
-
-/// Whether every member of `object` is one of `keys`.
-[[nodiscard]] bool onlyHas(yyjson_val const* object, std::initializer_list<std::string_view> keys) {
-    std::size_t index = 0;
-    std::size_t count = 0;
-    yyjson_val const* key = nullptr;
-    yyjson_val const* value = nullptr;
-    yyjson_obj_foreach(object, index, count, key, value) {
-        if (!std::ranges::contains(keys,
-                                   std::string_view(yyjson_get_str(key), yyjson_get_len(key)))) {
-            return false;
-        }
-    }
-    return true;
 }
 
 /// The optional `rotation` argument, normalized.
@@ -95,25 +78,17 @@ struct Filter {
     if (filter == nullptr) {
         return out;
     }
-    const auto flag = [filter](const char* key, bool& value) {
-        yyjson_val const* given = yyjson_obj_get(filter, key);
-        value = given != nullptr ? yyjson_get_bool(given) : value;
-        return given == nullptr || yyjson_is_bool(given);
-    };
-    yyjson_val const* groups = yyjson_obj_get(filter, "groups");
-    yyjson_val const* ignore = yyjson_obj_get(filter, "ignore");
-    if (!yyjson_is_obj(filter) || !onlyHas(filter, {"groups", "sensors", "characters", "ignore"}) ||
-        !flag("sensors", out.options.sensors) || !flag("characters", out.options.characters) ||
-        (groups != nullptr &&
-         (!yyjson_is_uint(groups) || yyjson_get_uint(groups) > physics::kAllGroups)) ||
-        (ignore != nullptr && (!yyjson_is_arr(ignore) || yyjson_arr_size(ignore) > kMaxIgnored))) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "filter needs groups in [0, 32767], booleans sensors and characters, and "
-                         "an array ignore of at most 256 entities, and nothing else");
+    if (yyjson_val const* sensors = yyjson_obj_get(filter, "sensors"); sensors != nullptr) {
+        out.options.sensors = yyjson_get_bool(sensors);
     }
-    if (groups != nullptr) {
+    if (yyjson_val const* characters = yyjson_obj_get(filter, "characters");
+        characters != nullptr) {
+        out.options.characters = yyjson_get_bool(characters);
+    }
+    if (yyjson_val const* groups = yyjson_obj_get(filter, "groups"); groups != nullptr) {
         out.options.groups = static_cast<std::uint32_t>(yyjson_get_uint(groups));
     }
+    yyjson_val const* ignore = yyjson_obj_get(filter, "ignore");
     for (std::size_t i = 0; i < yyjson_arr_size(ignore); ++i) {
         const auto entity = entityNamed(yyjson_arr_get(ignore, i), registry);
         if (!entity) {
@@ -259,10 +234,10 @@ Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,
     };
     const auto axis = given("axis", {0.0F, 1.0F, 0.0F});
     const auto normal = axis ? given("normal", perpendicular(*axis)) : std::nullopt;
-    if (!anchor || !inRange(*anchor) || !normal || !onlyHas(frame, {"anchor", "axis", "normal"})) {
+    if (!anchor || !inRange(*anchor) || !normal) {
         return makeError(ErrorCode::InvalidArgument,
-                         "joint_frame needs an anchor [x, y, z] within 1e9 m, may have a non-zero "
-                         "axis and normal, and nothing else");
+                         "joint_frame needs an anchor [x, y, z] within 1e9 m and non-zero axis "
+                         "and normal");
     }
     const auto place = [&](runtime::Entity entity, Vec3d& at, Vec3& along, Vec3& zero) {
         const auto* transform = registry.get<runtime::Transform>(entity);
@@ -288,9 +263,8 @@ ToolOutput Session::raycast(const ToolCall& call) const {
     const auto way = json::numbers<3>(call.args, "direction");
     const auto unit = way ? direction(*way) : std::nullopt;
     const double maxDistance = json::number(call.args, "max_distance").value_or(1000.0);
-    if (!origin || !unit || maxDistance <= 0.0 || maxDistance > 1e6) {
-        return toolError("query_raycast needs origin [x, y, z], a non-zero direction [x, y, z] "
-                         "and max_distance in (0, 1e6] meters");
+    if (!origin || !unit) {
+        return toolError("query_raycast needs origin [x, y, z] and a non-zero direction [x, y, z]");
     }
     const runtime::World& world = *targets_.world;
     const auto filter = readFilter(call.args, world.registry());

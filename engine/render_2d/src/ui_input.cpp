@@ -47,6 +47,7 @@ void UiTree::Impl::setFocus(UiNodeId id) {
     if (auto* old = nodes.get(focus)) {
         if (old->field) {
             old->field->clearPreedit();
+            old->shapedScale = 0.0;
             refreshText(*old);
             dirty(focus);
             textStateDirty = true;
@@ -328,6 +329,7 @@ void UiTree::Impl::fieldEdited(UiNodeRecord& node, const UiTextField& field) {
         emit(UiEventKind::ValueChanged, node, node.desc.text);
     }
     // The preedit and the caret show even when the committed text is the same.
+    node.shapedScale = 0.0;
     dirty(focus);
     refreshText(node);
     textStateDirty = true;

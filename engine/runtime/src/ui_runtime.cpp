@@ -180,12 +180,21 @@ void UiRuntime::loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& b
 }
 
 Result<void> UiRuntime::syncBindings(const World& world) {
+    // One missing or mismatched binding must not freeze the rest of the HUD; report the first
+    // failure after updating the remaining bindings.
+    Result<void> first;
+    const auto keep = [&first](Error error) {
+        if (first) {
+            first = std::unexpected(std::move(error));
+        }
+    };
     for (const auto& binding : bindings_) {
         const auto value = binding.source == UiBindingSource::App
                                ? Result<UiValue>(app_.read ? app_.read(binding.key) : UiValue{})
                                : world.readUiValue(binding.source, binding.entity, binding.key);
         if (!value) {
-            return std::unexpected(value.error());
+            keep(value.error());
+            continue;
         }
         const auto id = tree_.find(binding.node);
         const auto* text = std::get_if<std::string>(&*value);
@@ -195,9 +204,10 @@ Result<void> UiRuntime::syncBindings(const World& world) {
             continue;
         }
         if (!number) {
-            return makeError(ErrorCode::InvalidArgument,
-                             std::format("UI binding '{}': value type does not fit node '{}'",
-                                         binding.key, binding.node));
+            keep(Error{.code = ErrorCode::InvalidArgument,
+                       .message = std::format("UI binding '{}': value type does not fit node '{}'",
+                                              binding.key, binding.node)});
+            continue;
         }
         switch (binding.property) {
         case UiBindingProperty::Text:
@@ -211,7 +221,7 @@ Result<void> UiRuntime::syncBindings(const World& world) {
             break;
         }
     }
-    return {};
+    return first;
 }
 
 std::optional<platform::TextInputState> UiRuntime::takeTextInputState() {

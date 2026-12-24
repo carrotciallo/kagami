@@ -453,6 +453,7 @@
     },
     "RigidBody": {
       "type": "object",
+      "description": "Tier 1 physics body (Charter §15) at the entity Transform; Transform.scale does not apply. Two bodies collide when each one's groups intersect the other's collidesWith (docs/physics.md §2).",
       "additionalProperties": false,
       "properties": {
         "motion": {
@@ -605,6 +606,7 @@
     },
     "Character": {
       "type": "object",
+      "description": "Kinematic capsule controller (Jolt CharacterVirtual); Transform.position is its feet. Moved by CharacterInput and gravity.",
       "additionalProperties": false,
       "properties": {
         "radius": {
@@ -689,6 +691,7 @@
     },
     "Script": {
       "type": "object",
+      "description": "Runs the tick handler of the named Luau script every simulation tick (Charter §19.4). Scripts are stateless: persistent script state lives in components such as ScriptState.",
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -715,6 +718,7 @@
     },
     "ParticleEmitter": {
       "type": "object",
+      "description": "Camera-facing billboard particles (docs/rendering.md §9.3), simulated on the CPU at render time. Cosmetic: not part of Snapshot or the state hash; they restart whenever the world revision changes (edits, commits, rollbacks). Particles leave along the entity's local +Y within coneAngle; size, color and opacity run linearly over life.",
       "additionalProperties": false,
       "properties": {
         "rate": {
@@ -820,6 +824,7 @@
     },
     "Decal": {
       "type": "object",
+      "description": "A projected decal (docs/rendering.md §14). Its box is the entity's Transform: the unit cube [-0.5, 0.5]^3 scaled by Transform.scale (meters), projecting along local -Z onto the surfaces inside it (u along local +X, v along local -Y). Primary surfaces, every ray hit and the reference see it; at most 64 per world are drawn.",
       "additionalProperties": false,
       "properties": {
         "color": {
@@ -870,6 +875,7 @@
     },
     "Joint": {
       "type": "object",
+      "description": "Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6). Angles and positions are those of `a` as seen from `b`, 0 where the two frames meet. It acts while both have a RigidBody and one of them is Dynamic. Removing either entity sets both to 0; a joint without `a` does nothing.",
       "additionalProperties": false,
       "properties": {
         "a": {
@@ -1012,6 +1018,7 @@
     },
     "Animator": {
       "type": "object",
+      "description": "Plays a clip of the entity's Model (docs/animation.md §5). Without one, a model with a skeleton shows its rest pose.",
       "additionalProperties": false,
       "properties": {
         "clip": {
@@ -1048,6 +1055,7 @@
     },
     "AnimationGraph": {
       "type": "object",
+      "description": "Plays the clips of the entity's Model as a state machine asks (docs/gameplay.md §6.2), instead of an Animator. Set graph, parameters and rootMotion; the simulation writes the rest.",
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -1217,6 +1225,7 @@
     },
     "IkTarget": {
       "type": "object",
+      "description": "Pulls a limb of an animated model to this entity (docs/gameplay.md §6.3), in the drawn frame only.",
       "additionalProperties": false,
       "properties": {
         "model": {
@@ -1238,6 +1247,7 @@
     },
     "FootIk": {
       "type": "object",
+      "description": "Puts the feet of the entity's Model on the ground (docs/gameplay.md §6.3), in the drawn frame only.",
       "additionalProperties": false,
       "properties": {
         "weight": {
@@ -1254,6 +1264,7 @@
     },
     "VirtualCamera": {
       "type": "object",
+      "description": "A camera at the entity's Transform (docs/gameplay.md §7). The active one of the highest priority, the lowest entity index among equals, is the view.",
       "additionalProperties": false,
       "properties": {
         "priority": {
@@ -1319,6 +1330,7 @@
     },
     "CameraRig": {
       "type": "object",
+      "description": "Moves the entity, usually a VirtualCamera without physics, with a target (docs/gameplay.md §7).",
       "additionalProperties": false,
       "properties": {
         "target": {
@@ -1461,6 +1473,7 @@
     },
     "NavBlocker": {
       "type": "object",
+      "description": "Cuts a box that turns with the yaw of the entity out of the navigation mesh, e.g. a closed door (docs/gameplay.md §9.1). Transform.scale does not count.",
       "additionalProperties": false,
       "properties": {
         "halfExtents": {
@@ -1487,6 +1500,7 @@
     },
     "NavAgent": {
       "type": "object",
+      "description": "Walks an entity with a Character to a place, by writing its CharacterInput (docs/gameplay.md §9.1).",
       "additionalProperties": false,
       "properties": {
         "goal": {
@@ -1568,6 +1582,7 @@
     },
     "Sequence": {
       "type": "object",
+      "description": "Plays a sequence of placements, camera shots, clips, sounds and messages (docs/gameplay.md §7.2).",
       "additionalProperties": false,
       "properties": {
         "asset": {
@@ -1866,6 +1881,7 @@
     },
     "Navigation": {
       "type": "object",
+      "description": "The navigation mesh over the solid Static bodies (docs/gameplay.md §9.1), for agents of one size.",
       "additionalProperties": false,
       "properties": {
         "boundsMin": {

@@ -207,11 +207,17 @@ void applyInput(Game& game, std::uint64_t tickEndNs) {
     }
 }
 
-Result<renderer::OverlayRecorder> buildUi(Game& game, platform::Extent extent, double scale) {
+renderer::OverlayRecorder buildUi(Game& game, platform::Extent extent, double scale) {
     const bool open = game.menu->open();
-    if (auto synced = open ? game.menu->sync(*game.world) : game.ui->syncBindings(*game.world);
+    if (const auto synced =
+            open ? game.menu->sync(*game.world) : game.ui->syncBindings(*game.world);
         !synced) {
-        return std::unexpected(synced.error());
+        if (synced.error().message != game.lastBindingError) {
+            game.lastBindingError = synced.error().message;
+            logWarn("ui: {}", game.lastBindingError);
+        }
+    } else {
+        game.lastBindingError.clear();
     }
     runtime::UiRuntime& ui = open ? game.menu->ui() : *game.ui;
     ui.layout({.width = extent.width, .height = extent.height, .scale = scale});
@@ -245,11 +251,7 @@ Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
                                   &game.renderer->acoustics());
         frame->acousticSources = game.sound->player.acousticSources();
     }
-    auto overlay = buildUi(game, target.extent, scale);
-    if (!overlay) {
-        return std::unexpected(overlay.error());
-    }
-    target.overlay = *overlay;
+    target.overlay = buildUi(game, target.extent, scale);
     target.paperWhiteNits = game.applied.paperWhiteNits;
     return game.renderer->renderFrame(*frame, target);
 }

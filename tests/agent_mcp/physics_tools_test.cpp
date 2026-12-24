@@ -57,7 +57,7 @@ TEST_CASE("a filter narrows geometric queries") {
         CHECK(
             room.error("query_raycast",
                        std::format(R"({{"origin":[0,9,0],"direction":[0,-1,0],"filter":{}}})", bad))
-                .contains("filter needs"));
+                .contains("filter"));
     }
     CHECK(room.error("query_overlap",
                      R"({"center":[0,0,0],"half_extents":[1,1,1],"filter":{"ignore":["nobody"]}})")
@@ -84,10 +84,11 @@ TEST_CASE("query_sweep moves a shape and names the surface it meets") {
     CHECK(lying == R"({"hit":false})");
     CHECK(room.error("query_sweep",
                      R"({"shape":{"shape":"Collider"},"origin":[0,1,0],"displacement":[0,1,0]})")
-              .contains("Box, Sphere and Capsule"));
+              .contains("Box, Sphere, Capsule"));
     CHECK(room.error("query_sweep", R"({"origin":[0,1,0],"displacement":[0,1,0]})")
-              .contains("RigidBody"));
-    CHECK(room.error("query_sweep", R"({"shape":{},"origin":[0,1,0],"displacement":[1e100,0,0]})")
+              .contains("shape"));
+    CHECK(room.error("query_sweep",
+                     R"({"shape":{"shape":"Box"},"origin":[0,1,0],"displacement":[1e100,0,0]})")
               .contains("up to 1e9 m"));
     CHECK(room.error("query_raycast", R"({"origin":[1e100,0,0],"direction":[0,1,0]})")
               .contains("within 1e9 m"));
@@ -145,7 +146,7 @@ TEST_CASE("the navigation tools make a mesh, ask it for a path and send an agent
     CHECK(room.world.registry().get<runtime::NavAgent>(runtime::entityFromPacked(walker))->status ==
           runtime::NavStatus::Arrived);
 
-    CHECK(room.error("query_path", R"({"from":[0,0,0]})").contains("needs from"));
+    CHECK(room.error("query_path", R"({"from":[0,0,0]})").contains("to"));
     CHECK(room.error("query_path", R"({"from":[0,0,0],"to":[1e10,0,0]})").contains("needs from"));
     CHECK(room.error("navigation_set", R"({"value":{"cellSize":0}})").contains("cellSize"));
 }

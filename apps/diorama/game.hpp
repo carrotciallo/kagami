@@ -90,6 +90,7 @@ struct Game {
     std::optional<float> progress; ///< Of the loading screen while it shows.
     std::unique_ptr<app::Sound> sound;
     std::unique_ptr<platform::Gamepads> gamepads;
+    std::string lastBindingError; ///< Logged once.
     bool keepPipelines = false;
     bool pipelinesReady = false;
 };
@@ -106,8 +107,7 @@ bool updateLevel(Game& game, double budgetSeconds);
 void applyInput(Game& game, std::uint64_t tickEndNs);
 /// The menu if it is open, else the UI of the game over the frame, from the state of the world
 /// after its last tick.
-[[nodiscard]] Result<renderer::OverlayRecorder> buildUi(Game& game, platform::Extent extent,
-                                                        double scale);
+renderer::OverlayRecorder buildUi(Game& game, platform::Extent extent, double scale);
 /// Renders the world and the UI to `target`, between beginFrame() and present().
 [[nodiscard]] Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
                                        std::uint64_t sinceLastFrame);

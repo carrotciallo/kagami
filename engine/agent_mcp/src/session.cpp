@@ -56,7 +56,7 @@ struct Reply {
     yyjson_mut_obj_add_val(doc, result, "capabilities", capabilities);
     yyjson_mut_val* info = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_strn(doc, info, "name", kServerName.data(), kServerName.size());
-    yyjson_mut_obj_add_str(doc, info, "version", "0.6.0");
+    yyjson_mut_obj_add_str(doc, info, "version", KAGAMI_PROJECT_VERSION);
     yyjson_mut_obj_add_val(doc, result, "serverInfo", info);
     yyjson_mut_obj_add_str(
         doc, result, "instructions",
@@ -202,6 +202,9 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     yyjson_val* args = parsed ? yyjson_doc_get_root(parsed->get()) : nullptr;
     if (!yyjson_is_obj(args)) {
         return toolError("arguments must be a JSON object");
+    }
+    if (auto valid = validateArguments(*tool, args); !valid) {
+        return toolError(valid.error().message);
     }
     const ToolCall call{.args = args};
     switch (tool->handler) {

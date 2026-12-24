@@ -154,6 +154,7 @@ bool UiTree::setText(UiNodeId id, std::string text) {
     }
     if (node->desc.text != text) {
         node->desc.text = std::move(text);
+        node->shapedScale = 0.0;
         if (node->field) {
             node->field->setText(node->desc.text);
             impl_->refreshText(*node);
@@ -169,7 +170,9 @@ bool UiTree::setText(UiNodeId id, std::string text) {
 void UiTree::setFallback(std::span<const FontId> fallback) {
     impl_->fallback.assign(fallback.begin(), fallback.end());
     for (const UiNodeId id : nodes()) {
-        if (uiShowsText(impl_->nodes.get(id)->desc)) {
+        auto* node = impl_->nodes.get(id);
+        if (uiShowsText(node->desc)) {
+            node->shapedScale = 0.0;
             impl_->dirty(id);
         }
     }
@@ -242,6 +245,9 @@ UiNodeId UiTree::captured() const {
 }
 std::size_t UiTree::lastLayoutVisits() const {
     return impl_->visits;
+}
+std::size_t UiTree::lastLayoutShapes() const {
+    return impl_->shapes;
 }
 
 std::vector<UiEvent> UiTree::takeEvents() {

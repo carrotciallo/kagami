@@ -130,6 +130,7 @@ public:
     [[nodiscard]] UiNodeId hovered() const;
     [[nodiscard]] UiNodeId captured() const;
     [[nodiscard]] std::size_t lastLayoutVisits() const;
+    [[nodiscard]] std::size_t lastLayoutShapes() const;
 
     /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image the
     /// batcher does not have shows as magenta.

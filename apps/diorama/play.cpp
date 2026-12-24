@@ -142,8 +142,12 @@ void noteWindowSize(Game& game, const platform::ResizeEvent& size) {
 /// Routes the pending events; false when the window asked to close.
 [[nodiscard]] Result<bool> pollInput(Game& game) {
     const auto route = [&game](const auto& event) {
-        // Behind the loading screen, the old level has nothing left to click.
-        if (!game.progress && !game.menu->push(event)) {
+        if (game.progress) {
+            // The old level has nothing left to click, but what is held has to be known.
+            if (keepWhileLoading(event)) {
+                game.ui->push(*game.mapper, event);
+            }
+        } else if (!game.menu->push(event)) {
             game.ui->push(*game.mapper, event);
         }
     };
