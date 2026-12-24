@@ -93,19 +93,16 @@ ToolOutput Session::activateUi(const ToolCall& call) const {
     if (targets_.ui == nullptr) {
         return toolError(kNoUi);
     }
-    const auto id = json::string(call.args, "id");
-    if (!id) {
-        return toolError("ui_activate needs the id of a node");
-    }
+    const std::string_view id = json::requireString(call.args, "id");
     if (targets_.world->transactionOpen()) {
         return toolError("a rollback could not undo UI input; commit or roll back first");
     }
-    if (auto activated = targets_.ui->activate(*id); !activated) {
+    if (auto activated = targets_.ui->activate(id); !activated) {
         return toolError(activated.error().message);
     }
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
-    addString(doc.get(), root, "id", *id);
+    addString(doc.get(), root, "id", id);
     yyjson_mut_obj_add_uint(doc.get(), root, "tick", targets_.world->tickIndex());
     return toolResult(doc.get(), root);
 }
