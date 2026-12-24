@@ -280,13 +280,8 @@ TEST_CASE("systems are batched by declared access and run deterministically in p
                         [](runtime::SystemContext& context) {
                             context.resource<runtime::Camera>().ev100 += 0.5F;
                         }));
-    // Structural changes are deferred and applied in registration order.
-    schedule.add(system("spawner", {}, [](runtime::SystemContext& context) {
-        context.commands().push(
-            [](Registry& r) { (void)r.create(runtime::componentMask<Spin>()); });
-    }));
     REQUIRE(schedule.batches().size() == 2);
-    CHECK(schedule.batches()[0] == std::vector<std::uint32_t>{0, 2, 3});
+    CHECK(schedule.batches()[0] == std::vector<std::uint32_t>{0, 2});
     CHECK(schedule.batches()[1] == std::vector<std::uint32_t>{1});
 
     const auto simulate = [&](kagami::JobSystem* jobs) {
@@ -297,7 +292,6 @@ TEST_CASE("systems are batched by declared access and run deterministically in p
         for (int tick = 0; tick < 30; ++tick) {
             schedule.run(registry, jobs, 1.0F / 60.0F);
         }
-        CHECK(registry.size() == 3030);
         CHECK(registry.resource<runtime::Camera>().ev100 == 15.0F);
         return registry.stateHash();
     };

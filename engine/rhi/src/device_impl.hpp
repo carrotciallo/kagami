@@ -73,11 +73,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL validationCallback(VkDebugUtilsMessageSeverityFla
 [[nodiscard]] VkFilter toVkFilter(Filter filter) noexcept;
 [[nodiscard]] VkSamplerMipmapMode toVkMipmap(Filter filter) noexcept;
 [[nodiscard]] VkSamplerAddressMode toVk(AddressMode mode) noexcept;
-[[nodiscard]] VkCompareOp toVk(CompareOp op) noexcept;
 [[nodiscard]] VkCullModeFlags toVk(CullMode mode) noexcept;
 [[nodiscard]] VkAttachmentLoadOp toVk(LoadOp op) noexcept;
 [[nodiscard]] VkAttachmentStoreOp toVk(StoreOp op) noexcept;
-[[nodiscard]] VkIndexType toVk(IndexType type) noexcept;
 [[nodiscard]] VkBuildAccelerationStructureFlagsKHR toVk(AccelerationStructureFlags flags) noexcept;
 } // namespace vk
 

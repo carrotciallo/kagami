@@ -66,10 +66,6 @@ public:
     [[nodiscard]] std::uint32_t slotCount() const noexcept {
         return static_cast<std::uint32_t>(slots_.size());
     }
-    /// Index the next create() takes (the free list is LIFO).
-    [[nodiscard]] std::uint32_t nextIndex() const noexcept {
-        return freeList_.empty() ? static_cast<std::uint32_t>(slots_.size()) : freeList_.back();
-    }
     /// Makes create() take the free indices in ascending order.
     void sortFree();
     /// What create() will return after `count` other calls, with no destroy() in between.
