@@ -349,11 +349,18 @@ Result<CommandResult> World::load(const LoadLevel& command) {
         });
 }
 
-std::optional<LoadLevel> World::takeLevelRequest() {
-    std::optional<LoadLevel> request = std::exchange(levelRequest_, std::nullopt);
-    if (request) {
-        std::erase_if(request->keep, [this](Entity entity) { return !registry_.alive(entity); });
+std::optional<LoadLevel> World::levelRequest() const {
+    if (!levelRequest_) {
+        return std::nullopt;
     }
+    LoadLevel request = *levelRequest_;
+    std::erase_if(request.keep, [this](Entity entity) { return !registry_.alive(entity); });
+    return request;
+}
+
+std::optional<LoadLevel> World::takeLevelRequest() {
+    auto request = levelRequest();
+    levelRequest_.reset();
     return request;
 }
 
