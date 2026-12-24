@@ -127,6 +127,26 @@ Session recordUi(platform::ResizeEvent viewport, JobSystem* jobs) {
 
 } // namespace
 
+TEST_CASE("a capture gets the keys that the UI would keep") {
+    auto mapper = makeMapper();
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kMenu, fonts, mapper.map());
+    REQUIRE(ui.has_value());
+    ui->layout({400, 300, 1.0});
+    const platform::WindowEvent tab{
+        1, platform::KeyEvent{.key = platform::KeyCode::Tab, .pressed = true}};
+    CHECK(ui->push(mapper, tab));
+    const auto focus = ui->tree().focused();
+    const auto fire = mapper.map().find("fire");
+    REQUIRE(fire.has_value());
+    REQUIRE(mapper.startCapture({.action = fire.value_or(0)}).has_value());
+    CHECK(ui->push(mapper, tab));
+    CHECK_FALSE(mapper.capturing());
+    CHECK((ui->tree().focused() == focus));
+    CHECK((mapper.map().actions()[fire.value_or(0)].bindings ==
+           std::vector<Binding>{KeyBinding{platform::KeyCode::Tab}}));
+}
+
 TEST_CASE("UI model refresh and locale changes only affect display") {
     auto world = makeWorld();
     auto mapper = makeMapper();

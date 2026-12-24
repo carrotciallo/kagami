@@ -851,7 +851,8 @@ target_include_directories(kagami_gamepad_tests PRIVATE "${PROJECT_SOURCE_DIR}/e
 kagami_configure_target(kagami_gamepad_tests)
 add_test(NAME platform.gamepad COMMAND kagami_gamepad_tests)
 
-add_executable(kagami_actions_tests runtime/actions_test.cpp)
+add_executable(kagami_actions_tests runtime/actions_test.cpp runtime/settings_test.cpp)
+target_include_directories(kagami_actions_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_actions_tests PRIVATE kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_actions_tests)
 add_test(NAME runtime.actions COMMAND kagami_actions_tests)

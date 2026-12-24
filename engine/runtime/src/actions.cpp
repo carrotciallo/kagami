@@ -54,12 +54,6 @@ bool fits(const MouseMotionBinding& b, ActionKind kind) {
     return kind == ActionKind::Stick && std::abs(b.scale) <= kMaxMouseScale; // False for NaN.
 }
 
-bool isGamepad(const Binding& binding) noexcept {
-    return std::holds_alternative<GamepadButtonBinding>(binding) ||
-           std::holds_alternative<GamepadAxisBinding>(binding) ||
-           std::holds_alternative<GamepadStickBinding>(binding);
-}
-
 GlyphSet glyphSetOf(platform::GamepadFamily family) noexcept {
     switch (family) {
     case platform::GamepadFamily::Xbox:
@@ -159,6 +153,13 @@ std::array<float, 2> applyRadialResponse(float x, float y, const AxisResponse& r
     }
     const float shaped = applyResponse(magnitude, response);
     return {x / magnitude * shaped, y / magnitude * shaped};
+}
+
+InputDevice deviceOf(const Binding& binding) noexcept {
+    const bool gamepad = std::holds_alternative<GamepadButtonBinding>(binding) ||
+                         std::holds_alternative<GamepadAxisBinding>(binding) ||
+                         std::holds_alternative<GamepadStickBinding>(binding);
+    return gamepad ? InputDevice::Gamepad : InputDevice::KeyboardMouse;
 }
 
 // --- ActionMap ---------------------------------------------------------------------------------
@@ -457,9 +458,10 @@ bool ActionMapper::keyDown(platform::KeyCode key) const noexcept {
 }
 
 const Binding* ActionMapper::promptBinding(std::size_t action) const noexcept {
-    const bool gamepad = glyphSet_ != GlyphSet::KeyboardMouse;
+    const auto device =
+        glyphSet_ == GlyphSet::KeyboardMouse ? InputDevice::KeyboardMouse : InputDevice::Gamepad;
     for (const Binding& binding : map_.actions()[action].bindings) {
-        if (isGamepad(binding) == gamepad) {
+        if (deviceOf(binding) == device) {
             return &binding;
         }
     }

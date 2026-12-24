@@ -60,7 +60,7 @@ of display modes: the size of the image is set by the render scale, and the UI s
 | Group | Fields |
 | :--- | :--- |
 | Display | `fullscreen`, `windowSize`, `hdr`, `paperWhiteNits`, `vsync` |
-| Graphics | `quality` (tier), `renderScale` (0: dynamic, holds the frame rate), `frameRate` (the target), `upscaler` (`taau`; more with 10a) |
+| Graphics | `quality` (tier), `renderScale` (0: dynamic, holds the frame rate), `frameRate` (the target); 10a adds the upscaler |
 | Audio | `master`, `music`, `effects`, `voice` |
 | Game | `locale`, and a map of named numbers for the game itself |
 | Input | `bindings`: action → list of bindings, only for actions that the player changed |
@@ -72,15 +72,16 @@ of display modes: the size of the image is set by the render scale, and the UI s
 - **Volumes** multiply the gain in the audio player, after `AudioMix`: `effects` also that of the buses `Ambience` and `Ui`, and
   `master` all five. `AudioMix` belongs to the world and to its scripts, and
   the taste of the player must not change a hash.
-- **Bindings** are strings: `key:W`, `mouse:left`, `pad:south`, `pad_axis:right_trigger`, `keys:W,S,A,D`, `key_axis:Q,R`,
+- **Bindings** are strings: `key:w`, `mouse:left`, `pad:south`, `pad_axis:right_trigger`, `keys:w,s,a,d`, `key_axis:q,r`,
   `pad_stick:left`, `mouse_motion:1.0`, one form per alternative of `Binding`. The names are a table for every `KeyCode`,
   `MouseButton`, `GamepadButton` and axis, checked to be complete and unique by a
-  test. `ActionMap` gains `with(overrides)`, which validates like `create()` and keeps the slots of the actions, so that scripts,
+  test. `ActionMap` gains `with(action, bindings)`, which validates like `create()` and keeps the slots of the actions, so that scripts,
   replays and UI documents do not notice a rebinding.
-- **Capture of a new binding**: `ActionMapper::captureNext(action, binding, part)` takes the next key or button instead of passing
-  it on; `part` is the key within `keys:` or `key_axis:`. A trigger that passes half its way counts as a button. Escape cancels.
-  A key that another place of the map has becomes `none` there, and the caller learns where. While a capture runs, input reaches the
-  mapper before the UI, which would keep Space, Enter and the arrow keys for itself. Sticks and the mouse are not captured.
+- **Capture of a new binding**: `ActionMapper::startCapture(place)` names an action, a device (keyboard and mouse, or gamepad) and,
+  for `keys:` and `key_axis:`, which of the keys. The next press becomes that binding and reaches nothing else. A trigger that is
+  pressed half its way counts as a button. Escape cancels. The input is taken away from every other place: a key within `keys:`
+  becomes `none`, a whole binding goes, and the caller learns which actions lost it. `UiRuntime` asks the capture first, or
+  the menu would keep Space, Enter and the arrow keys for itself. Sticks and mouse motion are not captured.
 - **When it is written**: on leaving the settings menu and at exit, if something changed.
 
 ## 4. Save files (E2)

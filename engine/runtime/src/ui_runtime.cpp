@@ -206,6 +206,9 @@ void UiRuntime::collect(std::uint64_t timestampNs) {
 }
 
 bool UiRuntime::push(ActionMapper& mapper, const platform::WindowEvent& event) {
+    if (mapper.capture(event)) {
+        return true;
+    }
     bool consumed = tree_.route(event.payload);
     if (const auto* key = std::get_if<platform::KeyEvent>(&event.payload)) {
         if (!key->pressed) {
@@ -224,6 +227,9 @@ bool UiRuntime::push(ActionMapper& mapper, const platform::WindowEvent& event) {
 }
 
 bool UiRuntime::push(ActionMapper& mapper, const platform::GamepadEvent& event) {
+    if (mapper.capture(event)) {
+        return true;
+    }
     bool consumed = false;
     if (const auto* button = std::get_if<platform::GamepadButtonEvent>(&event.payload)) {
         const auto key = std::pair(button->id, button->button);

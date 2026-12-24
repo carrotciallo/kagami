@@ -118,6 +118,25 @@ TEST_CASE("a source that keeps its pace keeps its voice") {
     }
 }
 
+TEST_CASE("the volumes of the player multiply the mix, and the world does not know them") {
+    SoundAssets assets;
+    AudioPlayer player = makePlayer();
+    World world = makeWorld();
+    for (const AudioBus bus :
+         {AudioBus::Music, AudioBus::Ambience, AudioBus::Effects, AudioBus::Voice, AudioBus::Ui}) {
+        spawn(world, {.sound = kRamp, .spatial = 0, .bus = bus});
+    }
+    const std::uint64_t hash = world.stateHash();
+    player.setVolumes({.master = 0.5F, .music = 0.25F, .effects = 0.5F, .voice = 1.0F});
+    player.update(world, assets.library(), {}, kFrameNanoseconds);
+    CHECK(world.stateHash() == hash);
+    REQUIRE(player.audible().size() == 5);
+    constexpr std::array kExpected{0.125, 0.25, 0.25, 0.5, 0.25}; // In the order of AudioBus.
+    for (const AudibleSound& sound : player.audible()) {
+        CHECK(sound.loudness == doctest::Approx(kExpected.at(static_cast<std::size_t>(sound.bus))));
+    }
+}
+
 TEST_CASE("the loudest sources are heard, relative to the listener") {
     SoundAssets assets;
     AudioPlayer player = makePlayer();

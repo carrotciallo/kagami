@@ -42,6 +42,15 @@ struct AudibleSound {
     audio::VoiceParams params;
 };
 
+/// The taste of the player, on top of AudioMix, which belongs to the world and its scripts.
+struct Volumes {
+    float master = 1.0F;
+    float music = 1.0F;
+    float effects = 1.0F; ///< Also ambience and the UI.
+    float voice = 1.0F;
+    friend bool operator==(const Volumes&, const Volumes&) = default;
+};
+
 class MusicPlayer;
 class SoundBank;
 
@@ -63,6 +72,8 @@ public:
     /// earlier updates; null without a renderer: then nothing muffles or reverberates.
     void update(World& world, const AssetLibrary& assets, const Listener& listener,
                 std::uint64_t elapsedNanoseconds, const renderer::Acoustics* acoustics = nullptr);
+    /// From the next update().
+    void setVolumes(const Volumes& volumes) noexcept { volumes_ = volumes; }
     /// For renderer::FrameDesc::acousticSources of the frame seen by the same listener: the loudest
     /// spatial sounds, valid until the next update().
     [[nodiscard]] std::span<const renderer::AcousticSourceDesc> acousticSources() const noexcept {
@@ -133,9 +144,10 @@ private:
     std::uint64_t startTick_ = 0;   ///< Of the last of them,
     std::uint32_t startNumber_ = 0; ///< and how many that tick had.
     std::map<Guid, std::uint64_t> cueTicks_; ///< The last start of each cue.
-    float ducked_ = 0.0F;                    ///< How far music and ambience have fallen, in [0, 1].
-    std::uint64_t tick_ = 0;                 ///< Of the world at the last update.
-    std::uint64_t stalled_ = 0;              ///< Nanoseconds since it changed.
+    Volumes volumes_;
+    float ducked_ = 0.0F;       ///< How far music and ambience have fallen, in [0, 1].
+    std::uint64_t tick_ = 0;    ///< Of the world at the last update.
+    std::uint64_t stalled_ = 0; ///< Nanoseconds since it changed.
 };
 
 } // namespace kagami::runtime
