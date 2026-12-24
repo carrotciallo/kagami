@@ -329,9 +329,14 @@ void applyInput(Game& game, std::uint64_t tickEndNs) {
     }
 }
 
-Result<renderer::OverlayRecorder> buildUi(Game& game, platform::Extent extent, double scale) {
-    if (auto synced = game.ui->syncBindings(*game.world); !synced) {
-        return std::unexpected(synced.error());
+renderer::OverlayRecorder buildUi(Game& game, platform::Extent extent, double scale) {
+    if (const auto synced = game.ui->syncBindings(*game.world); !synced) {
+        if (synced.error().message != game.lastBindingError) {
+            game.lastBindingError = synced.error().message;
+            logWarn("ui: {}", game.lastBindingError);
+        }
+    } else {
+        game.lastBindingError.clear();
     }
     game.ui->layout({.width = extent.width, .height = extent.height, .scale = scale});
     game.quads->clear();
@@ -363,11 +368,7 @@ Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
                                   &game.renderer->acoustics());
         frame->acousticSources = game.sound->player.acousticSources();
     }
-    auto overlay = buildUi(game, target.extent, scale);
-    if (!overlay) {
-        return std::unexpected(overlay.error());
-    }
-    target.overlay = *overlay;
+    target.overlay = buildUi(game, target.extent, scale);
     return game.renderer->renderFrame(*frame, target);
 }
 

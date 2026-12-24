@@ -93,9 +93,7 @@ struct Options {
             const bool shown = tick == last;
             if (shown) {
                 // Requests the glyphs that this frame is the first to show.
-                if (auto ui = diorama::buildUi(game, kCaptureExtent, 1.0); !ui) {
-                    return std::unexpected(ui.error());
-                }
+                diorama::buildUi(game, kCaptureExtent, 1.0);
                 game.glyphs->waitForGlyphs();
             }
             const renderer::FrameTarget target{.extent = kCaptureExtent,
