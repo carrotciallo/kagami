@@ -244,18 +244,22 @@ struct ResolveParams {
     std::uint32_t visibility; ///< Rg32Uint
     GBufferSlots gbuffer;
     SignalSlots signals;
-    std::uint32_t motion; ///< Rg32Float, pixels: rewritten from the analytic surface (docs/rendering.md §7.1)
+    std::uint32_t motion; ///< Rg32Float, pixels: motion from the analytic surface (docs/rendering.md §7.1)
+    std::uint32_t reactive; ///< R8Unorm: initialized to zero before later reactive-mask producers.
+    std::uint32_t padding;
     DeviceAddress feedback; ///< Texture feedback (docs/geometry.md §6.3): one word per sampled slot, minimized; null while no image streams.
 };
 
 static_assert(kIsGpuPod<ResolveParams>);
-static_assert(sizeof(ResolveParams) == 72 && alignof(ResolveParams) == 8);
+static_assert(sizeof(ResolveParams) == 80 && alignof(ResolveParams) == 8);
 static_assert(offsetof(ResolveParams, frame) == 0);
 static_assert(offsetof(ResolveParams, visibility) == 8);
 static_assert(offsetof(ResolveParams, gbuffer) == 12);
 static_assert(offsetof(ResolveParams, signals) == 36);
 static_assert(offsetof(ResolveParams, motion) == 60);
-static_assert(offsetof(ResolveParams, feedback) == 64);
+static_assert(offsetof(ResolveParams, reactive) == 64);
+static_assert(offsetof(ResolveParams, padding) == 68);
+static_assert(offsetof(ResolveParams, feedback) == 72);
 static_assert(sizeof(ResolveParams) <= kPushConstantSize);
 
 struct BsdfLutParams {
@@ -1286,15 +1290,17 @@ inline constexpr std::array<reflect::FieldInfo, 6> kSignalSlotsFields{{
 }};
 inline constexpr reflect::TypeInfo kSignalSlotsInfo{.name = "SignalSlots", .size = 24, .alignment = 4, .fields = kSignalSlotsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 12, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 36, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
-    {.name = "feedback", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 68, .size = 4, .count = 0},
+    {.name = "feedback", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 72, .alignment = 8, .fields = kResolveParamsFields};
+inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 80, .alignment = 8, .fields = kResolveParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kBsdfLutParamsFields{{
     {.name = "luts", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

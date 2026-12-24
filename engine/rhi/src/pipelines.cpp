@@ -319,7 +319,7 @@ Result<PipelineHandle> launch(Device::Impl& d, std::unique_ptr<PipelineBuildJob>
     }
     record.counter = std::make_unique<JobCounter>();
     const Job work{.function = runPipelineJob, .userData = record.job.get()};
-    d.desc.jobs->submit(std::span<const Job>(&work, 1), *record.counter);
+    d.desc.jobs->submitBackground(work, *record.counter);
     d.pendingPipelineJobs.push_back(*handle);
     return handle;
 }

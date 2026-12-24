@@ -352,54 +352,86 @@ std::uint32_t Device::accelerationStructureIndex(AccelerationStructureHandle han
 void CommandList::buildBlas(AccelerationStructureHandle blas,
                             std::span<const BlasTriangles> geometries, BuildMode mode,
                             BufferHandle scratch, std::uint64_t scratchOffset) {
-    detail::CommandListState& s = detail::openCommandList(state_, frame_);
-    Device::Impl& d = *s.device;
-    KAGAMI_ASSERT(scratchOffset % d.scratchAlignment() == 0,
-                  "scratch offset must honour accelerationStructureScratchAlignment()");
-    const AccelerationStructureRecord* record = d.accelerationStructures.get(blas);
-    KAGAMI_ASSERT(record != nullptr && !record->topLevel, "buildBlas() needs a live BLAS");
-    KAGAMI_ASSERT(geometries.size() == record->geometries.size(),
-                  "BLAS builds must use the geometry count it was created with");
-    KAGAMI_ASSERT(mode == BuildMode::Build ||
-                      hasAny(record->flags, AccelerationStructureFlags::AllowUpdate),
-                  "BLAS update requires AllowUpdate");
+    const BlasBuild build{blas, geometries, mode, scratchOffset};
+    buildBlas(std::span(&build, 1), scratch);
+}
 
-    std::vector<VkAccelerationStructureGeometryKHR>& vkGeometries = s.scratch.geometries;
-    std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges = s.scratch.buildRanges;
+void CommandList::buildBlas(std::span<const BlasBuild> builds, BufferHandle scratch) {
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    if (builds.empty()) {
+        return;
+    }
+
+    Device::Impl& d = *s.device;
+    const VkDeviceAddress scratchAddress = d.buffer(scratch).address;
+    auto& vkGeometries = s.scratch.geometries;
+    auto& ranges = s.scratch.buildRanges;
+    auto& infos = s.scratch.builds;
+    auto& rangePointers = s.scratch.buildRangePointers;
     vkGeometries.clear();
     ranges.clear();
-    for (std::size_t i = 0; i < geometries.size(); ++i) {
-        const BlasTriangles& triangles = geometries[i];
-        BlasGeometryShape shape = record->geometries[i];
-        KAGAMI_ASSERT(triangles.triangleCount <= shape.maxTriangles &&
-                          triangles.vertexCount - 1 <= shape.maxVertex,
-                      "BLAS geometry exceeds the size it was created with");
-        shape.maxVertex = triangles.vertexCount - 1;
-        const VkDeviceAddress vertices =
-            d.buffer(triangles.vertexBuffer).address + triangles.vertexOffset;
-        const VkDeviceAddress indices =
-            triangles.indexBuffer.isValid()
-                ? d.buffer(triangles.indexBuffer).address + triangles.indexOffset
-                : 0;
-        vkGeometries.push_back(
-            triangleGeometry(shape, vertices, triangles.vertexStride, indices, triangles.opaque));
-        ranges.push_back(
-            VkAccelerationStructureBuildRangeInfoKHR{.primitiveCount = triangles.triangleCount});
+    infos.clear();
+    rangePointers.clear();
+
+    // Keep the geometry and range pointers stable until the Vulkan call records the batch.
+    std::size_t geometryCount = 0;
+    for (const BlasBuild& build : builds) {
+        geometryCount += build.geometries.size();
     }
-    const VkAccelerationStructureBuildGeometryInfoKHR info{
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
-        .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-        .flags = vk::toVk(record->flags),
-        .mode = mode == BuildMode::Update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
-                                          : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
-        .srcAccelerationStructure = mode == BuildMode::Update ? record->structure : VK_NULL_HANDLE,
-        .dstAccelerationStructure = record->structure,
-        .geometryCount = static_cast<std::uint32_t>(vkGeometries.size()),
-        .pGeometries = vkGeometries.data(),
-        .scratchData = {.deviceAddress = d.buffer(scratch).address + scratchOffset},
-    };
-    const VkAccelerationStructureBuildRangeInfoKHR* rangePointer = ranges.data();
-    vkCmdBuildAccelerationStructuresKHR(s.commandBuffer, 1, &info, &rangePointer);
+    vkGeometries.reserve(geometryCount);
+    ranges.reserve(geometryCount);
+    infos.reserve(builds.size());
+    rangePointers.reserve(builds.size());
+
+    for (const BlasBuild& build : builds) {
+        KAGAMI_ASSERT(build.scratchOffset % d.scratchAlignment() == 0,
+                      "scratch offset must honour accelerationStructureScratchAlignment()");
+        const AccelerationStructureRecord* record = d.accelerationStructures.get(build.blas);
+        KAGAMI_ASSERT(record != nullptr && !record->topLevel, "buildBlas() needs a live BLAS");
+        KAGAMI_ASSERT(build.geometries.size() == record->geometries.size(),
+                      "BLAS builds must use the geometry count it was created with");
+        KAGAMI_ASSERT(build.mode == BuildMode::Build ||
+                          hasAny(record->flags, AccelerationStructureFlags::AllowUpdate),
+                      "BLAS update requires AllowUpdate");
+
+        const std::size_t firstGeometry = vkGeometries.size();
+        for (std::size_t i = 0; i < build.geometries.size(); ++i) {
+            const BlasTriangles& triangles = build.geometries[i];
+            BlasGeometryShape shape = record->geometries[i];
+            KAGAMI_ASSERT(triangles.triangleCount <= shape.maxTriangles &&
+                              triangles.vertexCount - 1 <= shape.maxVertex,
+                          "BLAS geometry exceeds the size it was created with");
+            shape.maxVertex = triangles.vertexCount - 1;
+            const VkDeviceAddress vertices =
+                d.buffer(triangles.vertexBuffer).address + triangles.vertexOffset;
+            const VkDeviceAddress indices =
+                triangles.indexBuffer.isValid()
+                    ? d.buffer(triangles.indexBuffer).address + triangles.indexOffset
+                    : 0;
+            vkGeometries.push_back(triangleGeometry(shape, vertices, triangles.vertexStride,
+                                                    indices, triangles.opaque));
+            ranges.push_back(VkAccelerationStructureBuildRangeInfoKHR{.primitiveCount =
+                                                                          triangles.triangleCount});
+        }
+        const VkAccelerationStructureBuildGeometryInfoKHR info{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+            .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+            .flags = vk::toVk(record->flags),
+            .mode = build.mode == BuildMode::Update
+                        ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
+                        : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+            .srcAccelerationStructure =
+                build.mode == BuildMode::Update ? record->structure : VK_NULL_HANDLE,
+            .dstAccelerationStructure = record->structure,
+            .geometryCount = static_cast<std::uint32_t>(build.geometries.size()),
+            .pGeometries = std::span(vkGeometries).subspan(firstGeometry).data(),
+            .scratchData = {.deviceAddress = scratchAddress + build.scratchOffset},
+        };
+        infos.push_back(info);
+        rangePointers.push_back(std::span(ranges).subspan(firstGeometry).data());
+    }
+    vkCmdBuildAccelerationStructuresKHR(s.commandBuffer, static_cast<std::uint32_t>(infos.size()),
+                                        infos.data(), rangePointers.data());
 }
 
 void CommandList::buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,

@@ -131,7 +131,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     if (gParams.historyValid != 0 && all(previous >= 0.0) && all(previous < nativeSize))
     {
         historyLength = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
-        history = catmullRom(previous, nativeSize);
+        history = catmullRom(previous, nativeSize) * frame.exposureRatio;
     }
     if (historyLength > 0.0)
     {

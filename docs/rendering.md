@@ -1280,12 +1280,14 @@ histories share one Rgba16F target (luminance and hit distance per signal); the 
 its own statistics target (antilag reference, its slow mean, first moment, deviation).
 
 **Exposure changes**: every pre-exposed history (the denoiser's slow, fast and moment
-histories, the translucent temporal history and the froxel fog source) holds the previous frame's
-exposure. `FrameConstants::exposureRatio` (this frame's exposure over the last one's, exactly 1
+histories, the translucent temporal history, the froxel fog source and TAAU history) holds the
+previous frame's exposure. `FrameConstants::exposureRatio` (this frame's exposure over the last one's, exactly 1
 when unchanged) rescales each on read: luminances by the ratio, second moments by its square.
 Without it, a Manual EV100 edit or auto-exposure adaptation (§11) shows the old exposure's
 brightness until the history decays (a 2 EV step was 4× off). A gate checks that the frame after a
 2 EV step matches a steady render at the new EV100 within 2 % (`renderer_exposure_test.cpp`).
+The TAAU gate compares a static, nonuniform emissive scene at half internal resolution in both
+exposure-step directions; the history RGB is rescaled before clipping and blending.
 
 **History invalidation (M4)**: besides `resetHistory`, a change of any light's world-space
 parameters (a hash of the `LightDesc` fields) drops ReSTIR DI temporal reuse for that frame
@@ -1683,7 +1685,10 @@ reuse or the residual warm-up lag in indirect light.
 How the jittered and unjittered matrices are used:
 - `visbuffer` rasterizes with the jittered projection.
 - Motion is computed from the *unjittered* current and previous clip positions. `resolve`
-  rewrites it for every covered pixel from the analytic surface. The current point comes from
+  writes it for every covered opaque pixel from the analytic surface, and zero for the background.
+  The VisBuffer no longer emits opaque motion or clears the reactive mask; resolve initializes
+  the latter before translucent passes write it. The refracting prepass retains rasterized motion.
+  The current point comes from
   the ray-plane distance, and the previous point adds the instance's transform difference, which
   is exactly zero for a still object. The rasterizer interpolates the previous clip position
   across the triangle; on the gallery's 1000 m floor that was off by up to 0.4 px with a still

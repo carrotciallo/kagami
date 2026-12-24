@@ -470,7 +470,12 @@
         {
           "name": "motion",
           "type": "uint32",
-          "doc": "Rg32Float, pixels: rewritten from the analytic surface (docs/rendering.md §7.1)"
+          "doc": "Rg32Float, pixels: motion from the analytic surface (docs/rendering.md §7.1)"
+        },
+        {
+          "name": "reactive",
+          "type": "uint32",
+          "doc": "R8Unorm: initialized to zero before later reactive-mask producers."
         },
         {
           "name": "feedback",
