@@ -173,17 +173,18 @@ AudioPlayer::Take AudioPlayer::take(const AssetLibrary& assets, const Guid& name
 float AudioPlayer::gainOf(const World& world, AudioBus bus) const {
     const auto& mix = world.registry().resource<AudioMix>();
     const float ducked = 1.0F - (mix.duck * ducked_);
+    const float effects = volumes_.master * volumes_.effects;
     switch (bus) {
     case AudioBus::Music:
-        return mix.music * ducked;
+        return mix.music * ducked * volumes_.master * volumes_.music;
     case AudioBus::Ambience:
-        return mix.ambience * ducked;
+        return mix.ambience * ducked * effects;
     case AudioBus::Effects:
-        return mix.effects;
+        return mix.effects * effects;
     case AudioBus::Voice:
-        return mix.voice;
+        return mix.voice * volumes_.master * volumes_.voice;
     case AudioBus::Ui:
-        return mix.ui;
+        return mix.ui * effects;
     }
     return 1.0F;
 }

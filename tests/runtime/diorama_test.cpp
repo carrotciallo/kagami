@@ -2,10 +2,12 @@
 // Gate P-diorama (docs/gameplay.md §10): a minute of recorded input plays both levels of
 // assets/diorama to the end, twice with equal hashes, across a rollback and from the journal.
 #include "input_track.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/core/jobs.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/save_files.hpp>
 #include <kagami/runtime/ui_document.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -182,6 +184,53 @@ TEST_CASE("the diorama saves and restores a level in play") {
     REQUIRE(game.world.apply(RestoreState{*saved}).has_value());
     CHECK(game.value(1) == found);
     CHECK(saved->removed.size() == static_cast<std::size_t>(found));
+}
+
+TEST_CASE("G-save: both levels of the diorama load from a file into a new world") {
+    const test::ScratchDir scratch("diorama-save");
+    const SaveSlots slots(scratch.path(), "dev.kagami.diorama");
+    Game game;
+    const auto saveAndLoad = [&](std::string_view level) {
+        CAPTURE(level);
+        const auto saved = game.world.saveState();
+        REQUIRE(saved.has_value());
+        CHECK(saved->level == sceneNamed(level));
+        REQUIRE(slots.write("auto", {.about = {.level = std::string(level)}, .state = *saved})
+                    .has_value());
+        const auto slot = slots.read("auto");
+        REQUIRE(slot.has_value());
+        REQUIRE(slot->save.has_value());
+
+        const Game fresh;
+        World world = [&] {
+            auto created = World::create(Registry{}, nullptr, fresh.library.get());
+            REQUIRE(created.has_value());
+            return std::move(*created);
+        }();
+        REQUIRE(world.apply(LoadLevel{.scene = slot->save->state.level, .keep = {}}).has_value());
+        REQUIRE(world.apply(RestoreState{slot->save->state}).has_value());
+        const auto again = world.saveState();
+        REQUIRE(again.has_value());
+        CHECK(saveJson("", {.about = {}, .state = *again}) ==
+              saveJson("", {.about = {}, .state = *saved}));
+        // It goes on from there.
+        for (int i = 0; i < 120; ++i) {
+            world.tick();
+        }
+        CHECK(world.scriptErrors().empty());
+    };
+    for (int i = 0; i < 600; ++i) {
+        game.step();
+    }
+    saveAndLoad("garden");
+    while (game.levels.size() < 2) {
+        REQUIRE(game.world.tickIndex() < game.track.ticks());
+        game.step();
+    }
+    for (int i = 0; i < 120; ++i) {
+        game.step();
+    }
+    saveAndLoad("study");
 }
 
 TEST_CASE("the interface of the diorama fits its actions") {

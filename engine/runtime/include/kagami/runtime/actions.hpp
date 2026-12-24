@@ -17,6 +17,8 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -78,24 +80,30 @@ enum class GamepadStick : std::uint8_t { Left, Right };
 /// Button: held while down. Axis (KeyAxisBinding) and Stick (KeyStickBinding) use pairs.
 struct KeyBinding {
     platform::KeyCode key = platform::KeyCode::Unknown;
+    friend bool operator==(const KeyBinding&, const KeyBinding&) = default;
 };
 struct MouseButtonBinding {
     platform::MouseButton button = platform::MouseButton::Left;
+    friend bool operator==(const MouseButtonBinding&, const MouseButtonBinding&) = default;
 };
 struct GamepadButtonBinding {
     platform::GamepadButton button = platform::GamepadButton::South;
+    friend bool operator==(const GamepadButtonBinding&, const GamepadButtonBinding&) = default;
 };
 /// Axis: the response-shaped value. Button: held while the shaped value >= pressThreshold.
 struct GamepadAxisBinding {
     platform::GamepadAxis axis = platform::GamepadAxis::LeftTrigger;
+    friend bool operator==(const GamepadAxisBinding&, const GamepadAxisBinding&) = default;
 };
 /// Axis from two keys: -1, 0 or +1.
 struct KeyAxisBinding {
     platform::KeyCode negative = platform::KeyCode::Unknown;
     platform::KeyCode positive = platform::KeyCode::Unknown;
+    friend bool operator==(const KeyAxisBinding&, const KeyAxisBinding&) = default;
 };
 struct GamepadStickBinding {
     GamepadStick stick = GamepadStick::Left;
+    friend bool operator==(const GamepadStickBinding&, const GamepadStickBinding&) = default;
 };
 /// Stick from four keys; diagonals are normalized to unit length.
 struct KeyStickBinding {
@@ -103,15 +111,25 @@ struct KeyStickBinding {
     platform::KeyCode down = platform::KeyCode::S;
     platform::KeyCode left = platform::KeyCode::A;
     platform::KeyCode right = platform::KeyCode::D;
+    friend bool operator==(const KeyStickBinding&, const KeyStickBinding&) = default;
 };
 /// Stick from relative pointer motion during the tick (pixels times scale; +y is up).
 struct MouseMotionBinding {
     float scale = 1.0F;
+    friend bool operator==(const MouseMotionBinding&, const MouseMotionBinding&) = default;
 };
 
 using Binding =
     std::variant<KeyBinding, MouseButtonBinding, GamepadButtonBinding, GamepadAxisBinding,
                  KeyAxisBinding, GamepadStickBinding, KeyStickBinding, MouseMotionBinding>;
+
+enum class InputDevice : std::uint8_t { KeyboardMouse, Gamepad };
+[[nodiscard]] InputDevice deviceOf(const Binding& binding) noexcept;
+
+/// `key:w`, `mouse:left`, `pad:south`, `pad_axis:right_trigger`, `key_axis:q,e`, `pad_stick:left`,
+/// `keys:w,s,a,d` (up, down, left, right) or `mouse_motion:0.5`. The key `none` is no key.
+[[nodiscard]] std::string bindingText(const Binding& binding);
+[[nodiscard]] Result<Binding> parseBinding(std::string_view text);
 
 struct ActionDesc {
     std::string name;
@@ -136,6 +154,10 @@ public:
     [[nodiscard]] std::span<const ActionDesc> actions() const noexcept { return actions_; }
     [[nodiscard]] ActionSlot slot(std::size_t action) const noexcept { return slots_.at(action); }
     [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const noexcept;
+    /// The same actions in the same slots, with other bindings for one of them. Fails for an
+    /// unknown name and for bindings that do not fit its kind.
+    [[nodiscard]] Result<ActionMap> with(std::string_view action,
+                                         std::vector<Binding> bindings) const;
 
 private:
     std::vector<ActionDesc> actions_;
@@ -149,6 +171,14 @@ private:
     return ((state.pressed >> slot.index) & 1U) != 0;
 }
 
+/// Action name -> its bindings, for the actions that a player changed.
+using BindingOverrides = std::map<std::string, std::vector<Binding>, std::less<>>;
+
+/// What `map` has other than `defaults`, which has the same actions.
+[[nodiscard]] BindingOverrides changedBindings(const ActionMap& map, const ActionMap& defaults);
+/// `defaults` with the overrides that fit it. The others are logged and left out.
+[[nodiscard]] ActionMap withOverrides(ActionMap defaults, const BindingOverrides& overrides);
+
 // --- Glyphs ------------------------------------------------------------------------------------
 
 /// Which prompts to show: keyboard/mouse, or the family of the gamepad used last.
@@ -159,6 +189,19 @@ enum class GlyphSet : std::uint8_t { KeyboardMouse, Xbox, PlayStation, Nintendo,
                                                   GlyphSet set) noexcept;
 
 // --- Mapper --------------------------------------------------------------------------------------
+
+/// What a player changes at once: the first binding of an action for a device. For an axis or a
+/// stick it is one of its keys, by its place in KeyAxisBinding or KeyStickBinding.
+struct BindingPlace {
+    std::size_t action = 0;
+    InputDevice device = InputDevice::KeyboardMouse;
+    std::size_t part = 0;
+};
+
+struct CaptureOutcome {
+    bool cancelled = false;
+    std::vector<std::size_t> takenFrom; ///< Other actions that had the input and lost it.
+};
 
 class ActionMapper {
 public:
@@ -172,6 +215,20 @@ public:
     /// tick's action state. Later events stay queued for later ticks; events stamped before an
     /// already sampled tick end count toward this tick.
     [[nodiscard]] ActionState sample(std::uint64_t tickEndNs);
+
+    /// Replaces the bindings. `map` has the actions of the present one.
+    void setMap(ActionMap map);
+
+    /// From now on capture() takes the next press as the binding of `place`. Fails for an analog
+    /// action of a gamepad: sticks stay where they are.
+    [[nodiscard]] Result<void> startCapture(const BindingPlace& place);
+    /// Before anything else sees the event. While a capture runs, takes every press; one that fits
+    /// ends it, and so does Escape, without a change. True when the event was taken.
+    bool capture(const platform::WindowEvent& event);
+    bool capture(const platform::GamepadEvent& event);
+    [[nodiscard]] bool capturing() const noexcept { return capture_.has_value(); }
+    /// How the last capture ended, once.
+    [[nodiscard]] std::optional<CaptureOutcome> takeCaptureOutcome();
 
     /// Last-used device family; switches on deliberate input only (a press, or a stick or
     /// trigger beyond its deadzone, or pointer motion), not on stick noise.
@@ -207,6 +264,8 @@ private:
     [[nodiscard]] std::array<float, 2> gamepadStick(GamepadStick stick,
                                                     const AxisResponse& response) const;
     [[nodiscard]] bool keyDown(platform::KeyCode key) const noexcept;
+    /// Ends the capture with `input`, unless it does not fit `place`.
+    void bindCaptured(BindingPlace place, const Binding& input);
 
     ActionMap map_;
     std::vector<Queued> queue_;
@@ -220,6 +279,8 @@ private:
     std::uint64_t pressed_ = 0;
     std::uint64_t released_ = 0;
     GlyphSet glyphSet_ = GlyphSet::KeyboardMouse;
+    std::optional<BindingPlace> capture_;
+    std::optional<CaptureOutcome> captureOutcome_;
 };
 
 } // namespace kagami::runtime

@@ -37,6 +37,7 @@
         "Transform": {"position": [4.0, 9.0, 14.0]},
         "VirtualCamera": {"priority": 1, "verticalFov": 0.42, "ev100": 6.5, "blendSeconds": 0.8},
         "CameraRig": {
+          "target": 22,
           "kind": "Diorama",
           "lookOffset": [0, 0.9, 0],
           "yaw": 0.35,
@@ -58,6 +59,7 @@
         "Transform": {"position": [0.0, 2.0, 6.0]},
         "VirtualCamera": {"priority": 2, "active": 0, "verticalFov": 0.95, "ev100": 6.5, "blendSeconds": 0.6},
         "CameraRig": {
+          "target": 22,
           "kind": "Follow",
           "offset": [0, 2, 3.2],
           "lookOffset": [0, 1.1, 0],
@@ -220,6 +222,36 @@
         "Name": {"value": "window light"},
         "Transform": {"position": [0.0, 8.0, 0.0], "rotation": [-0.466765, 0.262174, 0.147135, 0.831713]},
         "Light": {"kind": "Directional", "intensity": 260, "color": [0.55, 0.7, 1], "angularRadius": 0.02}
+      }
+    },
+    {
+      "id": 22,
+      "components": {
+        "Name": {"value": "hero"},
+        "Transform": {"position": [-1.5, 0.0, 3.2]},
+        "Model": {"asset": "a769e9cc-979d-5184-b0c0-5b1a27ad0674"},
+        "Character": {"radius": 0.26, "halfHeight": 0.5, "reportContacts": 1, "collidesWith": 1},
+        "CharacterInput": {},
+        "AnimationGraph": {"graph": "236db9ba-d0c2-55e2-a1b3-50bd2a101313", "rootMotion": 1},
+        "FootIk": {},
+        "Script": {"name": "04dcc19b-580a-5e24-84ef-9fc036e1051b"},
+        "ScriptState": {"values": [0, 0, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 1}
+      }
+    },
+    {
+      "id": 23,
+      "components": {
+        "Name": {"value": "companion"},
+        "Transform": {"position": [-2.4, 0.0, 3.8], "scale": [0.6, 0.6, 0.6]},
+        "Model": {"asset": "a769e9cc-979d-5184-b0c0-5b1a27ad0674"},
+        "Character": {"radius": 0.16, "halfHeight": 0.29, "groups": 2, "collidesWith": 1},
+        "CharacterInput": {},
+        "NavAgent": {},
+        "AnimationGraph": {"graph": "236db9ba-d0c2-55e2-a1b3-50bd2a101313"},
+        "Script": {"name": "d9ca24d1-73a7-5894-8704-f4ca7ebe7406"},
+        "ScriptState": {"values": [0, 0, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 3}
       }
     }
   ]

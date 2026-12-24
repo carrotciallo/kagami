@@ -102,6 +102,13 @@ public:
     [[nodiscard]] virtual WindowBackend backend() const = 0;
     [[nodiscard]] virtual DisplayColorInfo displayColorInfo() const { return {}; }
 
+    /// Requests a borderless window over the whole monitor it is on, or the window as it was
+    /// before. The compositor answers later, with a ResizeEvent if the size changes; it may also
+    /// change the state on its own. There is no exclusive mode: the size of the image is the
+    /// business of the renderer.
+    virtual void setFullscreen(bool fullscreen) = 0;
+    [[nodiscard]] virtual bool fullscreen() const = 0;
+
     virtual void setTextInput(const TextInputState& state) = 0;
 
     /// Requests relative-mouse mode: the cursor is hidden and confined, and motion arrives as

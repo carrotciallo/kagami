@@ -851,7 +851,9 @@ target_include_directories(kagami_gamepad_tests PRIVATE "${PROJECT_SOURCE_DIR}/e
 kagami_configure_target(kagami_gamepad_tests)
 add_test(NAME platform.gamepad COMMAND kagami_gamepad_tests)
 
-add_executable(kagami_actions_tests runtime/actions_test.cpp)
+add_executable(kagami_actions_tests runtime/actions_test.cpp runtime/settings_test.cpp
+    runtime/save_files_test.cpp)
+target_include_directories(kagami_actions_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_actions_tests PRIVATE kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_actions_tests)
 add_test(NAME runtime.actions COMMAND kagami_actions_tests)
@@ -1035,7 +1037,8 @@ add_test(NAME apps.mirror0.sequence COMMAND kagami_mirror0_sequence_tests)
 if(TARGET kagami_diorama_assets)
     add_executable(kagami_diorama_tests runtime/diorama_test.cpp ../apps/diorama/input_track.cpp)
     target_link_libraries(kagami_diorama_tests PRIVATE kagami::runtime doctest::doctest_with_main)
-    target_include_directories(kagami_diorama_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/diorama")
+    target_include_directories(kagami_diorama_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/diorama"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support")
     target_compile_definitions(kagami_diorama_tests PRIVATE
         KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
         KAGAMI_DIORAMA_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/diorama")

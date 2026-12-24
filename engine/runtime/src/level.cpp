@@ -14,6 +14,7 @@
 #include <iterator>
 #include <map>
 #include <ranges>
+#include <span>
 #include <utility>
 
 namespace kagami::runtime {
@@ -25,6 +26,22 @@ namespace {
     registry.each<const Persistent>([&out](Entity entity, const Persistent& persistent) {
         out.emplace(persistent.key, entity);
     });
+    return out;
+}
+
+/// By index in `scene`: the kept entity with the same key, which is the same thing, only further
+/// into the game. Invalid for the others.
+[[nodiscard]] std::vector<Entity> standInsOf(const Registry& registry, const Registry& scene,
+                                             std::span<const Entity> keep) {
+    const std::map<std::uint32_t, Entity> named = persistentEntities(scene);
+    std::vector<Entity> out(scene.slotCount());
+    for (const Entity entity : keep) {
+        const auto* persistent = registry.get<Persistent>(entity);
+        const auto same = persistent != nullptr ? named.find(persistent->key) : named.end();
+        if (same != named.end()) {
+            out[same->second.index()] = entity;
+        }
+    }
     return out;
 }
 
@@ -62,18 +79,13 @@ Result<void> validateLevel(const Registry& registry, const Registry& scene,
     if (!std::ranges::all_of(keep, [&](Entity entity) { return registry.alive(entity); })) {
         return makeError(ErrorCode::NotFound, "an entity to keep does not exist");
     }
-    PrefabLoad load = loadOf(scene);
+    const std::vector<Entity> standIns = standInsOf(registry, scene, keep);
+    std::vector<Entity> added = std::ranges::to<std::vector>(scene.entities());
+    std::erase_if(added, [&](Entity entity) { return standIns[entity.index()].isValid(); });
+    PrefabLoad load = loadOf(scene, added);
     load += loadOf(registry, keep);
-    std::vector<std::uint32_t> keys;
-    std::ranges::copy(std::views::keys(persistentEntities(scene)), std::back_inserter(keys));
-    for (const Entity entity : keep) {
-        if (const auto* persistent = registry.get<Persistent>(entity); persistent != nullptr) {
-            keys.push_back(persistent->key);
-        }
-    }
-    return validateLights(load)
-        .and_then([&] { return validatePhysicsSize(load.bodies, load.characters); })
-        .and_then([&] { return validateKeys(std::move(keys)); });
+    return validateLights(load).and_then(
+        [&] { return validatePhysicsSize(load.bodies, load.characters); });
 }
 
 Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message>& messages,
@@ -101,8 +113,8 @@ Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message
     }
     startMusic(registry.resource<Music>(), playing, tick);
     registry.resource<Level>().scene = command.scene;
-    const Entity first =
-        spawnPrefab(registry, physics, scene, SpawnPrefab{.prefab = command.scene});
+    const Entity first = spawnPrefab(registry, physics, scene, SpawnPrefab{.prefab = command.scene},
+                                     standInsOf(registry, scene, command.keep));
     startView(registry, physics);
     return first;
 }

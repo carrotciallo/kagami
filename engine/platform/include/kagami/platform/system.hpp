@@ -19,9 +19,15 @@ namespace kagami::platform {
 
 [[nodiscard]] Result<std::vector<std::byte>> readFile(const std::filesystem::path& path);
 
+enum class Durability : std::uint8_t {
+    Process, ///< Survives the end of the process; what can be made again needs no more.
+    Disk,    ///< On the disk before the call returns: a power cut leaves the old or the new file.
+};
+
 /// Writes `data` to a temporary file next to `path` and renames it over `path`, so readers
 /// never observe a partially written file.
 [[nodiscard]] Result<void> writeFileAtomic(const std::filesystem::path& path,
-                                           std::span<const std::byte> data);
+                                           std::span<const std::byte> data,
+                                           Durability durability = Durability::Process);
 
 } // namespace kagami::platform

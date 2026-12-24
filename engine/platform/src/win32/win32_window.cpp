@@ -171,6 +171,26 @@ public:
     }
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Win32; }
 
+    void setFullscreen(bool fullscreen) override {
+        if (fullscreen == fullscreen_) {
+            return;
+        }
+        if (fullscreen) {
+            windowed_.length = sizeof(windowed_);
+            GetWindowPlacement(hwnd_, &windowed_);
+            fullscreen_ = true;
+            SetWindowLongPtrW(hwnd_, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+            coverMonitor();
+            return;
+        }
+        fullscreen_ = false;
+        SetWindowLongPtrW(hwnd_, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        SetWindowPlacement(hwnd_, &windowed_);
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+    [[nodiscard]] bool fullscreen() const override { return fullscreen_; }
+
     void setTextInput(const TextInputState& state) override {
         // Passwords arrive through WM_CHAR and never pass an input method.
         const bool ime = state.enabled && state.purpose != TextInputPurpose::Password;
@@ -271,12 +291,21 @@ private:
             scale_ = dpiScale(HIWORD(wParam));
             // Win32 passes the suggested window RECT* in lParam for WM_DPICHANGED.
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
-                         suggested->right - suggested->left, suggested->bottom - suggested->top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
+            if (fullscreen_) {
+                coverMonitor();
+            } else {
+                SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
+                             suggested->right - suggested->left, suggested->bottom - suggested->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             updateClientSize(scale_ != previousScale);
             return 0;
         }
+        case WM_DISPLAYCHANGE:
+            if (fullscreen_) {
+                coverMonitor();
+            }
+            return std::nullopt;
         case WM_SETFOCUS:
             push(FocusEvent{true});
             if (lockRequested_) {
@@ -494,10 +523,24 @@ private:
         pending_.push_back(WindowEvent{monotonicNanoseconds(), std::move(payload)});
     }
 
+    void coverMonitor() {
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor) ==
+            FALSE) {
+            return;
+        }
+        const RECT& area = monitor.rcMonitor;
+        SetWindowPos(hwnd_, HWND_TOP, area.left, area.top, area.right - area.left,
+                     area.bottom - area.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     Extent extent_{};
     double scale_ = 1.0;
+    bool fullscreen_ = false;
+    WINDOWPLACEMENT windowed_{}; ///< Valid while fullscreen.
     bool lockRequested_ = false;
     bool locked_ = false;
     bool imeActive_ = false;

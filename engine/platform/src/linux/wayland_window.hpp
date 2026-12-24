@@ -72,6 +72,8 @@ public:
     [[nodiscard]] NativeWindowHandle nativeHandle() const override;
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Wayland; }
     [[nodiscard]] DisplayColorInfo displayColorInfo() const override { return displayColor_; }
+    void setFullscreen(bool fullscreen) override;
+    [[nodiscard]] bool fullscreen() const override { return sizing_ == Sizing::Fullscreen; }
     void setTextInput(const TextInputState& state) override;
     Result<void> setPointerLocked(bool locked) override;
     [[nodiscard]] bool pointerLocked() const override { return pointerLocked_; }
@@ -131,7 +133,11 @@ private:
     void onCloseRequested();
     void releaseKeyboard();
     void releasePointer();
-    void applyLogicalSize(std::uint32_t width, std::uint32_t height);
+    /// Who decided the size of the window: the user, or the compositor for the time being.
+    enum class Sizing : std::uint8_t { Windowed, Maximized, Fullscreen };
+    [[nodiscard]] static Sizing sizingOf(bool fullscreen, bool maximized) noexcept;
+    /// A width or height of 0 leaves the choice to the window: its last windowed size.
+    void applyLogicalSize(std::uint32_t width, std::uint32_t height, Sizing sizing);
     void applyScale(double scale);
     void updateCursor();
     void releasePointerLock();
@@ -218,6 +224,10 @@ private:
     std::uint32_t logicalHeight_ = 0;
     std::uint32_t pendingWidth_ = 0;
     std::uint32_t pendingHeight_ = 0;
+    std::uint32_t windowedWidth_ = 0;
+    std::uint32_t windowedHeight_ = 0;
+    Sizing sizing_ = Sizing::Windowed;
+    Sizing pendingSizing_ = Sizing::Windowed;
     double scale_ = 1.0;
     std::uint32_t configureCount_ = 0;
     bool configured_ = false;

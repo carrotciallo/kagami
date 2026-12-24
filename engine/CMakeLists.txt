@@ -18,7 +18,7 @@ if(UNIX)
     kagami_link_linux_platform(kagami_platform)
     target_link_libraries(kagami_platform PRIVATE kagami_liburing)
 elseif(WIN32)
-    target_link_libraries(kagami_platform PRIVATE imm32 ole32 avrt)
+    target_link_libraries(kagami_platform PRIVATE imm32 ole32 shell32 uuid avrt)
 endif()
 kagami_add_module(NAME shader_lib LAYER 0 DEPS core)
 

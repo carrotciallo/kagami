@@ -77,6 +77,33 @@ TEST_CASE("Win32 window title round-trips UTF-8 through UTF-16") {
     CHECK(std::wstring_view(title.data(), static_cast<std::size_t>(length)) == expected);
 }
 
+TEST_CASE("Win32 window covers its monitor and returns to its place") {
+    auto window = makeWindow("kagami win32 fullscreen test");
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    const auto windowed = window->framebufferExtent();
+    RECT before{};
+    REQUIRE(GetWindowRect(hwnd, &before) != FALSE);
+    window->setFullscreen(true);
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    CHECK(window->fullscreen());
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    REQUIRE(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE);
+    CHECK(window->framebufferExtent().width ==
+          static_cast<std::uint32_t>(monitor.rcMonitor.right - monitor.rcMonitor.left));
+    CHECK(window->framebufferExtent().height ==
+          static_cast<std::uint32_t>(monitor.rcMonitor.bottom - monitor.rcMonitor.top));
+
+    window->setFullscreen(false);
+    REQUIRE(window->pollEvents(events).has_value());
+    CHECK_FALSE(window->fullscreen());
+    CHECK((window->framebufferExtent() == windowed));
+    RECT after{};
+    REQUIRE(GetWindowRect(hwnd, &after) != FALSE);
+    CHECK(EqualRect(&before, &after) != FALSE);
+}
+
 TEST_CASE("Win32 pointer lock request and release leave the cursor free") {
     auto window = makeWindow("kagami win32 lock test");
     REQUIRE(window->setPointerLocked(true).has_value());

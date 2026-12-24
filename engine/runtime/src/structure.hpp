@@ -38,8 +38,10 @@ inline constexpr std::size_t kMaxEntities = 65536;
                                          const Registry& prefab, const SpawnPrefab& spawn,
                                          const PrefabLoad& pending = {});
 /// Creates the entities in index order and returns the first. The spawn is valid.
+/// `standIns`, by index in the prefab or empty: a live entity of the world that takes the place of
+/// one of the prefab, which is not created then.
 Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& prefab,
-                   const SpawnPrefab& spawn);
+                   const SpawnPrefab& spawn, std::span<const Entity> standIns = {});
 
 /// Removes a live entity, its body, character and joint, the messages to it, and the references of
 /// Joint, IkTarget, CameraRig and CameraView to it.
