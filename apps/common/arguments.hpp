@@ -55,4 +55,14 @@ template <typename T>
     return std::nullopt;
 }
 
+[[nodiscard]] inline std::optional<renderer::Upscaler> parseUpscaler(std::string_view text) {
+    if (text == "taau") {
+        return renderer::Upscaler::Taau;
+    }
+    if (text == "fsr3") {
+        return renderer::Upscaler::Fsr3;
+    }
+    return std::nullopt;
+}
+
 } // namespace kagami::app

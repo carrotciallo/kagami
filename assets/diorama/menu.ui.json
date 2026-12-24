@@ -32,6 +32,9 @@
       "quality.ultra": "Ultra",
       "render_scale": "Resolution",
       "render_scale.auto": "Holds the frame rate",
+      "upscaler": "Upscaler",
+      "upscaler.taau": "Kagami TAAU",
+      "upscaler.fsr3": "AMD FSR 3.1",
       "frame_rate": "Frame rate",
       "locale": "Language",
       "locale.system": "System",
@@ -104,6 +107,9 @@
       "quality.ultra": "极高",
       "render_scale": "分辨率",
       "render_scale.auto": "随帧率调整",
+      "upscaler": "超分辨率",
+      "upscaler.taau": "Kagami TAAU",
+      "upscaler.fsr3": "AMD FSR 3.1",
       "frame_rate": "帧率",
       "locale": "语言",
       "locale.system": "跟随系统",
@@ -523,6 +529,36 @@
                       {
                         "kind": "button",
                         "id": "settings.render_scale",
+                        "textSize": 18,
+                        "height": 38,
+                        "width": 200,
+                        "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.upscaler.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.upscaler.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.upscaler.label",
+                            "textKey": "upscaler",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "button",
+                        "id": "settings.upscaler",
                         "textSize": 18,
                         "height": 38,
                         "width": 200,
@@ -1379,6 +1415,7 @@
       "source": "app",
       "key": "text.render_scale"
     },
+    {"node": "settings.upscaler", "property": "text", "source": "app", "key": "text.upscaler"},
     {"node": "settings.frame_rate", "property": "text", "source": "app", "key": "text.frame_rate"},
     {"node": "settings.fullscreen", "property": "value", "source": "app", "key": "fullscreen"},
     {"node": "settings.vsync", "property": "value", "source": "app", "key": "vsync"},
@@ -1433,6 +1470,7 @@
     {"node": "pause.quit", "event": "activate", "app": "quit"},
     {"node": "settings.quality", "event": "activate", "app": "next.quality"},
     {"node": "settings.render_scale", "event": "activate", "app": "next.render_scale"},
+    {"node": "settings.upscaler", "event": "activate", "app": "next.upscaler"},
     {"node": "settings.frame_rate", "event": "activate", "app": "next.frame_rate"},
     {"node": "settings.locale", "event": "activate", "app": "next.locale"},
     {"node": "settings.controls", "event": "activate", "app": "controls"},

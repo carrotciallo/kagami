@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+// The upscalers (docs/rendering.md §7) at odd extents, across a change of scale and of upscaler.
+// Their image quality is gate T (renderer_denoise_test.cpp).
+
+#include "renderer_fixtures.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace kagami::test {
+namespace {
+
+/// Mean radiance of all pixels and channels; every value must be finite.
+[[nodiscard]] double meanRadiance(const renderer::FrameReadback& frame) {
+    REQUIRE_FALSE(frame.radiance.empty());
+    double sum = 0.0;
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < frame.radiance.size(); ++i) {
+        if (i % 4 == 3) {
+            continue; // alpha
+        }
+        bad += std::isfinite(frame.radiance[i]) ? 0U : 1U;
+        sum += frame.radiance[i];
+    }
+    CHECK(bad == 0);
+    return sum / (static_cast<double>(frame.radiance.size()) * 0.75);
+}
+
+TEST_CASE("upscalers keep the light of a scene at odd extents and across switches") {
+    const RendererFixture f;
+    const std::array instances{renderer::InstanceDesc{.mesh = f.addMesh(makeQuad()),
+                                                      .material = f.addMaterial({}),
+                                                      .current = placeAt({}),
+                                                      .previous = placeAt({})}};
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .environment = {.radiance = {40.0F, 30.0F, 20.0F}}};
+    renderer::FrameTarget target{.readbacks = renderer::Readback::Radiance};
+    constexpr std::uint32_t kFrames = 24;
+    // The second is smaller than one tile of the pyramids.
+    for (const platform::Extent extent : {platform::Extent{.width = 333, .height = 187},
+                                          platform::Extent{.width = 40, .height = 27}}) {
+        CAPTURE(extent.width);
+        target.extent = extent;
+        frame.upscaling = renderer::NoUpscale{};
+        const double native = meanRadiance(f.render(frame, target, kFrames));
+        for (const auto upscaler :
+             {renderer::Upscaler::Fsr3, renderer::Upscaler::Taau, renderer::Upscaler::Fsr3}) {
+            for (const float scale : {1.0F, 0.6F, 0.5F}) {
+                CAPTURE(scale);
+                frame.upscaling = renderer::Taau{.renderScale = scale, .upscaler = upscaler};
+                const double mean = meanRadiance(f.render(frame, target, kFrames));
+                CHECK(std::abs((mean / native) - 1.0) <= 0.02);
+            }
+        }
+        // A budget that no frame meets: dynamic resolution lowers the scale while histories live.
+        frame.upscaling = renderer::Taau{
+            .renderScale = 1.0F, .frameBudgetMs = 1e-3F, .upscaler = renderer::Upscaler::Fsr3};
+        const double dynamic = meanRadiance(f.render(frame, target, 2 * kFrames));
+        CHECK(std::abs((dynamic / native) - 1.0) <= 0.02);
+    }
+}
+
+} // namespace
+} // namespace kagami::test

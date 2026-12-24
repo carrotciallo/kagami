@@ -23,6 +23,7 @@ constexpr std::uint64_t kVersion = 1;
 constexpr std::size_t kMaxBytes = 1U << 20U;
 
 constexpr std::array<std::string_view, 4> kQualities{"low", "medium", "high", "ultra"};
+constexpr std::array<std::string_view, 2> kUpscalers{"taau", "fsr3"};
 
 /// One object of the file. Every read keeps `out` unless the file has a good value.
 class Group {
@@ -94,16 +95,18 @@ void readWindowSize(const Group& display, std::array<std::uint32_t, 2>& out) {
     }
 }
 
-void readQuality(const Group& graphics, renderer::QualityTier& out) {
-    yyjson_val const* value = graphics.find("quality");
+/// `names` holds a name for each enumerator, in their order.
+template <typename Enum>
+void readName(const Group& group, const char* key, std::span<const std::string_view> names,
+              std::string_view expected, Enum& out) {
+    yyjson_val const* value = group.find(key);
     const std::string_view name = yyjson_is_str(value) ? stringOf(value) : std::string_view{};
-    for (std::size_t tier = 0; tier < kQualities.size(); ++tier) {
-        if (kQualities.at(tier) == name) {
-            out = static_cast<renderer::QualityTier>(tier);
-            return;
-        }
+    const auto found = std::ranges::find(names, name);
+    if (found != names.end()) {
+        out = static_cast<Enum>(found - names.begin());
+    } else {
+        group.warn(key, value, expected);
     }
-    graphics.warn("quality", value, "low, medium, high or ultra");
 }
 
 void readValues(const Group& game, std::map<std::string, double, std::less<>>& out) {
@@ -164,14 +167,16 @@ void readBindings(const Group& input, BindingOverrides& out) {
 
 } // namespace
 
-renderer::Upscaling upscalingOf(float renderScale, float frameRate) noexcept {
+renderer::Upscaling upscalingOf(float renderScale, float frameRate,
+                                renderer::Upscaler upscaler) noexcept {
     // Of the time of a frame: the budget of the graphics queue leaves room for the spread of the
     // frames (docs/rendering.md §7.3).
     constexpr float kFrameShare = 0.855F;
     if (renderScale != 0.0F) {
-        return renderer::Taau{.renderScale = renderScale};
+        return renderer::Taau{.renderScale = renderScale, .upscaler = upscaler};
     }
-    return renderer::FitMemory{.frameBudgetMs = kFrameShare * 1000.0F / frameRate};
+    return renderer::FitMemory{.frameBudgetMs = kFrameShare * 1000.0F / frameRate,
+                               .upscaler = upscaler};
 }
 
 std::string settingsJson(const Settings& s) {
@@ -196,6 +201,8 @@ std::string settingsJson(const Settings& s) {
     yyjson_mut_obj_add_strn(d, graphics, "quality", quality.data(), quality.size());
     yyjson_mut_obj_add_float(d, graphics, "render_scale", s.renderScale);
     yyjson_mut_obj_add_float(d, graphics, "frame_rate", s.frameRate);
+    const std::string_view upscaler = kUpscalers.at(static_cast<std::size_t>(s.upscaler));
+    yyjson_mut_obj_add_strn(d, graphics, "upscaler", upscaler.data(), upscaler.size());
 
     yyjson_mut_val* audio = yyjson_mut_obj_add_obj(d, root, "audio");
     yyjson_mut_obj_add_float(d, audio, "master", s.volumes.master);
@@ -249,11 +256,12 @@ Result<Settings> parseSettings(std::string_view text) {
     display.read("vsync", out.vsync);
 
     const Group graphics(root, "graphics");
-    readQuality(graphics, out.quality);
+    readName(graphics, "quality", kQualities, "low, medium, high or ultra", out.quality);
     float scale = 0.0F;
     graphics.read("render_scale", scale, 0.0F, 1.0F);
     out.renderScale = scale == 0.0F ? 0.0F : std::max(scale, 0.5F);
     graphics.read("frame_rate", out.frameRate, 30.0F, 240.0F);
+    readName(graphics, "upscaler", kUpscalers, "taau or fsr3", out.upscaler);
 
     const Group audio(root, "audio");
     audio.read("master", out.volumes.master, 0.0F, 1.0F);

@@ -422,6 +422,12 @@ struct HistoryTexture {
     bool written = false;
 };
 
+/// Persistent FSR 3.1 textures (docs/rendering.md §7.4), one set per ping-pong parity.
+inline constexpr std::size_t kFsr3Luma = 0;         ///< R16Float, pre-exposed.
+inline constexpr std::size_t kFsr3Accumulation = 1; ///< R8Unorm.
+inline constexpr std::size_t kFsr3LumaHistory = 2;  ///< Rgba16Float: the last four frames.
+inline constexpr std::size_t kFsr3TextureCount = 3;
+
 /// Persistent denoiser textures (docs/rendering.md §6.2), one set per ping-pong parity.
 /// The slow histories, Rgba16Float: rgb, history length. Diffuse, specular and direct.
 inline constexpr std::size_t kDnSlow = 0;

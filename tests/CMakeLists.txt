@@ -582,6 +582,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_lifetime_test.cpp
         renderer/renderer_unloading_test.cpp
         renderer/renderer_memory_fit_test.cpp
+        renderer/renderer_upscaler_test.cpp
         renderer/renderer_streaming_test.cpp
         renderer/renderer_page_streaming_test.cpp
         renderer/renderer_ui_test.cpp

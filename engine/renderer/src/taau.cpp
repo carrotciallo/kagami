@@ -246,7 +246,8 @@ std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
         return std::nullopt;
     }
     return Taau{.renderScale = fitScale(fitSteps),
-                .frameBudgetMs = std::get<FitMemory>(frame.upscaling).frameBudgetMs};
+                .frameBudgetMs = std::get<FitMemory>(frame.upscaling).frameBudgetMs,
+                .upscaler = std::get<FitMemory>(frame.upscaling).upscaler};
 }
 
 bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& target) {
@@ -261,18 +262,22 @@ bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& ta
     return true;
 }
 
-Result<void> Renderer::Impl::ensureTaauHistory() {
-    if (taauHistory[0].texture.isValid()) {
-        return {};
+Result<void> Renderer::Impl::ensureUpscalerHistory() {
+    if (upscaler != historyUpscaler) {
+        taauValid = false; // Another meaning of the same colour textures.
+        retireFsr3History();
+        historyUpscaler = upscaler;
     }
-    taauValid = false;
-    auto next = allocateHistoryTextures<2>(
-        *device, [&](std::size_t) { return taauHistoryDesc(nativeExtent); });
-    if (!next) {
-        return std::unexpected(next.error());
+    if (!taauHistory[0].texture.isValid()) {
+        taauValid = false;
+        auto next = allocateHistoryTextures<2>(
+            *device, [&](std::size_t) { return taauHistoryDesc(nativeExtent); });
+        if (!next) {
+            return std::unexpected(next.error());
+        }
+        taauHistory = *next;
     }
-    taauHistory = *next;
-    return {};
+    return upscaler == Upscaler::Fsr3 ? ensureFsr3History() : Result<void>{};
 }
 
 Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
@@ -286,16 +291,17 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     std::uint32_t phases = 8;
     if (upscaled) {
         const Taau& taau = *upscaling;
+        upscaler = taau.upscaler;
         if (std::isnan(taau.renderScale) || taau.renderScale < kMinScale ||
             taau.renderScale > 1.0F) {
-            return makeError(ErrorCode::InvalidArgument, "TAAU render scale must be in [0.5, 1]");
+            return makeError(ErrorCode::InvalidArgument, "render scale must be in [0.5, 1]");
         }
         if (taau.frameBudgetMs &&
             (!std::isfinite(*taau.frameBudgetMs) || *taau.frameBudgetMs <= 0.0F)) {
             return makeError(ErrorCode::InvalidArgument, "frame budget must be positive");
         }
         if (frame.accumulation != Accumulation::Temporal) {
-            return makeError(ErrorCode::InvalidArgument, "TAAU needs Temporal accumulation");
+            return makeError(ErrorCode::InvalidArgument, "upscaling needs Temporal accumulation");
         }
         if (has(frameTarget.readbacks, kInternalReadbacks)) {
             return makeError(ErrorCode::InvalidArgument,
@@ -314,6 +320,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         const double ratio = (static_cast<double>(target.width) * target.height) /
                              (static_cast<double>(frameExtent.width) * frameExtent.height);
         phases = std::clamp(static_cast<std::uint32_t>(std::lround(8.0 * ratio)), 8U, 32U);
+        jitterPhases = static_cast<float>(phases);
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
     }
     if (!upscaled) {
@@ -329,7 +336,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     return {};
 }
 
-void Renderer::Impl::declareTaau(bool reset) {
+void Renderer::Impl::declareUpscaler(bool reset) {
     if (!upscaled) {
         ids.output = ids.radiance;
         return;
@@ -345,7 +352,20 @@ void Renderer::Impl::declareTaau(bool reset) {
     ids.output = createNativeTarget(rhi::Format::Rgba32Float,
                                     rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                     "radiance_native");
-    const std::uint32_t valid = reset || !taauValid ? 0U : 1U;
+    const bool valid = !reset && taauValid;
+    switch (upscaler) {
+    case Upscaler::Taau:
+        declareTaau(valid);
+        break;
+    case Upscaler::Fsr3:
+        declareFsr3(valid);
+        break;
+    }
+    graph.exportTexture(ids.taauHistoryIn, kSampled);
+    graph.exportTexture(ids.taauHistoryOut, kSampled);
+}
+
+void Renderer::Impl::declareTaau(bool valid) {
     auto pass = graph.addPass("taau", rhi::QueueType::Graphics, [this, valid](rg::PassContext& c) {
         c.commands().bindPipeline(pipelines.taau);
         c.commands().pushConstants(
@@ -357,7 +377,7 @@ void Renderer::Impl::declareTaau(bool reset) {
                             .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
                             .historyOut = storageSlot(c, ids.taauHistoryOut),
                             .output = storageSlot(c, ids.output),
-                            .historyValid = valid,
+                            .historyValid = valid ? 1U : 0U,
                             .maxHistory = taauMaxHistory});
         c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
     });
@@ -368,8 +388,6 @@ void Renderer::Impl::declareTaau(bool reset) {
     pass.read(ids.taauHistoryIn, rg::Access::SampledRead, kCompute);
     ids.taauHistoryOut = pass.write(ids.taauHistoryOut, rg::Access::StorageWrite, kCompute);
     ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
-    graph.exportTexture(ids.taauHistoryIn, kSampled);
-    graph.exportTexture(ids.taauHistoryOut, kSampled);
 }
 
 } // namespace kagami::renderer

@@ -461,6 +461,39 @@ struct TaauParams
     uint padding;
 };
 
+struct Fsr3Params
+{
+    FrameConstants* frame;
+    uint* reconstructedDepth;
+    uint2 allocatedExtent;
+    uint radiance;
+    uint motion;
+    uint reactive;
+    uint position;
+    uint dilatedMotion;
+    uint dilatedDepth;
+    uint farthestDepth;
+    uint farthestDepthHalf;
+    uint luma;
+    uint lumaOut;
+    uint previousLuma;
+    uint shadingPyramid[3];
+    uint shadingChange;
+    uint dilatedReactive;
+    uint accumulationIn;
+    uint accumulationOut;
+    uint newLocks;
+    uint lumaHistoryIn;
+    uint lumaHistoryOut;
+    uint lumaInstability;
+    uint historyIn;
+    uint historyOut;
+    uint output;
+    uint historyValid;
+    float jitterPhases;
+    uint padding;
+};
+
 struct FogParams
 {
     FrameConstants* frame;

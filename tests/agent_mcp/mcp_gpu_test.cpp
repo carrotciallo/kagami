@@ -77,6 +77,16 @@ TEST_CASE("render_settings reads and changes how the session renders" *
     room.frame();
     CHECK(settings(R"({"quality":"Ultra"})") == std::tuple("Ultra", 0.0, 120.0));
     room.frame();
+    const auto upscaler = [&](std::string_view arguments) {
+        return std::string(yyjson_get_str(room.call("render_settings", arguments).get("upscaler")));
+    };
+    CHECK(upscaler("{}") == "TAAU");
+    CHECK(upscaler(R"({"upscaler":"FSR3"})") == "FSR3");
+    room.frame();
+    CHECK(upscaler(R"({"render_scale":0.5})") == "FSR3"); // Kept.
+    room.frame();
+    CHECK(settings(R"({"render_scale":0})") == std::tuple("Ultra", 0.0, 120.0));
+    room.reject("render_settings", R"({"upscaler":"fsr3"})");
     // A call that fails changes nothing.
     room.reject("render_settings", R"({"quality":"Low","render_scale":0.3})");
     room.reject("render_settings", R"({"quality":"low"})");

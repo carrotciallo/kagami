@@ -23,6 +23,7 @@
         {"name": "Opus", "declared": "kagami_opus", "version": "1.6.1", "license": "BSD-3-Clause", "ships": ["linux", "windows"], "texts": ["COPYING"]},
         {"name": "dr_libs", "declared": "kagami_dr_libs", "version": "wav-0.14.6", "license": "MIT-0 OR Unlicense", "ships": [], "texts": ["LICENSE"]},
         {"name": "Luau", "declared": "kagami_luau", "version": "0.748", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.txt", "lua_LICENSE.txt"]},
+        {"name": "AMD FidelityFX SDK (FSR 3.1)", "declared": "kagami_fidelityfx", "version": "1.1.4", "license": "MIT", "ships": ["linux", "windows"], "texts": ["sdk/LICENSE.txt"]},
         {"name": "SDL_GameControllerDB", "declared": "kagami_gamecontrollerdb", "version": "f95fbc0", "license": "Zlib", "ships": ["linux"], "texts": ["LICENSE"]},
         {"name": "HarfBuzz", "declared": "kagami_harfbuzz", "version": "15.2.0", "license": "MIT-Modern-Variant", "reason": "The \"Old MIT\" license. Approved 2026-12-15.", "ships": ["linux", "windows"], "texts": ["COPYING", "src/ms-use/COPYING"]},
         {"name": "SheenBidi", "declared": "kagami_sheenbidi", "version": "3.0.0", "license": "Apache-2.0", "ships": ["linux", "windows"], "texts": ["LICENSE"]},

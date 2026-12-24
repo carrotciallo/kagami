@@ -23,6 +23,18 @@ struct LightingPipelines {
     rhi::PipelineHandle giUpsample;
 };
 
+/// FSR 3.1 (docs/rendering.md §7.4).
+struct Fsr3Pipelines {
+    rhi::PipelineHandle clear;
+    rhi::PipelineHandle inputs;
+    rhi::PipelineHandle lumaPyramid;
+    rhi::PipelineHandle shadingPyramid;
+    rhi::PipelineHandle shading;
+    rhi::PipelineHandle reactivity;
+    rhi::PipelineHandle instability;
+    rhi::PipelineHandle accumulate;
+};
+
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
@@ -61,6 +73,7 @@ struct Pipelines {
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle taau;
+    Fsr3Pipelines fsr3;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle exposure;
@@ -92,7 +105,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 78> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 86> all() const {
         return {visbuffer,
                 visbufferMasked,
                 skin,
@@ -170,7 +183,15 @@ struct Pipelines {
                 motionTiles,
                 motionBlur,
                 motionResolve,
-                taau};
+                taau,
+                fsr3.clear,
+                fsr3.inputs,
+                fsr3.lumaPyramid,
+                fsr3.shadingPyramid,
+                fsr3.shading,
+                fsr3.reactivity,
+                fsr3.instability,
+                fsr3.accumulate};
     }
 };
 

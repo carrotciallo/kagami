@@ -135,8 +135,9 @@ constexpr std::string_view kRotation =
          ""},
         {"render_settings", Capability::SceneEdit, Handler::RenderSettings,
          "Read the graphics settings of this session, and set those given: quality (what lighting "
-         "costs), render_scale (0: whatever holds frame_rate) and frame_rate (Hz, only for a "
-         "render_scale of 0). They are no part of the scene, and a file keeps none of them. "
+         "costs), render_scale (0: whatever holds frame_rate), frame_rate (Hz, only for a "
+         "render_scale of 0) and upscaler. They are no part of the scene, and a file keeps none of "
+         "them. "
          "Captures with accumulate_frames above 1 ignore them.",
          ""},
         {"view_capture", Capability::Perception, Handler::Capture,
@@ -315,7 +316,7 @@ constexpr std::string_view kRotation =
     if (name == "render_settings") {
         return object(
             "",
-            R"("quality":{"type":"string","enum":["Low","Medium","High","Ultra"]},"render_scale":{"type":"number","minimum":0,"maximum":1,"description":"0, or 0.5 to 1"},"frame_rate":{"type":"number","minimum":30,"maximum":240})");
+            R"("quality":{"type":"string","enum":["Low","Medium","High","Ultra"]},"render_scale":{"type":"number","minimum":0,"maximum":1,"description":"0, or 0.5 to 1"},"frame_rate":{"type":"number","minimum":30,"maximum":240},"upscaler":{"type":"string","enum":["TAAU","FSR3"]})");
     }
     if (name == "view_capture") {
         return object(

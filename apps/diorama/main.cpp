@@ -4,7 +4,7 @@
 //
 //   kagami_diorama [--windowed] [--locale en|zh] [--input TRACK.json]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                  [--scale SCALE] [--perf WIDTHxHEIGHT]
+//                  [--scale SCALE] [--upscaler taau|fsr3] [--perf WIDTHxHEIGHT]
 //                  [--capture DIR --at SECONDS[,SECONDS...] [--page PAGE]] [--assets DIR]
 //                  [--shaders DIR] [--user-dir DIR] [--selftest]
 //
@@ -15,7 +15,7 @@
 // that output size, one tick per frame, and logs the frame times. The render scale falls to hold
 // the frame rate unless --scale fixes it. The files of the user lie in the directories of the
 // platform, or below --user-dir; without a window only there.
-// --locale, --quality and --scale replace what the settings of the user say.
+// --locale, --quality, --scale and --upscaler replace what the settings of the user say.
 #include "arguments.hpp"
 #include "frame_times.hpp"
 #include "game.hpp"
@@ -64,6 +64,7 @@ struct Options {
     // Instead of the settings.
     std::string locale;
     std::optional<renderer::QualityTier> quality;
+    std::optional<renderer::Upscaler> upscaler;
     std::optional<float> scale;
 };
 
@@ -241,6 +242,7 @@ struct Options {
     }
     settings.quality = options.quality.value_or(settings.quality);
     settings.renderScale = options.scale.value_or(settings.renderScale);
+    settings.upscaler = options.upscaler.value_or(settings.upscaler);
     return options;
 }
 
@@ -267,6 +269,9 @@ struct Options {
             options.setup.validation = *mode;
         } else if (const auto tier = app::parseQuality(value); name == "--quality" && tier) {
             options.quality = tier;
+        } else if (const auto upscaler = app::parseUpscaler(value);
+                   name == "--upscaler" && upscaler) {
+            options.upscaler = upscaler;
         } else if (const auto scale = app::parseNumber<float>(value);
                    name == "--scale" && scale && *scale >= 0.5F && *scale <= 1.0F) {
             options.scale = scale;

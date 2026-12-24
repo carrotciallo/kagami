@@ -7,6 +7,7 @@
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
+//                  [--upscaler taau|fsr3]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
@@ -38,6 +39,8 @@
 //
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
 // Later --gi-rate and --fog-grid options override their corresponding settings.
+//
+// --upscaler picks the temporal upscaler (docs/rendering.md §7; default taau).
 //
 // --bloom, --flare, --glare and --vignette set the bloom, lens-flare, aperture-glare and vignette
 // intensities (docs/rendering.md §11; default 0, off), each in [0, 1]. Glare needs the scene
@@ -414,7 +417,7 @@ void updateLevel(Viewer& v, double budgetSeconds) {
     session.setLook(options.look);
     // Native RR replaces the gallery's 1x TAAU; denoiser dumps need the original path.
     if (!options.rr || dumpSeed || v.device->adapter().vendorId != 0x10deU) {
-        session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
+        session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = options.upscaler});
     }
     auto captured = mirror0::captureGallery(
         session, v.world, options.capture, options.scene, static_cast<std::uint32_t>(frames),
@@ -437,7 +440,7 @@ void updateLevel(Viewer& v, double budgetSeconds) {
         return std::vector<runtime::Camera>{};
     }
     session.setExtent(mirror0::kPerfExtent);
-    renderer::Taau upscaling{.renderScale = mirror0::kPerfScale};
+    renderer::Taau upscaling{.renderScale = mirror0::kPerfScale, .upscaler = options.upscaler};
     if (!options.fixedScale) {
         upscaling.frameBudgetMs = perfGate(options).controllerMs;
     }
@@ -563,7 +566,7 @@ void hotReload(Viewer& v) {
         return capture(v, session, options);
     }
     if (v.window) {
-        session.setUpscaling(renderer::FitMemory{});
+        session.setUpscaling(renderer::FitMemory{.upscaler = options.upscaler});
     }
     session.setGiRate(options.giRate);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);

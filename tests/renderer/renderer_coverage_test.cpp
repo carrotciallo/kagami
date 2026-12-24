@@ -71,6 +71,14 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "spatial",
                                                           "reference_pt",
                                                           "taau",
+                                                          "fsr3_clear",
+                                                          "fsr3_inputs",
+                                                          "fsr3_luma_pyramid",
+                                                          "fsr3_shading_pyramid",
+                                                          "fsr3_shading",
+                                                          "fsr3_reactivity",
+                                                          "fsr3_instability",
+                                                          "fsr3_accumulate",
                                                           "bloom_down",
                                                           "bloom_up",
                                                           "bloom_composite",
@@ -316,6 +324,8 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     const auto upscaled = renderOne(Readback::Radiance | Readback::Display | Readback::Pick);
     CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(upscaled.pick.has_value());
+    frame.upscaling = renderer::Taau{.renderScale = 0.5F, .upscaler = renderer::Upscaler::Fsr3};
+    CHECK(renderOne(Readback::Radiance).radiance.size() == std::size_t{48} * 32 * 4);
     frame.upscaling = renderer::NoUpscale{};
     (void)renderOne(Readback::Display);
     frame.bloom = 0.0F;

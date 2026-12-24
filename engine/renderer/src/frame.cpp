@@ -313,6 +313,9 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     denoiserValid = temporal;
     if (upscaled) {
         taauHistory[out].written = true;
+        for (HistoryTexture& h : fsr3History.at(out)) {
+            h.written = h.texture.isValid();
+        }
     }
     taauValid = upscaled;
     if (refracting) {
@@ -399,7 +402,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     const bool found = finishFitSearch(frame, target, overrun.empty());
     if (!overrun.empty() || (found && upscaled)) {
-        logInfo("{}x{} renders at {}x{} with TAAU: {}", target.extent.width, target.extent.height,
+        logInfo("{}x{} renders at {}x{}: {}", target.extent.width, target.extent.height,
                 allocExtent.width, allocExtent.height,
                 overrun.empty() ? "estimated from the last extent's targets" : overrun);
     }
@@ -474,7 +477,7 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     if (auto r = declareTextureFeedbackReadback(slotIndex); !r) {
         return r;
     }
-    declareTaau(resetFilters);
+    declareUpscaler(resetFilters);
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
     declarePost(frame);
