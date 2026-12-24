@@ -91,7 +91,7 @@ private:
                     "RigidBody": {{"motion": "Dynamic", "halfExtents": [0.3, 0.3, 0.3]}}}}}},
                 {{"id": 2, "components": {{"Name": {{"value": "partner"}}, "Transform": {{"position": [0.7, 0, 0]}},
                     "RigidBody": {{"motion": "Dynamic", "halfExtents": [0.3, 0.3, 0.3]}}}}}},
-                {{"id": 3, "components": {{"Joint": {{"a": 1, "b": 2, "kind": "Hinge",
+                {{"id": 3, "components": {{"Name": {{"value": "bolt"}}, "Joint": {{"a": 1, "b": 2, "kind": "Hinge",
                     "anchorA": [0.35, 0, 0], "anchorB": [-0.35, 0, 0], "axisA": [0, 1, 0],
                     "normalA": [1, 0, 0], "axisB": [0, 1, 0], "normalB": [1, 0, 0]}}}}}}]}})",
             runtime::kSchemaVersion));
