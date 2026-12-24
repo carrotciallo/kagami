@@ -79,9 +79,21 @@ std::optional<TextLayout> UiTree::Impl::shape(const UiNodeRecord& node, float wi
     return std::move(*result);
 }
 
-void UiTree::Impl::refreshText(UiNodeRecord& node) const {
+void UiTree::Impl::ensureShaped(UiNodeRecord& node, float widthPx) {
+    const float clamped = std::max(1.0F, widthPx);
+    if (node.shapedScale > 0.0 && node.shapedScale == viewport.scale &&
+        node.shapedWidthPx == clamped) {
+        return;
+    }
+    node.paragraph = shape(node, clamped);
+    node.shapedScale = viewport.scale;
+    node.shapedWidthPx = clamped;
+    ++shapes;
+}
+
+void UiTree::Impl::refreshText(UiNodeRecord& node) {
     const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
-    node.paragraph = shape(node, node.pixels.width - (inset * 2.0F));
+    ensureShaped(node, node.pixels.width - (inset * 2.0F));
     revealCaret(node);
 }
 
@@ -137,6 +149,7 @@ void UiTree::Impl::arrange(Placement entry, std::vector<Placement>& pending) {
         textStateDirty = textStateDirty || (entry.id == focus && node.field.has_value());
     } else {
         node.paragraph.reset();
+        node.shapedScale = 0.0;
     }
     node.contentHeight = entry.logical.height;
     if (node.children.empty()) {
@@ -174,7 +187,7 @@ void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
     }
 }
 
-UiLayoutChild UiTree::Impl::measureText(const UiNodeRecord& node, float available) const {
+UiLayoutChild UiTree::Impl::measureText(UiNodeRecord& node, float available) {
     const auto& desc = node.desc;
     UiLayoutChild size{desc.style, desc.width, desc.height};
     if (!uiShowsText(desc) || (size.width > 0.0F && size.height > 0.0F)) {
@@ -183,16 +196,17 @@ UiLayoutChild UiTree::Impl::measureText(const UiNodeRecord& node, float availabl
     const auto scale = static_cast<float>(viewport.scale);
     const float inset = desc.style.padding * 2.0F;
     const float width = std::min(size.width > 0.0F ? size.width : available, desc.style.maxWidth);
-    if (const auto text = shape(node, (width - inset) * scale)) {
+    ensureShaped(node, (width - inset) * scale);
+    if (node.paragraph) {
         if (size.width == 0.0F) {
-            for (const auto& line : text->lines) {
+            for (const auto& line : node.paragraph->lines) {
                 size.width = std::max(size.width, line.width);
             }
             // Snapping both edges can take almost a pixel, which must not wrap the text again.
             size.width = ((std::ceil(size.width) + 1.0F) / scale) + inset;
         }
         if (size.height == 0.0F) {
-            size.height = (uiTextHeight(*text) / scale) + inset;
+            size.height = (uiTextHeight(*node.paragraph) / scale) + inset;
         }
     }
     return size;
@@ -206,11 +220,11 @@ UiLayoutChild UiTree::Impl::measureContent(const UiNodeRecord& node) const {
     bool first = true;
     for (const auto id : node.children) {
         const auto& record = *nodes.get(id);
-        const auto& child = record.measured.size;
-        const auto& limits = child.style;
-        if (limits.absolute || !record.desc.shown) {
+        if (record.desc.style.absolute || !record.desc.shown) {
             continue;
         }
+        const auto& child = record.measured.size;
+        const auto& limits = child.style;
         const float width =
             std::clamp(child.width, limits.minWidth, std::max(limits.minWidth, limits.maxWidth));
         const float height = std::clamp(child.height, limits.minHeight,
@@ -260,7 +274,10 @@ UiLayoutChild UiTree::Impl::measure(UiNodeId id, float available) {
         const float width =
             desc.width > 0.0F ? desc.width : std::min(item.available, desc.style.maxWidth);
         for (const auto child : item.node->children) {
-            push(child, std::max(0.0F, width - (desc.style.padding * 2.0F)));
+            const auto& childNode = *nodes.get(child);
+            if (childNode.desc.shown && !childNode.desc.style.absolute) {
+                push(child, std::max(0.0F, width - (desc.style.padding * 2.0F)));
+            }
         }
     }
     for (const Item& item : std::views::reverse(items)) {
@@ -281,10 +298,15 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
     std::vector<UiLayoutChild> children;
     children.reserve(node.children.size());
     for (const auto child : node.children) {
-        if (nodes.get(child)->desc.shown) {
-            node.laidOut.push_back(child);
-            children.push_back(measure(child, innerWidth));
+        const auto& childNode = *nodes.get(child);
+        if (!childNode.desc.shown) {
+            continue;
         }
+        node.laidOut.push_back(child);
+        children.push_back(
+            childNode.desc.style.absolute
+                ? UiLayoutChild{childNode.desc.style, childNode.desc.width, childNode.desc.height}
+                : measure(child, innerWidth));
     }
     if (scrollable) {
         flow.direction = UiDirection::Column;
@@ -311,6 +333,7 @@ void UiTree::layout(platform::ResizeEvent viewport) {
     KAGAMI_ASSERT(viewport.scale > 0.0, "content scale must be positive");
     impl_->viewport = viewport;
     impl_->visits = 0;
+    impl_->shapes = 0;
     if (!impl_->root.isValid()) {
         return;
     }

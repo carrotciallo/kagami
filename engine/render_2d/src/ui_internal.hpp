@@ -15,6 +15,8 @@ struct UiNodeRecord {
     std::array<UiNodeId, 4> neighbors{};
     std::optional<UiTextField> field;
     std::optional<TextLayout> paragraph;
+    double shapedScale = 0.0;   ///< Content scale of `paragraph` (0 = stale).
+    float shapedWidthPx = 0.0F; ///< Clamped wrap width in pixels of `paragraph`.
     UiRect logical;
     UiRect pixels;
     UiRect clip;
@@ -48,6 +50,7 @@ struct UiTree::Impl {
     float mouseX = 0.0F;
     float mouseY = 0.0F;
     std::size_t visits = 0;
+    std::size_t shapes = 0;
     bool leftShift = false;
     bool rightShift = false;
     bool textStateDirty = false;
@@ -72,11 +75,12 @@ struct UiTree::Impl {
     /// or of its children in flow.
     UiLayoutChild measure(UiNodeId id, float available);
     /// Also of nodes without text, which ask for their own size.
-    [[nodiscard]] UiLayoutChild measureText(const UiNodeRecord& node, float available) const;
+    [[nodiscard]] UiLayoutChild measureText(UiNodeRecord& node, float available);
     /// From the measured sizes of its children.
     [[nodiscard]] UiLayoutChild measureContent(const UiNodeRecord& node) const;
     std::optional<TextLayout> shape(const UiNodeRecord& node, float widthPx) const;
-    void refreshText(UiNodeRecord& node) const;
+    void ensureShaped(UiNodeRecord& node, float widthPx);
+    void refreshText(UiNodeRecord& node);
     /// Keeps the caret of an overfull text field inside its box.
     void revealCaret(UiNodeRecord& node) const;
     struct Origin {
