@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -45,6 +46,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -57,6 +59,7 @@ using namespace kagami; // NOLINT(google-build-using-namespace): application ent
 constexpr double kLoadPerFrame = 0.008;
 constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
 constexpr platform::Extent kCaptureExtent{1280, 720};
+constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 /// Holds 60 frames per second: the budget of the graphics queue leaves room for the spread of the
 /// frames (docs/rendering.md §7.3).
 constexpr float kFrameBudgetMs = 14.25F;
@@ -369,17 +372,33 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
     return game.renderer->renderFrame(*frame, target);
 }
 
+/// Keeps audio advancing and yields the CPU while the window has a zero extent (minimized).
+void idleMinimized(Diorama& game, std::uint64_t sinceLastFrame) {
+    if (game.sound && !game.levels.progress()) {
+        const runtime::Camera& camera = game.world->camera();
+        game.sound->player.update(*game.world, *game.assets, {camera.position, camera.rotation},
+                                  sinceLastFrame, &game.renderer->acoustics());
+    }
+    std::this_thread::sleep_for(kMinimizedWait);
+}
+
 /// Renders and presents one window frame.
 [[nodiscard]] Result<void> windowFrame(Diorama& game, std::uint64_t sinceLastFrame) {
+    const platform::Extent extent = game.window->framebufferExtent();
+    if (extent.width == 0 || extent.height == 0) {
+        idleMinimized(game, sinceLastFrame);
+        return {};
+    }
     if (auto begun = game.device->beginFrame(); !begun) {
         return begun;
     }
-    auto acquired = game.device->acquireNextImage(game.swapchain, game.window->framebufferExtent());
+    auto acquired = game.device->acquireNextImage(game.swapchain, extent);
     if (!acquired) {
         return std::unexpected(acquired.error());
     }
     if (!acquired->has_value()) {
-        return {}; // Zero extent: nothing to present this frame.
+        idleMinimized(game, sinceLastFrame);
+        return {}; // Zero extent reported by the swapchain: nothing to present.
     }
     const rhi::SwapchainInfo info = game.device->swapchainInfo(game.swapchain);
     const platform::DisplayColorInfo display = game.window->displayColorInfo();
