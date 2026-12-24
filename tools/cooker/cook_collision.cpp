@@ -164,7 +164,12 @@ Result<std::vector<CollisionPart>> collisionParts(const cgltf_data& data,
             .name = std::string(nameOr(node->name, std::to_string(cgltf_node_index(&data, node))))};
         for (const cgltf_primitive& primitive :
              std::span(node->mesh->primitives, node->mesh->primitives_count)) {
-            if (primitive.type != cgltf_primitive_type_triangles) {
+            const auto accepted =
+                acceptTrianglePrimitive(primitive, std::format("collision node {}", part.name));
+            if (!accepted) {
+                return std::unexpected(accepted.error());
+            }
+            if (!*accepted) {
                 continue;
             }
             const Guid surface = primitive.material != nullptr

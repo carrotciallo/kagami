@@ -108,6 +108,47 @@ TEST_CASE("malformed schemas are rejected with the offending name") {
                 "struct A: doc must be a string or an array of strings");
     expectError(R"({"name": "A", "doc": ["ok", 42], "fields": [{"name": "x", "type": "float"}]})",
                 "struct A: doc must be a string or an array of strings");
+
+    // Non-numeric, negative or out-of-range numeric fields are rejected instead of coercing to 0.
+    const auto expectExtraError = [](std::string_view structs, std::string_view extra,
+                                     std::string_view needle) {
+        const auto model = load(structs, extra);
+        REQUIRE_FALSE(model.has_value());
+        INFO(model.error().message);
+        CHECK(model.error().message.find(needle) != std::string::npos);
+    };
+    expectExtraError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+                     R"("version": -1, )", "version");
+    expectExtraError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+                     R"("constants": [{"name": "kBad", "type": "uint32", "bit": -1}], )", "kBad");
+    expectExtraError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+                     R"("constants": [{"name": "kBad", "type": "uint32", "bit": 32}], )",
+                     "bit must be < 32");
+    expectExtraError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+                     R"("constants": [{"name": "kBad", "type": "uint32", "value": -1}], )", "kBad");
+    expectExtraError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+                     R"("constants": [{"name": "kBad", "type": "uint32", "value": "1"}], )",
+                     "kBad");
+    expectExtraError(
+        R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+        R"("constants": [{"name": "kBad", "type": "int32", "value": 18446744073709551615}], )",
+        "int32 range");
+    expectExtraError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32"}]})",
+                     R"("constants": [{"name": "kBad", "type": "float", "value": "1.0"}], )",
+                     "kBad");
+    expectError(R"({"name": "A", "stride": -4, "fields": [{"name": "x", "type": "uint32"}]})",
+                "stride");
+    expectError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32", "count": -1}]})",
+                "count");
+    expectError(R"({"name": "A", "fields": [{"name": "x", "type": "uint32", "default": -1}]})",
+                "x default");
+    expectError(R"({"name": "A", "fields": [{"name": "x", "type": "int32", "default": "1"}]})",
+                "x default");
+    expectError(R"({"name": "A", "fields": [{"name": "x", "type": "float", "default": "1"}]})",
+                "x default");
+    expectError(
+        R"({"name": "A", "fields": [{"name": "x", "type": "float3", "default": [1, "2", 3]}]})",
+        "x default");
 }
 
 TEST_CASE("struct doc accepts either a string or an array of lines") {

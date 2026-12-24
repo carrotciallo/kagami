@@ -4,6 +4,7 @@
 #include "cook_toon.hpp"
 #include "mesh_tangents.hpp"
 
+#include <kagami/core/log.hpp>
 #include <kagami/core/math.hpp>
 
 #include <cgltf.h>
@@ -26,6 +27,33 @@ namespace kagami::cooker {
 
 void CgltfDeleter::operator()(cgltf_data* data) const noexcept {
     cgltf_free(data);
+}
+
+Result<bool> acceptTrianglePrimitive(const cgltf_primitive& primitive, std::string_view context) {
+    switch (primitive.type) {
+    case cgltf_primitive_type_triangles:
+        return true;
+    case cgltf_primitive_type_triangle_strip:
+        return makeError(ErrorCode::Unsupported,
+                         std::format("{}: triangle strip primitives are unsupported", context));
+    case cgltf_primitive_type_triangle_fan:
+        return makeError(ErrorCode::Unsupported,
+                         std::format("{}: triangle fan primitives are unsupported", context));
+    case cgltf_primitive_type_points:
+        logWarn("{}: skipping non-triangle glTF primitive (points)", context);
+        return false;
+    case cgltf_primitive_type_lines:
+    case cgltf_primitive_type_line_loop:
+    case cgltf_primitive_type_line_strip:
+        logWarn("{}: skipping non-triangle glTF primitive (lines)", context);
+        return false;
+    case cgltf_primitive_type_invalid:
+    case cgltf_primitive_type_max_enum:
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{}: invalid glTF primitive type", context));
+    }
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("{}: unknown glTF primitive type", context));
 }
 
 namespace {
@@ -217,9 +245,16 @@ public:
         }
         const bool skinned = options_->animation && node.skin != nullptr;
         const NodeTransform transform = skinned ? NodeTransform() : NodeTransform(node);
+        const std::string context = node.name != nullptr
+                                        ? std::format("node {}", node.name)
+                                        : std::format("node {}", cgltf_node_index(data_, &node));
         for (const cgltf_primitive& primitive :
              std::span(node.mesh->primitives, node.mesh->primitives_count)) {
-            if (primitive.type != cgltf_primitive_type_triangles) {
+            const auto accepted = acceptTrianglePrimitive(primitive, context);
+            if (!accepted) {
+                return std::unexpected(accepted.error());
+            }
+            if (!*accepted) {
                 continue;
             }
             const std::size_t parts = out_->parts.size();

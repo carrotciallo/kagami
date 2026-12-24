@@ -23,10 +23,16 @@
 #include <string_view>
 #include <vector>
 
-struct cgltf_data; // NOLINT(readability-identifier-naming): cgltf's C type name.
-struct cgltf_node; // NOLINT(readability-identifier-naming): cgltf's C type name.
+struct cgltf_data;      // NOLINT(readability-identifier-naming): cgltf's C type name.
+struct cgltf_node;      // NOLINT(readability-identifier-naming): cgltf's C type name.
+struct cgltf_primitive; // NOLINT(readability-identifier-naming): cgltf's C type name.
 
 namespace kagami::cooker {
+
+/// Checks a glTF primitive topology: true for triangles, error for triangle strips/fans, false
+/// (with a warning) for points and lines.
+[[nodiscard]] Result<bool> acceptTrianglePrimitive(const cgltf_primitive& primitive,
+                                                   std::string_view context);
 
 struct IngestedPart {
     std::vector<gpu::MeshVertex> vertices;
