@@ -109,7 +109,6 @@ void wrapCharged(lua_State* state, const ChargedBuiltin& builtin, lua_CFunction 
     lua_setfield(state, -2, builtin.name);
     lua_pop(state, 1);
 }
-
 void enableLuauFixes() noexcept {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -240,6 +239,7 @@ void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::si
         return nullptr;
     }
     if (newSize > old && memory - old + newSize > kMemoryBudget) {
+        self->oomHit_ = true;
         return nullptr; // Luau raises LUA_ERRMEM in the running handler.
     }
     void* resized = std::realloc(block, newSize);

@@ -253,26 +253,62 @@ Result<std::string> ScriptHost::compile(std::string_view source) {
     return bytes;
 }
 
+int ScriptHost::loadChunk(std::string_view name, std::string_view bytecode) {
+    const std::string chunk = std::format("={}", name);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const int top = lua_gettop(state_);
+        bool ok = false;
+        int ref = LUA_REFNIL;
+        try {
+            if (luau_load(state_, chunk.c_str(), bytecode.data(), bytecode.size(), 0) == LUA_OK) {
+                ref = lua_ref(state_, -1);
+                ok = true;
+            }
+        } catch (const std::exception&) {
+            ok = false;
+        }
+        lua_settop(state_, top);
+        if (ok) {
+            return ref;
+        }
+        if (attempt == 0 && !collected_) {
+            lua_gc(state_, LUA_GCCOLLECT, 0);
+            collected_ = true;
+            continue;
+        }
+        KAGAMI_ASSERT(false, "validated Luau bytecode failed to load");
+    }
+    return LUA_REFNIL;
+}
+
 void ScriptHost::load(std::span<const ScriptSource> scripts) {
-    bytecode_.clear();
+    for (const LoadedScript& loaded : scripts_) {
+        lua_unref(state_, loaded.chunkRef);
+    }
+    scripts_.clear();
+    lua_gc(state_, LUA_GCCOLLECT, 0);
+    collected_ = true;
     for (const ScriptSource& script : scripts) {
         auto bytes = compile(script.source);
         KAGAMI_ASSERT(bytes.has_value(), "loaded scripts were validated by SetScript");
-        bytecode_.emplace_back(script.name, std::move(*bytes));
+        scripts_.push_back(
+            LoadedScript{.name = script.name, .chunkRef = loadChunk(script.name, *bytes)});
     }
 }
 
-void ScriptHost::set(std::string_view name, std::string bytecode) {
-    const auto found =
-        std::ranges::lower_bound(bytecode_, name, {}, &std::pair<std::string, std::string>::first);
-    const bool exists = found != bytecode_.end() && found->first == name;
+void ScriptHost::set(std::string_view name, std::string_view bytecode) {
+    const auto found = std::ranges::lower_bound(scripts_, name, {}, &LoadedScript::name);
+    const bool exists = found != scripts_.end() && found->name == name;
     if (bytecode.empty()) {
         KAGAMI_ASSERT(exists, "unloading a script that is not loaded");
-        bytecode_.erase(found);
+        lua_unref(state_, found->chunkRef);
+        scripts_.erase(found);
     } else if (exists) {
-        found->second = std::move(bytecode);
+        lua_unref(state_, found->chunkRef);
+        found->chunkRef = loadChunk(name, bytecode);
     } else {
-        bytecode_.emplace(found, std::string(name), std::move(bytecode));
+        scripts_.insert(
+            found, LoadedScript{.name = std::string(name), .chunkRef = loadChunk(name, bytecode)});
     }
 }
 
@@ -299,7 +335,7 @@ Result<void> ScriptHost::loadAssets(std::vector<ScriptSource>& scripts, Simulati
         auto bytecode = compile(**source);
         KAGAMI_ASSERT(bytecode.has_value(), "the library holds scripts that compile");
         scripts.insert(found, ScriptSource{.name = std::string(name), .source = **source});
-        set(name, std::move(*bytecode));
+        set(name, *bytecode);
     }
     return {};
 }
@@ -499,33 +535,53 @@ bool ScriptHost::callTick(lua_State* thread, Entity entity,
     return lua_pcall(thread, 1, 0, 0) == LUA_OK;
 }
 
-std::optional<std::string> ScriptHost::call(std::string_view script,
-                                            const std::function<bool(lua_State*)>& body) {
-    const auto found = std::ranges::lower_bound(bytecode_, script, {},
-                                                &std::pair<std::string, std::string>::first);
-    if (found == bytecode_.end() || found->first != script) {
-        return std::format("no script named '{}' is loaded", script);
-    }
+std::optional<std::string> ScriptHost::runAttempt(std::string_view script, int chunkRef,
+                                                  const std::function<bool(lua_State*)>& body) {
     const int top = lua_gettop(state_);
     std::optional<std::string> error;
     try {
         lua_State* thread = lua_newthread(state_);
         luaL_sandboxthread(thread); // Fresh globals: nothing persists to the next call.
-        const std::string chunk = std::format("={}", script);
-        if (luau_load(thread, chunk.c_str(), found->second.data(), found->second.size(), 0) !=
-                LUA_OK ||
-            lua_pcall(thread, 0, 0, 0) != LUA_OK || !body(thread)) {
+        lua_getref(thread, chunkRef);
+        lua_clonefunction(thread, -1); // Reuses the loaded prototype with thread's fresh globals.
+        lua_remove(thread, -2);
+        if (lua_pcall(thread, 0, 0, 0) != LUA_OK || !body(thread)) {
             const char* message = lua_tostring(thread, -1);
             error = std::format("{}: {}", script, message != nullptr ? message : "error");
         }
     } catch (const std::exception& exception) {
         // Luau raises errors as C++ exceptions. One raised outside lua_pcall (an allocation in
-        // lua_newthread or luau_load past the memory budget) stops at this adapter boundary.
+        // lua_newthread or lua_clonefunction past the memory budget) stops at this boundary.
         error = std::format("{}: {}", script, exception.what());
     }
     lua_settop(state_, top);
-    // Collect after every handler, so one script's garbage never counts against the next.
-    lua_gc(state_, LUA_GCCOLLECT, 0);
+    return error;
+}
+
+std::optional<std::string> ScriptHost::call(std::string_view script,
+                                            const std::function<bool(lua_State*)>& body) {
+    const auto found = std::ranges::lower_bound(scripts_, script, {}, &LoadedScript::name);
+    if (found == scripts_.end() || found->name != script) {
+        return std::format("no script named '{}' is loaded", script);
+    }
+    const bool cleanBefore = collected_;
+    oomHit_ = false;
+    std::optional<std::string> error = runAttempt(script, found->chunkRef, body);
+    collected_ = false;
+    // If an allocation hit kMemoryBudget while uncollected garbage from earlier handlers sat in
+    // the heap, collect and retry from a clean state so OOM is independent of prior handlers.
+    if (oomHit_ && !cleanBefore) {
+        lua_gc(state_, LUA_GCCOLLECT, 0);
+        collected_ = true;
+        oomHit_ = false;
+        beginHandler(self_);
+        error = runAttempt(script, found->chunkRef, body);
+        collected_ = false;
+    }
+    if (oomHit_ || memory_ >= kCollectThreshold) {
+        lua_gc(state_, LUA_GCCOLLECT, 0);
+        collected_ = true;
+    }
     return error;
 }
 
@@ -663,7 +719,7 @@ Result<CommandResult> World::setScript(const SetScript& command) {
     } else {
         scripts_.insert(found, ScriptSource{.name = command.name, .source = command.source});
     }
-    host_->set(command.name, std::move(*compiled)); // The bytecode validated above.
+    host_->set(command.name, *compiled); // The bytecode validated above.
     return CommandResult{};
 }
 
