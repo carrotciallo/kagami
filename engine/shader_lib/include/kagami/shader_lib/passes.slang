@@ -118,6 +118,8 @@ struct ResolveParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint motion;
+    uint reactive;
+    uint padding;
     uint* feedback;
 };
 

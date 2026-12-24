@@ -304,6 +304,30 @@ TEST_CASE("visbuffer writes instance ids and culls back faces") {
     }
 }
 
+TEST_CASE("#348: resolve clears background motion when opaque geometry moves away") {
+    const RendererFixture f;
+    QuadScene scene(f, {}, true);
+    const renderer::FrameTarget target{.extent = kExtent,
+                                       .readbacks = Readback::Visibility | Readback::Motion};
+    constexpr std::size_t kMotion = ((32 * std::size_t{64}) + 20) * 2;
+    scene.instances[0].previous = placeAt({-0.7, 0.0, 0.0}, {0.5F, 0.5F, 1.0F});
+    // Populate both in-flight slots with motion before reusing the targets.
+    for (int slot = 0; slot < 2; ++slot) {
+        const auto r = f.render(scene.frame, target);
+        REQUIRE(instanceAt(r, 20, 32) == 0);
+        CHECK(std::abs(r.motion[kMotion]) > 1.0F);
+    }
+
+    scene.instances[0].previous = scene.instances[0].current;
+    scene.instances[0].current = placeAt({-10.0, 0.0, 0.0}, {0.5F, 0.5F, 1.0F});
+    for (int slot = 0; slot < 2; ++slot) {
+        const auto r = f.render(scene.frame, target);
+        REQUIRE(instanceAt(r, 20, 32) == gpu::kInvalidInstance);
+        CHECK(r.motion[kMotion] == 0.0F);
+        CHECK(r.motion[kMotion + 1] == 0.0F);
+    }
+}
+
 TEST_CASE("pick resolves entity and absolute position far from the origin") {
     // 10'000 km out: camera-relative rendering keeps millimetre precision (Charter §6.3).
     const Vec3d origin{1.0e7, -2.5e6, 4.0e6};

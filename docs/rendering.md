@@ -1683,7 +1683,10 @@ reuse or the residual warm-up lag in indirect light.
 How the jittered and unjittered matrices are used:
 - `visbuffer` rasterizes with the jittered projection.
 - Motion is computed from the *unjittered* current and previous clip positions. `resolve`
-  rewrites it for every covered pixel from the analytic surface. The current point comes from
+  writes it for every covered opaque pixel from the analytic surface, and zero for the background.
+  The VisBuffer no longer emits opaque motion or clears the reactive mask; resolve initializes
+  the latter before translucent passes write it. The refracting prepass retains rasterized motion.
+  The current point comes from
   the ray-plane distance, and the previous point adds the instance's transform difference, which
   is exactly zero for a still object. The rasterizer interpolates the previous clip position
   across the triangle; on the gallery's 1000 m floor that was off by up to 0.4 px with a still

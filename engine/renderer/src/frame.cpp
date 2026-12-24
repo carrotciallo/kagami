@@ -171,12 +171,9 @@ void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase
         // Phase 2 of the occlusion cull adds to phase 1's targets (docs/geometry.md §4.2).
         const rhi::LoadOp load = phase == gpu::kCullPhase2 ? rhi::LoadOp::Load : rhi::LoadOp::Clear;
         const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
-        const std::array colors{
-            rhi::ColorAttachment{.texture = c.texture(ids.visibility),
-                                 .load = load,
-                                 .clearColor = {invalid, invalid, 0.0F, 0.0F}},
-            rhi::ColorAttachment{.texture = c.texture(ids.motion), .load = load},
-            rhi::ColorAttachment{.texture = c.texture(ids.reactive), .load = load}};
+        const std::array colors{rhi::ColorAttachment{.texture = c.texture(ids.visibility),
+                                                     .load = load,
+                                                     .clearColor = {invalid, invalid, 0.0F, 0.0F}}};
         const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth), .load = load};
         c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
                                                        .depth = &depthAttachment,
@@ -218,8 +215,6 @@ void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase
     }
     ids.drawnMeshlets = pass.write(ids.drawnMeshlets, rg::Access::StorageWrite, kTask);
     ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
-    ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
-    ids.reactive = pass.write(ids.reactive, rg::Access::ColorAttachmentWrite);
     ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
 }
 
@@ -264,6 +259,8 @@ void Renderer::Impl::declareLighting(bool reference) {
                                    .gbuffer = gbufferSlots(c),
                                    .signals = signalSlots(c),
                                    .motion = storageSlot(c, ids.motion),
+                                   .reactive = storageSlot(c, ids.reactive),
+                                   .padding = 0,
                                    .feedback = textureFeedbackAddress(c)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
@@ -276,8 +273,9 @@ void Renderer::Impl::declareLighting(bool reference) {
         for (rg::TextureId& t : ids.signals) {
             t = pass.write(t, rg::Access::StorageWrite, kCompute);
         }
-        // Rewrites the rasterized motion of covered pixels (docs/rendering.md §7.1).
+        // Analytic opaque motion and zero background motion; clear reactive for later passes.
         ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
+        ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
         writeTextureFeedback(pass);
     }
     if (reference) {
