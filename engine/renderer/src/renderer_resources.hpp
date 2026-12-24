@@ -434,7 +434,7 @@ inline constexpr std::size_t kDnDynamic = 7; ///< R8Unorm: dynamic-lighting age.
 inline constexpr std::size_t kDenoiserTextureCount = 8;
 /// Frames after a reset of the denoiser in which it and the GI rays do extra work (§6.2).
 inline constexpr std::uint32_t kDenoiserWarmFrames = 64;
-/// FitMemory's render scales are sixteenths; this one is native resolution without TAAU.
+/// FitMemory's render scales are sixteenths; this one is native resolution.
 inline constexpr std::uint32_t kNativeFitSteps = 16;
 
 /// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is

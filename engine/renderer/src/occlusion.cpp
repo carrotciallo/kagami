@@ -159,10 +159,12 @@ void Renderer::Impl::declareOcclusionPhase2() {
                       frameExtent.height <= gpu::kHizTopTexels * 2 * gpu::kHizTile,
                   "internal extent beyond the Hi-Z build's limit");
     const HizLayout layout = hizLayout(frameExtent);
-    ids.hiz = graph.createBuffer(rhi::BufferDesc{.size = layout.texels * sizeof(float),
-                                                 .usage = rhi::BufferUsage::Storage,
-                                                 .category = rhi::MemoryCategory::TransientTargets,
-                                                 .debugName = "hiz"});
+    // Sized for the allocated extent, so that dynamic resolution keeps the graph's allocations.
+    ids.hiz =
+        graph.createBuffer(rhi::BufferDesc{.size = hizLayout(allocExtent).texels * sizeof(float),
+                                           .usage = rhi::BufferUsage::Storage,
+                                           .category = rhi::MemoryCategory::TransientTargets,
+                                           .debugName = "hiz"});
     // hiz_top reads only the pyramid: its depth slot stays 0.
     const auto hizParams = [this, layout](rg::PassContext& c) {
         return gpu::HizParams{.hiz = device->bufferAddress(c.buffer(ids.hiz)),

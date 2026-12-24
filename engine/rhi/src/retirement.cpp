@@ -141,9 +141,13 @@ std::array<std::uint64_t, kQueueTypeCount> Device::Impl::retireFence() const {
     return fence;
 }
 
-void Device::Impl::retire(RetiredObject object) {
+void Device::Impl::retire(RetiredObject object, Retire when) {
     object.after = retireFence();
     memoryRetiring.at(static_cast<std::size_t>(object.category)) += object.charged;
+    if (when == Retire::Now) {
+        destroyRetired(object);
+        return;
+    }
     retired.push_back(object);
 }
 

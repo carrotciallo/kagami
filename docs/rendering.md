@@ -1784,6 +1784,8 @@ How the jittered and unjittered matrices are used:
     measurement was too high, say because glass with its own histories has left the scene since.
   - At the same extent the scale otherwise only falls. Frames that cannot scale, such as captures
     between two window frames, keep it.
+  - With `frameBudgetMs`, the controller above holds the frame time below the scale that fits. These
+    frames run TAAU at native resolution too, so that a step needs no new targets.
   - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
     2560×1536 at 0.75 and 3840×2160 at 0.5.
 

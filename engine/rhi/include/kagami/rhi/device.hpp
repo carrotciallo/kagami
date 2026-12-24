@@ -344,7 +344,7 @@ public:
     Result<BufferHandle> createBuffer(const BufferDesc& desc);
     /// A device-local buffer placed in a memory block; not charged to its own category.
     Result<BufferHandle> createBuffer(const BufferDesc& desc, const MemoryPlacement& placement);
-    void destroyBuffer(BufferHandle handle);
+    void destroyBuffer(BufferHandle handle, Retire when = Retire::AfterSubmitted);
     [[nodiscard]] std::uint64_t bufferAddress(BufferHandle handle) const;
     /// Mapped bytes of an Upload or Readback buffer; empty for Device buffers.
     [[nodiscard]] std::span<std::byte> mappedBytes(BufferHandle handle) const;
@@ -352,7 +352,7 @@ public:
     Result<TextureHandle> createTexture(const TextureDesc& desc);
     /// A texture placed in a memory block; not charged to its own category.
     Result<TextureHandle> createTexture(const TextureDesc& desc, const MemoryPlacement& placement);
-    void destroyTexture(TextureHandle handle);
+    void destroyTexture(TextureHandle handle, Retire when = Retire::AfterSubmitted);
     /// Bindless slots; 0 when the texture lacks Sampled / Storage usage. The storage slot indexes
     /// gStorageTexturesUint for integer formats and gStorageTextures otherwise.
     [[nodiscard]] std::uint32_t sampledIndex(TextureHandle handle) const;

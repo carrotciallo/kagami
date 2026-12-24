@@ -123,6 +123,12 @@ inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> k12GbMemoryBudg
     std::uint64_t{512} << 20U,  // Staging
 };
 
+/// When a destroyed resource goes.
+enum class Retire : std::uint8_t {
+    AfterSubmitted, ///< Once the GPU has done all work submitted so far.
+    Now,            ///< At once: the caller knows that no submitted work uses it.
+};
+
 /// Where a buffer lives. Upload and Readback buffers are persistently mapped.
 enum class MemoryLocation : std::uint8_t {
     Device,   ///< GPU-local; not mapped.

@@ -252,7 +252,7 @@ Result<MemoryRequirements> Device::memoryRequirements(const TextureDesc& desc) c
                               .memoryTypeBits = requirements.memoryTypeBits};
 }
 
-void Device::destroyTexture(TextureHandle handle) {
+void Device::destroyTexture(TextureHandle handle, Retire when) {
     Impl& d = *impl_;
     const TextureRecord* record = d.textures.get(handle);
     if (record == nullptr) {
@@ -267,7 +267,8 @@ void Device::destroyTexture(TextureHandle handle) {
                                                      .storageSlot = record->storageSlot,
                                                      .volume = record->volume},
                            .category = record->category,
-                           .charged = record->charged});
+                           .charged = record->charged},
+             when);
     d.textures.remove(handle);
 }
 
