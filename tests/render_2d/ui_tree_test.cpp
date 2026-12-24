@@ -61,6 +61,40 @@ TEST_CASE("UI tree keeps stable ids, clears input on removal and skips clean sub
     CHECK(replacement.index() == first.index());
 }
 
+TEST_CASE("UI hidden nodes take no space and no input until they show again") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 12);
+    CHECK_FALSE(tree.add({}, {.id = "root", .shown = false}).has_value());
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto card = tree.add(root, {.id = "card"}).value();
+    const auto first = tree.add(card, box("first", 40, 20, ui::UiKind::Button)).value();
+    const auto second = tree.add(root, box("second", 40, 20, ui::UiKind::Button)).value();
+    const p::ResizeEvent viewport{120, 120, 1.0};
+    tree.layout(viewport);
+    const auto top = [&] { return tree.rect(second).value_or(ui::UiRect{.y = -1.0F}).y; };
+    CHECK(top() == 20.0F);
+    REQUIRE(tree.activate(first).has_value());
+    CHECK(tree.focused() == first);
+
+    CHECK_FALSE(tree.setShown(root, false));
+    CHECK(tree.setShown(card, false));
+    CHECK_FALSE(tree.focused().isValid());
+    CHECK_FALSE(tree.visible(first)); // At once, not from the next layout on.
+    CHECK(tree.hitTest(10, 10) != first);
+    tree.layout(viewport);
+    CHECK_FALSE(tree.visible(first));
+    CHECK_FALSE(tree.activate(first).has_value());
+    CHECK(top() == 0.0F);
+    CHECK(tree.hitTest(10, 10) == second);
+    CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}));
+    CHECK(tree.focused() == second);
+
+    CHECK(tree.setShown(card, true));
+    tree.layout(viewport);
+    CHECK(tree.hitTest(10, 10) == first);
+    CHECK(top() == 20.0F);
+}
+
 TEST_CASE("UI router consumes pointer capture, Tab and directional focus in stable order") {
     const ui::FontLibrary fonts;
     ui::UiTree tree(fonts, {}, 12);

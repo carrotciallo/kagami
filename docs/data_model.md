@@ -441,6 +441,7 @@ handlers:
 | `kagami.animate(id, values)` | Writes parameters of an `AnimationGraph` by name; `state` enters a state at once ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)) |
 | `kagami.load_level(guid, options?)` | Asks the application for another level; the entities in `keep` stay ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)) |
 | `kagami.random()` | `[0, 1)` from a core `Pcg32` seeded by (tick, entity) |
+| `kagami.held(slot)`, `kagami.pressed(slot)`, `kagami.released(slot)`, `kagami.axis(slot)` | The action input of the tick, by the slots of the application's action map, counted from 0 ([input.md §3](./input.md#3-replay)) |
 | `kagami.tick()`, `kagami.dt` | Tick index and the 1/60 s step |
 
 The events and the tick of an entity are one handler. Its effects are buffered and applied when it returns:

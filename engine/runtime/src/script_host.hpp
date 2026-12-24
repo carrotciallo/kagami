@@ -63,6 +63,7 @@ struct ScriptWorld {
     std::vector<Message>* messages = nullptr;
     std::vector<SoundEvent>* sounds = nullptr;
     std::optional<LoadLevel>* level = nullptr;
+    const ActionState* actions = nullptr;
     std::uint64_t tick = 0;
 };
 
@@ -137,6 +138,10 @@ private:
     static int luaSet(lua_State* state);
     static int luaRandom(lua_State* state);
     static int luaTick(lua_State* state);
+    static int luaHeld(lua_State* state);
+    static int luaPressed(lua_State* state);
+    static int luaReleased(lua_State* state);
+    static int luaAxis(lua_State* state);
     // script_physics.cpp
     static int luaRaycast(lua_State* state);
     static int luaSweep(lua_State* state);

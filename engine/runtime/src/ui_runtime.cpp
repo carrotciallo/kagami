@@ -169,21 +169,28 @@ Result<void> UiRuntime::syncBindings(const World& world) {
             return std::unexpected(value.error());
         }
         const auto id = tree_.find(binding.node);
-        if (binding.property == UiBindingProperty::Text) {
-            if (const auto* text = std::get_if<std::string>(&*value)) {
-                tree_.setText(id, *text);
-                continue;
-            }
-        } else if (const auto* number = std::get_if<float>(&*value)) {
-            tree_.setValue(id, *number);
-            continue;
-        } else if (const auto* flag = std::get_if<bool>(&*value)) {
-            tree_.setValue(id, static_cast<float>(*flag));
+        const auto* text = std::get_if<std::string>(&*value);
+        const auto* number = std::get_if<float>(&*value);
+        if (text != nullptr && binding.property == UiBindingProperty::Text) {
+            tree_.setText(id, *text);
             continue;
         }
-        return makeError(ErrorCode::InvalidArgument,
-                         std::format("UI binding '{}': value type does not fit node '{}'",
-                                     binding.key, binding.node));
+        if (number == nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("UI binding '{}': value type does not fit node '{}'",
+                                         binding.key, binding.node));
+        }
+        switch (binding.property) {
+        case UiBindingProperty::Text:
+            tree_.setText(id, std::format("{}", *number));
+            break;
+        case UiBindingProperty::Value:
+            tree_.setValue(id, *number);
+            break;
+        case UiBindingProperty::Shown:
+            tree_.setShown(id, *number != 0.0F);
+            break;
+        }
     }
     return {};
 }

@@ -114,11 +114,15 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
 
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 21> kFunctions{{
+    constexpr std::array<std::pair<const char*, lua_CFunction>, 25> kFunctions{{
         {"get", &ScriptHost::luaGet},
         {"set", &ScriptHost::luaSet},
         {"random", &ScriptHost::luaRandom},
         {"tick", &ScriptHost::luaTick},
+        {"held", &ScriptHost::luaHeld},
+        {"pressed", &ScriptHost::luaPressed},
+        {"released", &ScriptHost::luaReleased},
+        {"axis", &ScriptHost::luaAxis},
         {"raycast", &ScriptHost::luaRaycast},
         {"sweep", &ScriptHost::luaSweep},
         {"overlap", &ScriptHost::luaOverlap},

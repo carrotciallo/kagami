@@ -290,6 +290,7 @@ ScriptWorld World::scriptWorld() noexcept {
             .messages = &messages_,
             .sounds = &soundEvents_,
             .level = &levelRequest_,
+            .actions = &actions_,
             .tick = tickIndex_};
 }
 
@@ -489,12 +490,19 @@ Result<void> World::rollback() {
     return {};
 }
 
-std::uint32_t World::advance(std::uint64_t elapsedNanoseconds) {
+std::uint32_t World::advance(std::uint64_t elapsedNanoseconds,
+                             const std::function<void(std::uint64_t)>& beforeTick) {
     if (!ticking()) {
         return 0;
     }
     const std::uint32_t ticks = clock_.advance(elapsedNanoseconds);
+    constexpr double kTickNanoseconds = 1e9 / kTicksPerSecond;
     for (std::uint32_t i = 0; i < ticks; ++i) {
+        if (beforeTick) {
+            const auto laterTicks = static_cast<double>(ticks - 1 - i);
+            beforeTick(static_cast<std::uint64_t>((laterTicks + clock_.interpolationAlpha()) *
+                                                  kTickNanoseconds));
+        }
         tick();
         if (levelRequest_) {
             return i + 1;

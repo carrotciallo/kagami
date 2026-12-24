@@ -26,13 +26,16 @@ constexpr std::string_view kMenu = R"({
     {"kind":"slider","id":"speed","height":20},
     {"kind":"slider","id":"scriptValue","height":20},
     {"kind":"text","id":"label"},
+    {"kind":"text","id":"count"},
     {"kind":"text","id":"hint","textKey":"hint"},
     {"kind":"text","id":"missing","textKey":"not.translated"}
   ]},
   "bindings":[
     {"node":"speed","property":"value","source":"ecs","entity":"menu","key":"Spin.radiansPerSecond"},
     {"node":"scriptValue","property":"value","source":"luau","entity":"menu","key":"1"},
-    {"node":"label","property":"text","source":"ecs","entity":"menu","key":"Name.value"}
+    {"node":"label","property":"text","source":"ecs","entity":"menu","key":"Name.value"},
+    {"node":"count","property":"text","source":"luau","entity":"menu","key":"3"},
+    {"node":"count","property":"shown","source":"luau","entity":"menu","key":"3"}
   ],
   "dispatch":[
     {"node":"go","event":"activate","action":"start"},
@@ -145,6 +148,11 @@ TEST_CASE("UI model refresh and locale changes only affect display") {
                 .has_value());
     REQUIRE(ui->syncBindings(world).has_value());
     CHECK(get("speed")->value == 0.75F);
+    CHECK_FALSE(get("count")->shown);
+    REQUIRE(world.writeUiValue(UiBindingSource::Luau, "menu", "3", 2.0F).has_value());
+    REQUIRE(ui->syncBindings(world).has_value());
+    CHECK(get("count")->shown);
+    CHECK(get("count")->text == "2");
     const auto journalSize = world.journal().size();
     REQUIRE(ui->applyInput(world, mapper, 10).has_value());
     CHECK(world.journal().size() == journalSize);

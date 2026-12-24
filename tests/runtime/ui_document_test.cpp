@@ -82,7 +82,7 @@ TEST_CASE("UI document cuts text with an ellipsis after one line or more") {
 }
 
 TEST_CASE("UI document rejects malformed fields and unresolved references at their JSON paths") {
-    const std::array<std::pair<std::string_view, std::string_view>, 25> bad{{
+    const std::array<std::pair<std::string_view, std::string_view>, 26> bad{{
         {R"({"root":{"kind":"image","id":"root","image":"logo.png"}})", "$.root.image:"},
         {R"({"root":{"kind":"image","id":"root","slice":[1,2]}})", "$.root.slice:"},
         {R"({"root":{"kind":"image","id":"root","slice":[1,2,-3,4]}})", "$.root.slice[2]:"},
@@ -120,6 +120,8 @@ TEST_CASE("UI document rejects malformed fields and unresolved references at the
         {R"({"root":{"kind":"toggle","id":"root"},"bindings":[{"node":"root","property":"value","source":"luau","entity":"player","key":"9"}]})",
          "$.bindings[0].key:"},
         {R"({"root":{"kind":"text","id":"root","textKey":"title"},"bindings":[{"node":"root","property":"text","source":"ecs","entity":"player","key":"Light.intensity"}]})",
+         "$.bindings[0].property:"},
+        {R"({"root":{"kind":"box","id":"root"},"bindings":[{"node":"root","property":"shown","source":"luau","entity":"player","key":"1"}]})",
          "$.bindings[0].property:"},
     }};
     for (const auto& [json, path] : bad) {

@@ -76,6 +76,8 @@ struct UiNodeDesc {
     platform::TextInputPurpose purpose = platform::TextInputPurpose::Normal;
     float value = 0.0F;      ///< Toggle 0/1, slider normalized to [0,1].
     float rowHeight = 24.0F; ///< Logical height of fixed list rows.
+    bool shown =
+        true; ///< Otherwise it takes no space, no input and draws nothing. Not of the root.
 };
 
 enum class UiEventKind : std::uint8_t { Activate, ValueChanged, FocusChanged, Submit };
@@ -110,6 +112,8 @@ public:
     /// Lays every text out again with another font chain, which is copied.
     void setFallback(std::span<const FontId> fallback);
     bool setValue(UiNodeId id, float value);
+    /// Hiding also ends focus, hover and pointer capture inside the node. False for the root.
+    bool setShown(UiNodeId id, bool shown);
     bool setScroll(UiNodeId id, float logicalOffset);
     bool setNeighbor(UiNodeId id, UiNav direction, UiNodeId neighbor);
 

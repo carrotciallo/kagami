@@ -22,7 +22,11 @@ struct UiDocumentNode {
     std::vector<UiDocumentNode> children;
 };
 
-enum class UiBindingProperty : std::uint8_t { Text, Value };
+enum class UiBindingProperty : std::uint8_t {
+    Text,  ///< A string, or a number as short as it reads back.
+    Value, ///< Of a toggle or slider.
+    Shown, ///< Unless the value is 0. Not of the root.
+};
 
 struct UiBinding {
     std::string node;

@@ -12,6 +12,7 @@
 #include <lua.h>
 #include <lualib.h>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -92,6 +93,34 @@ TEST_CASE("script handlers are stateless and keep their state in components") {
     CHECK(state.values[2] < 1.0);
     CHECK(world.registry().get<Transform>(a)->position.y == doctest::Approx(0.05));
     CHECK(world.registry().get<Light>(a)->intensity == doctest::Approx(50.0F));
+}
+
+TEST_CASE("scripts read the action input of the tick by slot") {
+    World world = makeWorld();
+    load(world, "reader", R"(
+function tick(self)
+    local s = kagami.get(self, "ScriptState")
+    s.values[1] = kagami.held(63) and 1 or 0
+    s.values[2] = kagami.pressed(2) and 1 or 0
+    s.values[3] = kagami.released(2) and 1 or 0
+    s.values[4] = kagami.axis(15)
+    s.values[5] += pcall(kagami.held, 64) and 1 or 0
+    s.values[5] += pcall(kagami.axis, 16) and 1 or 0
+    s.values[5] += pcall(kagami.axis, 0.5) and 1 or 0
+    s.values[5] += pcall(kagami.axis, -1) and 1 or 0
+    kagami.set(self, "ScriptState", s)
+end
+)");
+    const Entity reader = spawnScripted(world, "reader");
+    ActionState actions{.held = (std::uint64_t{1} << 63U) | 4U, .pressed = 4U};
+    actions.axes.at(15) = -0.5F;
+    REQUIRE(world.apply(SetActionState{actions}).has_value());
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, reader).values == std::array{1.0, 1.0, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0});
+    REQUIRE(world.apply(SetActionState{{.released = 4U}}).has_value());
+    world.tick();
+    CHECK(stateOf(world, reader).values == std::array{0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
 }
 
 // Audit #96 A01: the handler loop must visit every live entity, not stop at the next allocation
