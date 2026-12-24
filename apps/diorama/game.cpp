@@ -101,7 +101,7 @@ template <typename T, typename Out>
     using enum renderer::Upscaler;
     std::vector<renderer::Upscaler> upscalers{Taau, Fsr3};
     std::ranges::copy_if(
-        std::array{Dlss, DlssRr, Fsr4}, std::back_inserter(upscalers),
+        std::array{Dlss, DlssRr, Fsr4, Xess}, std::back_inserter(upscalers),
         [&](renderer::Upscaler upscaler) { return game.renderer->upscalerAvailable(upscaler); });
     auto menu = document("menu").and_then([&](const std::string& json) {
         std::optional<runtime::SaveSlots> slots;

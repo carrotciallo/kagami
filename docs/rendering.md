@@ -18,8 +18,8 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6) and FSR 4
-  (§7.7) have landed since.
+- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6) FSR 4 (§7.7)
+  and XeSS (§7.8) have landed since.
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -1807,8 +1807,9 @@ static bound + 0.03.
 | 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
 | 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
-FSR 3.1 (§7.4), DLSS (§7.5) and FSR 4 (§7.7) have the same bounds. Ray reconstruction (§7.6) has 0.035 static and
-0.047 in the dolly at every scale. On an NVIDIA L4, 2026-12-25, DLSS 310.4.0 (static, dolly p95):
+FSR 3.1 (§7.4), DLSS (§7.5), FSR 4 (§7.7) and XeSS (§7.8) have the same bounds. Ray
+reconstruction (§7.6) has 0.035 static and 0.047 in the dolly at every scale. On an NVIDIA L4,
+2026-12-25, DLSS 310.4.0 (static, dolly p95):
 
 | Scale | TAAU | FSR 3.1 | DLSS | DLSS Ray Reconstruction |
 | ---: | ---: | ---: | ---: | ---: |
@@ -1817,8 +1818,15 @@ FSR 3.1 (§7.4), DLSS (§7.5) and FSR 4 (§7.7) have the same bounds. Ray recons
 | 0.67 | 0.033, 0.065 | 0.043, 0.062 | 0.031, 0.061 | 0.027, 0.032 |
 | 0.5 | 0.049, 0.082 | 0.060, 0.076 | 0.045, 0.073 | 0.032, 0.042 |
 
-TAAU and FSR 3.1 measure within 0.001 of this on the RX 7900 XT (RADV). FSR 4.1.2 measures 0.030,
-0.043 there at scale 1.0; 0.036, 0.057 at 0.75; 0.036, 0.058 at 0.67; 0.049, 0.067 at 0.5.
+TAAU and FSR 3.1 measure within 0.001 of this on the RX 7900 XT (RADV). There, on the same
+day:
+
+| Scale | FSR 4.1.2 | XeSS 2.0.2 |
+| ---: | ---: | ---: |
+| 1.0 | 0.030, 0.043 | 0.022, 0.043 |
+| 0.75 | 0.036, 0.057 | 0.028, 0.053 |
+| 0.67 | 0.036, 0.058 | 0.030, 0.058 |
+| 0.5 | 0.049, 0.067 | 0.040, 0.068 |
 
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
@@ -1876,7 +1884,7 @@ FSR costs more. On the A4 scene, 1080p → 1440p on an NVIDIA L4: 1.9 ms for the
 against 0.27 ms.
 
 A player picks it in `runtime::Settings::upscaler`, an agent with `render_settings`, and the
-samples take `--upscaler taau|fsr3|dlss|dlss-rr|fsr4`.
+samples take `--upscaler taau|fsr3|dlss|dlss-rr|fsr4|xess`.
 
 ### 7.5 DLSS (`Upscaler::Dlss`, `vendor_upscale.cpp`, `rhi/src/dlss.cpp`)
 
@@ -1995,6 +2003,40 @@ ahead of TAAU in motion; TAAU stays better on static views above scale 0.5. On t
 1080p → 1440p on the RX 7900 XT, the three passes take 1.78 ms, 1.54 ms of it FSR 4, against 0.72 ms
 for FSR 3.1 and 0.27 ms for `taau`. The library says it uses 181 MiB; the driver reports 682 MiB
 more in total than with TAAU.
+
+### 7.8 XeSS (`Upscaler::Xess`, `rhi/src/xess.cpp`)
+
+Intel's neural upscaler, on GPUs of all vendors. Interface, passes and fallback are those of §7.5.
+Intel ships it as a Windows library only.
+
+**Build.** Get the [XeSS SDK](https://github.com/intel/xess) 3.0.2, which holds version 2.0.2 of the
+super resolution, accept its license, and configure a Windows target with
+`-DKAGAMI_XESS_ROOT=<SDK>`. `libxess.dll` is found like the library of §7.7, with
+`KAGAMI_XESS_RUNTIME_DIR` for development builds. Packages of `kagami_export` do not contain it.
+
+**Device.** The library names the device extensions and features that it needs, so it is loaded
+before the device is created. On the RX 7900 XT that is `VK_EXT_mutable_descriptor_type`, 8-bit
+integers and integer dot products.
+
+**Linux.** The Windows build runs it under Wine. Checked with Wine 11.23 on an RX 7900 XT with RADV
+26.3.3, the only configuration tested so far: neither Windows nor an Intel GPU, for which the library
+has other kernels, has been.
+
+**Conventions**:
+- `jitter` is negated as for DLSS. With the other sign, the static FLIP of gate T at scale 0.5 rises
+  from 0.040 to 0.072.
+- The colors are exposed already, so the exposure scale is 1. Its automatic exposure measures 0.001
+  to 0.002 worse in gate T.
+- The quality setting is always Balanced. It bounds the input extent from below, here at half the
+  output, and does not change the image.
+
+**Tests.** As in §7.7, with plain Wine and `KAGAMI_REQUIRE_XESS=1`. Synchronization validation reports
+nothing. GPU-assisted validation reports one race on shared memory inside Intel's shaders.
+
+**Choice.** On static views gate T puts it closest to the reference of all upscalers that keep the
+engine denoiser; in motion it is level with FSR 4. On the A4 scene, 1080p → 1440p on the RX 7900 XT,
+the three passes take 1.29 ms, 1.05 ms of it XeSS, against 1.78 ms for FSR 4 and 0.27 ms for `taau`.
+The driver reports 111 MiB more in total than with TAAU.
 
 ## 8. Geometry Features
 

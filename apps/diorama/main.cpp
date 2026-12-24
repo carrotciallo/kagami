@@ -4,7 +4,8 @@
 //
 //   kagami_diorama [--windowed] [--locale en|zh] [--input TRACK.json]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                  [--scale SCALE] [--upscaler taau|fsr3|dlss|dlss-rr|fsr4] [--perf WIDTHxHEIGHT]
+//                  [--scale SCALE] [--upscaler taau|fsr3|dlss|dlss-rr|fsr4|xess] [--perf
+//                  WIDTHxHEIGHT]
 //                  [--capture DIR --at SECONDS[,SECONDS...] [--page PAGE]] [--assets DIR]
 //                  [--shaders DIR] [--user-dir DIR] [--selftest]
 //

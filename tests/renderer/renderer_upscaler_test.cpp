@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace kagami::test {
@@ -36,10 +37,11 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
     const RendererFixture f;
     using enum renderer::Upscaler;
     std::vector<renderer::Upscaler> upscalers{Fsr3, Taau, Fsr3};
-    for (const auto upscaler : {Dlss, DlssRr, Fsr4}) {
+    for (const auto& [upscaler, require] :
+         {std::pair{Dlss, "KAGAMI_REQUIRE_DLSS"}, std::pair{DlssRr, "KAGAMI_REQUIRE_DLSS"},
+          std::pair{Fsr4, "KAGAMI_REQUIRE_FSR4"}, std::pair{Xess, "KAGAMI_REQUIRE_XESS"}}) {
         const bool available = f.renderer->upscalerAvailable(upscaler);
-        if (environmentValue(upscaler == Fsr4 ? "KAGAMI_REQUIRE_FSR4" : "KAGAMI_REQUIRE_DLSS") ==
-            "1") {
+        if (environmentValue(require) == "1") {
             REQUIRE(available);
         }
         if (available) {

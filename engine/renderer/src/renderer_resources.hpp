@@ -433,6 +433,8 @@ struct HistoryTexture {
         return rhi::VendorUpscaler::DlssRayReconstruction;
     case Upscaler::Fsr4:
         return rhi::VendorUpscaler::Fsr4;
+    case Upscaler::Xess:
+        return rhi::VendorUpscaler::Xess;
     }
     return std::nullopt; // Unreachable: GCC warns without a return after an exhaustive switch.
 }

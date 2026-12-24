@@ -119,8 +119,8 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
          {"High", QualityTier::High},
          {"Ultra", QualityTier::Ultra}}};
     using renderer::Upscaler;
-    constexpr std::array<std::string_view, 5> kUpscalers{"TAAU", "FSR3", "DLSS", "DLSS-RR",
-                                                         "FSR4"}; // As the enum.
+    constexpr std::array<std::string_view, 6> kUpscalers{"TAAU",    "FSR3", "DLSS",
+                                                         "DLSS-RR", "FSR4", "XeSS"}; // As the enum.
     const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
 
     const std::span tiers(kTiers);

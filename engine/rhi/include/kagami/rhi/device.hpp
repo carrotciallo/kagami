@@ -189,7 +189,7 @@ struct CommandListState;
 } // namespace detail
 
 /// Upscalers from optional libraries of GPU vendors; each keeps its own history.
-enum class VendorUpscaler : std::uint8_t { Dlss, DlssRayReconstruction, Fsr4 };
+enum class VendorUpscaler : std::uint8_t { Dlss, DlssRayReconstruction, Fsr4, Xess };
 
 /// Records commands for one queue within the current frame. Obtained from
 /// Device::beginCommandList(); valid until it is submitted or the frame ends. Barriers follow

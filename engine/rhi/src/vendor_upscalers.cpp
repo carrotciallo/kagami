@@ -21,6 +21,11 @@ constexpr const VendorBackend* kFsr4 = &kFsr4Backend;
 #else
 constexpr const VendorBackend* kFsr4 = nullptr;
 #endif
+#ifdef KAGAMI_HAS_XESS
+constexpr const VendorBackend* kXess = &kXessBackend;
+#else
+constexpr const VendorBackend* kXess = nullptr;
+#endif
 
 [[nodiscard]] const VendorBackend* backendOf(VendorUpscaler upscaler) {
     switch (upscaler) {
@@ -29,6 +34,8 @@ constexpr const VendorBackend* kFsr4 = nullptr;
         return kNgx;
     case VendorUpscaler::Fsr4:
         return kFsr4;
+    case VendorUpscaler::Xess:
+        return kXess;
     }
     return nullptr;
 }
@@ -99,8 +106,8 @@ Result<void> Device::releaseUpscaler(VendorUpscaler upscaler) {
 }
 
 void Device::Impl::releaseUpscalers() {
-    for (const auto upscaler :
-         {VendorUpscaler::Dlss, VendorUpscaler::DlssRayReconstruction, VendorUpscaler::Fsr4}) {
+    for (const auto upscaler : {VendorUpscaler::Dlss, VendorUpscaler::DlssRayReconstruction,
+                                VendorUpscaler::Fsr4, VendorUpscaler::Xess}) {
         if (vendorFeature(upscaler).created) {
             backendOf(upscaler)->release(*this, upscaler);
         }

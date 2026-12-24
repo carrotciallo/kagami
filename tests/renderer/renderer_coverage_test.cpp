@@ -431,8 +431,8 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     }
     // The upscalers of vendors, on an extent they accept.
     target.extent = {.width = 320, .height = 180};
-    for (const auto upscaler :
-         {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr, renderer::Upscaler::Fsr4}) {
+    for (const auto upscaler : {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr,
+                                renderer::Upscaler::Fsr4, renderer::Upscaler::Xess}) {
         if (f.renderer->upscalerAvailable(upscaler)) {
             frame.upscaling = renderer::Taau{.renderScale = 0.5F, .upscaler = upscaler};
             (void)renderOne(Readback::None);

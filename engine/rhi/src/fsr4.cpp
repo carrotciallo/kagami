@@ -2,6 +2,7 @@
 // AMD FSR 4 through the signed library of the FSR SDK (docs/rendering.md §7.7).
 
 #ifdef KAGAMI_HAS_FSR4
+#include "vendor_library.hpp"
 #include "vendor_upscalers.hpp"
 
 #include <kagami/core/log.hpp>
@@ -41,27 +42,6 @@ using Fsr4State = Impl::Fsr4State;
     return version != nullptr && std::string_view(version).starts_with("4.");
 }
 
-[[nodiscard]] HMODULE loadLibrary() {
-    constexpr const wchar_t* kName = L"amd_fidelityfx_upscaler_vk.dll";
-    HMODULE library = LoadLibraryExW(
-        kName, nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-#ifndef KAGAMI_SHIPPING
-    if (library == nullptr) {
-        auto path = std::filesystem::path(KAGAMI_FSR_RUNTIME_DIR) / kName;
-        library =
-            LoadLibraryExW(path.make_preferred().c_str(), nullptr,
-                           LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    }
-#endif
-    return library;
-}
-
-template <typename Function>
-[[nodiscard]] Function entryPoint(HMODULE library, const char* name) {
-    // Windows hands out every function under one type.
-    return reinterpret_cast<Function>(reinterpret_cast<void*>(GetProcAddress(library, name)));
-}
-
 [[nodiscard]] bool offersFsr4(Fsr4State& state) {
     std::array<std::uint64_t, 16> ids{};
     std::array<const char*, 16> names{};
@@ -83,7 +63,7 @@ template <typename Function>
         logInfo("rhi: FSR 4 is off, the device lacks features that it needs");
         return state;
     }
-    state->library = loadLibrary();
+    state->library = loadVendorLibrary(L"amd_fidelityfx_upscaler_vk.dll", KAGAMI_FSR_RUNTIME_DIR);
     if (state->library == nullptr) {
         logInfo("rhi: FSR 4 is off, its library did not load");
         return state;
