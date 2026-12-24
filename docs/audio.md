@@ -192,7 +192,7 @@ be, and only its reflections come around. The reverb has no direction.
 | A-spatial | Noise from the right reaches the right ear earlier by 0.6–0.75 ms and louder by more than 10 dB, mirrored to the left; distance and air absorption follow §4 |
 | A-click | Starting, stopping, looping and moving voices creates no sample step above that of the same signal at rest, plus 10 % |
 | A-limit | 64 loud voices stay at or below −0.2 dBFS |
-| A-underrun | A run on the null output reports no underrun (§5); 30 minutes on a real device by hand (`-L soak`): none on PipeWire, 2026-12-24 |
+| A-underrun | A run on the null output reports no underrun (§5); 30 minutes on a real device by hand in a release build (`-L soak`): none on PipeWire, 2026-12-24 |
 | A-replay | Snapshot → tick → rollback restores the state hash and the expected voices, also when the ticks after it differ; three replays agree in every hash |
 | A-door | A door that closes lowers the direct band gains to those of wood within 3 frames, and opening it restores them. In the sample scene, what the mixer plays falls to less than 35 % (measured: 16 %) |
 | A-reverb | A closed room returns the energy of the statistical theory of room acoustics and decays as Norris and Eyring say, both within 25 % (measured: 15 % and 2 %). The open air returns nothing, and `resetHistory` leaves nothing of the room before |
