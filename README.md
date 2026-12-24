@@ -248,6 +248,7 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 - [docs/physics.md](./docs/physics.md) — Phase 8b LLD: collision groups, cooked colliders, contact events, joints, queries
 - [docs/animation.md](./docs/animation.md) — Phase 9a LLD: pose evaluation, cooked skins & clips, GPU skinning, gates
 - [docs/gameplay.md](./docs/gameplay.md) — Phase 9c LLD: scripts, prefabs, levels, animation graphs, cameras, gameplay audio, gates
+- [docs/shipping.md](./docs/shipping.md) — Phase 10b LLD: settings, save files, pipeline cache, export, notices, gates
 - [docs/audio.md](./docs/audio.md) — Phase 9b LLD: mixer, outputs, cooked sounds, ray-traced acoustics, gates
 - [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text & layout, IME, retained UI, debug overlay
 

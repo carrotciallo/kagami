@@ -42,7 +42,7 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 
 Pure 2D, HD-2D and Box2D are deferred to engine v2 (see *Engine v2 — Pure 2D, HD-2D & Box2D* below) and are not part of Phases 0–11.
 
-Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9).
+Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. One exception: the stages of 10b start before 10a (see there). Phase 11 closes after all earlier numbered phases (`0–10b`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9).
 
 ---
 
@@ -452,6 +452,8 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 ## Phase 10b — Shipping Export, Save/Settings & Release Compliance
 
 **Goal**: Turn any game built on Kagami into self-contained, legally compliant Windows and Linux release packages.
+
+**Design**: [shipping.md](./shipping.md) (stages E0–E6). They need nothing from Phase 10a, which waits for the approval of vendor SDKs and for a Windows machine, so they start before it. The phase still closes after 10a.
 
 - Standalone export/packaging pipeline in `tools/`: packages a game target's reachable cooked asset bundle, precompiled `.spv` shaders, Luau scripts, bundled fonts, audio, and release binary into self-contained **Windows** and **Linux** distribution packages runnable outside the source tree and dev toolchain.
 - Shipping build stripping (roadmap release-package policy; Dear ImGui also per Charter §14.4): compile-time exclusion of the MCP server (unless explicitly enabled for test builds), Dear ImGui debug overlay, Tracy client, and Slang compiler/runtime libraries; explicit runtime dependency manifest (e.g., Windows GameInput redistributable if used).
