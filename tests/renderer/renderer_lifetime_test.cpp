@@ -739,6 +739,43 @@ TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite(
     CHECK(after[0][1] == doctest::Approx(after[1][1]).epsilon(0.2));
 }
 
+TEST_CASE("#359: only a changed area or index rebuilds the emitter table of the same emitters") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId dark = f.addMaterial({});
+    const renderer::MaterialId lit = f.addMaterial({.emissive = {5.0F, 5.0F, 5.0F}});
+    const auto camera = cameraAt({0.0, 0.0, 3.0});
+    struct Table {
+        std::uint64_t key = 0;
+        std::uint64_t rebuilds = 0;
+    };
+    // The table after a frame with `darkBefore` dark quads ahead of the emissive one.
+    const auto tableOf = [&](std::size_t darkBefore, float angle, float scale) {
+        const renderer::Placement at =
+            placeAt({}, {scale, 1.0F, 1.0F}, quatFromAxisAngle({0.0F, 1.0F, 0.0F}, angle));
+        std::vector<renderer::InstanceDesc> instances(
+            darkBefore + 1,
+            renderer::InstanceDesc{.mesh = quad, .material = dark, .current = at, .previous = at});
+        instances.back().material = lit;
+        static_cast<void>(
+            f.render({.camera = camera, .previousCamera = camera, .instances = instances},
+                     {.extent = kExtent, .readbacks = Readback::Radiance}));
+        return Table{.key = renderer::RendererTestAccess::emitterKey(*f.renderer),
+                     .rebuilds = renderer::RendererTestAccess::emitterRebuilds(*f.renderer)};
+    };
+    const Table first = tableOf(1, 0.0F, 1.0F);
+    Table last = first;
+    for (const float angle : {0.1F, 0.7F, 2.0F}) {
+        last = tableOf(1, angle, 1.0F);
+        CHECK(last.rebuilds == first.rebuilds);
+    }
+    last = tableOf(2, 2.0F, 1.0F); // The emitter's instance index moves.
+    CHECK(last.rebuilds == first.rebuilds + 1);
+    last = tableOf(2, 2.0F, 1.5F);
+    CHECK(last.rebuilds == first.rebuilds + 2);
+    CHECK(last.key == first.key);
+}
+
 TEST_CASE("#231: TLAS growth on every frame fits the acceleration-structure slots" *
           doctest::test_suite("gpu-smoke")) {
     // The slot array is as small as the lowest driver limit, and a replaced TLAS holds its slot

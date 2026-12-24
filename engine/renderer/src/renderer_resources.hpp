@@ -216,14 +216,13 @@ struct EmitterTable {
     double power = 0.0; ///< Total power of the finite emitters.
     /// How many equal lights and emissive instances would spread the power as evenly.
     double effectiveCount = 0.0;
-    /// The emitters in table order, without their orientations and scales: light ids, and so
-    /// ReSTIR DI reservoirs, stay valid while it does not change.
+    /// The emitters in table order, without their instance indices, orientations and scales: light
+    /// ids, and so ReSTIR DI reservoirs, stay valid while it does not change.
     std::uint64_t key = 0;
-    std::uint64_t basisKey = 0; ///< Orientations and scales of the emissive instances.
+    std::vector<float> areas;   ///< World area behind the weight of each of `instances`.
     std::uint64_t rebuilds = 0; ///< Incremented by every rebuild.
     bool valid = false;
     std::vector<std::byte> keyScratch;
-    std::vector<std::byte> basisScratch;
     std::vector<float> weightScratch;
 };
 

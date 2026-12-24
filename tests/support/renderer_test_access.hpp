@@ -25,6 +25,14 @@ struct RendererTestAccess {
                (mesh->indices.capacity() * sizeof(std::uint32_t));
     }
 
+    [[nodiscard]] static std::uint64_t emitterRebuilds(const Renderer& renderer) {
+        return renderer.impl_->emitterTable.rebuilds;
+    }
+    /// Unchanged from one frame to the next: ReSTIR DI reuses the reservoirs.
+    [[nodiscard]] static std::uint64_t emitterKey(const Renderer& renderer) {
+        return renderer.impl_->emitterTable.key;
+    }
+
     [[nodiscard]] static std::uint32_t materialCount(const Renderer& renderer) {
         return renderer.impl_->materials.size();
     }

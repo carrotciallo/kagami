@@ -3,7 +3,8 @@
 // emitters (punctual and rect lights, emissive instances), weighted by power, and one per emissive
 // mesh over its triangles, weighted by area, which its instances share. Directional lights and the
 // sky are picked with fixed probabilities instead, so lumens and lux never share a table. The first
-// table is rebuilt only when the emitter set changes, the others when the emissive meshes do.
+// table is rebuilt only when the emitter set or an area changes, the others when the emissive
+// meshes do.
 
 #include "renderer_impl.hpp"
 
@@ -144,6 +145,13 @@ void buildAliasTable(std::span<const float> weights, double total,
     return static_cast<float>(std::sqrt(std::max(mesh.area * moment, 0.0)));
 }
 
+/// Beyond the rounding of a rotation. The weights are only sampling probabilities, so a smaller
+/// change needs no new table.
+[[nodiscard]] bool areaChanged(float before, float now) {
+    constexpr float kTolerance = 1e-3F;
+    return std::abs(now - before) > kTolerance * before;
+}
+
 } // namespace
 
 void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
@@ -154,6 +162,7 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
     auto& weights = emitterTable.weightScratch;
     weights.clear();
     emitterTable.instances.clear();
+    emitterTable.areas.clear();
     std::unordered_map<std::uint32_t, std::uint32_t> shared;
     std::vector<MeshId> roster;
     std::uint32_t meshEntries = 0;
@@ -186,8 +195,9 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
             gpu::EmissiveInstance{.instance = static_cast<std::uint32_t>(i),
                                   .firstTriangle = record.emitter,
                                   .meshEntries = it->second});
-        weights.push_back(radiance *
-                          approximateWorldArea(*mesh.emitterWeights, record.objectToWorld));
+        emitterTable.areas.push_back(
+            approximateWorldArea(*mesh.emitterWeights, record.objectToWorld));
+        weights.push_back(radiance * emitterTable.areas.back());
         total += weights.back();
     }
     if (roster != emitterTable.meshRoster) {
@@ -220,17 +230,14 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
                                    std::span<const InstanceDesc> instanceDescs,
                                    std::span<const gpu::LightRecord> lights, bool sky,
                                    gpu::FrameConstants& constants) {
-    // Keys: everything the table depends on, except camera-relative translations. The emitters'
-    // orientations and scales only change its weights, not which light an id names.
+    // The key holds what a light id names and its power, except for the areas: those change only
+    // the weights, and an instance added before an emitter only the index the table looks up.
     auto& keyBytes = emitterTable.keyScratch;
     keyBytes.clear();
-    auto& basisBytes = emitterTable.basisScratch;
-    basisBytes.clear();
-    const auto addTo = [](std::vector<std::byte>& key, const auto& value) {
+    const auto add = [&keyBytes](const auto& value) {
         const auto bytes = std::as_bytes(std::span(&value, 1));
-        key.insert(key.end(), bytes.begin(), bytes.end());
+        keyBytes.insert(keyBytes.end(), bytes.begin(), bytes.end());
     };
-    const auto add = [&](const auto& value) { addTo(keyBytes, value); };
     for (const gpu::LightRecord& light : lights) {
         add(light.type);
         add(light.intensity);
@@ -240,32 +247,35 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
             add(light.bitangent);
         }
     }
+    bool stale = !emitterTable.valid;
+    std::size_t emissive = 0;
     std::uint32_t triangleCount = 0;
     for (std::size_t i = 0; i < instanceRecords.size(); ++i) {
         gpu::InstanceRecord& record = instanceRecords[i];
         record.emitter = gpu::kInvalidInstance;
         const MaterialGpu* material = materials.get(instanceDescs[i].material);
-        const std::uint32_t meshTriangles = meshes.get(instanceDescs[i].mesh)->triangleCount;
+        const MeshResource& mesh = *meshes.get(instanceDescs[i].mesh);
+        const std::uint32_t meshTriangles = mesh.triangleCount;
         if ((record.flags & gpu::kInstanceLightProxy) != 0 ||
             emitterLuminance(material->record) <= 0.0F || meshTriangles == 0) {
             continue;
         }
         record.emitter = triangleCount;
         triangleCount += meshTriangles;
-        add(i);
         add(instanceDescs[i].mesh.packed()); // not the index alone, which a new mesh reuses
         add(material->record.emissive);
         add(material->record.flags);
-        for (const gpu::Float4& row : record.objectToWorld.rows) {
-            addTo(basisBytes, Vec3{row.x, row.y, row.z});
-        }
+        // A mesh without weights is new to the table, so the key differs.
+        stale = stale || !mesh.emitterWeights || emissive >= emitterTable.instances.size() ||
+                emitterTable.instances[emissive].instance != i ||
+                areaChanged(emitterTable.areas[emissive],
+                            approximateWorldArea(*mesh.emitterWeights, record.objectToWorld));
+        ++emissive;
     }
     const std::uint64_t key = hash64(std::span<const std::byte>(keyBytes));
-    const std::uint64_t basisKey = hash64(std::span<const std::byte>(basisBytes));
-    if (!emitterTable.valid || key != emitterTable.key || basisKey != emitterTable.basisKey) {
+    if (stale || key != emitterTable.key) {
         rebuildEmitterTable(instanceRecords, instanceDescs, lights);
         emitterTable.key = key;
-        emitterTable.basisKey = basisKey;
     }
 
     const auto directional =
