@@ -29,6 +29,9 @@ Result<UiNodeId> UiTree::add(UiNodeId parent, UiNodeDesc desc) {
         return makeError(ErrorCode::InvalidArgument,
                          "UI node needs a live parent or an empty tree");
     }
+    if (parentNode == nullptr && !desc.shown) {
+        return makeError(ErrorCode::InvalidArgument, "the root UI node is always shown");
+    }
     UiNodeRecord node{.desc = std::move(desc), .parent = parent};
     if (node.desc.kind == UiKind::TextField) {
         node.field.emplace(node.desc.text, node.desc.purpose);
@@ -55,22 +58,33 @@ void UiTree::Impl::dirty(UiNodeId id) {
     }
 }
 
+void UiTree::Impl::release(UiNodeId id) {
+    const auto within = [&](UiNodeId held) {
+        while (held.isValid() && held != id) {
+            const auto* node = nodes.get(held);
+            held = node == nullptr ? UiNodeId{} : node->parent;
+        }
+        return held.isValid();
+    };
+    if (within(focus)) {
+        setFocus({});
+    }
+    if (within(hover)) {
+        hover = {};
+    }
+    if (within(capture)) {
+        capture = {};
+    }
+}
+
 void UiTree::Impl::erase(UiNodeId id) {
+    release(id);
     std::vector pending{id};
     while (!pending.empty()) {
         const auto current = pending.back();
         pending.pop_back();
         const auto& node = *nodes.get(current);
         pending.insert(pending.end(), node.children.begin(), node.children.end());
-        if (focus == current) {
-            setFocus({});
-        }
-        if (hover == current) {
-            hover = {};
-        }
-        if (capture == current) {
-            capture = {};
-        }
         ids.erase(node.desc.id);
         nodes.remove(current);
     }
@@ -169,6 +183,22 @@ bool UiTree::setValue(UiNodeId id, float value) {
     }
     node->desc.value = node->desc.kind == UiKind::Toggle ? static_cast<float>(value != 0.0F)
                                                          : std::clamp(value, 0.0F, 1.0F);
+    return true;
+}
+
+bool UiTree::setShown(UiNodeId id, bool shown) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr || id == impl_->root) {
+        return false;
+    }
+    if (node->desc.shown != shown) {
+        node->desc.shown = shown;
+        impl_->dirty(id);
+        if (!shown) {
+            std::erase(impl_->nodes.get(node->parent)->laidOut, id);
+            impl_->release(id);
+        }
+    }
     return true;
 }
 

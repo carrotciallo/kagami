@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace kagami::mirror0 {
+namespace kagami::app {
 
 void LevelLoader::update(runtime::World& world, runtime::AssetLibrary& assets,
                          renderer::Renderer& renderer, double budgetSeconds) {
@@ -59,4 +59,4 @@ renderer::OverlayRecorder LoadingScreen::build(float progress, platform::Extent 
         .context = quads_.get()};
 }
 
-} // namespace kagami::mirror0
+} // namespace kagami::app

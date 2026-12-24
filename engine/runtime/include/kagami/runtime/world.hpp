@@ -26,6 +26,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -406,8 +407,10 @@ public:
     [[nodiscard]] bool ticking() const noexcept { return !paused_ && !snapshot_.has_value(); }
 
     /// Adds wall time and runs the due ticks (none while paused), up to one whose scripts ask for
-    /// a level. Returns the tick count.
-    std::uint32_t advance(std::uint64_t elapsedNanoseconds);
+    /// a level. Returns the tick count. `beforeTick` applies the input of the next tick; its
+    /// argument is how many nanoseconds before now that tick ends.
+    std::uint32_t advance(std::uint64_t elapsedNanoseconds,
+                          const std::function<void(std::uint64_t)>& beforeTick = {});
     /// Runs one simulation tick unconditionally.
     void tick();
     [[nodiscard]] std::uint64_t tickIndex() const noexcept { return tickIndex_; }

@@ -1,0 +1,5 @@
+{
+  "faces": {"text": "3ab962a6-ed41-524b-a463-cf6151625ae6", "chinese": "0757ae9d-e17c-5be3-b421-c19b465bfe5c"},
+  "fallback": ["text", "chinese"],
+  "locales": {"zh": ["chinese", "text"]}
+}

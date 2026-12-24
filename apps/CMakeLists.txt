@@ -2,7 +2,9 @@
 # Runnable executables (AGENTS.md §2).
 
 add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp mirror0/denoiser_dump.cpp
-    mirror0/fly_camera.cpp mirror0/loading_screen.cpp mirror0/options.cpp mirror0/perf.cpp mirror0/sequence.cpp mirror0/sound.cpp)
+    mirror0/fly_camera.cpp mirror0/options.cpp mirror0/perf.cpp mirror0/sequence.cpp
+    common/loading_screen.cpp common/sound.cpp)
+target_include_directories(kagami_mirror0 PRIVATE common)
 target_link_libraries(kagami_mirror0 PRIVATE kagami::agent_mcp)
 target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
@@ -38,4 +40,20 @@ if(NOT CMAKE_CROSSCOMPILING)
         COMMENT "Cooking render demo Avocado"
         VERBATIM)
     add_dependencies(kagami_render_demo kagami_render_demo_assets)
+endif()
+
+# The gameplay sample (docs/gameplay.md §11).
+add_executable(kagami_diorama diorama/main.cpp diorama/frame_times.cpp diorama/input_track.cpp
+    common/loading_screen.cpp common/sound.cpp)
+target_include_directories(kagami_diorama PRIVATE common)
+target_link_libraries(kagami_diorama PRIVATE kagami::agent_mcp)
+target_compile_definitions(kagami_diorama PRIVATE
+    KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+    KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
+    KAGAMI_DIORAMA_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/diorama"
+    KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
+kagami_configure_target(kagami_diorama)
+add_dependencies(kagami_diorama kagami_shaders)
+if(TARGET kagami_diorama_assets)
+    add_dependencies(kagami_diorama kagami_diorama_assets)
 endif()

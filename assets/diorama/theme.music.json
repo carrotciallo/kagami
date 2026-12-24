@@ -1,0 +1,9 @@
+{
+  "tempo": 100,
+  "beatsPerBar": 4,
+  "fade": 0.8,
+  "states": [
+    {"name": "calm", "sound": "f10e33e5-f42a-530b-aeef-4e4077a7f202", "gain": 0.7},
+    {"name": "bright", "sound": "e12447ad-4695-5359-9bd9-280b2767e0fc", "gain": 0.8}
+  ]
+}

@@ -285,6 +285,26 @@ TEST_CASE("spin advances by the fixed step and interpolation blends previous and
           half.registry().get<Transform>(entity)->rotation);
 }
 
+TEST_CASE("advance() calls back before each tick with the time from its end to now") {
+    World world = make(baseScene());
+    std::vector<std::uint64_t> ticks;
+    std::vector<std::uint64_t> ages;
+    const auto before = [&](std::uint64_t age) {
+        ticks.push_back(world.tickIndex());
+        ages.push_back(age);
+    };
+    CHECK(world.advance((kTickNs * 3) + (kTickNs / 2), before) == 3);
+    CHECK(ticks == std::vector<std::uint64_t>{0, 1, 2});
+    REQUIRE(ages.size() == 3);
+    for (std::size_t i = 0; i < ages.size(); ++i) {
+        const double expected = static_cast<double>(kTickNs) * (2.5 - static_cast<double>(i));
+        CHECK(static_cast<double>(ages[i]) == doctest::Approx(expected).epsilon(1e-6));
+    }
+    world.setPaused(true);
+    world.advance(kTickNs, before);
+    CHECK(ages.size() == 3);
+}
+
 TEST_CASE("an animator advances with the ticks; a new clip or time does not interpolate") {
     World world = make(baseScene());
     Animator run{.speed = 1.5F};

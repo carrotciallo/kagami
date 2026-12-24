@@ -14,7 +14,7 @@ from [RFC 0004 §7](./rfc/0004-showcase-game.md).
 | G4 | Gameplay audio: buses, sound cues, music states | CPU tests |
 | G5 | Application UI: cooked fonts with fallback chains, images, ellipsis | CPU and GPU tests |
 | G6 | Navigation: cooked navmeshes, path queries, steering, rebuilds | CPU tests |
-| G7 | Gray-box diorama that uses all of it, docs, phase close | All gates of §10 |
+| G7 | Gray-box diorama that uses all of it (§11), docs, phase close | All gates of §10 |
 
 G6 needs Recast/Detour (Zlib), which the owner has to approve. No other stage adds a dependency.
 
@@ -140,7 +140,7 @@ MCP work.
   Pending messages are not saved: a script restarts its timers from its `ScriptState`. Keys are not 0
   and unique per world, so a scene that is spawned as a prefab may have none. A save therefore survives
   new versions of the level, which a `Snapshot` does not.
-- The viewer implements all of it (`apps/mirror0/loading_screen.cpp`) with a progress bar on black.
+- `apps/common/loading_screen.cpp` implements all of it for the applications, with a progress bar on black.
   Offscreen runs load everything at once.
 
 ## 6. Animation (G2)
@@ -164,9 +164,10 @@ MCP work.
   crossed, forwards or backwards. The start of the interval counts and its end does not, so intervals
   that follow each other pass every event once.
 - **Root motion** moves the entity by the motion of the root over the interval, in the frame of the
-  entity and times its scale. It replaces the horizontal velocity and the turn of a `Character` in this
-  tick's step, so that it collides and stays on the ground (`CharacterInput`, if there is one, still gives
-  jumps and crouching). It places a kinematic body or an entity without physics. Dynamic and static bodies ignore it.
+  entity and times its scale. It replaces the horizontal velocity of a `Character` in this tick's step, so
+  that it collides and stays on the ground. `CharacterInput`, if there is one, still gives jumps, crouching
+  and the `facing` from which the way and the turn of the clip start. A clip that turns the character
+  needs a zero `facing`, or it starts from the same direction in every tick. It places a kinematic body or an entity without physics. Dynamic and static bodies ignore it.
 - It is opt-in per entity (`rootMotion` of `Animator` and `AnimationGraph`), since the same clip may serve a
   character that is moved by its script.
 
@@ -410,3 +411,45 @@ bend from the pose.
 | P-sequence | Playing to a time and seeking to it give the same transforms, lens and view |
 | P-music | A change of state starts to fade at a bar line, within one update of the player |
 | P-diorama | The sample plays 60 s of recorded input twice with equal hashes, and its captures pass a VLM review |
+
+## 11. The gray-box diorama (G7)
+
+`kagami_diorama` (`apps/diorama`, content in `assets/diorama`) is a game of two levels and about a minute. It
+shows how the parts fit together and is what the gate P-diorama plays. The C++ side has no rules of the
+game: it turns devices into actions, loads levels, and draws the UI. Everything else is scripts and data.
+
+| Area | In the diorama |
+| :--- | :--- |
+| Framework | Script assets; lights to collect by contact, which spawn a prefab that removes itself with a timer; messages to a director; a teleport after a fall |
+| Levels | The garden leads to the study, which keeps the hero; loading screen; F5 saves and F9 restores the level |
+| Animation | A graph that blends idle, walk and run, with root motion; steps from clip events; feet on a ramp and stairs; a hand that reaches for the bell |
+| Cameras | A diorama rig, a camera behind the hero to blend to, and a sequence for the door and for the bell |
+| Audio | Step cue with variants, music with two states, `AudioMix` |
+| UI | Font set with a chain per locale, nine-slice panels, an icon, an ellipsis, English and Chinese |
+
+- **Who knows what.** The *director*, one entity per level, holds the state of the game in its `ScriptState`;
+  the UI binds to it, and the hero asks it whether to wait. Lights and the bell only tell it what happened.
+- **Input.** `ActionMap` gives every action a slot, and scripts read slots (`kagami.held`, `kagami.axis`,
+  [input.md §3](./input.md#3-replay)). `World::advance()` takes a callback that runs before each tick, so that
+  a press counts for one tick at any frame rate.
+- **Steering with root motion.** The script turns the character with `CharacterInput.facing` and sets the
+  parameter `speed`; the clips give the way (§6.1).
+- **Recorded input.** `--input TRACK.json` plays a list of steps, each held for a number of ticks:
+  `{"steps": [{"ticks": 24, "move": [0.4, 0.9], "held": ["run"]}]}`. `playthrough.json` plays the whole game.
+  With `--capture DIR --at 3.3,22`, the application renders these seconds of it offscreen. A change to a level,
+  a clip or a speed needs a new recording when the test says that it no longer reaches the end.
+- **Frame rate.** The target is 60 frames per second on an RX 7900 XT, at 1440p at least and at 4K
+  if possible. A window holds it with `FitMemory::frameBudgetMs` ([rendering.md §7.3](./rendering.md#73-dynamic-resolution)).
+  `--perf WIDTHxHEIGHT` plays the recording offscreen and logs the times. Release, High, 2026-12-24, in ms:
+
+  | Output | Internal height | GPU median | GPU p99 | CPU median | CPU p99 |
+  | :--- | :--- | ---: | ---: | ---: | ---: |
+  | 1440p | 1440 (median and p5) | 12.3 | 14.8 | 2.2 | 3.2 |
+  | 4K | 1440 (median), 1320 (p5) | 13.7 | 16.0 | 2.1 | 3.2 |
+  | 4K, `--scale 1` | 2160 | 27.5 | 33.8 | 2.3 | 3.5 |
+
+- **P-diorama**: `apps.diorama` plays the recording twice, with and without workers, compares every state hash,
+  replays the second half from a snapshot and the journal, and expects both levels, the end and no
+  script error.
+- **Missing**: navigation, until its dependency is approved. A companion that follows the hero is planned
+  for it.

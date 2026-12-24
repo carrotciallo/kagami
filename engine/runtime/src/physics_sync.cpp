@@ -652,17 +652,23 @@ Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
 
 namespace {
 
-/// Replaces the way and the turn of `move` by the root motion of the tick.
+/// Replaces the horizontal velocity of `move` by the root motion of the tick and adds its turn.
+/// Both start from the facing of the input, if it has one, and from `rotation` otherwise.
 void steer(physics::CharacterMove& move, const animation::GroundMotion& root, const Quat& rotation,
            float seconds) {
-    const Vec3 step =
-        rotate(rotation, Vec3{static_cast<float>(root.x), 0.0F, static_cast<float>(root.z)});
+    const bool turned = move.facing.x != 0.0F || move.facing.z != 0.0F;
+    const Vec3 toward = turned ? move.facing : rotate(rotation, {0.0F, 0.0F, -1.0F});
+    // Scaled first, so that the squared length neither underflows nor overflows.
+    const float scale = std::max(std::abs(toward.x), std::abs(toward.z));
+    const Vec3 forward = scale > 0.0F ? normalize(Vec3{toward.x / scale, 0.0F, toward.z / scale})
+                                      : Vec3{0.0F, 0.0F, -1.0F}; // Looks straight up or down.
+    const Vec3 right{-forward.z, 0.0F, forward.x};
+    const Vec3 step = right * static_cast<float>(root.x) - forward * static_cast<float>(root.z);
     move.velocity.x = step.x / seconds;
     move.velocity.z = step.z / seconds;
-    move.facing = {};
     if (root.yaw != 0.0) {
-        const Quat turn = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, static_cast<float>(root.yaw));
-        move.facing = rotate(rotation * turn, {0.0F, 0.0F, -1.0F});
+        move.facing =
+            rotate(quatFromAxisAngle({0.0F, 1.0F, 0.0F}, static_cast<float>(root.yaw)), forward);
     }
 }
 

@@ -37,7 +37,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **8b — Tier 1 Physics Completion** | Cooked mesh, hull & compound colliders, physics materials, collision groups, contact events, joints, sweeps & queries for Luau and MCP ([docs/physics.md](./docs/physics.md)) | Done |
 | **9a — Animation & GPU Skinning** | glTF skins & clips, deterministic pose evaluation, GPU skinning with per-instance BLAS refits, `Animator` for Luau, MCP & replay ([docs/animation.md](./docs/animation.md)) | Done |
 | **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb & limiter, PipeWire/ALSA/WASAPI outputs, PCM & Opus sounds, `AudioSource` for Luau, MCP & replay, ray-traced occlusion & reflections ([docs/audio.md](./docs/audio.md)) | Done |
-| **9c — Gameplay Foundations** | Prefabs, script events, timers, levels, saved state, animation graphs, root motion, IK, cameras, sequences, gameplay audio & application UI done; navigation follows ([docs/gameplay.md](./docs/gameplay.md)) | In progress |
+| **9c — Gameplay Foundations** | Prefabs, script events, timers, levels, saved state, animation graphs, root motion, IK, cameras, sequences, gameplay audio, application UI & a playable gray-box sample done; navigation follows ([docs/gameplay.md](./docs/gameplay.md)) | In progress |
 | **10a–10b — Export** | Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
@@ -187,6 +187,10 @@ build/dev/apps/kagami_mirror0 --assets build/dev/assets/gallery --scene gallery_
 # Ray-traced acoustics: a turning door between a room and a hall with music (docs/audio.md §7)
 cmake --build build/dev --target kagami_acoustics_assets
 build/dev/apps/kagami_mirror0 --assets build/dev/assets/acoustics --scene acoustics
+
+# Gray-box gameplay sample: two short levels from scripts and data (docs/gameplay.md §11)
+cmake --build build/dev --target kagami_diorama kagami_diorama_assets
+build/dev/apps/kagami_diorama
 ```
 
 ### GPU Validation, Wayland & Diagnostics
@@ -216,9 +220,9 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 .
 ├── engine/      # L0–L5 modules: core, platform, shader_lib, rhi, physics, render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
-├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
+├── apps/        # kagami_mirror0 viewer, kagami_diorama gameplay sample and kagami_render_demo offscreen diagnostics
 ├── tools/       # Schema generator (schemac), offline cooker, optional Python denoiser training scripts
-├── assets/      # Source-format sample scenes (Mirror-0, acoustics), default HRTF; bundled Noto fonts
+├── assets/      # Source-format sample scenes (Mirror-0, acoustics, diorama), default HRTF; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites (goldens in tests/data/)
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
 ├── docs/        # Roadmap, subsystem LLDs, RFCs, and diagnostics guides

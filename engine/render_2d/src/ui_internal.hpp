@@ -53,6 +53,8 @@ struct UiTree::Impl {
     bool textStateDirty = false;
 
     void dirty(UiNodeId id);
+    /// Ends focus, hover and capture at `id` or below it.
+    void release(UiNodeId id);
     void erase(UiNodeId id);
     void emit(UiEventKind kind, const UiNodeRecord& node, UiValue value = {});
     void setFocus(UiNodeId id);
@@ -64,7 +66,7 @@ struct UiTree::Impl {
 
     void visitLayout(UiNodeId id, UiRect logical, UiRect clip);
     void arrange(Placement entry, std::vector<Placement>& pending);
-    static void placeList(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending);
+    void placeList(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending) const;
     void placeFlow(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending);
     /// The logical size a node asks for with `available` width: its own, or else that of its text
     /// or of its children in flow.

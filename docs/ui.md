@@ -302,6 +302,11 @@ mirrored.
 Units are logical pixels times the window's content scale (`ResizeEvent::scale`). Snapping to
 whole pixels happens after scaling, so 1 px borders stay sharp.
 
+A node that is not `shown` takes no space and no input and draws nothing. The root is always shown.
+
+**Bindings** refresh from the world every frame: `text` of a string or a number, `value` of a toggle or
+slider, and `shown`, which hides the node while the value is 0.
+
 ### 6.3 Input
 
 - **Pointer**: hit test in reverse paint order; hover, press and release with capture.

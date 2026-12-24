@@ -113,9 +113,9 @@ struct Viewer {
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
     mirror0::FlyCamera fly;
-    mirror0::LevelLoader levels;
-    std::unique_ptr<mirror0::Sound> sound;           ///< Of the window.
-    std::unique_ptr<mirror0::LoadingScreen> loading; ///< Of the window.
+    app::LevelLoader levels;
+    std::unique_ptr<app::Sound> sound;           ///< Of the window.
+    std::unique_ptr<app::LoadingScreen> loading; ///< Of the window.
 #if KAGAMI_DEBUG_OVERLAY
     std::unique_ptr<mirror0::DebugPanel> panel; ///< Of the window.
 #endif
@@ -205,7 +205,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(window.error());
     }
     v.window = std::move(*window);
-    auto sound = mirror0::openSound(*v.jobs);
+    auto sound = app::openSound(*v.jobs);
     if (!sound) {
         return std::unexpected(sound.error());
     }
@@ -219,7 +219,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(swapchain.error());
     }
     v.swapchain = *swapchain;
-    auto loading = mirror0::LoadingScreen::create(*v.device, options.shaders);
+    auto loading = app::LoadingScreen::create(*v.device, options.shaders);
     if (!loading) {
         return std::unexpected(loading.error());
     }
@@ -369,7 +369,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     std::optional<std::uint32_t> dumpSeed;
     if (!options.dumpSeed.empty()) {
-        dumpSeed = mirror0::parseNumber<std::uint32_t>(options.dumpSeed);
+        dumpSeed = app::parseNumber<std::uint32_t>(options.dumpSeed);
         if (!dumpSeed) {
             return makeError(ErrorCode::InvalidArgument, "bad value for --dump-denoiser");
         }

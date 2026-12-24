@@ -147,6 +147,31 @@ TEST_CASE_FIXTURE(Fixture, "P-root: a character walks as far as its clip and sto
     CHECK(transform(walker).position.z == doctest::Approx(-5.5 + radius).epsilon(0.02));
 }
 
+TEST_CASE_FIXTURE(Fixture, "P-root: a character walks where its input faces") {
+    floor();
+    const Entity walker =
+        spawn({.model = kWalker, .character = Character{}, .animator = animatorOf("walk")});
+    REQUIRE(world
+                .apply(SetCharacterInput{
+                    .entity = walker,
+                    .input = {.velocity = {0.0F, 0.0F, 9.0F}, .facing = {0.6F, 0.0F, 0.8F}}})
+                .has_value());
+    run(30);
+    const Vec3d start = transform(walker).position;
+    run(120);
+    checkNear(transform(walker).position - start, {0.6 * 2.8, 0.0, 0.8 * 2.8}, 0.028);
+    const Vec3 forward = rotate(transform(walker).rotation, {0.0F, 0.0F, -1.0F});
+    CHECK(length(forward - Vec3{0.6F, 0.0F, 0.8F}) < 0.001F);
+
+    // The square of this facing is 0 in a float.
+    REQUIRE(
+        world.apply(SetCharacterInput{.entity = walker, .input = {.facing = {1e-30F, 0.0F, 0.0F}}})
+            .has_value());
+    const Vec3d turn = transform(walker).position;
+    run(60);
+    checkNear(transform(walker).position - turn, {1.4, 0.0, 0.0}, 0.028);
+}
+
 TEST_CASE_FIXTURE(Fixture, "P-root: a character turns as far as its clip") {
     floor();
     const Entity walker =

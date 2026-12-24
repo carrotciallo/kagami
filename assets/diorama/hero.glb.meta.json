@@ -1,0 +1,17 @@
+{
+  "guid": "a769e9cc-979d-5184-b0c0-5b1a27ad0674",
+  "clips": {
+    "Walk": {"events": [{"time": 0.02, "name": "step"}, {"time": 0.42, "name": "step"}], "rootMotion": "Hips"},
+    "Run": {"events": [{"time": 0.02, "name": "step"}, {"time": 0.3, "name": "step"}], "rootMotion": "Hips"},
+    "AirWalk": {"rootMotion": "Hips"},
+    "AirRun": {"rootMotion": "Hips"}
+  },
+  "ik": {
+    "hips": "Hips",
+    "chains": {
+      "footL": {"joints": ["ThighL", "ShinL", "FootL"], "pole": [0, 0, -1], "foot": 0.08},
+      "footR": {"joints": ["ThighR", "ShinR", "FootR"], "pole": [0, 0, -1], "foot": 0.08},
+      "handR": {"joints": ["ArmR", "ForeArmR", "HandR"], "pole": [0.4, -0.6, 0.7]}
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "duration": 4.2,
+  "cameras": [{"time": 0, "camera": "door view", "blend": 0.9}],
+  "tracks": [
+    {
+      "entity": "door view",
+      "transform": [
+        {"time": 0, "position": [3.6, 3.4, -0.2], "ease": "smooth"},
+        {"time": 4.2, "position": [2.4, 3.0, -1.2]}
+      ],
+      "lens": [{"time": 0, "verticalFov": 0.75, "ease": "smooth"}, {"time": 4.2, "verticalFov": 0.62}]
+    },
+    {
+      "entity": "door",
+      "transform": [
+        {"time": 1.2, "position": [0, 2.2, -5.7], "ease": "smooth"},
+        {"time": 3.2, "position": [0, -0.3, -5.7]}
+      ],
+      "sound": [{"time": 1.2, "sound": "067fcf43-a288-53e1-a916-85391d0a3544", "gain": 0.9, "minDistance": 4}]
+    }
+  ]
+}

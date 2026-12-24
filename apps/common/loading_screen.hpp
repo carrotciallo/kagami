@@ -9,13 +9,16 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 
-namespace kagami::mirror0 {
+namespace kagami::app {
 
 /// Changes the level when a script asks for it (docs/gameplay.md §5): the world stands still while
 /// the assets load.
 class LevelLoader {
 public:
+    /// Loads `level` next, as if a script had asked for it.
+    void request(runtime::LoadLevel level) { request_ = std::move(level); }
     /// Frame boundary, after the ticks. Loads for `budgetSeconds` per call. A level that cannot be
     /// loaded is logged, and the world goes on.
     void update(runtime::World& world, runtime::AssetLibrary& assets, renderer::Renderer& renderer,
@@ -43,4 +46,4 @@ private:
     std::unique_ptr<render_2d::QuadBatcher> quads_;
 };
 
-} // namespace kagami::mirror0
+} // namespace kagami::app

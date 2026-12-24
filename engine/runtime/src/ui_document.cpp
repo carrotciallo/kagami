@@ -516,7 +516,9 @@ Result<void> binding(Value val, const std::string& path, UiBinding& out, const N
         return invalid(path + ".node", "unknown node id");
     }
     if (auto r = choice(yyjson_obj_get(val, "property"), path + ".property", out.property,
-                        {{"text", UiBindingProperty::Text}, {"value", UiBindingProperty::Value}});
+                        {{"text", UiBindingProperty::Text},
+                         {"value", UiBindingProperty::Value},
+                         {"shown", UiBindingProperty::Shown}});
         !r) {
         return r;
     }
@@ -670,6 +672,10 @@ Result<UiDocument> parseUiDocument(std::string_view source) {
                     auto& next = out.bindings.emplace_back();
                     if (auto result = binding(item, at, next, ids); !result) {
                         return result;
+                    }
+                    if (next.property == UiBindingProperty::Shown &&
+                        next.node == out.root.desc.id) {
+                        return invalid(at + ".property", "the root is always shown");
                     }
                     if (!bound.emplace(next.node, next.property).second) {
                         return invalid(at + ".property", "duplicate binding for node property");

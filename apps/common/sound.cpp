@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace kagami::mirror0 {
+namespace kagami::app {
 
 Sound::Sound(runtime::AudioPlayer loaded)
     : player(std::move(loaded)),
@@ -24,4 +24,4 @@ Result<std::unique_ptr<Sound>> openSound(JobSystem& jobs) {
         });
 }
 
-} // namespace kagami::mirror0
+} // namespace kagami::app

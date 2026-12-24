@@ -34,6 +34,16 @@ Licenses as recorded in each model's `metadata.json` in KhronosGroup/glTF-Sample
 | `audio/fabian.khrtf` | FABIAN head-related transfer function database, F. Brinkmann et al., Audio Communication Group, TU Berlin, [DOI 10.14279/depositonce-5718.4](https://doi.org/10.14279/depositonce-5718.4). Changed: reduced to 25 × 72 directions, diffuse-field equalized, resampled to 48 kHz (docs/audio.md §2) | CC-BY-4.0 |
 | `acoustics/plucks.wav` and the scene around it | Authored for Kagami: synthesized notes, an 8 s loop | CC0-1.0 |
 
+## Gray-box diorama
+
+| Path | Source | License |
+| --- | --- | --- |
+| `diorama/*.luau`, `diorama/*.json` | Authored for Kagami: scripts, levels, sequences, UI, recorded input | Apache-2.0 |
+| `diorama/hero.glb`, `diorama/bell.glb` | Authored for Kagami: generated meshes and clips, no outside source | CC0-1.0 |
+| `diorama/*.wav`, `diorama/*.png` | Authored for Kagami: synthesized sounds and two music loops, drawn UI images | CC0-1.0 |
+
+Its fonts are those below, found through `kagami_cook --search-path`.
+
 ## Fonts
 
 Bundled fonts for text shaping and the MSDF glyph atlas (Charter §14.3, Phase 8). The Noto fonts

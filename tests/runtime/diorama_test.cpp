@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+// Gate P-diorama (docs/gameplay.md §10): a minute of recorded input plays both levels of
+// assets/diorama to the end, twice with equal hashes, across a rollback and from the journal.
+#include "input_track.hpp"
+
+#include <kagami/core/jobs.hpp>
+#include <kagami/platform/system.hpp>
+#include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/ui_document.hpp>
+#include <kagami/runtime/world.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <iterator>
+#include <memory>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace kagami::runtime {
+namespace {
+
+std::string sourceText(std::string_view name) {
+    const auto bytes = platform::readFile(std::filesystem::path(KAGAMI_DIORAMA_SOURCE_DIR) / name);
+    REQUIRE(bytes.has_value());
+    std::string text;
+    std::ranges::transform(*bytes, std::back_inserter(text),
+                           [](std::byte byte) { return std::to_integer<char>(byte); });
+    return text;
+}
+
+ActionMap actionMap() {
+    auto actions = diorama::actionMap();
+    REQUIRE(actions.has_value());
+    return std::move(*actions);
+}
+
+diorama::InputTrack playthrough() {
+    auto track = diorama::InputTrack::parse(sourceText("playthrough.json"), actionMap());
+    INFO((track ? std::string{} : track.error().message));
+    REQUIRE(track.has_value());
+    return std::move(*track);
+}
+
+std::unique_ptr<SimulationLibrary> openLibrary() {
+    auto library = SimulationLibrary::open(KAGAMI_DIORAMA_ASSET_DIR);
+    REQUIRE(library.has_value());
+    return std::make_unique<SimulationLibrary>(std::move(*library));
+}
+
+Guid sceneNamed(std::string_view name) {
+    const auto assets = AssetLibrary::open(KAGAMI_DIORAMA_ASSET_DIR);
+    REQUIRE(assets.has_value());
+    const auto* entry = assets->manifest().findByName(name);
+    REQUIRE(entry != nullptr);
+    return entry->guid;
+}
+
+/// The application without its window: it applies the input and loads the levels asked for.
+struct Game {
+    explicit Game(JobSystem* jobs = nullptr)
+        : library(openLibrary()), track(playthrough()), world([&] {
+              auto created = World::create(Registry{}, jobs, library.get());
+              REQUIRE(created.has_value());
+              return std::move(*created);
+          }()) {
+        load({.scene = sceneNamed("garden"), .keep = {}});
+    }
+
+    void load(const LoadLevel& level) {
+        const auto loaded = world.apply(level);
+        INFO((loaded ? std::string{} : loaded.error().message));
+        REQUIRE(loaded.has_value());
+        levels.push_back(level.scene);
+    }
+
+    void step() {
+        REQUIRE(world.apply(SetActionState{track.at(world.tickIndex())}).has_value());
+        world.tick();
+        hashes.push_back(world.stateHash());
+        if (const auto request = world.takeLevelRequest()) {
+            load(*request);
+        }
+    }
+
+    [[nodiscard]] double value(std::size_t slot) const {
+        const auto read =
+            world.readUiValue(UiBindingSource::Luau, "director", std::to_string(slot));
+        REQUIRE(read.has_value());
+        return static_cast<double>(std::get<float>(*read));
+    }
+
+    std::unique_ptr<SimulationLibrary> library;
+    diorama::InputTrack track;
+    World world;
+    std::vector<std::uint64_t> hashes;
+    std::vector<Guid> levels;
+};
+
+} // namespace
+
+TEST_CASE("P-diorama: a minute of recorded input plays the game to its end") {
+    auto jobs = JobSystem::create({.workerCount = 4});
+    REQUIRE(jobs.has_value());
+    Game game;
+    REQUIRE(game.track.ticks() >= 60U * World::kTicksPerSecond);
+    bool doorOpened = false;
+    bool finished = false;
+    const auto playTo = [&](std::uint64_t tick) {
+        while (game.world.tickIndex() < tick) {
+            game.step();
+            doorOpened = doorOpened || game.value(1) == game.value(2);
+            finished = finished || game.value(5) == 1.0;
+        }
+    };
+    playTo(game.track.ticks() / 2);
+    const Snapshot middle = game.world.snapshot();
+    playTo(game.track.ticks());
+    for (const ScriptError& error : game.world.scriptErrors()) {
+        FAIL_CHECK(error.tick << ": " << error.message);
+    }
+    CHECK(doorOpened);
+    CHECK(finished);
+    // The closing card leads back to the start.
+    CHECK(game.levels ==
+          std::vector{sceneNamed("garden"), sceneNamed("study"), sceneNamed("garden")});
+
+    Game again(jobs->get());
+    for (std::uint64_t tick = 0; tick < again.track.ticks(); ++tick) {
+        again.step();
+    }
+    CHECK(again.hashes == game.hashes);
+
+    const auto replayed =
+        World::replay(middle, game.world.journal(), game.track.ticks() - middle.tick, nullptr,
+                      game.library.get());
+    INFO((replayed ? std::string{} : replayed.error().message));
+    REQUIRE(replayed.has_value());
+    CHECK(std::ranges::equal(*replayed, game.hashes | std::views::drop(middle.tick)));
+}
+
+TEST_CASE("the diorama saves and restores a level in play") {
+    Game game;
+    for (int i = 0; i < 600; ++i) {
+        game.step();
+    }
+    const double found = game.value(1);
+    CHECK(found > 0.0);
+    const auto saved = game.world.saveState();
+    REQUIRE(saved.has_value());
+    REQUIRE(game.world.apply(LoadLevel{.scene = sceneNamed("garden"), .keep = {}}).has_value());
+    CHECK(game.value(1) == 0.0);
+    REQUIRE(game.world.apply(RestoreState{*saved}).has_value());
+    CHECK(game.value(1) == found);
+    CHECK(saved->removed.size() == static_cast<std::size_t>(found));
+}
+
+TEST_CASE("the interface of the diorama fits its actions") {
+    const auto document = parseUiDocument(sourceText("hud.ui.json"));
+    INFO((document ? std::string{} : document.error().message));
+    REQUIRE(document.has_value());
+    for (const UiDispatch& dispatch : document->dispatch) {
+        CHECK(actionMap().find(dispatch.target).has_value());
+    }
+}
+
+} // namespace kagami::runtime

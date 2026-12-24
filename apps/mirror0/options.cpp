@@ -9,22 +9,6 @@
 namespace kagami::mirror0 {
 namespace {
 
-[[nodiscard]] std::optional<rhi::ValidationMode> parseValidation(std::string_view text) {
-    if (text == "off") {
-        return rhi::ValidationMode::Off;
-    }
-    if (text == "core") {
-        return rhi::ValidationMode::Core;
-    }
-    if (text == "sync") {
-        return rhi::ValidationMode::Synchronization;
-    }
-    if (text == "gpuav") {
-        return rhi::ValidationMode::GpuAssisted;
-    }
-    return std::nullopt;
-}
-
 [[nodiscard]] std::optional<renderer::GiRate> parseGiRate(std::string_view text) {
     if (text == "full") {
         return renderer::GiRate::Full;
@@ -47,22 +31,6 @@ namespace {
     }
     if (text == "ultra") {
         return renderer::FogGrid::Ultra;
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] std::optional<renderer::QualityTier> parseQuality(std::string_view text) {
-    if (text == "low") {
-        return renderer::QualityTier::Low;
-    }
-    if (text == "medium") {
-        return renderer::QualityTier::Medium;
-    }
-    if (text == "high") {
-        return renderer::QualityTier::High;
-    }
-    if (text == "ultra") {
-        return renderer::QualityTier::Ultra;
     }
     return std::nullopt;
 }
@@ -135,7 +103,7 @@ constexpr float kMaxPanRate = 6.2831853F;
 
 /// A post-processing intensity in [0, 1].
 [[nodiscard]] std::optional<float> parseIntensity(std::string_view text) {
-    const auto value = parseNumber<float>(text);
+    const auto value = app::parseNumber<float>(text);
     return value && *value >= 0.0F && *value <= 1.0F ? value : std::nullopt;
 }
 
@@ -235,20 +203,20 @@ Result<Options> parseOptions(std::span<const char* const> args) {
             options.offscreen = true;
             consumed = false;
         } else if (arg == "--frames") {
-            const auto n = parseNumber<std::uint64_t>(next);
+            const auto n = app::parseNumber<std::uint64_t>(next);
             valid = n.has_value();
             options.frames = n.value_or(0);
         } else if (arg == "--origin-km") {
-            const auto km = parseNumber<double>(next);
+            const auto km = app::parseNumber<double>(next);
             valid = km.has_value();
             options.originKm = km.value_or(0.0);
         } else if (arg == "--validation") {
-            const auto mode = parseValidation(next);
+            const auto mode = app::parseValidation(next);
             valid = mode.has_value();
             options.validation = mode.value_or(rhi::ValidationMode::Off);
         } else if (arg == "--quality") {
             // Later flags can override individual settings.
-            const auto tier = parseQuality(next);
+            const auto tier = app::parseQuality(next);
             valid = tier.has_value();
             const auto selected = tier.value_or(renderer::QualityTier::High);
             options.giRate = renderer::qualityGiRate(selected);
@@ -264,7 +232,7 @@ Result<Options> parseOptions(std::span<const char* const> args) {
             valid = grid.has_value();
             options.fogGrid = grid.value_or(renderer::FogGrid::High);
         } else if (arg == "--pan") {
-            const auto rate = parseNumber<float>(next);
+            const auto rate = app::parseNumber<float>(next);
             valid = rate && std::abs(*rate) <= kMaxPanRate;
             options.pan = rate.value_or(0.0F);
         } else if (float* intensity = postOption(options, arg)) {

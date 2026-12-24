@@ -152,7 +152,7 @@ void UiTree::Impl::arrange(Placement entry, std::vector<Placement>& pending) {
 }
 
 void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
-                             std::vector<Placement>& pending) {
+                             std::vector<Placement>& pending) const {
     const auto logical = node.logical;
     const float rowHeight = std::max(1.0F, node.desc.rowHeight);
     const float inset = node.desc.style.padding;
@@ -163,6 +163,9 @@ void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
         visibleUiRows(node.children.size(), rowHeight, node.scroll, viewportHeight);
     for (std::size_t i = visible.begin; i < visible.end; ++i) {
         const auto child = node.children[i];
+        if (!nodes.get(child)->desc.shown) {
+            continue; // Its row stays empty.
+        }
         const float rowTop = static_cast<float>(i) * rowHeight;
         const UiRect box{logical.x + inset, logical.y + inset + rowTop - node.scroll,
                          std::max(0.0F, logical.width - (inset * 2.0F)), rowHeight};
@@ -202,9 +205,10 @@ UiLayoutChild UiTree::Impl::measureContent(const UiNodeRecord& node) const {
     float cross = 0.0F;
     bool first = true;
     for (const auto id : node.children) {
-        const auto& child = nodes.get(id)->measured.size;
+        const auto& record = *nodes.get(id);
+        const auto& child = record.measured.size;
         const auto& limits = child.style;
-        if (limits.absolute) {
+        if (limits.absolute || !record.desc.shown) {
             continue;
         }
         const float width =
@@ -277,7 +281,10 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
     std::vector<UiLayoutChild> children;
     children.reserve(node.children.size());
     for (const auto child : node.children) {
-        children.push_back(measure(child, innerWidth));
+        if (nodes.get(child)->desc.shown) {
+            node.laidOut.push_back(child);
+            children.push_back(measure(child, innerWidth));
+        }
     }
     if (scrollable) {
         flow.direction = UiDirection::Column;
@@ -296,9 +303,7 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
         if (scrollable) {
             position.y -= node.scroll;
         }
-        const auto child = node.children[i];
-        node.laidOut.push_back(child);
-        pending.push_back(Placement{child, position, childClip});
+        pending.push_back(Placement{node.laidOut[i], position, childClip});
     }
 }
 

@@ -1,0 +1,29 @@
+{
+  "schema_version": 25,
+  "resources": {},
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {"value": "burst"},
+        "Transform": {"position": [0.0, 0.0, 0.0]},
+        "ParticleEmitter": {
+          "rate": 160,
+          "lifetime": 0.7,
+          "speed": 2.2,
+          "coneAngle": 1.2,
+          "acceleration": [0, -3, 0],
+          "sizeStart": 0.11,
+          "sizeEnd": 0.02,
+          "colorStart": [1, 0.7, 0.3],
+          "colorEnd": [1, 0.35, 0.1],
+          "opacityStart": 1,
+          "opacityEnd": 0,
+          "emission": [24000, 12000, 3000]
+        },
+        "Script": {"name": "a1ef5b4a-cffb-591c-8380-297c76aeaf84"},
+        "ScriptState": {"values": [0, 0, 0, 0, 0, 0, 0, 0]}
+      }
+    }
+  ]
+}

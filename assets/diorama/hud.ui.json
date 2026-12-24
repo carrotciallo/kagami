@@ -1,0 +1,136 @@
+{
+  "defaultLocale": "en",
+  "locales": {
+    "en": {
+      "lights": "Lights",
+      "goal.garden": "Collect the lights to open the door",
+      "goal.door": "Go through the door",
+      "goal.study": "Ring the bell on the pedestal",
+      "hint": "WASD move   Shift run   Space jump   E use   Q/R turn view   V camera   L language",
+      "end.title": "The study is lit",
+      "end.text": "Thank you for playing this gray-box diorama.",
+      "again": "Play again"
+    },
+    "zh": {
+      "lights": "灯火",
+      "goal.garden": "收集灯火，打开大门",
+      "goal.door": "穿过大门",
+      "goal.study": "敲响台座上的铃",
+      "hint": "WASD 移动   Shift 奔跑   空格 跳跃   E 使用   Q/R 转动视角   V 切换镜头   L 语言",
+      "end.title": "书房亮起来了",
+      "end.text": "感谢游玩这个灰盒微缩场景。",
+      "again": "再玩一次"
+    }
+  },
+  "root": {
+    "kind": "box",
+    "id": "root",
+    "paint": {"fill": "#00000000", "border": "#00000000"},
+    "style": {"padding": 24, "direction": "column"},
+    "children": [
+      {
+        "kind": "box",
+        "id": "status",
+        "paint": {"fill": "#00000000", "border": "#00000000"},
+        "style": {"direction": "row", "crossAlign": "start", "gap": 12},
+        "children": [
+          {
+            "kind": "image",
+            "id": "count",
+            "image": "7c10d5d6-7af9-5428-8cce-26ec2960ae26",
+            "slice": [14, 14, 14, 14],
+            "style": {"padding": 14, "gap": 8, "direction": "row", "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "image",
+                "id": "icon",
+                "image": "5263c4da-a690-54d4-afd4-d7753f34e9f6",
+                "width": 26,
+                "height": 26
+              },
+              {"kind": "text", "id": "label", "textKey": "lights", "textSize": 18},
+              {"kind": "text", "id": "found", "textSize": 18, "textColor": "#FFC460"},
+              {"kind": "text", "id": "of", "text": "/", "textSize": 18},
+              {"kind": "text", "id": "total", "textSize": 18}
+            ]
+          },
+          {
+            "kind": "image",
+            "id": "goal",
+            "image": "7c10d5d6-7af9-5428-8cce-26ec2960ae26",
+            "slice": [14, 14, 14, 14],
+            "style": {"padding": 14, "gap": 8, "direction": "column"},
+            "children": [
+              {"kind": "text", "id": "goal garden", "textKey": "goal.garden", "textSize": 18},
+              {"kind": "text", "id": "goal door", "textKey": "goal.door", "textSize": 18},
+              {"kind": "text", "id": "goal study", "textKey": "goal.study", "textSize": 18}
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "middle",
+        "paint": {"fill": "#00000000", "border": "#00000000"},
+        "style": {"grow": 1, "direction": "column", "mainAlign": "center", "crossAlign": "center"},
+        "children": [
+          {
+            "kind": "image",
+            "id": "card",
+            "image": "7c10d5d6-7af9-5428-8cce-26ec2960ae26",
+            "slice": [14, 14, 14, 14],
+            "style": {"padding": 26, "gap": 16, "direction": "column", "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "text",
+                "id": "end title",
+                "textKey": "end.title",
+                "textSize": 30,
+                "textColor": "#FFC460"
+              },
+              {"kind": "text", "id": "end text", "textKey": "end.text", "textSize": 18},
+              {
+                "kind": "button",
+                "id": "again",
+                "textKey": "again",
+                "textSize": 18,
+                "height": 40,
+                "width": 180,
+                "paint": {"fill": "#C85A18", "radius": 8}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "footer",
+        "paint": {"fill": "#00000000", "border": "#00000000"},
+        "style": {"direction": "row", "maxWidth": 760},
+        "children": [
+          {
+            "kind": "text",
+            "id": "hint",
+            "textKey": "hint",
+            "textSize": 14,
+            "textColor": "#FFFFFFB0",
+            "width": 1,
+            "style": {"grow": 1},
+            "overflow": "ellipsis"
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [
+    {"node": "found", "property": "text", "source": "luau", "entity": "director", "key": "1"},
+    {"node": "total", "property": "text", "source": "luau", "entity": "director", "key": "2"},
+    {"node": "status", "property": "shown", "source": "luau", "entity": "director", "key": "3"},
+    {"node": "footer", "property": "shown", "source": "luau", "entity": "director", "key": "3"},
+    {"node": "card", "property": "shown", "source": "luau", "entity": "director", "key": "5"},
+    {"node": "goal garden", "property": "shown", "source": "luau", "entity": "director", "key": "6"},
+    {"node": "goal door", "property": "shown", "source": "luau", "entity": "director", "key": "7"},
+    {"node": "goal study", "property": "shown", "source": "luau", "entity": "director", "key": "8"}
+  ],
+  "dispatch": [{"node": "again", "event": "activate", "action": "restart"}]
+}
