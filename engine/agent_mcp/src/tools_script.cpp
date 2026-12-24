@@ -34,17 +34,10 @@ using runtime::cooked::AssetType;
 }
 
 /// The values of an array of up to 8 numbers; the rest are 0.
-[[nodiscard]] std::optional<runtime::ScriptState> stateOf(yyjson_val const* value) {
+[[nodiscard]] runtime::ScriptState stateOf(yyjson_val const* value) {
     runtime::ScriptState state{};
-    if (!yyjson_is_arr(value) || yyjson_arr_size(value) > state.values.size()) {
-        return std::nullopt;
-    }
     for (std::size_t i = 0; i < yyjson_arr_size(value); ++i) {
-        yyjson_val const* item = yyjson_arr_get(value, i);
-        if (!yyjson_is_num(item)) {
-            return std::nullopt;
-        }
-        state.values.at(i) = yyjson_get_num(item);
+        state.values.at(i) = yyjson_get_num(yyjson_arr_get(value, i));
     }
     return state;
 }
@@ -67,7 +60,7 @@ using runtime::cooked::AssetType;
         const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
         yyjson_val const* value = yyjson_obj_iter_get_val(key);
         const auto parameter = graph.findParameter(name);
-        if (!parameter || !yyjson_is_num(value)) {
+        if (!parameter) {
             return makeError(ErrorCode::InvalidArgument,
                              std::format("parameters are numbers named {}; got \"{}\"",
                                          listed(graph.parameters, std::identity{}), name));
@@ -80,13 +73,10 @@ using runtime::cooked::AssetType;
 } // namespace
 
 ToolOutput Session::loadScript(const ToolCall& call) {
-    const auto name = json::string(call.args, "name");
-    const auto source = json::string(call.args, "source");
-    if (!name || !source) {
-        return toolError("script_load needs a name and a source");
-    }
+    const std::string_view name = json::requireString(call.args, "name");
+    const std::string_view source = json::requireString(call.args, "source");
     auto applied =
-        apply(runtime::SetScript{.name = std::string(*name), .source = std::string(*source)});
+        apply(runtime::SetScript{.name = std::string(name), .source = std::string(source)});
     if (!applied) {
         return toolError(applied.error().message);
     }
@@ -121,32 +111,19 @@ ToolOutput Session::spawnPrefab(const ToolCall& call) {
     }
     runtime::SpawnPrefab command{.prefab = *prefab};
     if (yyjson_obj_get(call.args, "position") != nullptr) {
-        const auto p = json::numbers<3>(call.args, "position");
-        if (!p) {
-            return toolError("position must be 3 numbers");
-        }
-        command.position = {(*p)[0], (*p)[1], (*p)[2]};
+        const auto p = json::requireNumbers<3>(call.args, "position");
+        command.position = {p[0], p[1], p[2]};
     }
     if (yyjson_obj_get(call.args, "rotation") != nullptr) {
-        const auto q = json::numbers<4>(call.args, "rotation");
-        if (!q) {
-            return toolError("rotation must be a quaternion [x,y,z,w]");
-        }
-        command.rotation = {static_cast<float>((*q)[0]), static_cast<float>((*q)[1]),
-                            static_cast<float>((*q)[2]), static_cast<float>((*q)[3])};
+        const auto q = json::requireNumbers<4>(call.args, "rotation");
+        command.rotation = {static_cast<float>(q[0]), static_cast<float>(q[1]),
+                            static_cast<float>(q[2]), static_cast<float>(q[3])};
     }
     if (yyjson_obj_get(call.args, "name") != nullptr) {
-        const auto name = json::string(call.args, "name");
-        if (!name) {
-            return toolError("name must be a string");
-        }
-        command.name = std::string(*name);
+        command.name = std::string(json::requireString(call.args, "name"));
     }
     if (yyjson_val const* state = yyjson_obj_get(call.args, "state"); state != nullptr) {
         command.state = stateOf(state);
-        if (!command.state) {
-            return toolError("state must be an array of at most 8 numbers");
-        }
     }
     return idResult(apply(command));
 }
@@ -244,20 +221,13 @@ ToolOutput Session::sendMessage(const ToolCall& call) {
     if (!entity) {
         return toolError(entity.error().message);
     }
-    const auto name = json::string(call.args, "name");
-    if (!name) {
-        return toolError("script_send needs the name of the message");
+    runtime::SendMessage command{.entity = *entity,
+                                 .name = std::string(json::requireString(call.args, "name"))};
+    if (const auto value = json::number(call.args, "value")) {
+        command.value = *value;
     }
-    runtime::SendMessage command{.entity = *entity, .name = std::string(*name)};
-    for (const auto& [key, field] :
-         {std::pair{"value", &command.value}, std::pair{"delay", &command.delay}}) {
-        if (yyjson_obj_get(call.args, key) != nullptr) {
-            const auto number = json::number(call.args, key);
-            if (!number) {
-                return toolError(std::format("{} must be a number", key));
-            }
-            *field = *number;
-        }
+    if (const auto delay = json::number(call.args, "delay")) {
+        command.delay = *delay;
     }
     return idResult(apply(command));
 }

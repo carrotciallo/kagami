@@ -203,6 +203,9 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     if (!yyjson_is_obj(args)) {
         return toolError("arguments must be a JSON object");
     }
+    if (auto valid = validateArguments(*tool, args); !valid) {
+        return toolError(valid.error().message);
+    }
     const ToolCall call{.args = args};
     switch (tool->handler) {
     case Handler::Describe:

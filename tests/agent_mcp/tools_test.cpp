@@ -313,8 +313,8 @@ TEST_CASE("sim_step runs ticks for hosts that do not advance the simulation") {
         room.world.registry().get<runtime::ScriptState>(runtime::entityFromPacked(id));
     REQUIRE(state != nullptr);
     CHECK(state->values[0] == 3.0);
-    CHECK(room.error("sim_step", R"({"ticks":0})").contains("[1, 600]"));
-    CHECK(room.error("sim_step", R"({"ticks":1.5})").contains("[1, 600]"));
+    CHECK(room.error("sim_step", R"({"ticks":0})").contains("ticks"));
+    CHECK(room.error("sim_step", R"({"ticks":1.5})").contains("ticks"));
     room.ok("txn_begin");
     CHECK(room.error("sim_step", R"({"ticks":1})").contains("transaction"));
     room.ok("txn_rollback");
@@ -428,6 +428,48 @@ TEST_CASE("scripts load over MCP, run each tick and report their failures") {
     Room readOnly(Policy{.sceneEdit = false});
     CHECK(readOnly.error("script_load", R"({"name":"x","source":""})")
               .contains("scene edit capability"));
+}
+
+TEST_CASE("tool calls reject mistyped, missing and unknown arguments against the catalog") {
+    const test::ScratchDir dir("mcp-arg-validation");
+    const auto library = test::CollisionAssets(dir.path()).open();
+    Room room({}, library.get());
+    auto assets = runtime::AssetLibrary::open(dir.path());
+    REQUIRE(assets.has_value());
+    room.assets = std::move(*assets);
+    floorOf(room);
+    const std::uint64_t a = room.spawnBox("hero", 0.0, 2.0, 0.0, false);
+    const std::uint64_t b = room.spawnBox("anchor", 3.0, 2.0, 0.0, false);
+    const std::string sceneGuid = toString(test::kCrates);
+
+    // Every case from #339 fails instead of silently falling back to defaults or dropping fields.
+    CHECK(room.error("level_load", std::format(R"({{"scene":"{}","keep":"hero"}})", sceneGuid))
+              .contains("keep"));
+    CHECK(room.world.registry().alive(runtime::entityFromPacked(a))); // World was not replaced.
+    CHECK(room.error("animate", std::format(R"({{"id":{},"root_motion":1}})", a))
+              .contains("root_motion"));
+    CHECK(
+        room.error("query_raycast", R"({"origin":[0,5,0],"direction":[0,-1,0],"max_distance":"5"})")
+            .contains("max_distance"));
+    CHECK(room.error("layout_next_to",
+                     std::format(R"({{"id":{},"anchor":{},"side":"+x","gap":"1"}})", a, b))
+              .contains("gap"));
+
+    // Unknown/misspelled optional arguments and extra arguments on zero-arg tools are rejected.
+    CHECK(room.error("scene_describe", R"({"extra":1})").contains("unknown argument 'extra'"));
+    CHECK(room.error("layout_next_to",
+                     std::format(R"({{"id":{},"anchor":{},"side":"+x","gapp":0.5}})", a, b))
+              .contains("unknown argument 'gapp'"));
+    CHECK(room.error("level_load", std::format(R"({{"scene":"{}","kep":["hero"]}})", sceneGuid))
+              .contains("unknown argument 'kep'"));
+    CHECK(room.error("query_raycast", R"({"origin":[0,5,0],"direction":[0,-1,0],"max_dist":10})")
+              .contains("unknown argument 'max_dist'"));
+
+    // Nested element and map value type errors are caught too.
+    CHECK(room.error("level_load", std::format(R"({{"scene":"{}","keep":[true]}})", sceneGuid))
+              .contains("keep[0]"));
+    CHECK(room.error("animate", std::format(R"({{"id":{},"parameters":{{"speed":"fast"}}}})", a))
+              .contains("parameters.speed"));
 }
 
 } // namespace

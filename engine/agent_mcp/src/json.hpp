@@ -3,6 +3,7 @@
 
 // Thin RAII and accessor helpers over yyjson for the MCP server.
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/json.hpp>
 #include <kagami/core/math.hpp>
 
@@ -52,6 +53,13 @@ using kagami::json::read;
     return yyjson_is_num(v) ? std::optional(yyjson_get_num(v)) : std::nullopt;
 }
 
+/// Number member already verified by catalog schema validation.
+[[nodiscard]] inline double requireNumber(yyjson_val const* obj, const char* key) {
+    yyjson_val const* v = yyjson_obj_get(obj, key);
+    KAGAMI_ASSERT(yyjson_is_num(v), "schema-validated argument must be a number");
+    return yyjson_get_num(v);
+}
+
 [[nodiscard]] inline std::optional<std::string_view> string(yyjson_val const* obj,
                                                             const char* key) {
     yyjson_val const* v = yyjson_obj_get(obj, key);
@@ -59,6 +67,13 @@ using kagami::json::read;
         return std::nullopt;
     }
     return std::string_view(yyjson_get_str(v), yyjson_get_len(v));
+}
+
+/// String member already verified by catalog schema validation.
+[[nodiscard]] inline std::string_view requireString(yyjson_val const* obj, const char* key) {
+    yyjson_val const* v = yyjson_obj_get(obj, key);
+    KAGAMI_ASSERT(yyjson_is_str(v), "schema-validated argument must be a string");
+    return {yyjson_get_str(v), yyjson_get_len(v)};
 }
 
 /// Fixed-size numeric array.
@@ -74,6 +89,21 @@ template <std::size_t N>
         if (!yyjson_is_num(item)) {
             return std::nullopt;
         }
+        out.at(i) = yyjson_get_num(item);
+    }
+    return out;
+}
+
+/// Fixed-size numeric array already verified by catalog schema validation.
+template <std::size_t N>
+[[nodiscard]] std::array<double, N> requireNumbers(yyjson_val const* obj, const char* key) {
+    yyjson_val const* v = yyjson_obj_get(obj, key);
+    KAGAMI_ASSERT(yyjson_is_arr(v) && yyjson_arr_size(v) == N,
+                  "schema-validated argument must be a numeric array");
+    std::array<double, N> out{};
+    for (std::size_t i = 0; i < N; ++i) {
+        yyjson_val const* item = yyjson_arr_get(v, i);
+        KAGAMI_ASSERT(yyjson_is_num(item), "schema-validated array item must be a number");
         out.at(i) = yyjson_get_num(item);
     }
     return out;

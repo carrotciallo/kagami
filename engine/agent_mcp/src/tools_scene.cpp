@@ -454,10 +454,7 @@ ToolOutput Session::spawn(const ToolCall& call) {
 }
 
 ToolOutput Session::step(const ToolCall& call) const {
-    const auto ticks = json::number(call.args, "ticks");
-    if (!ticks || *ticks < 1.0 || *ticks > 600.0 || *ticks != std::floor(*ticks)) {
-        return toolError("ticks must be an integer in [1, 600]");
-    }
+    const auto ticks = static_cast<int>(yyjson_get_uint(yyjson_obj_get(call.args, "ticks")));
     runtime::World& world = *targets_.world;
     if (world.transactionOpen()) {
         return toolError("ticks pause while a transaction is open; commit or roll it back");
@@ -468,7 +465,7 @@ ToolOutput Session::step(const ToolCall& call) const {
             uiInput = std::move(result);
         }
     };
-    for (int i = 0; i < static_cast<int>(*ticks); ++i) {
+    for (int i = 0; i < ticks; ++i) {
         if (targets_.ui != nullptr) {
             // Everything queued is due: this host has no clock running between calls.
             keep(targets_.ui->applyInput(world, *targets_.input,
