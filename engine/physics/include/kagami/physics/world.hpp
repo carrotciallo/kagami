@@ -262,6 +262,10 @@ struct Bounds {
 struct WorldDesc {
     std::uint32_t maxBodies = 16384;
     std::uint32_t maxCharacters = 256;
+    /// 0 derives from maxBodies (max(4 * maxBodies, 1024) pairs, max(2 * maxBodies, 512)
+    /// contact constraints).
+    std::uint32_t maxBodyPairs = 0;
+    std::uint32_t maxContactConstraints = 0;
     Vec3 gravity{0.0F, -9.81F, 0.0F};
 };
 
@@ -319,8 +323,9 @@ public:
 
     /// One fixed step: every character in id order (with its entry of `moves`, or no input),
     /// then the bodies. Characters touching a body removed or placed since the last step first
-    /// refresh their contacts and ground state.
-    void step(float seconds, std::span<const CharacterMove> moves);
+    /// refresh their contacts and ground state. Fails if Jolt overflows its body-pair, contact
+    /// constraint or manifold cache limits.
+    [[nodiscard]] Result<void> step(float seconds, std::span<const CharacterMove> moves);
 
     /// The contacts of the last step between pairs with a sensor or a body that reports contacts,
     /// sorted by (a, b). A pair that fell asleep touching keeps touching. Edits since the step do

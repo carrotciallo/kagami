@@ -77,7 +77,7 @@ struct Count {
 Count run(physics::World& world, int ticks) {
     Count count;
     for (int tick = 0; tick < ticks; ++tick) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         for (const ContactEvent& event : world.contacts()) {
             count.enter += event.phase == ContactPhase::Enter ? 1 : 0;
             count.stay += event.phase == ContactPhase::Stay ? 1 : 0;
@@ -143,7 +143,7 @@ public:
             world.removeBody(physics::BodyId{12});
             add(world, smaller);
         }
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
     }
 
     /// The saved state, with the events, after each tick.
@@ -235,7 +235,7 @@ TEST_CASE("a landing crate enters once, stays while it sleeps, and exits once") 
         float speed = 0.0F;
         while (world.contacts().empty()) {
             speed = -world.bodyState(body).linearVelocity.y;
-            world.step(kDt, {});
+            REQUIRE(world.step(kDt, {}).has_value());
         }
         const ContactEvent hit = only(world, 7, 9);
         CHECK(hit.phase == ContactPhase::Enter);
@@ -259,7 +259,7 @@ TEST_CASE("a landing crate enters once, stays while it sleeps, and exits once") 
 
         world.removeBody(floor);
         CHECK(world.contacts().size() == 1); // Still the last step's.
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         CHECK(only(world, 7, 9).phase == ContactPhase::Exit);
         CHECK(run(world, 30).exit == 0);
         CHECK(world.bodyState(body).pose.position.y < 0.0);
@@ -298,7 +298,7 @@ TEST_CASE("a sensor reports what passes through it and what sleeps in it") {
         CHECK(resting.phase == ContactPhase::Stay);
 
         world.teleport(body, {.position = {10.0, 0.5, 0.0}});
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         CHECK(only(world, 2, 3).phase == ContactPhase::Exit);
         world.teleport(body, box.pose);
         CHECK(run(world, 300).enter == 1);
@@ -321,7 +321,7 @@ TEST_CASE("a replaced body keeps its pairs through its user value") {
     wider.shape.halfExtents.x = 1.0F;
     wider.pose = at.pose;
     const physics::BodyId replaced = add(world, wider);
-    world.step(kDt, {});
+    REQUIRE(world.step(kDt, {}).has_value());
     const ContactEvent event = only(world, 1, 2);
     CHECK(event.phase == ContactPhase::Stay);
     CHECK(event.bodyB == replaced);
@@ -349,7 +349,7 @@ TEST_CASE("the material of an event is that of the touched triangle") {
                 .surface = {.material = kWood}, // Of the slot without a surface.
                 .user = 1});
     for (const std::uint64_t user : {2U, 3U}) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         const physics::BodyDesc ball{.shape = {.type = physics::ShapeType::Sphere, .radius = 0.25F},
                                      .pose = {.position = {user == 2 ? -2.0 : 2.0, 0.3, 0.0}},
                                      .user = user,
@@ -428,7 +428,7 @@ TEST_CASE("the impact of a swept ball counts once, at its speed") {
     float impulse = 0.0F;
     int enters = 0;
     for (int tick = 0; tick < 10; ++tick) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         for (const ContactEvent& event : world.contacts()) {
             impulse += event.impulse;
             enters += event.phase == ContactPhase::Enter ? 1 : 0;
