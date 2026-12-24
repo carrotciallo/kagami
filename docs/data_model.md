@@ -263,8 +263,8 @@ renderer. `reload()` is called at the frame boundary: when the manifest's modifi
 changed it re-reads the manifest and re-uploads every resident model whose content hash, or a
 dependency's, changed, and every standalone texture (gobos, particle textures) whose content
 hash changed. All uploads finish before any replacement is published, so a failed reload keeps
-the old manifest and bindings; the frame builder draws the new data from the next frame on, and
-a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The engine never links the cooker.
+the old manifest and bindings, and is not repeated until the manifest is written again; the frame
+builder draws the new data from the next frame on, and a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The engine never links the cooker.
 
 The Mirror-0 runtime glTF path and the hard-coded room setup are removed. The room and plinth
 are procmesh recipes, the four sample models are metas with a `"source"` found on the search

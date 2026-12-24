@@ -24,6 +24,10 @@ struct RendererTestAccess {
         return (mesh->positions.capacity() * sizeof(Vec3)) +
                (mesh->indices.capacity() * sizeof(std::uint32_t));
     }
+
+    [[nodiscard]] static std::uint32_t materialCount(const Renderer& renderer) {
+        return renderer.impl_->materials.size();
+    }
 };
 
 } // namespace kagami::renderer

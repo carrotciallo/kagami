@@ -134,8 +134,9 @@ public:
                                                double budgetSeconds);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model and standalone texture whose artifacts changed and returns how many were replaced;
-    /// on failure nothing is replaced. The images and meshes that were replaced stay allocated
-    /// until the next unload().
+    /// on failure nothing is replaced, and a manifest that was read is not tried again until the
+    /// file is written again. The images and meshes that were replaced stay allocated until the
+    /// next unload().
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
 
     /// The assets in the manifest that the scene `scene` and the entities `keep` of `registry`
@@ -229,8 +230,8 @@ private:
 
     std::filesystem::path directory_;
     Manifest manifest_;
-    std::filesystem::file_time_type manifestTime_;
-    Hash128 manifestHash_;
+    std::filesystem::file_time_type manifestTime_; ///< Of the file reload() read last.
+    Hash128 manifestHash_;                         ///< Of manifest_.
     std::vector<Asset> assets_;
     std::map<Guid, std::uint32_t> byGuid_; ///< Per-entity lookups every frame.
     struct ImageKey {
