@@ -19,6 +19,7 @@ namespace {
 World makeWorld(Registry registry = {}) {
     auto world = World::create(std::move(registry));
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     return std::move(*world);
 }
 

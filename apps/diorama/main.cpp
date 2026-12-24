@@ -262,10 +262,16 @@ template <typename T, typename Out>
 
 /// The input of the next tick, which ends at `tickEndNs`.
 void applyInput(Diorama& game, std::uint64_t tickEndNs) {
-    const auto applied =
-        game.track ? game.world->apply(runtime::SetActionState{game.track->at(game.trackTick++)})
-                         .transform([](const runtime::CommandResult&) {})
-                   : game.ui->applyInput(*game.world, *game.mapper, tickEndNs);
+    Result<void> applied;
+    if (game.track) {
+        const runtime::ActionState state = game.track->at(game.trackTick++);
+        if (state != game.world->actions()) {
+            applied = game.world->apply(runtime::SetActionState{state})
+                          .transform([](const runtime::CommandResult&) {});
+        }
+    } else {
+        applied = game.ui->applyInput(*game.world, *game.mapper, tickEndNs);
+    }
     if (!applied) {
         logWarn("input: {}", applied.error().message);
     }

@@ -49,6 +49,7 @@ struct Course {
 Course makeCourse() {
     auto created = World::create(Registry{});
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     Course course{.world = std::move(*created), .floor = {}, .sensor = {}, .character = {}};
     World& world = course.world;
     const auto box = [](const Vec3& halfExtents) {

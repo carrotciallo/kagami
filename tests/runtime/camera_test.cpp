@@ -27,6 +27,7 @@ World makeWorld(Registry registry = {}) {
     auto created = World::create(std::move(registry));
     INFO((created ? std::string{} : created.error().message));
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     return std::move(*created);
 }
 
@@ -325,6 +326,7 @@ TEST_CASE("cameras in a scene are the view from the start") {
     const auto library = output.open();
     auto created = World::create(Registry{}, nullptr, library.get());
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     REQUIRE(created->apply(LoadLevel{.scene = kStage}));
     CHECK(distance(created->camera().position, {5.0, 0.0, 2.0}) < 1e-6);
     CHECK(viewOf(*created).cuts == 1);

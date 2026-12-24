@@ -227,7 +227,38 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
-using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+/// Copyable heap box for large Command alternatives (SpawnEntity) so small entries such as
+/// SetActionState do not pay for SpawnEntity's footprint. Always holds a value.
+template <typename T>
+class Box {
+public:
+    Box() : value_(std::make_unique<T>()) {}
+    explicit Box(T value) : value_(std::make_unique<T>(std::move(value))) {}
+    Box(const Box& other) : value_(std::make_unique<T>(*other.value_)) {}
+    Box& operator=(const Box& other) {
+        if (this != &other) {
+            if (value_) {
+                *value_ = *other.value_;
+            } else {
+                value_ = std::make_unique<T>(*other.value_);
+            }
+        }
+        return *this;
+    }
+    Box(Box&&) noexcept = default;
+    Box& operator=(Box&&) noexcept = default;
+    ~Box() = default;
+
+    [[nodiscard]] T& operator*() noexcept { return *value_; }
+    [[nodiscard]] const T& operator*() const noexcept { return *value_; }
+    [[nodiscard]] T* operator->() noexcept { return value_.get(); }
+    [[nodiscard]] const T* operator->() const noexcept { return value_.get(); }
+
+private:
+    std::unique_ptr<T> value_;
+};
+
+using Command = std::variant<Box<SpawnEntity>, RemoveEntity, SetTransform, SetLight, SetCamera,
                              SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
                              CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
                              SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetSequence,
@@ -383,9 +414,16 @@ public:
         return registry_.resource<Environment>();
     }
 
-    /// Applies a command now (call at a frame boundary). Outside a transaction it is committed
-    /// to the journal immediately as a single-command transaction.
+    /// Applies a command now (call at a frame boundary). Outside a transaction it commits
+    /// immediately as a single-command transaction, and is appended to journal() when journaling()
+    /// is enabled.
     [[nodiscard]] Result<CommandResult> apply(const Command& command);
+    [[nodiscard]] Result<CommandResult> apply(const SpawnEntity& command) {
+        return apply(Command(Box<SpawnEntity>(command)));
+    }
+    [[nodiscard]] Result<CommandResult> apply(SpawnEntity&& command) {
+        return apply(Command(Box<SpawnEntity>(std::move(command))));
+    }
 
     /// ECS keys name scalar fields (e.g. Spin.radiansPerSecond); Luau keys name one-based
     /// numeric ScriptState slots on the named script entity (e.g. "1").
@@ -479,7 +517,13 @@ public:
     /// XXH3 over the registry's canonical stream, the scripts, the physics state, the action input
     /// and the pending messages.
     [[nodiscard]] std::uint64_t stateHash() const;
+    /// Command journaling is opt-in (off by default; on for MCP and replay recording).
+    void setJournaling(bool enabled) noexcept { journaling_ = enabled; }
+    [[nodiscard]] bool journaling() const noexcept { return journaling_; }
+    void clearJournal() noexcept { journal_.clear(); }
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
+    /// Monotonic id of the latest committed non-empty transaction (0 before the first).
+    [[nodiscard]] std::uint64_t transactions() const noexcept { return transactions_; }
     /// Increments on every applied command and rollback (renderer history resets, §21.2).
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
 
@@ -528,7 +572,9 @@ private:
     FixedStepClock clock_{kTicksPerSecond};
     std::uint64_t tickIndex_ = 0;
     std::uint64_t revision_ = 0;
-    std::uint64_t transactions_ = 0; ///< Committed transactions, journaled or not.
+    std::uint64_t transactions_ = 0; ///< Committed non-empty transactions, journaled or not.
+    bool journaling_ = false;
+    bool transactionCommands_ = false; ///< Whether the open transaction applied any command.
     bool paused_ = false;
 };
 

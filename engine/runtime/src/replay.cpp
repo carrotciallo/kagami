@@ -105,6 +105,12 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.persistent);
     read(in, c.transform);
 }
+void writeFields(BinaryWriter& out, const Box<SpawnEntity>& c) {
+    writeFields(out, *c);
+}
+void readFields(BinaryReader& in, Box<SpawnEntity>& c) {
+    readFields(in, *c);
+}
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
     write(out, c.entity);
 }

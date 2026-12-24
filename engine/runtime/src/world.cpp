@@ -403,7 +403,9 @@ Result<CommandResult> World::execute(const Command& command) {
                 }
                 removeEntity(registry_, physics_, messages_, c.entity);
                 return CommandResult{.entity = c.entity};
-            } else if constexpr (std::is_same_v<C, SpawnEntity> || std::is_same_v<C, SpawnPrefab>) {
+            } else if constexpr (std::is_same_v<C, Box<SpawnEntity>>) {
+                return spawn(*c);
+            } else if constexpr (std::is_same_v<C, SpawnPrefab>) {
                 return spawn(c);
             } else if constexpr (std::is_same_v<C, SendMessage>) {
                 return send(c);
@@ -441,10 +443,16 @@ Result<CommandResult> World::apply(const Command& command) {
         ++revision_; // Input is not a scene edit: renderer history stays valid.
     }
     if (snapshot_) {
-        pending_.push_back(command);
+        if (journaling_) {
+            pending_.push_back(command);
+        }
+        transactionCommands_ = true;
     } else {
-        journal_.push_back(
-            JournalEntry{.tick = tickIndex_, .transaction = ++transactions_, .command = command});
+        ++transactions_;
+        if (journaling_) {
+            journal_.push_back(
+                JournalEntry{.tick = tickIndex_, .transaction = transactions_, .command = command});
+        }
     }
     return result;
 }
@@ -454,6 +462,7 @@ Result<void> World::begin() {
         return makeError(ErrorCode::InvalidArgument, "a transaction is already open");
     }
     snapshot_ = snapshot();
+    transactionCommands_ = false;
     return {};
 }
 
@@ -461,12 +470,15 @@ Result<void> World::commit() {
     if (!snapshot_) {
         return makeError(ErrorCode::InvalidArgument, "no open transaction");
     }
-    ++transactions_;
-    for (Command& command : pending_) {
-        journal_.push_back(JournalEntry{
-            .tick = tickIndex_, .transaction = transactions_, .command = std::move(command)});
+    if (transactionCommands_) {
+        ++transactions_;
+        for (Command& command : pending_) {
+            journal_.push_back(JournalEntry{
+                .tick = tickIndex_, .transaction = transactions_, .command = std::move(command)});
+        }
     }
     pending_.clear();
+    transactionCommands_ = false;
     snapshot_.reset();
     ++revision_;
     return {};
@@ -493,6 +505,7 @@ Result<void> World::rollback() {
     snapshot_.reset();
     ++revision_;
     pending_.clear();
+    transactionCommands_ = false;
     return {};
 }
 
