@@ -84,6 +84,36 @@ std::vector<std::string> strings(yyjson_val const* array) {
     return out;
 }
 
+/// Reads an optional `doc` property: either a string or an array of lines (joined with '\n').
+Result<std::string> docText(const std::filesystem::path& file, yyjson_val const* object,
+                            std::string_view where) {
+    yyjson_val const* value = yyjson_obj_get(object, "doc");
+    if (value == nullptr) {
+        return std::string{};
+    }
+    if (yyjson_is_str(value)) {
+        return std::string(yyjson_get_str(value), yyjson_get_len(value));
+    }
+    if (!yyjson_is_arr(value)) {
+        return fail(file, std::format("{}: doc must be a string or an array of strings", where));
+    }
+    std::string out;
+    yyjson_val const* item = nullptr;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    yyjson_arr_foreach(value, index, max, item) {
+        if (!yyjson_is_str(item)) {
+            return fail(file,
+                        std::format("{}: doc must be a string or an array of strings", where));
+        }
+        if (index != 0) {
+            out += '\n';
+        }
+        out.append(yyjson_get_str(item), yyjson_get_len(item));
+    }
+    return out;
+}
+
 /// Shortest round-trip decimal for a float or double literal.
 std::string number(double value, bool isFloat) {
     std::string text =
@@ -170,8 +200,12 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
             return fail(file, "constant: unknown key '" + *key + "'");
         }
         Constant constant{.name = std::string(str(item, "name")),
-                          .type = std::string(str(item, "type")),
-                          .doc = std::string(str(item, "doc"))};
+                          .type = std::string(str(item, "type"))};
+        auto doc = docText(file, item, "constant " + constant.name);
+        if (!doc) {
+            return std::unexpected(doc.error());
+        }
+        constant.doc = std::move(*doc);
         if (yyjson_val const* bit = yyjson_obj_get(item, "bit")) {
             constant.isBit = true;
             constant.value = std::to_string(yyjson_get_uint(bit));
@@ -196,8 +230,12 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
         }
         Enum& entry =
             schema.enums.emplace_back(Enum{.name = std::string(str(item, "name")),
-                                           .doc = std::string(str(item, "doc")),
                                            .slangPrefix = std::string(str(item, "slang_prefix"))});
+        auto doc = docText(file, item, "enum " + entry.name);
+        if (!doc) {
+            return std::unexpected(doc.error());
+        }
+        entry.doc = std::move(*doc);
         yyjson_val const* value = nullptr;
         std::size_t valueIndex = 0;
         std::size_t valueMax = 0;
@@ -305,13 +343,17 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
         return fail(file, "struct: unknown key '" + *key + "'");
     }
     target.name = str(json, "name");
-    target.doc = str(json, "doc");
+    const std::string where = "struct " + target.name;
+    auto doc = docText(file, json, where);
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    target.doc = std::move(*doc);
     target.gpu = yyjson_get_bool(yyjson_obj_get(json, "gpu"));
     target.component = yyjson_get_bool(yyjson_obj_get(json, "component"));
     target.resource = yyjson_get_bool(yyjson_obj_get(json, "resource"));
     target.pushConstant = yyjson_get_bool(yyjson_obj_get(json, "push_constant"));
     target.stride = static_cast<std::uint32_t>(yyjson_get_uint(yyjson_obj_get(json, "stride")));
-    const std::string where = "struct " + target.name;
 
     std::uint32_t offset = 0;
     std::uint32_t paddings = 0;
