@@ -95,9 +95,11 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+    gStorageTextures[gParams.reactive][id.xy] = float4(0.0);
     uint2 vis = gStorageTexturesUint[gParams.visibility][id.xy].xy;
     if (vis.x == kInvalidInstance)
     {
+        gStorageTextures[gParams.motion][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.position][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(0.0);
