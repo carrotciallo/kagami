@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace kagami::platform {
@@ -29,6 +30,9 @@ enum class Durability : std::uint8_t {
 [[nodiscard]] Result<void> writeFileAtomic(const std::filesystem::path& path,
                                            std::span<const std::byte> data,
                                            Durability durability = Durability::Process);
+
+/// The language the user reads, as BCP 47 (`zh-CN`). Empty when the system does not say.
+[[nodiscard]] std::string userLocale();
 
 /// A Windows program without a console of its own writes stderr to that of its caller, if there is
 /// one. Nothing on other systems.
