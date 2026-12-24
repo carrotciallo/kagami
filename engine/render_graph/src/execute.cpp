@@ -329,8 +329,11 @@ Result<rhi::SyncPoint> RenderGraph::Impl::submitBatch(const RenderGraph& graph, 
         }
     }
     const std::array<rhi::CommandList, 1> lists{*list};
-    return device->submit(rhi::SubmitDesc{
-        .queue = batch.queue, .commandLists = lists, .waits = waitScratch, .swapchain = swapchain});
+    return device->submit(rhi::SubmitDesc{.queue = batch.queue,
+                                          .commandLists = lists,
+                                          .waits = waitScratch,
+                                          .swapchain = swapchain,
+                                          .acquireWaitStage = kSwapchainAcquireStage});
 }
 
 Result<void> RenderGraph::execute() {

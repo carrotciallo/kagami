@@ -26,6 +26,9 @@ kagami_add_module(NAME shader_lib LAYER 0 DEPS core)
 kagami_add_module(NAME rhi LAYER 1 DEPS core platform shader_lib)
 # Vulkan headers, volk and VMA stay private: only engine/rhi/src may see them (Charter §5).
 target_link_libraries(kagami_rhi PRIVATE kagami_volk kagami_vma)
+if(KAGAMI_SHIPPING)
+    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_SHIPPING=1)
+endif()
 
 # External SDK only; the feature runtime must be installed separately.
 set(KAGAMI_NGX_ROOT "" CACHE PATH "Optional NVIDIA DLSS SDK root (Linux x86-64)")

@@ -13,6 +13,10 @@
 
 namespace kagami::rg {
 
+// The acquire wait and the first swapchain image barrier share this execution stage.
+inline constexpr rhi::PipelineStage kSwapchainAcquireStage =
+    rhi::PipelineStage::ColorAttachmentOutput;
+
 enum class ResourceKind : std::uint8_t { Texture, Buffer, AccelerationStructure };
 
 struct Mapping {

@@ -303,6 +303,9 @@ struct SubmitDesc {
     std::span<const SyncPoint> waits;
     /// When valid, waits for the swapchain's acquired image and makes it presentable.
     SwapchainHandle swapchain;
+    /// Scope of the acquire wait only. Match the first swapchain layout barrier's source stage;
+    /// direct submissions without a narrower dependency keep AllCommands.
+    PipelineStage acquireWaitStage = PipelineStage::AllCommands;
 };
 
 class Device {

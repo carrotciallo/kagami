@@ -138,6 +138,7 @@ packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, 
 | Data | `--assets`, `--shaders`, defaults in the build tree | `<executable>/data` only |
 | MCP server, captures, performance runs, ImGui, Tracy | available | not linked |
 | Validation layers | `--validation` | never asked for |
+| GPU fault reports | native or fill-buffer pass breadcrumbs | native breadcrumbs only when supported; device fault info still collected |
 | Command line | all of the application, also `--selftest` | `--user-dir`, `--selftest [INPUT]`, `--windowed` |
 | Log | stderr | also `cache/log.txt`, the last run |
 | Symbols and paths | kept | stripped into a separate file. No path of the build machine: `-ffile-prefix-map`, on MSVC `/d1trimfile` and `/PDBALTPATH` |

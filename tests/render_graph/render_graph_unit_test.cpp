@@ -356,6 +356,12 @@ TEST_CASE("exports: presentation, queue hand-over and external waits") {
 
     // Same-layout read of the imported history needs no barrier (already visible).
     CHECK(barriersFor(plan.barriersBefore(plannedPass(plan, 0)), history.index).empty());
+    const auto acquire = barriersFor(plan.barriersBefore(plannedPass(plan, 0)), image.index);
+    REQUIRE(acquire.size() == 1);
+    CHECK((acquire[0].src.stages == PipelineStage::ColorAttachmentOutput));
+    CHECK((acquire[0].dst.stages == PipelineStage::ColorAttachmentOutput));
+    CHECK((acquire[0].oldLayout == TextureLayout::Undefined));
+    CHECK((acquire[0].newLayout == TextureLayout::ColorAttachment));
     const auto present = barriersFor(plan.releasesAfter(plannedPass(plan, 0)), image.index);
     REQUIRE(present.size() == 1);
     CHECK((present[0].oldLayout == TextureLayout::ColorAttachment));

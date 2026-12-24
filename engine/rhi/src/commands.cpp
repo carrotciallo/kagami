@@ -379,14 +379,17 @@ void CommandList::beginPass(std::string_view name) {
     KAGAMI_ASSERT(!s.inPass, "passes do not nest");
     KAGAMI_ASSERT(!s.inRendering, "beginPass() inside dynamic rendering");
     Device::Impl& d = *s.device;
-    FrameQueueState& queue = d.currentFrame().queues[static_cast<std::size_t>(s.queue)];
     s.inPass = true;
+    if (d.breadcrumbs.empty() && !d.debugUtils) {
+        return;
+    }
+    FrameQueueState& queue = d.currentFrame().queues[static_cast<std::size_t>(s.queue)];
     s.passIndex = queue.passesUsed;
     std::array<char, kMaxPassNameLength + 1> text{};
     const std::size_t length = std::min(name.size(), kMaxPassNameLength);
     std::memcpy(text.data(), name.data(), length);
     // Passes beyond the breadcrumb capacity still get debug labels, but no breadcrumbs.
-    if (queue.passesUsed < kMaxPassesPerQueueFrame) {
+    if (!d.breadcrumbs.empty() && queue.passesUsed < kMaxPassesPerQueueFrame) {
         PassName& entry = queue.passNames[queue.passesUsed];
         entry.text = text;
         entry.frame = d.frameIndex;
@@ -408,7 +411,7 @@ void CommandList::endPass() {
     if (d.debugUtils) {
         vkCmdEndDebugUtilsLabelEXT(s.commandBuffer);
     }
-    if (s.passIndex < kMaxPassesPerQueueFrame) {
+    if (!d.breadcrumbs.empty() && s.passIndex < kMaxPassesPerQueueFrame) {
         d.writeBreadcrumb(s.commandBuffer, s.queue, s.passIndex, true);
     }
     s.inPass = false;

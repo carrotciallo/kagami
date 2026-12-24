@@ -47,11 +47,15 @@ struct PipeWire {
 
 /// What the callbacks see. PipeWire calls onProcess on its real-time thread.
 struct Playback {
+    Playback(const PipeWire& pipeWire, AudioFeed& audioFeed) : api(pipeWire), feed(audioFeed) {}
+
     const PipeWire& api;
     AudioFeed& feed;
     pw_stream* stream = nullptr;
     std::atomic<std::uint64_t> blocks = 0;
-    std::atomic<bool> lost = false;
+    std::mutex stateMutex;
+    std::condition_variable_any stateChanged;
+    bool lost = false; // guarded by stateMutex; never read or written by onProcess
 };
 
 void onProcess(void* data) {
@@ -78,21 +82,25 @@ void onProcess(void* data) {
 
 void onState(void* data, pw_stream_state /*old*/, pw_stream_state state, const char* /*error*/) {
     if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
-        static_cast<Playback*>(data)->lost.store(true, std::memory_order_relaxed);
+        auto& playback = *static_cast<Playback*>(data);
+        {
+            const std::scoped_lock lock(playback.stateMutex);
+            playback.lost = true;
+        }
+        playback.stateChanged.notify_one();
     }
 }
 
 /// Until `stop`, an error, or no call for kAudioDeviceTimeout.
-void waitWhilePlaying(const Playback& playback, const std::stop_token& stop) {
-    std::mutex mutex;
-    std::condition_variable_any wake;
-    std::unique_lock lock(mutex);
+void waitWhilePlaying(Playback& playback, const std::stop_token& stop) {
+    // No PipeWire calls while holding this mutex: loopStop joins callbacks after we return.
+    std::unique_lock lock(playback.stateMutex);
     bool playing = true;
     while (playing) {
         const std::uint64_t seen = playback.blocks.load(std::memory_order_relaxed);
-        wake.wait_for(lock, stop, kAudioDeviceTimeout,
-                      [&] { return playback.lost.load(std::memory_order_relaxed); });
-        playing = !stop.stop_requested() && !playback.lost.load(std::memory_order_relaxed) &&
+        playback.stateChanged.wait_for(lock, stop, kAudioDeviceTimeout,
+                                       [&] { return playback.lost; });
+        playing = !stop.stop_requested() && !playback.lost &&
                   playback.blocks.load(std::memory_order_relaxed) != seen;
     }
 }
@@ -120,7 +128,7 @@ bool playPipeWire(AudioFeed& feed, const std::stop_token& stop) {
     }
     static constexpr pw_stream_events kEvents{
         .version = PW_VERSION_STREAM_EVENTS, .state_changed = onState, .process = onProcess};
-    Playback playback{.api = api, .feed = feed};
+    Playback playback(api, feed);
     // NOLINTBEGIN(cppcoreguidelines-pro-type-vararg): PipeWire's interface
     pw_properties* properties =
         api.propertiesNew(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback",

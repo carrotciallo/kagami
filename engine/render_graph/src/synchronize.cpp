@@ -120,9 +120,9 @@ void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::
     track.queue = queue;
     track.layout = rhi::TextureLayout::Undefined;
     if (r.swapchain.isValid()) {
-        // The first transition must follow the acquire semaphore wait, as presentation
-        // engines release images at the color-output stage.
-        track.lastWrite = {PipelineStage::ColorAttachmentOutput, rhi::Access::None};
+        // Chain the first layout transition after the acquire wait, without making the
+        // preceding compute work wait for the presentation engine.
+        track.lastWrite = {kSwapchainAcquireStage, rhi::Access::None};
         return;
     }
     // A transient placed over earlier occupants depends on their last accesses.
