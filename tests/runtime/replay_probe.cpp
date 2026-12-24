@@ -135,6 +135,7 @@ function event(self, event)
     if s.values[slot] ~= 0 then
         kagami.remove(s.values[slot])
         kagami.remove(kagami.find("partner"))
+        kagami.remove(kagami.find("bolt"))
     end
     s.values[slot] = kagami.spawn("{}", {{
         position = {{ kagami.random() * 10 - 5, 6, kagami.random() * 10 - 5 }}, name = "pair" }})
