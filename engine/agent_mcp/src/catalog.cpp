@@ -142,7 +142,7 @@ constexpr std::string_view kRotation =
          "tool can replace. API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
          "Transform (no dynamic/static body), Light, Spin, Animator, IkTarget, FootIk, "
-         "AudioSource, CharacterInput, "
+         "VirtualCamera, CameraRig, AudioSource, CharacterInput, "
          "ScriptState and the motor, motorTarget, motorLimit, frequency and damping of a Joint; "
          "kagami.raycast(origin, direction, distance, filter?) and kagami.sweep(shape, origin, "
          "displacement, filter?) -> {id, position, normal, distance, surface}|nil; "
@@ -202,7 +202,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","IkTarget":"@IkTarget","FootIk":"@FootIk","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","IkTarget":"@IkTarget","FootIk":"@FootIk","VirtualCamera":"@VirtualCamera","CameraRig":"@CameraRig","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "prefab_spawn") {
@@ -314,9 +314,9 @@ constexpr std::string_view kRotation =
 }
 
 /// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 11> kSettable{
-    "IkTarget",  "FootIk",         "AudioSource", "Transform", "Light", "RigidBody",
-    "Character", "CharacterInput", "Joint",       "Animator",  "Camera"};
+constexpr std::array<std::string_view, 13> kSettable{
+    "VirtualCamera", "CameraRig", "IkTarget",       "FootIk", "AudioSource", "Transform", "Light",
+    "RigidBody",     "Character", "CharacterInput", "Joint",  "Animator",    "Camera"};
 
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;

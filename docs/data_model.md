@@ -105,7 +105,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   component and the `Level` resource ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)); the
   cooker resets `Level`, which names the scene a world was loaded from. v21 adds `Animator.rootMotion` and
   the `AnimationGraph` component, v22 the `IkTarget` and `FootIk` components
-  ([gameplay.md §6](./gameplay.md#6-animation-g2)).
+  ([gameplay.md §6](./gameplay.md#6-animation-g2)), v23 the `VirtualCamera` and `CameraRig` components and the
+  resources `PreviousCamera` and `CameraView`, which loading sets
+  ([gameplay.md §7](./gameplay.md#7-cameras-and-sequences-g3)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -420,7 +422,7 @@ handlers:
 | Function | Meaning |
 | :--- | :--- |
 | `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
-| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `VirtualCamera`, `CameraRig`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
 | `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
 | `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
 | `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |

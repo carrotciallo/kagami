@@ -54,6 +54,8 @@ struct SpawnEntity {
     std::optional<AnimationGraph> animationGraph; ///< Instead of an Animator.
     std::optional<IkTarget> ikTarget;
     std::optional<FootIk> footIk;
+    std::optional<VirtualCamera> virtualCamera;
+    std::optional<CameraRig> cameraRig; ///< Without a RigidBody or Character.
     std::optional<AudioSource> audioSource;
     std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
@@ -112,6 +114,16 @@ struct SetIkTarget {
 struct SetFootIk {
     Entity entity;
     FootIk feet;
+};
+/// Replaces or adds a VirtualCamera.
+struct SetVirtualCamera {
+    Entity entity;
+    VirtualCamera camera;
+};
+/// Replaces or adds a CameraRig.
+struct SetCameraRig {
+    Entity entity;
+    CameraRig rig;
 };
 /// Replaces or adds an AudioSource.
 struct SetAudioSource {
@@ -182,11 +194,11 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
-using Command =
-    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
-                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
-                 SetCharacter, SetAnimator, SetAnimationGraph, SetIkTarget, SetFootIk,
-                 SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
+                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetAudioSource,
+                             SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -280,8 +292,8 @@ struct CharacterState {
 
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
-/// Moves every entity Transform, joint to the world and the Camera by `offset` (places a scene in
-/// the world).
+/// Moves every entity Transform, joint to the world, CameraRig box and the Camera by `offset`
+/// (places a scene in the world).
 void translateScene(Registry& registry, const Vec3d& offset);
 
 /// The Tier 1 physics world of a World and the physics ids of its entities. Ids are dense and
@@ -322,6 +334,8 @@ public:
 
     [[nodiscard]] const Registry& registry() const noexcept { return registry_; }
     [[nodiscard]] const Camera& camera() const noexcept { return registry_.resource<Camera>(); }
+    /// camera() between the last two ticks, as renderTransform().
+    [[nodiscard]] Camera renderCamera() const;
     [[nodiscard]] const Environment& environment() const noexcept {
         return registry_.resource<Environment>();
     }

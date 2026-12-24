@@ -237,7 +237,8 @@ bend from the pose.
   `blendSeconds` with a smooth step, from what was shown at that moment; 0 is a cut.
 - The resource `CameraView` holds the state of this: the entity that is the view, the pose and lens that the
   blend started from, its elapsed time, and `cuts`, a counter. When `cuts` changed since the last frame,
-  `FrameBuilder` resets the temporal history, but not the particles.
+  `FrameBuilder` resets the temporal history, but not the particles. The first view of a world and a
+  teleport of the entity that is the view are cuts too.
 - `CameraRig` on the same entity moves it in the tick, after the physics step:
 
 | Kind | Placement |
@@ -248,11 +249,14 @@ bend from the pose.
 
 - **Damping** is exponential with a half-life in seconds, for position and for rotation. **Collision**: a
   sphere of `radius` swept from the target to the camera shortens the distance at once and lets it out again
-  with the half-life, from the distance that the component keeps. It tests the groups `collidesWith` and
-  ignores the target's own body. A rig whose target is gone stays where it is.
+  with the half-life, from the share of the distance that the component keeps. It tests the groups
+  `collidesWith` and ignores characters and the target's own body. A rig whose target is gone stays where
+  it is. A rig jumps to its place, which cuts, in its first tick and when its target teleports. Its entity
+  has no `RigidBody` or `Character`.
 - The simulation writes the view into the resource `Camera`, so MCP, audio and tests read it where they
   do today. The frame interpolates between the last two views (resource `PreviousCamera`); a cut, a
-  `SetCamera` and a loaded level set both. Without a `VirtualCamera`, `Camera` is what commands set.
+  `SetCamera` and a loaded level set both. Without a `VirtualCamera`, `Camera` is what commands set, and
+  the viewer flies freely.
 - **Sequences**: an asset `<name>.sequence.json` with a duration and tracks. A track names an entity by
   `Name` (the lowest index among equals; none is an error of the component, logged once) and holds keys
   sorted by time:

@@ -75,6 +75,14 @@ void placeEntity(Registry& registry, Entity entity, const SpawnPrefab& spawn) {
     if (auto* graph = registry.get<AnimationGraph>(entity); graph != nullptr) {
         settle(*graph);
     }
+    if (auto* rig = registry.get<CameraRig>(entity); rig != nullptr) {
+        // Exact for quarter turns about the axes.
+        const Vec3d a = place(spawn, rig->boundsMin);
+        const Vec3d b = place(spawn, rig->boundsMax);
+        rig->boundsMin = {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
+        rig->boundsMax = {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
+        rig->settled = 0;
+    }
 }
 
 } // namespace
@@ -227,6 +235,14 @@ void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Messag
             target.model = {};
         }
     });
+    registry.each<CameraRig>([entity](Entity, CameraRig& rig) {
+        if (rig.target == entity) {
+            rig.target = {};
+        }
+    });
+    if (auto& view = registry.resource<CameraView>(); view.entity == entity) {
+        view.entity = {};
+    }
     registry.destroy(entity);
     std::erase_if(messages, [entity](const Message& m) { return m.to == entity; });
 }

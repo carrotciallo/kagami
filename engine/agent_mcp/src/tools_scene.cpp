@@ -250,6 +250,12 @@ template <typename T, typename Check, typename Make, typename Apply>
         return readIkTarget(registry, value, {}).transform([&](const runtime::IkTarget& target) {
             command.ikTarget = target;
         });
+    } else if (name == "VirtualCamera") {
+        into(command.virtualCamera.emplace(), runtime::reflection::kVirtualCameraInfo);
+    } else if (name == "CameraRig") {
+        return readCameraRig(registry, value, {}).transform([&](const runtime::CameraRig& rig) {
+            command.cameraRig = rig;
+        });
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Persistent") {
@@ -300,6 +306,22 @@ template <typename Apply>
     }
     return idResult(
         apply(runtime::Command{runtime::SetIkTarget{.entity = *entity, .target = *target}}));
+}
+
+template <typename Apply>
+[[nodiscard]] ToolOutput setCameraRig(const runtime::Registry& registry, yyjson_val* args,
+                                      const Apply& apply) {
+    const auto entity = readId(args, registry);
+    if (!entity) {
+        return toolError("id must name a live entity");
+    }
+    const auto* current = registry.get<runtime::CameraRig>(*entity);
+    const auto rig = readCameraRig(registry, yyjson_obj_get(args, "value"),
+                                   current != nullptr ? *current : runtime::CameraRig{});
+    if (!rig) {
+        return toolError(rig.error().message);
+    }
+    return idResult(apply(runtime::Command{runtime::SetCameraRig{.entity = *entity, .rig = *rig}}));
 }
 
 } // namespace
@@ -533,6 +555,18 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
                 return runtime::SetFootIk{.entity = e, .feet = feet};
             },
             applyCommand);
+    }
+    if (structName == "VirtualCamera") {
+        return setOrAddComponent<runtime::VirtualCamera>(
+            registry, call.args, runtime::reflection::kVirtualCameraInfo,
+            [](runtime::Entity, const runtime::VirtualCamera&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::VirtualCamera& camera) {
+                return runtime::SetVirtualCamera{.entity = e, .camera = camera};
+            },
+            applyCommand);
+    }
+    if (structName == "CameraRig") {
+        return setCameraRig(registry, call.args, applyCommand);
     }
     if (structName == "AudioSource") {
         return setOrAddComponent<runtime::AudioSource>(

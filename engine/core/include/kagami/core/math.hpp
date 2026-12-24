@@ -157,6 +157,21 @@ struct Quat {
     return {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
 }
 
+/// From `a` to `b` the short way.
+[[nodiscard]] inline Quat nlerp(const Quat& a, Quat b, float t) noexcept {
+    // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
+    // and the renderer keys lighting history on a light's bytes.
+    if (a == b) {
+        return b;
+    }
+    if ((a.x * b.x) + (a.y * b.y) + (a.z * b.z) + (a.w * b.w) < 0.0F) {
+        b = Quat{-b.x, -b.y, -b.z, -b.w};
+    }
+    const float s = 1.0F - t;
+    return normalize(Quat{(a.x * s) + (b.x * t), (a.y * s) + (b.y * t), (a.z * s) + (b.z * t),
+                          (a.w * s) + (b.w * t)});
+}
+
 /// Rotates `v` by the unit quaternion `q`.
 [[nodiscard]] constexpr Vec3 rotate(const Quat& q, const Vec3& v) noexcept {
     const Vec3 u{q.x, q.y, q.z};

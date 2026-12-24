@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "animate.hpp"
+#include "camera.hpp"
 #include "commands.hpp"
 #include "level.hpp"
 #include "physics_sync.hpp"
@@ -23,20 +24,6 @@
 
 namespace kagami::runtime {
 namespace {
-
-[[nodiscard]] Quat nlerp(const Quat& a, Quat b, float t) noexcept {
-    // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
-    // and the renderer keys lighting history on a light's bytes.
-    if (a == b) {
-        return b;
-    }
-    if ((a.x * b.x) + (a.y * b.y) + (a.z * b.z) + (a.w * b.w) < 0.0F) {
-        b = Quat{-b.x, -b.y, -b.z, -b.w};
-    }
-    const float s = 1.0F - t;
-    return normalize(Quat{(a.x * s) + (b.x * t), (a.y * s) + (b.y * t), (a.z * s) + (b.z * t),
-                          (a.w * s) + (b.w * t)});
-}
 
 /// The pending messages of a snapshot from outside.
 [[nodiscard]] Result<void> validateMessages(const Snapshot& snapshot) {
@@ -130,6 +117,10 @@ void translateScene(Registry& registry, const Vec3d& offset) {
             joint.anchorB = joint.anchorB + offset;
         }
     });
+    registry.each<CameraRig>([&offset](Entity, CameraRig& rig) {
+        rig.boundsMin = rig.boundsMin + offset;
+        rig.boundsMax = rig.boundsMax + offset;
+    });
     registry.resource<Camera>().position = registry.resource<Camera>().position + offset;
 }
 
@@ -160,6 +151,9 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         if (auto* graph = initial.get<AnimationGraph>(entity); graph != nullptr) {
             settle(*graph);
         }
+        if (auto* rig = initial.get<CameraRig>(entity); rig != nullptr) {
+            rig->settled = 0;
+        }
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
             continue;
@@ -177,6 +171,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
     if (auto built = rebuildPhysics(*physics, initial); !built) {
         return std::unexpected(built.error());
     }
+    startView(initial, *physics);
     const Guid level = initial.resource<Level>().scene;
     if (library != nullptr && !level.isNull()) {
         if (auto loaded = library->preload(level); !loaded) {
@@ -209,6 +204,12 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs, Simulatio
     }
     if (auto valid = validateMessages(snapshot); !valid) {
         return std::unexpected(valid.error());
+    }
+    for (const Camera& camera : {snapshot.registry.resource<PreviousCamera>().value,
+                                 snapshot.registry.resource<CameraView>().from}) {
+        if (auto valid = validateCamera(camera); !valid) {
+            return std::unexpected(valid.error());
+        }
     }
     auto physics = createPhysics(jobs, library);
     if (!physics) {
@@ -495,11 +496,17 @@ void World::tick() {
     host_->run(scriptWorld(), scriptErrors_);
     moveByRoot(registry_, physics_.library);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
+    stepRigs(registry_, physics_, kTickSeconds);
+    stepView(registry_, kTickSeconds);
     ++tickIndex_;
 }
 
 double World::interpolationAlpha() const noexcept {
     return ticking() ? clock_.interpolationAlpha() : 1.0;
+}
+
+Camera World::renderCamera() const {
+    return blend(registry_.resource<PreviousCamera>().value, camera(), interpolationAlpha());
 }
 
 Transform World::renderTransform(Entity entity) const {

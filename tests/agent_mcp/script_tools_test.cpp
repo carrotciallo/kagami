@@ -159,4 +159,23 @@ TEST_CASE("IK components are set by name") {
     CHECK_FALSE(registry.get<runtime::IkTarget>(runtime::entityFromPacked(id))->model.isValid());
 }
 
+TEST_CASE("camera components are set by name") {
+    Room room;
+    room.ok("entity_spawn", R"({"name":"hero","components":{"Transform":{"position":[2,0,0]}}})");
+    const std::uint64_t id =
+        Room::number(room.ok("entity_spawn", R"({"components":{"VirtualCamera":{"verticalFov":0.7},
+            "CameraRig":{"target":"hero","kind":"Orbit","lookOffset":[0,0,0],"pitch":0}}})"),
+                     "id");
+    room.ok("camera_rig_set", std::format(R"({{"id":{},"value":{{"distance":3}}}})", id));
+    room.ok("virtual_camera_set", std::format(R"({{"id":{},"value":{{"ev100":2}}}})", id));
+    room.world.tick();
+    const runtime::Camera& camera = room.world.camera();
+    CHECK(camera.position.x == doctest::Approx(2.0));
+    CHECK(camera.position.z == doctest::Approx(3.0));
+    CHECK(camera.verticalFov == 0.7F);
+    CHECK(camera.ev100 == 2.0F);
+    CHECK(room.error("camera_rig_set", std::format(R"({{"id":{0},"value":{{"target":{0}}}}})", id))
+              .contains("its own entity"));
+}
+
 } // namespace kagami::agent_mcp

@@ -2,6 +2,7 @@
 #include "script_host.hpp"
 
 #include "animate.hpp"
+#include "camera.hpp"
 #include "physics_sync.hpp"
 #include "script_values.hpp"
 #include "structure.hpp"
@@ -84,7 +85,8 @@ bool writable(std::uint32_t id) noexcept {
            id == kComponentId<CharacterInput> || id == kComponentId<ScriptState> ||
            id == kComponentId<Joint> || id == kComponentId<Animator> ||
            id == kComponentId<AudioSource> || id == kComponentId<IkTarget> ||
-           id == kComponentId<FootIk>;
+           id == kComponentId<FootIk> || id == kComponentId<VirtualCamera> ||
+           id == kComponentId<CameraRig>;
 }
 
 Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
@@ -130,6 +132,14 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
     }
     if (id == kComponentId<FootIk>) {
         return check<FootIk>(bytes, [](const FootIk& feet) { return validateFootIk(feet); });
+    }
+    if (id == kComponentId<VirtualCamera>) {
+        return check<VirtualCamera>(
+            bytes, [](const VirtualCamera& camera) { return validateVirtualCamera(camera); });
+    }
+    if (id == kComponentId<CameraRig>) {
+        return check<CameraRig>(
+            bytes, [&](const CameraRig& rig) { return validateCameraRig(registry, entity, rig); });
     }
     if (id == kComponentId<AudioSource>) {
         return check<AudioSource>(bytes,
