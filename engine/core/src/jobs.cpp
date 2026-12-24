@@ -60,6 +60,25 @@ public:
         return true;
     }
 
+    /// Takes the oldest job of `counter`.
+    bool popOf(const JobCounter& counter, QueuedJob& out) {
+        const std::scoped_lock lock(mutex_);
+        std::size_t found = 0;
+        while (found < size_ && ring_[(head_ + found) & mask_].counter != &counter) {
+            ++found;
+        }
+        if (found == size_) {
+            return false;
+        }
+        out = ring_[(head_ + found) & mask_];
+        for (; found > 0; --found) {
+            ring_[(head_ + found) & mask_] = ring_[(head_ + found - 1) & mask_];
+        }
+        head_ = (head_ + 1) & mask_;
+        --size_;
+        return true;
+    }
+
 private:
     std::mutex mutex_;
     std::vector<QueuedJob> ring_;
@@ -74,7 +93,7 @@ constexpr std::uint32_t kNotAWorker = UINT32_MAX;
 
 struct JobSystem::Impl {
     std::uint32_t workerCount = 0;
-    /// Worker deques [0, workerCount) followed by the injection queue.
+    /// Worker deques [0, workerCount) followed by the injection and the background queue.
     std::vector<std::unique_ptr<WorkQueue>> queues;
     std::vector<std::thread> threads;
     std::atomic<bool> stopping{false};
@@ -82,7 +101,8 @@ struct JobSystem::Impl {
     std::mutex sleepMutex;
     std::condition_variable wake;
 
-    [[nodiscard]] WorkQueue& injection() const { return *queues.back(); }
+    [[nodiscard]] WorkQueue& injection() const { return *queues[workerCount]; }
+    [[nodiscard]] WorkQueue& background() const { return *queues[workerCount + 1]; }
 };
 
 namespace {
@@ -95,10 +115,6 @@ thread_local std::uint32_t tStealCursor = 0;
 
 std::uint32_t currentWorkerIndex(const JobSystem::Impl& impl) noexcept {
     return tWorkerOwner == &impl ? tWorkerIndex : kNotAWorker;
-}
-
-void execute(const QueuedJob& item) {
-    item.job.function(item.job.userData);
 }
 
 bool tryTakeJob(JobSystem::Impl& impl, std::uint32_t self, QueuedJob& out) {
@@ -133,14 +149,9 @@ public:
 
 namespace {
 
-bool runOne(JobSystem::Impl& impl, std::uint32_t self) {
-    QueuedJob item;
-    if (!tryTakeJob(impl, self, item)) {
-        return false;
-    }
-    execute(item);
+void run(const QueuedJob& item) {
+    item.job.function(item.job.userData);
     JobSystemAccess::complete(*item.counter);
-    return true;
 }
 
 void workerMain(JobSystem::Impl& impl, std::uint32_t index) {
@@ -148,7 +159,9 @@ void workerMain(JobSystem::Impl& impl, std::uint32_t index) {
     tWorkerIndex = index;
     while (true) {
         const std::uint64_t seen = impl.epoch.load(std::memory_order_acquire);
-        if (runOne(impl, index)) {
+        QueuedJob item;
+        if (tryTakeJob(impl, index, item) || impl.background().popFront(item)) {
+            run(item);
             continue;
         }
         if (impl.stopping.load(std::memory_order_acquire)) {
@@ -183,8 +196,8 @@ Result<std::unique_ptr<JobSystem>> JobSystem::create(const JobSystemDesc& desc) 
 
     auto impl = std::make_unique<Impl>();
     impl->workerCount = workers;
-    impl->queues.reserve(workers + 1);
-    for (std::uint32_t i = 0; i <= workers; ++i) {
+    impl->queues.reserve(workers + 2);
+    for (std::uint32_t i = 0; i < workers + 2; ++i) {
         impl->queues.push_back(std::make_unique<WorkQueue>(capacity));
     }
 
@@ -228,15 +241,29 @@ void JobSystem::submit(std::span<const Job> jobs, JobCounter& counter) {
         const QueuedJob item{job, &counter};
         if (!queue.pushBack(item)) {
             // Queue full: run inline rather than allocate or block.
-            execute(item);
-            JobSystemAccess::complete(counter);
+            run(item);
         }
     }
+    wakeWorkers(jobs.size());
+}
+
+void JobSystem::submitBackground(const Job& job, JobCounter& counter) {
+    KAGAMI_ASSERT(job.function != nullptr, "Job without a function");
+    JobSystemAccess::addPending(counter, 1);
+    const QueuedJob item{job, &counter};
+    if (!impl_->background().pushBack(item)) {
+        run(item);
+        return;
+    }
+    wakeWorkers(1);
+}
+
+void JobSystem::wakeWorkers(std::size_t count) {
     {
         const std::scoped_lock lock(impl_->sleepMutex);
         impl_->epoch.fetch_add(1, std::memory_order_release);
     }
-    if (jobs.size() == 1) {
+    if (count == 1) {
         impl_->wake.notify_one();
     } else {
         impl_->wake.notify_all();
@@ -247,7 +274,9 @@ void JobSystem::wait(JobCounter& counter) {
     const std::uint32_t self = currentWorkerIndex(*impl_);
     std::uint32_t idleSpins = 0;
     while (!counter.isDone()) {
-        if (runOne(*impl_, self)) {
+        QueuedJob item;
+        if (tryTakeJob(*impl_, self, item) || impl_->background().popOf(counter, item)) {
+            run(item);
             idleSpins = 0;
             continue;
         }

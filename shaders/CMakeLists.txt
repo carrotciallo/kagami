@@ -51,7 +51,7 @@ kagami_add_slang_spirv(kagami_shaders
 
 # Single-entry task and mesh modules for the mesh-shading pipelines (#148).
 set(_stage_targets)
-foreach(_entry IN ITEMS taskMain meshMain meshMaskedMain)
+foreach(_entry IN ITEMS taskMain meshMain meshMaskedMain meshTranslucentMain)
     kagami_add_slang_spirv(kagami_visbuffer_${_entry}
         SOURCES visbuffer.slang
         ENTRY ${_entry}

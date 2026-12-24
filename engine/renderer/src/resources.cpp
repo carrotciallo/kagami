@@ -153,8 +153,11 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     if (!meshMasked) {
         return std::unexpected(meshMasked.error());
     }
-    constexpr std::array kVisFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float,
-                                     rhi::Format::R8Unorm};
+    auto meshTranslucent = rhi::loadSpirv(shaderDirectory, "visbuffer_meshTranslucentMain");
+    if (!meshTranslucent) {
+        return std::unexpected(meshTranslucent.error());
+    }
+    constexpr std::array kVisFormats{rhi::Format::Rg32Uint};
     // Cull mode is dynamic: each draw sets it from its bucket (docs/rendering.md §8.1).
     const auto createVisBuffer = [&](std::span<const std::uint32_t> meshSpirv,
                                      std::string_view mesh, std::string_view fragment,
@@ -192,7 +195,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
                                            rhi::ColorBlend::Max};
     auto translucent = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
         .task = {.spirv = *task, .entryPoint = "taskMain"},
-        .mesh = {.spirv = *meshOpaque, .entryPoint = "meshMain"},
+        .mesh = {.spirv = *meshTranslucent, .entryPoint = "meshTranslucentMain"},
         .fragment = {.spirv = *translucentSpirv, .entryPoint = "translucentMain"},
         .colorFormats = kTranslucentFormats,
         .colorBlend = kTranslucentBlend,
@@ -209,7 +212,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     constexpr std::array kPrepassFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float};
     auto prepass = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
         .task = {.spirv = *task, .entryPoint = "taskMain"},
-        .mesh = {.spirv = *meshOpaque, .entryPoint = "meshMain"},
+        .mesh = {.spirv = *meshTranslucent, .entryPoint = "meshTranslucentMain"},
         .fragment = {.spirv = *visbuffer, .entryPoint = "fragmentTranslucentMain"},
         .colorFormats = kPrepassFormats,
         .depthFormat = rhi::Format::D32Float,

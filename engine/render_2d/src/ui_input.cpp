@@ -7,6 +7,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace kagami::render_2d {
 
@@ -198,9 +199,15 @@ bool UiTree::Impl::activate(UiNodeId id) {
     case UiKind::TextField:
         emit(UiEventKind::Submit, *node, node->desc.text);
         return true;
-    default:
+    case UiKind::Box:
+    case UiKind::Text:
+    case UiKind::Image:
+    case UiKind::Slider:
+    case UiKind::List:
+    case UiKind::Scroll:
         return false;
     }
+    std::unreachable();
 }
 
 void UiTree::Impl::slide(UiNodeRecord& node) {
@@ -404,9 +411,26 @@ bool UiTree::gamepad(platform::GamepadButton button) {
         return impl_->navigate(UiNav::Down);
     case GamepadButton::South:
         return impl_->activate(impl_->focus);
-    default:
+    case GamepadButton::East:
+    case GamepadButton::West:
+    case GamepadButton::North:
+    case GamepadButton::Back:
+    case GamepadButton::Guide:
+    case GamepadButton::Start:
+    case GamepadButton::LeftStick:
+    case GamepadButton::RightStick:
+    case GamepadButton::LeftShoulder:
+    case GamepadButton::RightShoulder:
+    case GamepadButton::Misc1:
+    case GamepadButton::RightPaddle1:
+    case GamepadButton::LeftPaddle1:
+    case GamepadButton::RightPaddle2:
+    case GamepadButton::LeftPaddle2:
+    case GamepadButton::Touchpad:
+    case GamepadButton::Count:
         return false;
     }
+    std::unreachable();
 }
 
 bool UiTree::focus(UiNodeId id) {
