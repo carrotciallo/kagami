@@ -280,7 +280,7 @@ Result<SyncPoint> Device::submit(const SubmitDesc& desc) {
         waits.push_back(VkSemaphoreSubmitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = swapchain->acquireSemaphore,
-            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .stageMask = vk::toVk(desc.acquireWaitStage),
         });
         signals[signalCount++] = VkSemaphoreSubmitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
