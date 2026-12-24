@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -166,6 +167,67 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+}
+
+TEST_CASE("a failed hot reload is reported once and leaves no materials behind") {
+    const ScratchDir scratch("failed-reload-test");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    std::filesystem::create_directories(source);
+    const auto write = [](const std::filesystem::path& path, std::string_view text) {
+        unwrap(platform::writeFileAtomic(path, std::as_bytes(std::span(text))), "write");
+    };
+    const auto cook = [&] {
+        auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+        static_cast<void>(value(cooker.cookAll(), "cook"));
+    };
+    const Guid good = deriveGuid(Guid{}, "failed-reload-good");
+    const Guid bad = deriveGuid(Guid{}, "failed-reload-bad");
+    write(source / "good.procmesh.json", R"({"shape": "box"})");
+    write(source / "good.procmesh.json.meta.json",
+          std::format(R"({{"guid": "{}"}})", toString(good)));
+    write(source / "bad.procmesh.json", R"({"shape": "panel"})");
+    write(source / "bad.procmesh.json.meta.json",
+          std::format(R"({{"guid": "{}"}})", toString(bad)));
+    cook();
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    const auto g = value(assets.load(*f.renderer, good), "load good");
+    const auto b = value(assets.load(*f.renderer, bad), "load bad");
+    const auto goodMaterials = assets.at(g).materials;
+    const auto badMaterials = assets.at(b).materials;
+    const auto count = renderer::RendererTestAccess::materialCount(*f.renderer);
+
+    // Both models change; `good` is staged before the missing artifact of `bad` is noticed.
+    write(source / "good.procmesh.json", R"({"shape": "box", "material": {"roughness": 0.25}})");
+    write(source / "bad.procmesh.json", R"({"shape": "panel", "material": {"roughness": 0.25}})");
+    cook();
+    const auto manifestPath = out / "manifest.bin";
+    const auto manifest =
+        value(runtime::readManifest(value(platform::readFile(manifestPath), "read manifest")),
+              "manifest");
+    const auto* entry = manifest.find(bad);
+    REQUIRE(entry != nullptr);
+    const auto artifact = out / runtime::Manifest::pathOf(*entry);
+    const auto away = scratch.path() / "away";
+    std::filesystem::rename(artifact, away);
+    CHECK_FALSE(assets.reload(*f.renderer).has_value());
+    CHECK(renderer::RendererTestAccess::materialCount(*f.renderer) == count);
+    CHECK(assets.at(g).materials == goodMaterials);
+    CHECK(assets.at(b).materials == badMaterials);
+
+    // Not tried again while the manifest stays, even though it would succeed now.
+    std::filesystem::rename(away, artifact);
+    CHECK(value(assets.reload(*f.renderer), "same manifest") == 0);
+    CHECK(assets.at(g).materials == goodMaterials);
+
+    // Writing it again, with the same content, is a new attempt.
+    std::filesystem::last_write_time(manifestPath, std::filesystem::last_write_time(manifestPath) +
+                                                       std::chrono::seconds(1));
+    CHECK(value(assets.reload(*f.renderer), "written again") == 2);
+    CHECK(renderer::RendererTestAccess::materialCount(*f.renderer) == count);
+    CHECK(assets.at(g).materials != goodMaterials);
 }
 
 } // namespace kagami::test

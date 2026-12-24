@@ -646,9 +646,10 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
+    // Also when this reload fails: the same file would only fail again in the next frame.
+    manifestTime_ = *time;
     const Hash128 hash = hash128(*bytes);
     if (hash == manifestHash_) {
-        manifestTime_ = *time;
         return 0U;
     }
     auto manifest = readManifest(*bytes);
@@ -681,6 +682,9 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         }
         auto replacement = upload(renderer, *entry);
         if (!replacement) {
+            for (const auto& [index, staged] : replacements) {
+                removeMaterials(renderer, staged);
+            }
             manifest_ = std::move(previousManifest);
             return std::unexpected(replacement.error());
         }
@@ -696,7 +700,6 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         removeMaterials(renderer, assets_[index]);
         assets_[index] = std::move(replacement);
     }
-    manifestTime_ = *time;
     manifestHash_ = hash;
     return reloaded;
 }
