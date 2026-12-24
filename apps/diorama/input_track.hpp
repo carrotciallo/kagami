@@ -16,6 +16,11 @@ namespace kagami::diorama {
 /// The scripts of assets/diorama read these actions by slot.
 [[nodiscard]] Result<runtime::ActionMap> actionMap();
 
+/// Events kept behind the loading screen: releases, focus changes, resizes and gamepad
+/// hot-plug/axis updates; presses and pointer/text events are dropped.
+[[nodiscard]] bool keepWhileLoading(const platform::WindowEvent& event);
+[[nodiscard]] bool keepWhileLoading(const platform::GamepadEvent& event);
+
 class InputTrack {
 public:
     /// `{"steps": [{"ticks": 90, "move": [0, 1], "turn": 0, "held": ["run"]}]}`: every member but
