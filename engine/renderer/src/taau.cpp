@@ -58,6 +58,11 @@ constexpr Readback kInternalReadbacks = Readback::Motion | Readback::Visibility 
            !has(target.readbacks, kInternalReadbacks | Readback::Denoiser);
 }
 
+/// Whether a frame that fitsMemory() holds a frame budget as well, for which it runs TAAU.
+[[nodiscard]] bool holdsFrameTime(const FrameDesc& frame) {
+    return std::get<FitMemory>(frame.upscaling).frameBudgetMs.has_value();
+}
+
 [[nodiscard]] float fitScale(std::uint32_t steps) {
     return static_cast<float>(steps) / static_cast<float>(kNativeFitSteps);
 }
@@ -166,7 +171,8 @@ void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
     }
 }
 
-std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native, double tolerance) const {
+std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native, bool nativeTaau,
+                                               double tolerance) const {
     if (fitUse.bytes == 0) {
         return kNativeFitSteps;
     }
@@ -180,13 +186,13 @@ std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native, double t
         return requirements ? static_cast<double>(requirements->size) : 0.0;
     };
     const auto& [internal, measured] = fitUse.extents;
-    const double taauBytes = internal == measured ? 0.0 : 2.0 * textureBytes(measured);
+    const double taauBytes = fitUse.taau ? 2.0 * textureBytes(measured) : 0.0;
     const double perByte =
         (static_cast<double>(fitUse.bytes) - kFitFixedBytes - taauBytes) / textureBytes(internal);
-    if (perByte * textureBytes(native) <= budget) {
+    const double room = budget - (2.0 * textureBytes(native));
+    if (perByte * textureBytes(native) <= (nativeTaau ? room : budget)) {
         return kNativeFitSteps;
     }
-    const double room = budget - (2.0 * textureBytes(native));
     std::uint32_t steps = kNativeFitSteps - 1;
     while (steps > kNativeFitSteps / 2 &&
            perByte * textureBytes({.width = internalSize(native.width, fitScale(steps)),
@@ -210,7 +216,7 @@ Result<void> Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTa
     fitOtherBytes = transientMemory(*device).used;
     fitExtent = target.extent;
     fitSearching = true;
-    fitSteps = estimateFitSteps(target.extent, kFitTolerance);
+    fitSteps = estimateFitSteps(target.extent, holdsFrameTime(frame), kFitTolerance);
     return {};
 }
 
@@ -221,11 +227,12 @@ bool Renderer::Impl::finishFitSearch(const FrameDesc& frame, const FrameTarget& 
     }
     fitSearching = false;
     const std::uint64_t used = transientMemory(*device).used;
-    fitUse = {.bytes = used - std::min(used, fitOtherBytes), .extents = targetExtents};
+    fitUse = {
+        .bytes = used - std::min(used, fitOtherBytes), .extents = targetExtents, .taau = upscaled};
     if (firstTry) {
         // The old measurement may have been too high. Below a scale that failed, the first to fit
         // is the highest. No tolerance: a wrong try here would restart the histories again.
-        fitSteps = std::max(fitSteps, estimateFitSteps(target.extent, 1.0));
+        fitSteps = std::max(fitSteps, estimateFitSteps(target.extent, holdsFrameTime(frame), 1.0));
     }
     return true;
 }
@@ -235,10 +242,11 @@ std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
     if (const auto* taau = std::get_if<Taau>(&frame.upscaling)) {
         return *taau;
     }
-    if (!fitsMemory(frame, target) || fitSteps == kNativeFitSteps) {
+    if (!fitsMemory(frame, target) || (fitSteps == kNativeFitSteps && !holdsFrameTime(frame))) {
         return std::nullopt;
     }
-    return Taau{.renderScale = fitScale(fitSteps)};
+    return Taau{.renderScale = fitScale(fitSteps),
+                .frameBudgetMs = std::get<FitMemory>(frame.upscaling).frameBudgetMs};
 }
 
 bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& target) {

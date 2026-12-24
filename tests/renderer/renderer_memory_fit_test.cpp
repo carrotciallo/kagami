@@ -176,6 +176,27 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
     CHECK(f.internalExtent() == kFitted);
 }
 
+TEST_CASE("FitMemory holds a frame budget below the scale that fits" *
+          doctest::test_suite("gpu-smoke")) {
+    LimitedFixture f;
+    constexpr platform::Extent kFitted{.width = 384, .height = 384};
+    const renderer::Upscaling ample = renderer::FitMemory{.frameBudgetMs = 1000.0F};
+    const auto budget = f.steadyBytes(renderer::Taau{.renderScale = 0.75F}, kLarge);
+    f.render(ample, kSmall);
+    f.render(ample, kLarge);
+    CHECK(f.internalExtent() == kLarge);
+    f.render(ample, kSmall);
+    f.limit(budget);
+    f.render(ample, kLarge);
+    CHECK(f.internalExtent() == kFitted);
+
+    const renderer::Upscaling none = renderer::FitMemory{.frameBudgetMs = 0.001F};
+    for (int i = 0; i < 12; ++i) {
+        f.render(none, kLarge);
+    }
+    CHECK(f.internalExtent() == kSmall); // Half the target: the lowest scale.
+}
+
 TEST_CASE("#299: FitMemory starts a resize at the highest scale that fits" *
           doctest::test_suite("gpu-smoke")) {
     LimitedFixture f;

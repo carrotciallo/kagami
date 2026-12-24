@@ -457,8 +457,11 @@ struct Taau {
 /// does, in steps of 1/16 down to 0.5 (docs/rendering.md §7.3). A frame that runs out of memory
 /// retries at the next scale before it submits anything; a new target extent starts at the scale
 /// that the last extent's targets predict. Only Temporal frames without internal-resolution
-/// readbacks scale.
-struct FitMemory {};
+/// readbacks scale. `frameBudgetMs` holds the frame time as in Taau, from the scale that fits
+/// downwards; these frames always run TAAU.
+struct FitMemory {
+    std::optional<float> frameBudgetMs;
+};
 using Upscaling = std::variant<NoUpscale, Taau, FitMemory>;
 
 struct FrameDesc {
