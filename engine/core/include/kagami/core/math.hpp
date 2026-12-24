@@ -114,8 +114,6 @@ struct Vec3d {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
 
-/// Converts an absolute position to the float32 camera-relative space the GPU uses (§6.3).
-/// The subtraction happens in double, so precision is lost only in the final narrowing.
 [[nodiscard]] constexpr Vec3d lerp(const Vec3d& a, const Vec3d& b, double t) noexcept {
     return {std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t)};
 }
@@ -124,6 +122,8 @@ struct Vec3d {
     return t * t * (3.0 - (2.0 * t));
 }
 
+/// Converts an absolute position to the float32 camera-relative space the GPU uses (§6.3).
+/// The subtraction happens in double, so precision is lost only in the final narrowing.
 [[nodiscard]] constexpr Vec3 toCameraRelative(const Vec3d& world, const Vec3d& origin) noexcept {
     const Vec3d relative = world - origin;
     return {static_cast<float>(relative.x), static_cast<float>(relative.y),

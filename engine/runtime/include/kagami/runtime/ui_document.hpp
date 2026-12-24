@@ -32,7 +32,7 @@ struct UiBinding {
     std::string node;
     UiBindingProperty property{};
     UiBindingSource source{};
-    std::string key;    ///< Component.field for ECS, a registered name for Luau.
+    std::string key;    ///< Component.field for ECS, a ScriptState slot from 1 to 8 for Luau.
     std::string entity; ///< Entity name used by the ECS resolver.
 };
 
