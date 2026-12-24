@@ -240,7 +240,7 @@ TEST_CASE("a saved game goes on where the scripts had shown something") {
         REQUIRE(saved.has_value());
         REQUIRE(game.world.apply(LoadLevel{.scene = saved->level, .keep = {}}).has_value());
         REQUIRE(game.world.apply(RestoreState{*saved}).has_value());
-        for (std::uint64_t i = 0; i < 8U * World::kTicksPerSecond; ++i) {
+        for (std::uint64_t i = 0; i < std::uint64_t{8} * World::kTicksPerSecond; ++i) {
             game.world.tick();
         }
         CHECK(game.world.scriptErrors().empty());

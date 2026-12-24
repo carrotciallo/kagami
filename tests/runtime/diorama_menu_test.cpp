@@ -63,7 +63,7 @@ struct Fixture {
                                  fonts, mapper))) {}
 
     /// Shows the page as it is now.
-    void sync() {
+    void sync() const {
         const auto synced = menu->sync(world);
         INFO((synced ? std::string{} : synced.error().message));
         REQUIRE(synced.has_value());
@@ -77,20 +77,20 @@ struct Fixture {
         REQUIRE(activated.has_value());
         sync();
     }
-    bool key(KeyCode key) {
+    bool key(KeyCode key) const {
         return menu->push(
             platform::WindowEvent{1, platform::KeyEvent{.key = key, .pressed = true}});
     }
-    bool pad(GamepadButton button) {
+    bool pad(GamepadButton button) const {
         return menu->push(platform::GamepadEvent{
             1, platform::GamepadButtonEvent{.id = 1, .button = button, .pressed = true}});
     }
-    [[nodiscard]] const render_2d::UiNodeDesc& node(std::string_view id) {
+    [[nodiscard]] const render_2d::UiNodeDesc& node(std::string_view id) const {
         const auto* desc = menu->ui().tree().describe(menu->ui().tree().find(id));
         REQUIRE(desc != nullptr);
         return *desc;
     }
-    [[nodiscard]] std::string focused() {
+    [[nodiscard]] std::string focused() const {
         const auto* desc = menu->ui().tree().describe(menu->ui().tree().focused());
         return desc == nullptr ? std::string{} : desc->id;
     }
@@ -254,10 +254,9 @@ TEST_CASE("saved games go to their slots, and the last one continues") {
     f.press("pause.save");
     CHECK_FALSE(f.node("slot.auto").shown); // That one is the game's.
     f.press("slot.2");
-    const auto request = f.menu->takeRequest();
-    REQUIRE(request.has_value());
-    REQUIRE(std::holds_alternative<SaveGame>(*request));
-    CHECK(std::get<SaveGame>(*request).slot == "2");
+    const auto request = f.menu->takeRequest().value_or(QuitGame{});
+    REQUIRE(std::holds_alternative<SaveGame>(request));
+    CHECK(std::get<SaveGame>(request).slot == "2");
     f.menu->save("2", saveOf("The Study", "2026-12-24T14:00:00Z"));
     f.menu->save(kAutoSlot, saveOf("The Garden", "2026-12-24T13:00:00Z"));
     f.sync();

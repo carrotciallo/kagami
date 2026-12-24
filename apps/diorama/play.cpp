@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -37,7 +38,7 @@ constexpr double kLoadPerFrame = 0.008;
     return {};
 }
 
-// --- Saved games --------------------------------------------------------------------------------
+// --- Saved games ---------------------------------------------------------------------------------
 
 [[nodiscard]] Result<runtime::SaveFile> present(const Game& game) {
     const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
@@ -69,29 +70,27 @@ void saveOnLeaving(Game& game) {
 
 /// After the level that the application asked for, or one that a script did.
 void arrive(Game& game) {
-    if (!game.arrival) {
+    const std::optional<Arrival> arrival = std::exchange(game.arrival, std::nullopt);
+    if (!arrival) {
         save(game, kAutoSlot);
         return;
     }
-    const Arrival arrival = *std::exchange(game.arrival, std::nullopt);
-    game.playing = arrival.play;
+    game.playing = arrival->play;
     game.seconds = 0.0;
-    if (arrival.save) {
-        game.seconds = static_cast<double>(arrival.save->about.seconds);
-        if (auto restored = game.world->apply(runtime::RestoreState{arrival.save->state});
-            !restored) {
+    if (const auto& saved = arrival->save) {
+        game.seconds = static_cast<double>(saved->about.seconds);
+        if (auto restored = game.world->apply(runtime::RestoreState{saved->state}); !restored) {
             logError("load: {}", restored.error().message);
             game.playing = false;
         }
     }
     game.menu->show(game.playing ? MenuPage::None : MenuPage::Title);
-    if (arrival.play && !game.playing) {
+    if (arrival->play && !game.playing) {
         game.menu->report("load.failed");
     }
 }
 
-// --- Settings
-// -------------------------------------------------------------------------------------
+// --- Settings ------------------------------------------------------------------------------------
 
 /// Gives the window, the renderer and the sound what the player changed.
 [[nodiscard]] Result<void> applySettings(Game& game) {
@@ -128,8 +127,7 @@ void keepSettings(Game& game) {
     }
 }
 
-// --- Frames
-// -----------------------------------------------------------------------------------------
+// --- Frames --------------------------------------------------------------------------------------
 
 void noteWindowSize(Game& game, const platform::ResizeEvent& size) {
     if (game.window->fullscreen() || size.width == 0 || size.height == 0) {

@@ -20,7 +20,7 @@ template <typename Id, typename Streamed>
 void closeStream(std::unordered_map<Id, Streamed>& streams,
                  std::optional<platform::AsyncReader>& reader, Id id) {
     const auto stream = streams.find(id);
-    if (stream == streams.end()) {
+    if (stream == streams.end() || !reader) {
         return;
     }
     const Result<void> closed = reader->close(stream->second.file);

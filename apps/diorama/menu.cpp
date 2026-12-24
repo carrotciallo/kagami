@@ -28,6 +28,7 @@ struct PageInfo {
     std::string_view name;
     std::string_view first; ///< The node that has the focus on a new page.
 };
+// Searched as spans, whose iterators are classes on every compiler.
 constexpr std::array kPages{
     PageInfo{MenuPage::Title, "title", "title.new"},
     PageInfo{MenuPage::Pause, "pause", "pause.resume"},
@@ -74,8 +75,9 @@ constexpr std::array<std::string_view, 3> kLocales{"", "en", "zh"};
                                                                   {"music", &volumes.music},
                                                                   {"effects", &volumes.effects},
                                                                   {"voice", &volumes.voice}}};
-    const auto found = std::ranges::find(all, name, &std::pair<std::string_view, float*>::first);
-    return found == all.end() ? nullptr : found->second;
+    const auto found =
+        std::ranges::find(std::span(all), name, &std::pair<std::string_view, float*>::first);
+    return found == std::span(all).end() ? nullptr : found->second;
 }
 
 [[nodiscard]] bool* switchNamed(runtime::Settings& settings, std::string_view name) {
@@ -133,8 +135,8 @@ constexpr std::array<std::string_view, 3> kLocales{"", "en", "zh"};
                                                               std::string_view name) {
     const bool pad = name.starts_with("pad.");
     const auto control = std::ranges::find(
-        kControls, name.substr(std::min(name.size(), std::size_t{4})), &Control::name);
-    if (control == kControls.end()) {
+        std::span(kControls), name.substr(std::min(name.size(), std::size_t{4})), &Control::name);
+    if (control == std::span(kControls).end()) {
         return std::nullopt;
     }
     const auto action = map.find(control->action);
@@ -159,8 +161,8 @@ constexpr std::array<std::string_view, 3> kLocales{"", "en", "zh"};
 } // namespace
 
 std::optional<MenuPage> menuPageNamed(std::string_view name) {
-    const auto page = std::ranges::find(kPages, name, &PageInfo::name);
-    return page == kPages.end() ? std::nullopt : std::optional(page->page);
+    const auto page = std::ranges::find(std::span(kPages), name, &PageInfo::name);
+    return page == std::span(kPages).end() ? std::nullopt : std::optional(page->page);
 }
 
 std::string_view uiLocale(const runtime::Settings& settings, std::string_view systemLocale) {
@@ -293,7 +295,7 @@ Result<void> Menu::sync(const runtime::World& world) {
         return synced;
     }
     if (std::exchange(focusPage_, false) && open()) {
-        const auto page = std::ranges::find(kPages, page_, &PageInfo::page);
+        const auto page = std::ranges::find(std::span(kPages), page_, &PageInfo::page);
         const bool resume = page_ == MenuPage::Title && newestSave() != nullptr;
         ui_.focus(resume ? "title.continue" : page->first);
     }
@@ -306,6 +308,7 @@ std::optional<MenuRequest> Menu::takeRequest() {
 
 // --- What the document shows ---------------------------------------------------------------------
 
+// NOLINTNEXTLINE(misc-no-recursion): `percent.` shows another value, one level deep.
 UiValue Menu::read(std::string_view key) const {
     if (const auto page = after(key, "page.")) {
         return menuPageNamed(*page) == page_;
@@ -405,8 +408,7 @@ std::string Menu::slotLabel(std::string_view slot) const {
                        ui_.text("minutes"), when);
 }
 
-// --- What the player does
-// --------------------------------------------------------------------------
+// --- What the player does ------------------------------------------------------------------------
 
 void Menu::write(std::string_view key, const UiValue& value) {
     if (const auto* number = std::get_if<float>(&value)) {
@@ -464,15 +466,15 @@ void Menu::cycle(std::string_view setting) {
     } else if (setting == "frame_rate") {
         settings_.frameRate = nextAbove(kFrameRates, settings_.frameRate);
     } else if (setting == "locale") {
-        const auto now = std::ranges::find(kLocales, settings_.locale);
-        settings_.locale =
-            now == kLocales.end() || now + 1 == kLocales.end() ? kLocales.front() : *(now + 1);
+        const auto now = std::ranges::find(std::span(kLocales), settings_.locale);
+        settings_.locale = now == std::span(kLocales).end() || now + 1 == std::span(kLocales).end()
+                               ? kLocales.front()
+                               : *(now + 1);
         ui_.setLocale(locale());
     }
 }
 
-// --- Saved games
-// -------------------------------------------------------------------------------------
+// --- Saved games ---------------------------------------------------------------------------------
 
 void Menu::openSaves(bool saving) {
     refreshSaves();
@@ -526,8 +528,7 @@ const runtime::SaveFile* Menu::newestSave() const {
     return newest;
 }
 
-// --- Bindings
-// ----------------------------------------------------------------------------------------
+// --- Bindings ------------------------------------------------------------------------------------
 
 void Menu::rebind(std::string_view place) {
     const auto at = placeNamed(mapper_->map(), place);

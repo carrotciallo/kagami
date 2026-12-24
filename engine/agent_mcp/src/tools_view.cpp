@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -122,34 +123,39 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
          {"Ultra", QualityTier::Ultra}}};
     const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
 
+    const std::span tiers(kTiers);
+
     // Everything is checked before anything changes.
     const auto quality = json::string(call.args, "quality");
-    const auto tier = std::ranges::find(kTiers, quality.value_or(""),
+    const auto tier = std::ranges::find(tiers, quality.value_or(""),
                                         &std::pair<std::string_view, QualityTier>::first);
-    if (yyjson_obj_get(call.args, "quality") != nullptr && tier == kTiers.end()) {
+    if (yyjson_obj_get(call.args, "quality") != nullptr && tier == tiers.end()) {
         return toolError("quality is Low, Medium, High or Ultra");
     }
     const auto scale = json::number(call.args, "render_scale");
     if (yyjson_obj_get(call.args, "render_scale") != nullptr &&
-        (!scale || (*scale != 0.0 && !(*scale >= 0.5 && *scale <= 1.0)))) {
+        (!scale || (*scale != 0.0 && (*scale < 0.5 || *scale > 1.0)))) {
         return toolError("render_scale is 0 or in [0.5, 1]");
     }
     const auto rate = json::number(call.args, "frame_rate");
     if (yyjson_obj_get(call.args, "frame_rate") != nullptr &&
-        (!rate || !(*rate >= 30.0 && *rate <= 240.0))) {
+        (!rate || *rate < 30.0 || *rate > 240.0)) {
         return toolError("frame_rate is in [30, 240]");
     }
 
-    if (tier != kTiers.end()) {
+    if (tier != tiers.end()) {
         giRate_ = renderer::qualityGiRate(tier->second);
         subsurface_ = subsurface(tier->second);
         ultraTransmission_ = tier->second == QualityTier::Ultra;
         targets_.renderer->setFogGrid(renderer::qualityFogGrid(tier->second));
     }
-    const auto* taau = std::get_if<renderer::Taau>(&upscaling_);
-    float shown = std::holds_alternative<renderer::NoUpscale>(upscaling_) ? 1.0F
-                  : taau != nullptr && !taau->frameBudgetMs               ? taau->renderScale
-                                                                          : 0.0F;
+    float shown = 0.0F; // Dynamic.
+    if (std::holds_alternative<renderer::NoUpscale>(upscaling_)) {
+        shown = 1.0F;
+    } else if (const auto* taau = std::get_if<renderer::Taau>(&upscaling_);
+               taau != nullptr && !taau->frameBudgetMs) {
+        shown = taau->renderScale;
+    }
     if (scale || rate) {
         frameRate_ = static_cast<float>(rate.value_or(static_cast<double>(frameRate_)));
         shown = static_cast<float>(scale.value_or(static_cast<double>(shown)));
@@ -157,12 +163,12 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     }
 
     // The host may have set its own mix.
-    const auto now = std::ranges::find_if(kTiers, [&](const auto& entry) {
+    const auto now = std::ranges::find_if(tiers, [&](const auto& entry) {
         return renderer::qualityGiRate(entry.second) == giRate_ &&
                subsurface(entry.second) == subsurface_ &&
                (entry.second == QualityTier::Ultra) == ultraTransmission_;
     });
-    const std::string_view name = now != kTiers.end() ? now->first : "Custom";
+    const std::string_view name = now != tiers.end() ? now->first : "Custom";
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_strncpy(doc.get(), root, "quality", name.data(), name.size());

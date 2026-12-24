@@ -53,8 +53,8 @@ TEST_CASE("20 level changes leave GPU memory where it was") {
     const Guid study = guidOf("study");
 
     // Models of only one of them.
-    const Guid spark = parseGuid("5e36604f-5485-59cf-913e-45d2ef38da52").value();
-    const Guid bell = parseGuid("1c9345d0-559c-5ef0-8064-bd6290328b04").value();
+    const Guid spark = parseGuid("5e36604f-5485-59cf-913e-45d2ef38da52").value_or(Guid{});
+    const Guid bell = parseGuid("1c9345d0-559c-5ef0-8064-bd6290328b04").value_or(Guid{});
 
     app::LevelLoader loader;
     const app::LevelLoader::Holders holders{

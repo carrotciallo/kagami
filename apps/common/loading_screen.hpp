@@ -23,10 +23,12 @@ public:
     void request(runtime::LoadLevel level) { request_ = std::move(level); }
     /// What holds assets of a level.
     struct Holders {
+        // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): arguments of one call.
         runtime::World& world;
         runtime::AssetLibrary& assets;
         renderer::Renderer& renderer;
         runtime::FrameBuilder& builder;
+        // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
         runtime::AudioPlayer* player = nullptr;
     };
     /// Frame boundary, after the ticks. Releases what the next level does not need, then loads for
