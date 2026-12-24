@@ -576,6 +576,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_glass_test.cpp
         renderer/renderer_fog_test.cpp
         renderer/renderer_lifetime_test.cpp
+        renderer/renderer_unloading_test.cpp
         renderer/renderer_memory_fit_test.cpp
         renderer/renderer_streaming_test.cpp
         renderer/renderer_page_streaming_test.cpp
@@ -658,7 +659,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
         rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp
-        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp)
+        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp
+        runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
         kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)
@@ -668,14 +670,15 @@ if(NOT CMAKE_CROSSCOMPILING)
         KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
         KAGAMI_ACOUSTICS_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/acoustics"
         KAGAMI_ACOUSTICS_SCENE="1f9dcd9c-b0de-5b32-9f7d-f2b346c7f3de"
+        KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
         ${_kagami_mirror0_definitions}
         ${_kagami_reference_cache_definitions}
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}|$<TARGET_FILE:kagami::runtime>|${KAGAMI_MIRROR0_ASSET_DIR}")
     kagami_configure_target(kagami_runtime_gpu_tests)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tools")
-    add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools" "${PROJECT_SOURCE_DIR}/apps/common")
+    add_dependencies(kagami_runtime_gpu_tests kagami_shaders kagami_diorama_assets)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME runtime.gpu.smoke.${_pass}
             COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")
@@ -1059,7 +1062,8 @@ add_test(NAME apps.mirror0.sequence COMMAND kagami_mirror0_sequence_tests)
 
 # The gameplay sample from recorded input (docs/gameplay.md §10, P-diorama), without a renderer.
 if(TARGET kagami_diorama_assets)
-    add_executable(kagami_diorama_tests runtime/diorama_test.cpp ../apps/diorama/input_track.cpp)
+    add_executable(kagami_diorama_tests runtime/diorama_test.cpp runtime/diorama_menu_test.cpp
+        ../apps/diorama/input_track.cpp ../apps/diorama/menu.cpp)
     target_link_libraries(kagami_diorama_tests PRIVATE kagami::runtime doctest::doctest_with_main)
     target_include_directories(kagami_diorama_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/diorama"
         "${CMAKE_CURRENT_SOURCE_DIR}/support")

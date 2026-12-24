@@ -518,7 +518,7 @@ TEST_CASE("an animated model poses its skins at the interpolated time") {
 
 TEST_CASE("rect-light proxy materials are reused across light churn; hidden rects get none") {
     RendererFixture fixture;
-    const runtime::AssetLibrary assets;
+    runtime::AssetLibrary assets;
     World world{value(World::create(runtime::Registry{}), "World::create")};
     runtime::FrameBuilder builder =
         value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
@@ -532,7 +532,7 @@ TEST_CASE("rect-light proxy materials are reused across light churn; hidden rect
     runtime::Light hidden = rect;
     hidden.camera = runtime::CameraVisibility::Hidden;
     unwrap(world.apply(runtime::SpawnEntity{.name = "hidden", .light = hidden}), "apply");
-    std::vector<renderer::MaterialId> proxies;
+    std::vector<std::uint32_t> proxies; // Slots.
     runtime::Entity churned = spawnRect();
     for (int i = 0; i < 300; ++i) {
         unwrap(fixture.device->beginFrame(), "beginFrame");
@@ -541,8 +541,8 @@ TEST_CASE("rect-light proxy materials are reused across light churn; hidden rect
         CHECK(std::ranges::count_if(desc.instances, &renderer::InstanceDesc::lightProxy) == 2);
         CHECK(desc.lights.size() == 3);
         for (const renderer::InstanceDesc& instance : desc.instances) {
-            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material)) {
-                proxies.push_back(instance.material);
+            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material.index())) {
+                proxies.push_back(instance.material.index());
             }
         }
         unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
@@ -558,7 +558,7 @@ TEST_CASE("rect-light proxy materials are reused across light churn; hidden rect
 
 TEST_CASE("decal materials follow their component and are reused across decal churn") {
     RendererFixture fixture;
-    const runtime::AssetLibrary assets;
+    runtime::AssetLibrary assets;
     World world{value(World::create(runtime::Registry{}), "World::create")};
     runtime::FrameBuilder builder =
         value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
@@ -568,8 +568,8 @@ TEST_CASE("decal materials follow their component and are reused across decal ch
                      "apply")
             .entity;
     };
-    spawnDecal(1.0F); // Stays for the whole run.
-    std::vector<renderer::MaterialId> materials;
+    spawnDecal(1.0F);                     // Stays for the whole run.
+    std::vector<std::uint32_t> materials; // Slots.
     runtime::Entity churned = spawnDecal(0.5F);
     for (int i = 0; i < 100; ++i) {
         unwrap(fixture.device->beginFrame(), "beginFrame");
@@ -577,8 +577,8 @@ TEST_CASE("decal materials follow their component and are reused across decal ch
             value(builder.build(world, assets, *fixture.renderer), "build");
         REQUIRE(desc.decals.size() == 2);
         for (const renderer::DecalDesc& decal : desc.decals) {
-            if (!std::ranges::contains(materials, decal.material)) {
-                materials.push_back(decal.material);
+            if (!std::ranges::contains(materials, decal.material.index())) {
+                materials.push_back(decal.material.index());
             }
         }
         unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");

@@ -40,6 +40,9 @@ struct Settings {
     friend bool operator==(const Settings&, const Settings&) = default;
 };
 
+/// How frames reach their size with `Settings::renderScale` and `Settings::frameRate`.
+[[nodiscard]] renderer::Upscaling upscalingOf(float renderScale, float frameRate) noexcept;
+
 [[nodiscard]] std::string settingsJson(const Settings& settings);
 /// A field that is missing or wrong keeps its default, with a warning in the log if it is wrong.
 /// Unknown fields are dropped. Fails for text that is no JSON object and for a newer version.

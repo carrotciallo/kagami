@@ -107,6 +107,10 @@ Result<AudioPlayer> AudioPlayer::create(std::span<const std::byte> hrtf, JobSyst
         [jobs](audio::Mixer&& mixer) { return AudioPlayer(std::move(mixer), jobs); });
 }
 
+void AudioPlayer::unload(const std::set<Guid>& keep) {
+    bank_->retain(keep);
+}
+
 void AudioPlayer::takeEvents(World& world) {
     for (const SoundEvent& event : world.takeSoundEvents()) {
         std::visit(

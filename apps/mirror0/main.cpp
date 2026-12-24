@@ -243,9 +243,33 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return {};
 }
 
+/// The world as the window shows it.
+[[nodiscard]] Result<renderer::FrameDesc> buildFrame(Viewer& v, const agent_mcp::Session& session,
+                                                     const Options& options,
+                                                     std::uint64_t sinceLastFrame) {
+    auto frame = v.builder.build(v.world, v.assets, *v.renderer);
+    if (!frame) {
+        return std::unexpected(frame.error());
+    }
+    // The fly camera is for scenes without a camera of their own.
+    if (!v.world.registry().resource<runtime::CameraView>().entity.isValid()) {
+        v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+    }
+    v.sound->player.update(v.world, v.assets, {frame->camera.position, frame->camera.rotation},
+                           sinceLastFrame, &v.renderer->acoustics());
+    frame->deltaSeconds = static_cast<float>(static_cast<double>(sinceLastFrame) * 1e-9);
+    frame->acousticSources = v.sound->player.acousticSources();
+    session.applyGraphics(*frame);
+    frame->bloom = options.bloom;
+    frame->flare = options.flare;
+    frame->glare = options.glare;
+    frame->vignette = options.vignette;
+    return frame;
+}
+
 /// Renders and presents one window frame; false when the window asked to close.
-[[nodiscard]] Result<bool> windowFrame(Viewer& v, const Options& options,
-                                       std::uint64_t sinceLastFrame) {
+[[nodiscard]] Result<bool> windowFrame(Viewer& v, const agent_mcp::Session& session,
+                                       const Options& options, std::uint64_t sinceLastFrame) {
     std::vector<platform::WindowEvent> events;
     if (auto polled = v.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -261,9 +285,6 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 #endif
         v.fly.handle(event);
     }
-    if (auto loaded = v.assets.loadPrefabs(*v.renderer, *v.library); !loaded) {
-        return std::unexpected(loaded.error());
-    }
     if (auto begun = v.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
     }
@@ -275,26 +296,6 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (!acquired->has_value()) {
         return true; // Zero extent: nothing to present this frame.
     }
-    auto frame = v.builder.build(v.world, v.assets, *v.renderer);
-    if (!frame) {
-        return std::unexpected(frame.error());
-    }
-    // The fly camera is for scenes without a camera of their own.
-    if (!v.world.registry().resource<runtime::CameraView>().entity.isValid()) {
-        v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
-    }
-    v.sound->player.update(v.world, v.assets, {frame->camera.position, frame->camera.rotation},
-                           sinceLastFrame, &v.renderer->acoustics());
-    frame->deltaSeconds = static_cast<float>(static_cast<double>(sinceLastFrame) * 1e-9);
-    frame->acousticSources = v.sound->player.acousticSources();
-    frame->upscaling = renderer::FitMemory{};
-    frame->giRate = options.giRate;
-    frame->subsurface = options.subsurface;
-    frame->ultraTransmission = options.ultraTransmission;
-    frame->bloom = options.bloom;
-    frame->flare = options.flare;
-    frame->glare = options.glare;
-    frame->vignette = options.vignette;
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
     const platform::DisplayColorInfo display = v.window->displayColorInfo();
     const renderer::DrtPreset preset =
@@ -305,11 +306,17 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
                                  .encoding = info.encoding,
                                  .displayTransform = renderer::drtPreset(
                                      preset, options.look, display.peakNits, display.primaries)};
-    // The panel must be recorded once built, so a loading screen builds none.
+    // The panel must be recorded once built, so a loading screen builds none. Neither does it build
+    // the old level, whose assets are gone.
+    Result<renderer::FrameDesc> frame;
     if (const std::optional<float> progress = v.levels.progress()) {
         target.scene3d = false;
         target.overlay = v.loading->build(*progress, info.extent);
     } else {
+        frame = buildFrame(v, session, options, sinceLastFrame);
+        if (!frame) {
+            return std::unexpected(frame.error());
+        }
 #if KAGAMI_DEBUG_OVERLAY
         target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
                                         {.width = info.extent.width,
@@ -332,6 +339,15 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return true;
 }
 
+void updateLevel(Viewer& v, double budgetSeconds) {
+    v.levels.update({.world = v.world,
+                     .assets = v.assets,
+                     .renderer = *v.renderer,
+                     .builder = v.builder,
+                     .player = v.sound ? &v.sound->player : nullptr},
+                    budgetSeconds);
+}
+
 /// Applies queued MCP messages at a frame boundary; false once stdin closed.
 [[nodiscard]] bool pumpMcp(agent_mcp::StdioTransport& transport, agent_mcp::Session& session) {
     for (const std::string& line : transport.poll()) {
@@ -347,7 +363,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
                                       mirror0::PerfRecorder& perf, const Options& options,
                                       std::uint64_t sinceLastFrame) {
     if (v.window) {
-        return windowFrame(v, options, sinceLastFrame);
+        return windowFrame(v, session, options, sinceLastFrame);
     }
     if (auto rendered = session.renderView(renderer::Readback::None, {0, 0},
                                            renderer::Accumulation::Temporal, false);
@@ -480,13 +496,13 @@ void hotReload(Viewer& v) {
         }
         hotReload(v);
         if (idleOffscreenMcp) {
-            v.levels.update(v.world, v.assets, *v.renderer, kLoadAtOnce); // After sim_step.
+            updateLevel(v, kLoadAtOnce); // After sim_step.
             continue;
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         const std::uint64_t sinceLastFrame = now - std::exchange(last, now);
         v.world.advance(sinceLastFrame);
-        v.levels.update(v.world, v.assets, *v.renderer, v.window ? kLoadPerFrame : kLoadAtOnce);
+        updateLevel(v, v.window ? kLoadPerFrame : kLoadAtOnce);
         replay(session, path, frame);
         const auto cont = renderStep(v, session, perf, options, sinceLastFrame);
         if (!cont) {
@@ -527,6 +543,9 @@ void hotReload(Viewer& v) {
     session.setRayReconstruction(options.rr);
     if (!options.capture.empty()) {
         return capture(v, session, options);
+    }
+    if (v.window) {
+        session.setUpscaling(renderer::FitMemory{});
     }
     session.setGiRate(options.giRate);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
