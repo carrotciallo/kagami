@@ -15,6 +15,7 @@
 //   vendor_upscalers.cpp  what the optional upscalers share
 //   ngx.cpp, dlss.cpp     NVIDIA NGX features (optional)
 //   fsr4.cpp              AMD FSR 4 (optional)
+//   xess.cpp              Intel XeSS (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
 
@@ -447,7 +448,11 @@ struct Device::Impl {
     void releaseNgx();
     struct Fsr4State;
     std::shared_ptr<Fsr4State> fsr4;
-    std::array<VendorFeature, 3> vendorFeatures;
+    struct XessState;
+    std::shared_ptr<XessState> xess; ///< Null if the build, GPU or driver has no XeSS.
+    /// Loads XeSS before the device exists: adds what it needs to the feature chain and extensions.
+    void openXess(void* features, std::vector<const char*>& extensions);
+    std::array<VendorFeature, 4> vendorFeatures;
     [[nodiscard]] VendorFeature& vendorFeature(VendorUpscaler upscaler) {
         return vendorFeatures.at(static_cast<std::size_t>(upscaler));
     }

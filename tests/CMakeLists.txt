@@ -492,9 +492,9 @@ set(_kagami_validation_log_pattern "vulkan validation: ")
 
 # GPU suites need a Vulkan 1.4 device with the Charter capability profile; they exit 77 (skip)
 # without one unless KAGAMI_REQUIRE_GPU=1. Each runs once per validation pass (AGENTS.md §4.3).
-# Cross builds do not have them: Wine's Vulkan path is not a validation target. FSR 4 is the
-# exception, which exists as a Windows library only (docs/rendering.md §7.7).
-if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT)
+# Cross builds do not have them: Wine's Vulkan path is not a validation target. FSR 4 and
+# XeSS are the exception, which exist as Windows libraries only (docs/rendering.md §7.7–§7.8).
+if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
     add_executable(kagami_rhi_gpu_tests
         rhi/rhi_gpu_main.cpp
         rhi/rhi_rendering_gpu_test.cpp

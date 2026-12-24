@@ -26,5 +26,8 @@ extern const VendorBackend kNgxBackend; ///< dlss.cpp
 #ifdef KAGAMI_HAS_FSR4
 extern const VendorBackend kFsr4Backend; ///< fsr4.cpp
 #endif
+#ifdef KAGAMI_HAS_XESS
+extern const VendorBackend kXessBackend; ///< xess.cpp
+#endif
 
 } // namespace kagami::rhi

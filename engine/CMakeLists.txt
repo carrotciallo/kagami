@@ -57,6 +57,18 @@ if(KAGAMI_FSR_SDK_ROOT)
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_FSR4=1
         "KAGAMI_FSR_RUNTIME_DIR=L\"${KAGAMI_FSR_RUNTIME_DIR}\"")
 endif()
+# External SDK only, like the ones above.
+set(KAGAMI_XESS_ROOT "" CACHE PATH "Optional Intel XeSS SDK root, 3.0.2 or later (Windows x86-64)")
+if(KAGAMI_XESS_ROOT)
+    if(NOT WIN32)
+        message(FATAL_ERROR "KAGAMI_XESS_ROOT supports Windows targets only")
+    endif()
+    target_include_directories(kagami_rhi SYSTEM PRIVATE "${KAGAMI_XESS_ROOT}/inc")
+    set(KAGAMI_XESS_RUNTIME_DIR "${KAGAMI_XESS_ROOT}/bin" CACHE PATH
+        "Directory containing libxess.dll")
+    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_XESS=1
+        "KAGAMI_XESS_RUNTIME_DIR=L\"${KAGAMI_XESS_RUNTIME_DIR}\"")
+endif()
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 # Jolt stays private: the public API exposes only kagami ids and POD descriptors.
 target_link_libraries(kagami_physics PRIVATE Jolt)

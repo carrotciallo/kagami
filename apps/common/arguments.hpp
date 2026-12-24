@@ -71,6 +71,9 @@ template <typename T>
     if (text == "fsr4") {
         return renderer::Upscaler::Fsr4;
     }
+    if (text == "xess") {
+        return renderer::Upscaler::Xess;
+    }
     return std::nullopt;
 }
 

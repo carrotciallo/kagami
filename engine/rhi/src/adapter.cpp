@@ -484,6 +484,9 @@ Result<void> Device::Impl::createDevice() {
         enable.enableCooperativeMatrix();
     }
     enableVendorUpscalers(ngxExtensions, fsr4Features, enable, extensions);
+#ifdef KAGAMI_HAS_XESS
+    openXess(&enable.core, extensions);
+#endif
 
     const VkDeviceCreateInfo createInfo{
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
