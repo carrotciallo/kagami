@@ -607,7 +607,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif()
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
-        "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime" "${PROJECT_SOURCE_DIR}/engine/renderer/src")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME renderer.gpu.smoke.${_pass}
@@ -664,7 +664,8 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/asset_lifetime_gpu_test.cpp
+        runtime/acoustics_gpu_test.cpp
         runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp
         runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)
     # The hot-reload case cooks its own sources in-process.
@@ -683,7 +684,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     kagami_configure_target(kagami_runtime_gpu_tests)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tools" "${PROJECT_SOURCE_DIR}/apps/common")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools" "${PROJECT_SOURCE_DIR}/apps/common" "${PROJECT_SOURCE_DIR}/engine/renderer/src")
     add_dependencies(kagami_runtime_gpu_tests kagami_shaders kagami_diorama_assets)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME runtime.gpu.smoke.${_pass}

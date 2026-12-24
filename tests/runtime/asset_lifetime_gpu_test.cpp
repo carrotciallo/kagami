@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+// GPU resource lifetime through the cooked asset library.
+#include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
+#include "scratch_dir.hpp"
+
+#include <kagami/platform/system.hpp>
+#include <kagami/runtime/frame_builder.hpp>
+
+#include <cooker.hpp>
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace kagami::test {
+namespace {
+
+using runtime::World;
+
+constexpr platform::Extent kExtent{320, 180};
+
+} // namespace
+
+TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geometry on demand") {
+    const ScratchDir scratch("shared-emitter-mesh");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    std::filesystem::create_directories(source);
+    const Guid lit = deriveGuid(Guid{}, "lit");
+    const Guid dark = deriveGuid(Guid{}, "dark");
+    const auto write = [](const std::filesystem::path& path, std::string_view text) {
+        unwrap(platform::writeFileAtomic(path, std::as_bytes(std::span(text))), "write");
+    };
+    // Cook one single-page emitter mesh, then author another model using precisely that mesh.
+    write(source / "panel.procmesh.json",
+          R"({"shape":"panel","material":{"emissive":[10,10,10]}})");
+    write(source / "panel.procmesh.json.meta.json",
+          std::format(R"({{"guid":"{}"}})", toString(lit)));
+    auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+    static_cast<void>(value(cooker.cookAll(), "cook"));
+    runtime::Manifest manifest = value(
+        runtime::readManifest(value(platform::readFile(out / "manifest.bin"), "read manifest")),
+        "manifest");
+    const auto litEntry = *manifest.find(lit);
+    auto model = value(
+        runtime::readCookedModel(value(
+            runtime::readArtifact(out, litEntry, runtime::cooked::AssetType::Model), "read model")),
+        "model");
+    REQUIRE(model.materials.size() == 1);
+    model.materials.front().emissive = {};
+    const auto data = runtime::writeCookedModel(model);
+    const Hash128 hash = hash128(data);
+    auto darkEntry = litEntry;
+    darkEntry.guid = dark;
+    darkEntry.contentHash = {hash.high, hash.low};
+    darkEntry.size = data.size();
+    darkEntry.path.fill(0);
+    constexpr std::string_view kPath = "dark.kmodel";
+    std::ranges::copy(kPath, darkEntry.path.begin());
+    unwrap(platform::writeFileAtomic(out / kPath, data), "write dark model");
+    manifest.entries.push_back(darkEntry);
+    std::ranges::sort(manifest.entries, {}, &runtime::cooked::ManifestEntry::guid);
+    unwrap(platform::writeFileAtomic(out / "manifest.bin", runtime::writeManifest(manifest)),
+           "write manifest");
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    renderer::MeshId previousMesh{};
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        const auto d = value(assets.load(*f.renderer, dark), "load dark");
+        const auto mesh = assets.at(d).parts.front().mesh;
+        CHECK(mesh != previousMesh);
+        CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, mesh) == 0);
+        const auto l = value(assets.load(*f.renderer, lit), "load lit");
+        const auto& part = assets.at(l).parts.front();
+        REQUIRE(part.mesh == mesh);
+        CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, mesh) > 0);
+
+        const auto camera = cameraAt({0.0, 0.0, 3.0});
+        const auto at = placeAt({});
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = mesh, .material = part.material, .current = at, .previous = at}};
+        static_cast<void>(f.render({.camera = camera,
+                                    .previousCamera = camera,
+                                    .instances = instances,
+                                    .accumulation = renderer::Accumulation::Mean},
+                                   {.extent = kExtent, .readbacks = renderer::Readback::Radiance}));
+        CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, mesh) == 0);
+
+        // Reloading must allocate a fresh mesh and repeat the same dark-to-emissive promotion.
+        assets.unload(*f.renderer, {});
+        CHECK_FALSE(assets.find(dark).has_value());
+        CHECK_FALSE(assets.find(lit).has_value());
+        CHECK(f.renderer->triangleCount(mesh) == 0);
+        previousMesh = mesh;
+    }
+}
+
+TEST_CASE("cooked models hot-reload at a frame boundary") {
+    const kagami::test::ScratchDir scratch("hot-reload-test");
+    const std::filesystem::path& root = scratch.path();
+    const std::filesystem::path source = root / "source";
+    const std::filesystem::path out = root / "out";
+    const Guid box = deriveGuid(Guid{}, "hot-reload-box");
+    const auto write = [&source](const std::string& name, const std::string& text) {
+        std::filesystem::create_directories(source);
+        unwrap(platform::writeFileAtomic(source / name,
+                                         std::as_bytes(std::span(text.data(), text.size()))),
+               "writeFileAtomic");
+    };
+    const auto cook = [&] {
+        auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+        return value(cooker.cookAll(), "cookAll");
+    };
+    write("box.procmesh.json", R"({"shape": "box"})");
+    write("box.procmesh.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(box)));
+    write("scene.scene.json",
+          std::format(
+              R"({{"schema_version": 2, "resources": {{"Camera": {{"position": [0, 0, 3]}}}},)"
+              R"( "entities": [{{"id": 1, "components": {{"Transform": {{}}, )"
+              R"("Model": {{"asset": "{}"}}}}}}]}})",
+              toString(box)));
+    write("scene.scene.json.meta.json",
+          std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "hot-reload-scene"))));
+    CHECK(cook().misses == 2);
+
+    RendererFixture fixture;
+    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
+    World world{value(World::create(value(assets.loadScene(*fixture.renderer,
+                                                           deriveGuid(Guid{}, "hot-reload-scene")),
+                                          "loadScene")),
+                      "World::create")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const auto frame = [&] {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        unwrap(fixture.renderer->renderFrame(
+                   desc, {.extent = kExtent,
+                          .readbacks = renderer::Readback::Pick,
+                          .pickPixel = {kExtent.width / 2, kExtent.height / 2}}),
+               "renderFrame");
+        return value(fixture.renderer->readback(), "readback");
+    };
+    CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0); // Nothing changed.
+
+    const std::uint32_t index = assets.find(box).value_or(0);
+    const renderer::MeshId before = assets.at(index).parts.front().mesh;
+    write("box.procmesh.json", R"({"shape": "box", "min": [-1, -1, -1], "max": [1, 1, 1]})");
+    const cooker::CookStats stats = cook();
+    CHECK(stats.misses == 1);
+    CHECK(stats.hits == 1);
+    // The edit lands between two frames: the next frame draws the re-uploaded mesh.
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
+    CHECK(assets.at(index).parts.front().mesh != before);
+    CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
+    CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+}
+
+} // namespace kagami::test

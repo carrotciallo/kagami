@@ -205,8 +205,8 @@ private:
                                                std::span<const cooked::Material> materials,
                                                std::span<const cooked::ToonMaterial> toon,
                                                std::vector<renderer::MaterialId>& uploaded);
-    [[nodiscard]] Result<renderer::MeshId> loadMesh(renderer::Renderer& renderer,
-                                                    const cooked::ManifestEntry& entry);
+    [[nodiscard]] Result<renderer::MeshId>
+    loadMesh(renderer::Renderer& renderer, const cooked::ManifestEntry& entry, bool mayEmit);
     /// Registers the coarse page of `mesh`, read from `entry`'s file.
     [[nodiscard]] Result<renderer::MeshId> streamMesh(renderer::Renderer& renderer,
                                                       platform::AsyncReader& reader,
@@ -215,7 +215,8 @@ private:
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
                                                const cooked::Part& part,
                                                std::span<const renderer::MaterialId> materials,
-                                               std::string_view modelName);
+                                               std::string_view modelName,
+                                               std::span<const cooked::Material> sourceMaterials);
     [[nodiscard]] Result<std::shared_ptr<const animation::AnimationSet>>
     loadAnimation(const Guid& guid) const;
     [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
@@ -234,7 +235,11 @@ private:
     std::vector<Asset> assets_;
     std::map<Guid, std::uint32_t> byGuid_;        ///< Per-entity lookups every frame.
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
-    std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.
+    struct ResidentMesh {
+        renderer::MeshId id;
+        bool mayEmit = false;
+    };
+    std::map<Hash128, ResidentMesh> meshes_; ///< By cooked mesh content hash.
     std::map<Guid, LightProfileAsset> profiles_;
     struct Texture {
         Hash128 hash; ///< Content hash of the published artifact.

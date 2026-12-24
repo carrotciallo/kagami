@@ -6,6 +6,7 @@
 // Meshes and images can be removed, built or still pending (Phase 7b B0).
 
 #include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
 
 #include <kagami/shader_lib/passes.hpp>
 #include <kagami/shader_lib/scene.hpp>
@@ -689,8 +690,10 @@ TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite(
                                                     .specular = 0.0F});
     const renderer::MaterialId dark = f.addMaterial(
         {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
-    const renderer::MeshId plane = f.addMesh(makeQuad(6.0F));
+    const renderer::MeshId plane = f.addMesh(makeQuad(6.0F), {}, false);
+    CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, plane) == 0);
     const renderer::MeshId quad = f.addMesh(makeQuad());
+    CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, quad) > 0);
     const renderer::Placement floor = placeAt({});
     const auto panel = [&](double x, renderer::MaterialId material) {
         const renderer::Placement at =
@@ -721,9 +724,12 @@ TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite(
         }
         return sum;
     };
+    static_cast<void>(halves(dark, dark));
+    CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, quad) > 0);
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
         const auto before = halves(lit, dark);
         CHECK(before[0] > 4.0 * before[1]);
+        CHECK(renderer::RendererTestAccess::emitterGeometryBytes(*f.renderer, quad) == 0);
     }
     std::array<std::array<double, 2>, rhi::kFramesInFlight> after{};
     for (auto& slot : after) {

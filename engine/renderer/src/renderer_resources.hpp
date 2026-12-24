@@ -199,7 +199,7 @@ struct MeshResource {
     /// budget.
     [[nodiscard]] std::uint32_t baseBlas() const noexcept { return paging ? kFineBlasLods : 0; }
     /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp);
-    /// empty with `paging`, whose instances cannot emit.
+    /// Empty for streamed or opted-out meshes, and after weights are computed.
     std::optional<MeshEmitterWeights> emitterWeights;
     std::vector<Vec3> positions;
     std::vector<std::uint32_t> indices;

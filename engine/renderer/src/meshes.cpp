@@ -383,7 +383,38 @@ void addFinePage(MeshResource& mesh, const FinePage& fine, const CoarseTables& c
                              .uploadPending = true};
 }
 
+void retainEmitterGeometry(MeshResource& mesh, std::span<const gpu::MeshVertex> vertices,
+                           std::span<const std::uint32_t> indices) {
+    mesh.positions.reserve(vertices.size());
+    for (const gpu::MeshVertex& v : vertices) {
+        mesh.positions.push_back(vec(v.position));
+    }
+    mesh.indices.assign(indices.begin(), indices.end());
+}
+
 } // namespace
+
+Result<void> Renderer::enableMeshEmission(MeshId id, std::span<const gpu::MeshVertex> vertices,
+                                          std::span<const std::uint32_t> indices) {
+    MeshResource* mesh = impl_->meshes.get(id);
+    if (mesh == nullptr) {
+        return makeError(ErrorCode::NotFound, "unknown mesh");
+    }
+    if (mesh->paging) {
+        return makeError(ErrorCode::InvalidArgument, "a streamed mesh cannot emit");
+    }
+    if (mesh->emitterWeights || !mesh->positions.empty()) {
+        return {};
+    }
+    const auto vertexBytes = mesh->sections.at(indexOf(MeshSection::Vertices)).coarse;
+    if (vertices.size_bytes() != vertexBytes ||
+        indices.size() != mesh->triangleCount * std::size_t{3} ||
+        !indicesBelow(indices, vertices.size())) {
+        return makeError(ErrorCode::InvalidArgument, "emitter geometry does not match the mesh");
+    }
+    retainEmitterGeometry(*mesh, vertices, indices);
+    return {};
+}
 
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     if (auto valid = validate(data); !valid) {
@@ -393,12 +424,8 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     MeshResource mesh;
     mesh.name = data.name;
     mesh.boundsCenter = bounds.center;
-    if (!data.finePage) {
-        mesh.positions.reserve(data.vertices.size());
-        for (const gpu::MeshVertex& v : data.vertices) {
-            mesh.positions.push_back(vec(v.position));
-        }
-        mesh.indices.assign(data.indices.begin(), data.indices.end());
+    if (!data.finePage && data.mayEmit) {
+        retainEmitterGeometry(mesh, data.vertices, data.indices);
     }
     const std::size_t indexCount = data.finePage ? data.finePage->indices : data.indices.size();
     mesh.triangleCount = static_cast<std::uint32_t>(indexCount / 3);

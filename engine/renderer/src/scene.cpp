@@ -260,6 +260,11 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
     if (mesh == nullptr || material == nullptr) {
         return makeError(ErrorCode::InvalidArgument, "instance names an unknown mesh or material");
     }
+    if (!mesh->paging && emissive(material->record) && !mesh->emitterWeights &&
+        mesh->positions.empty()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "enable emitter geometry for mesh: " + mesh->name);
+    }
     if (mesh->paging && emissive(material->record)) {
         return makeError(ErrorCode::InvalidArgument,
                          "an emissive instance needs a mesh without a streamed page: " +

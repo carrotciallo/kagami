@@ -122,7 +122,7 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
         byGuid_.emplace(assets_[i].guid, i);
     }
     std::erase_if(meshes_, [&](const auto& loaded) {
-        const renderer::MeshId id = loaded.second;
+        const renderer::MeshId id = loaded.second.id;
         if (drawn.contains(id)) {
             return false;
         }
