@@ -12,11 +12,27 @@
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace kagami::cooker {
+
+[[nodiscard]] inline std::string_view asText(std::span<const std::byte> bytes) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): UTF-8 bytes viewed as chars.
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+[[nodiscard]] inline Result<json::Doc> parseJson(std::span<const std::byte> bytes,
+                                                 const std::string& what) {
+    auto doc = json::read(asText(bytes));
+    if (!doc) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{}: {}", what, doc.error().message));
+    }
+    return doc;
+}
 
 /// Optional members of one hand-written JSON object. Absent members keep their defaults; the
 /// first unknown key or wrongly typed member is kept in `error`, so a typo fails the cook instead
