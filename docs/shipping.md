@@ -139,7 +139,7 @@ packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, 
 | Data | `--assets`, `--shaders`, defaults in the build tree | `<executable>/data` only |
 | MCP server, captures, performance runs, ImGui, Tracy | available | not linked |
 | Validation layers | `--validation` | never asked for |
-| Command line | all of the application, also `--selftest` | `--user-dir`, `--selftest [INPUT]`, with E6 `--windowed` |
+| Command line | all of the application, also `--selftest` | `--user-dir`, `--selftest [INPUT]`, `--windowed` |
 | Log | stderr | also `cache/log.txt`, the last run |
 | Symbols and paths | kept | stripped into a separate file. No path of the build machine: `-ffile-prefix-map`, on MSVC `/d1trimfile` and `/PDBALTPATH` |
 | Windows | console, CRT as DLL | GUI subsystem, static CRT, so that no redistributable is needed |
@@ -239,9 +239,9 @@ kagami-diorama-0.1.0-linux-x86_64/
 
 G-package needs a GPU, so hosted CI builds and checks packages, and the self-hosted machine runs them.
 
-## 10. The rest of E6
+## 10. Menus, unloading and render settings (E6)
 
-- **Menus of the diorama**: title (continue, new, load, settings, credits, quit), pause, settings with rebinding, three slots
+- **Menus of the diorama** (`apps/diorama/menu.cpp`, `assets/diorama/menu.ui.json`): title (continue, new, load, settings, credits, quit), pause, settings with rebinding, three slots
   and the automatic one. They are UI documents over the paused world. Settings are not values of the world, and a paused
   world runs no tick, so `UiBindingSource` gains `App`: `UiRuntime` reads and writes these through functions of the
   application, at once and without a command in the journal.

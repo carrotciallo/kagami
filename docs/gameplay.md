@@ -103,16 +103,16 @@ MCP work.
   `PreviousTransform` counts the teleports of its entity. When the count differs from that of the last
   frame, `FrameBuilder` gives the instance its new place as its previous one: no motion vector, no
   motion blur, and only the disoccluded pixels lose their history.
-- **GPU resources**: before it builds a frame, the application calls `AssetLibrary::loadPrefabs()`, which
-  uploads what newly loaded prefabs reference. A level names its prefabs, so that this happens while it
-  loads and not in play.
+- **GPU resources**: `FrameBuilder` uploads what the entities of a frame reference and is not resident. A level names
+  its prefabs, so that this happens while it loads and not in play.
 
 ## 5. Levels and saved state (G1)
 
 - A **level** is a cooked scene with at least one entity. The meta of any scene may list `"preload"`:
   GUIDs of prefabs, sounds and other assets that its scripts name. They become dependencies of the
   scene. The list is in the meta so that `scene_save` does not have to know it. A prefab among the
-  dependencies loads its own. Cycles are fine: two rooms may preload each other.
+  dependencies loads its own. Cycles are fine, but what a level reaches stays resident with it: two rooms that
+  preload each other are never unloaded.
 - `LoadLevel {scene, keep}` is a command. It checks everything first and changes nothing when it fails:
   the scene loads, the kept entities are alive, and scene plus kept entities stay within the limits of the
   world. It then removes every entity that is not in `keep` (a joint stays when it is kept, but holds
@@ -133,8 +133,8 @@ MCP work.
   3. applies `LoadLevel` and resumes.
   Kept entities that died in the meantime are not in the request. The journal holds the command at its
   tick, so a replay needs neither the request nor the loading time.
-- `AssetLibrary` has no removal, so the models of past levels stay resident: a cost in memory, not in
-  behavior. Removal belongs to Phase 10b, which has a game to measure.
+- **Unloading**: before the new level loads its assets, the ones that neither it nor a kept entity reaches are released
+  ([shipping.md §10](./shipping.md#10-menus-unloading-and-render-settings-e6)).
 - **Saved state**, for the save files of Phase 10b: a component `Persistent {key}` marks an entity whose
   `Transform` and `ScriptState` belong to a saved game. `World::saveState()` returns the level, the
   entries sorted by key, and the keys of the level whose entities are gone. The command
@@ -500,12 +500,12 @@ game: it turns devices into actions, loads levels, and draws the UI. Everything 
 | Area | In the diorama |
 | :--- | :--- |
 | Framework | Script assets; lights to collect by contact, which spawn a prefab that removes itself with a timer; messages to a director; a teleport after a fall |
-| Levels | The garden leads to the study, which keeps the hero; loading screen; F5 saves and F9 restores the level |
+| Levels | The garden leads to the study, which keeps the hero; loading screen; what only the old level used is unloaded; three save slots and an automatic one |
 | Animation | A graph that blends idle, walk and run, with root motion; steps from clip events; feet on a ramp and stairs; a hand that reaches for the bell |
 | Cameras | A diorama rig, a camera behind the hero to blend to, and a sequence for the door and for the bell |
 | Navigation | A small companion that follows the hero over the ramp and stairs, waits at the door until its blocker is gone, and comes along to the study |
 | Audio | Step cue with variants, music with two states, `AudioMix` |
-| UI | Font set with a chain per locale, nine-slice panels, an icon, an ellipsis, English and Chinese |
+| UI | Font set with a chain per locale, nine-slice panels, an icon, an ellipsis, English and Chinese; title, pause, settings with rebinding, saves and credits over the paused world |
 
 - **Who knows what.** The *director*, one entity per level, holds the state of the game in its `ScriptState`;
   the UI binds to it, and the hero asks it whether to wait. Lights and the bell only tell it what happened.
