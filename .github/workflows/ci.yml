@@ -166,8 +166,9 @@ jobs:
         # Runner kernels use 32 bits of mmap randomization, which older TSan runtimes reject.
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore compiler cache
+        id: ccache
         if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
           key: ccache-${{ matrix.preset }}-${{ github.sha }}
@@ -211,6 +212,14 @@ jobs:
       - name: Compiler cache statistics
         if: needs.changes.outputs.code == 'true'
         run: ccache --show-stats
+      - name: Save compiler cache
+        # Only main's: a pull request starts from it too, and its own entries, up to 480 MB for each
+        # preset, would push main's out of the 10 GB that a repository has.
+        if: needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Export again
         if: needs.changes.outputs.code == 'true' && matrix.preset == 'ship'
         run: |
