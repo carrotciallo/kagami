@@ -544,9 +544,9 @@ removed (§7.2) drops both pages.
 
 **As built (B5, textures)**:
 - **Opt-in**: `AssetLibrary::enableStreaming()` streams the material textures of models loaded
-  afterwards. Standalone textures (gobos, particles) and IES profiles stay whole, and so does
-  every texture without it, which keeps the quality gates deterministic. `ImageData::mipLevels`
-  greater than the number of given levels marks a streamed image; `addImage` rejects one whose
+  afterwards. Standalone textures (gobos, particles) and IES profiles stay whole, also when a
+  material streams the same texture (it then has two images), and so does every texture without
+  it, which keeps the quality gates deterministic. `ImageData::mipLevels` greater than the number of given levels marks a streamed image; `addImage` rejects one whose
   given levels miss part of the tail.
 - **Feedback** is relative to the resident image, not to `textureInfo`: the shader writes
   `floor(log2(footprint in resident texels)) + 16` per slot, and the CPU adds the `top` level
@@ -623,6 +623,8 @@ types. Today's synchronous load stays for tests and tools as a helper that issue
 waits.
 
 As built (B5): `ResidencyRequest` is `std::variant<MeshPage, ImageMip>`, fine pages listed first.
+`AssetLibrary` keeps the paths and opens a file only for the time of a read, because an open file
+per streamed asset would use up the process's descriptors.
 `addMesh` keeps `MeshData`, whose `finePage` gives the stream lengths of a page that streams while
 the other fields hold the coarse page. `addImage` keeps `ImageData`, whose `mipLevels` names the full chain
 while `mips` holds the given smallest levels; `stagingFor` returns the host span, and

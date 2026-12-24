@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // GPU resource lifetime through the cooked asset library.
+#include "cooker_fixtures.hpp"
 #include "renderer_fixtures.hpp"
 #include "renderer_test_access.hpp"
 #include "scratch_dir.hpp"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -19,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace kagami::test {
 namespace {
@@ -104,6 +107,84 @@ TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geome
     }
 }
 
+TEST_CASE("a streamed texture has a whole image for loadImage and no file held open") {
+    const ScratchDir scratch("streamed-texture");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    const Guid model = deriveGuid(Guid{}, "streamed-texture-model");
+    std::filesystem::create_directories(source);
+    unwrap(platform::writeFileAtomic(
+               source / "leaf.glb",
+               triangleGlb(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", {},
+                           std::array<std::uint32_t, 3>{0, 1, 2}, pngOf(512))),
+           "write");
+    writeText(source / "leaf.glb.meta.json", std::format(R"({{"guid": "{}"}})", toString(model)));
+    REQUIRE(cook(source, out).failed == 0);
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    unwrap(assets.enableStreaming(), "enableStreaming");
+    const auto& entries = assets.manifest().entries;
+    const auto texture = std::ranges::find(entries, runtime::cooked::AssetType::Texture,
+                                           [](const auto& entry) { return entry.type; });
+    REQUIRE(texture != entries.end());
+    const auto artifact = out / runtime::Manifest::pathOf(*texture);
+    const auto& leaf = assets.at(value(assets.load(*f.renderer, model), "load model"));
+
+    // The reference mode wants every level, wherever the camera looks.
+    const auto camera = cameraAt({0.0, 0.0, 3.0});
+    const auto at = placeAt({});
+    const std::array instances{renderer::InstanceDesc{.mesh = leaf.parts.front().mesh,
+                                                      .material = leaf.parts.front().material,
+                                                      .current = at,
+                                                      .previous = at}};
+    const auto frame = [&] {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        unwrap(f.renderer->renderFrame({.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .accumulation = renderer::Accumulation::Converge},
+                                       {.extent = kExtent}),
+               "renderFrame");
+    };
+    frame();
+    const auto requests = f.renderer->residencyRequests();
+    REQUIRE_FALSE(requests.empty());
+    const auto* wanted = std::get_if<renderer::ImageMip>(&requests.front());
+    REQUIRE(wanted != nullptr);
+    const renderer::ImageId streamed = wanted->image;
+    const auto topLevel = [&](renderer::ImageId id) {
+        return renderer::RendererTestAccess::topLevel(*f.renderer, id);
+    };
+    CHECK(topLevel(streamed) == 2); // 128 x 128
+
+    const auto whole = value(assets.loadImage(*f.renderer, texture->guid), "loadImage");
+    CHECK(whole != streamed);
+    CHECK(topLevel(whole) == 0);
+
+    // Between reads the file can go away, and streaming goes on once it is back.
+    const auto away = scratch.path() / "away";
+    std::filesystem::rename(artifact, away);
+    for (int i = 0; i < 2; ++i) {
+        unwrap(assets.stream(*f.renderer), "stream without the file");
+        CHECK(assets.streamingReads() == 0);
+        frame();
+    }
+    CHECK(topLevel(streamed) == 2);
+    std::filesystem::rename(away, artifact);
+    for (int i = 0; i < 1000 && topLevel(streamed) != 0; ++i) {
+        unwrap(assets.stream(*f.renderer), "stream");
+        frame();
+    }
+    CHECK(topLevel(streamed) == 0);
+
+    // Both images belong to the library.
+    assets.unload(*f.renderer, {});
+    CHECK_FALSE(f.renderer->removeImage(streamed).has_value());
+    CHECK_FALSE(f.renderer->removeImage(whole).has_value());
+    unwrap(f.device->waitIdle(), "waitIdle");
+}
+
 TEST_CASE("cooked models hot-reload at a frame boundary") {
     const kagami::test::ScratchDir scratch("hot-reload-test");
     const std::filesystem::path& root = scratch.path();
@@ -166,6 +247,67 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+}
+
+TEST_CASE("a failed hot reload is reported once and leaves no materials behind") {
+    const ScratchDir scratch("failed-reload-test");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    std::filesystem::create_directories(source);
+    const auto write = [](const std::filesystem::path& path, std::string_view text) {
+        unwrap(platform::writeFileAtomic(path, std::as_bytes(std::span(text))), "write");
+    };
+    const auto cook = [&] {
+        auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+        static_cast<void>(value(cooker.cookAll(), "cook"));
+    };
+    const Guid good = deriveGuid(Guid{}, "failed-reload-good");
+    const Guid bad = deriveGuid(Guid{}, "failed-reload-bad");
+    write(source / "good.procmesh.json", R"({"shape": "box"})");
+    write(source / "good.procmesh.json.meta.json",
+          std::format(R"({{"guid": "{}"}})", toString(good)));
+    write(source / "bad.procmesh.json", R"({"shape": "panel"})");
+    write(source / "bad.procmesh.json.meta.json",
+          std::format(R"({{"guid": "{}"}})", toString(bad)));
+    cook();
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    const auto g = value(assets.load(*f.renderer, good), "load good");
+    const auto b = value(assets.load(*f.renderer, bad), "load bad");
+    const auto goodMaterials = assets.at(g).materials;
+    const auto badMaterials = assets.at(b).materials;
+    const auto count = renderer::RendererTestAccess::materialCount(*f.renderer);
+
+    // Both models change; `good` is staged before the missing artifact of `bad` is noticed.
+    write(source / "good.procmesh.json", R"({"shape": "box", "material": {"roughness": 0.25}})");
+    write(source / "bad.procmesh.json", R"({"shape": "panel", "material": {"roughness": 0.25}})");
+    cook();
+    const auto manifestPath = out / "manifest.bin";
+    const auto manifest =
+        value(runtime::readManifest(value(platform::readFile(manifestPath), "read manifest")),
+              "manifest");
+    const auto* entry = manifest.find(bad);
+    REQUIRE(entry != nullptr);
+    const auto artifact = out / runtime::Manifest::pathOf(*entry);
+    const auto away = scratch.path() / "away";
+    std::filesystem::rename(artifact, away);
+    CHECK_FALSE(assets.reload(*f.renderer).has_value());
+    CHECK(renderer::RendererTestAccess::materialCount(*f.renderer) == count);
+    CHECK(assets.at(g).materials == goodMaterials);
+    CHECK(assets.at(b).materials == badMaterials);
+
+    // Not tried again while the manifest stays, even though it would succeed now.
+    std::filesystem::rename(away, artifact);
+    CHECK(value(assets.reload(*f.renderer), "same manifest") == 0);
+    CHECK(assets.at(g).materials == goodMaterials);
+
+    // Writing it again, with the same content, is a new attempt.
+    std::filesystem::last_write_time(manifestPath, std::filesystem::last_write_time(manifestPath) +
+                                                       std::chrono::seconds(1));
+    CHECK(value(assets.reload(*f.renderer), "written again") == 2);
+    CHECK(renderer::RendererTestAccess::materialCount(*f.renderer) == count);
+    CHECK(assets.at(g).materials != goodMaterials);
 }
 
 } // namespace kagami::test

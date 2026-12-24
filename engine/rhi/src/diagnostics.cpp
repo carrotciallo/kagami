@@ -269,7 +269,9 @@ void appendExtFaults(VkDevice device, DeviceLostReport& report) {
 void Device::Impl::collectFaultInfo(DeviceLostReport& report) const {
     if (khrDeviceFault) {
         appendKhrFaults(device, report);
-    } else if (extDeviceFault) {
+    } else if (extDeviceFault && report.cause == DeviceLostCause::Driver) {
+        // Valid only once the driver has lost the device, which a hang timeout does not mean
+        // (VUID-vkGetDeviceFaultInfoEXT-device-07336). The KHR reports have no such rule.
         appendExtFaults(device, report);
     }
 }

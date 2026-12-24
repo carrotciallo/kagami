@@ -13,22 +13,6 @@
 #include <utility>
 
 namespace kagami::runtime {
-namespace {
-
-/// Closes the file that streams `id`, if there is one. Reads in flight still end.
-template <typename Id, typename Streamed>
-void closeStream(std::unordered_map<Id, Streamed>& streams,
-                 std::optional<platform::AsyncReader>& reader, Id id) {
-    const auto stream = streams.find(id);
-    if (stream == streams.end() || !reader) {
-        return;
-    }
-    const Result<void> closed = reader->close(stream->second.file);
-    KAGAMI_ASSERT(closed.has_value(), "a streamed file is open");
-    streams.erase(stream);
-}
-
-} // namespace
 
 std::vector<Guid> assetsOf(const Registry& registry, Entity entity) {
     std::vector<Guid> out;
@@ -128,7 +112,7 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
         }
         const Result<void> removed = renderer.removeMesh(id);
         KAGAMI_ASSERT(removed.has_value(), "the library has its own meshes");
-        closeStream(streamedMeshes_, reader_, id);
+        streamedMeshes_.erase(id);
         return true;
     });
     std::erase_if(profiles_, [&](const auto& loaded) {
@@ -145,7 +129,7 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
         if (standalone.contains(id) || !renderer.removeImage(id)) {
             return false;
         }
-        closeStream(streamed_, reader_, id);
+        streamed_.erase(id);
         return true;
     });
 }

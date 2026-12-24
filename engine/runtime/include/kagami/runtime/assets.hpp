@@ -134,16 +134,17 @@ public:
                                                double budgetSeconds);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model and standalone texture whose artifacts changed and returns how many were replaced;
-    /// on failure nothing is replaced. The images and meshes that were replaced stay allocated
-    /// until the next unload().
+    /// on failure nothing is replaced, and a manifest that was read is not tried again until the
+    /// file is written again. The images and meshes that were replaced stay allocated until the
+    /// next unload().
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
 
     /// The assets in the manifest that the scene `scene` and the entities `keep` of `registry`
     /// reach, over all dependencies: what is needed after LoadLevel.
     [[nodiscard]] Result<std::set<Guid>> reach(const Guid& scene, const Registry& registry,
                                                std::span<const Entity> keep) const;
-    /// Releases every cooked model, IES profile and texture that is not in `keep`, and the files
-    /// that stream them; the GPU memory follows after the frames in flight. An image that a
+    /// Releases every cooked model, IES profile and texture that is not in `keep`;
+    /// the GPU memory follows after the frames in flight. An image that a
     /// material of someone else still samples stays until the next call. Changes the indices of the
     /// others.
     void unload(renderer::Renderer& renderer, const std::set<Guid>& keep);
@@ -188,8 +189,8 @@ private:
     [[nodiscard]] bool resident(const cooked::ManifestEntry& entry) const;
     [[nodiscard]] Result<void> loadDependency(renderer::Renderer& renderer,
                                               const cooked::ManifestEntry& entry);
-    /// Uploads a texture once per content hash; `stream` registers only its mip tail when
-    /// streaming is on.
+    /// Uploads a texture once per content hash; `stream` allows an image with only its mip tail
+    /// when streaming is on.
     [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,
                                                         const Guid& guid, bool stream);
     [[nodiscard]] Result<renderer::ImageId> streamImage(renderer::Renderer& renderer,
@@ -209,7 +210,6 @@ private:
     loadMesh(renderer::Renderer& renderer, const cooked::ManifestEntry& entry, bool mayEmit);
     /// Registers the coarse page of `mesh`, read from `entry`'s file.
     [[nodiscard]] Result<renderer::MeshId> streamMesh(renderer::Renderer& renderer,
-                                                      platform::AsyncReader& reader,
                                                       const cooked::ManifestEntry& entry,
                                                       const CookedMesh& mesh);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
@@ -230,11 +230,17 @@ private:
 
     std::filesystem::path directory_;
     Manifest manifest_;
-    std::filesystem::file_time_type manifestTime_;
-    Hash128 manifestHash_;
+    std::filesystem::file_time_type manifestTime_; ///< Of the file reload() read last.
+    Hash128 manifestHash_;                         ///< Of manifest_.
     std::vector<Asset> assets_;
-    std::map<Guid, std::uint32_t> byGuid_;        ///< Per-entity lookups every frame.
-    std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
+    std::map<Guid, std::uint32_t> byGuid_; ///< Per-entity lookups every frame.
+    struct ImageKey {
+        Hash128 content; ///< Hash of the texture artifact.
+        /// Registered with its mip tail only. A texture that is also needed whole has two images.
+        bool streamed = false;
+        friend auto operator<=>(const ImageKey&, const ImageKey&) = default;
+    };
+    std::map<ImageKey, renderer::ImageId> images_;
     struct ResidentMesh {
         renderer::MeshId id;
         bool mayEmit = false;
@@ -247,22 +253,27 @@ private:
     };
     std::map<Guid, Texture> textures_; ///< Standalone textures, swapped only by reload.
     std::optional<platform::AsyncReader> reader_;
+    /// Opened for each read: an open file per streamed asset would use up the descriptors.
+    struct StreamedFile {
+        std::filesystem::path path;
+        bool failed = false; ///< The last attempt to open it, which was logged.
+    };
     struct StreamedImage {
-        platform::AsyncReader::File file{};
+        StreamedFile file;
         std::vector<std::uint64_t> offsets; ///< Of each level in the file, largest first.
     };
     struct StreamedMesh {
-        platform::AsyncReader::File file{};
+        StreamedFile file;
         std::uint64_t offset = 0; ///< Of the fine page.
     };
     std::unordered_map<renderer::ImageId, StreamedImage> streamed_;
     std::unordered_map<renderer::MeshId, StreamedMesh> streamedMeshes_;
     /// Where a request's bytes lie, or nullopt for one of a resource this library did not add.
     struct FileRange {
-        platform::AsyncReader::File file{};
+        StreamedFile* file = nullptr;
         std::uint64_t offset = 0;
     };
-    [[nodiscard]] std::optional<FileRange> rangeOf(const renderer::ResidencyRequest& request) const;
+    [[nodiscard]] std::optional<FileRange> rangeOf(const renderer::ResidencyRequest& request);
     std::map<platform::AsyncReader::Request, renderer::ResidencyRequest> reads_;
     std::vector<platform::AsyncReader::Completion> completions_;
     std::vector<renderer::ResidencyRequest> scratchRequests_;
