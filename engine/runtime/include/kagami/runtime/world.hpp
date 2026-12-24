@@ -17,9 +17,11 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/navigation/navmesh.hpp>
 #include <kagami/physics/world.hpp>
 #include <kagami/runtime/actions.hpp>
 #include <kagami/runtime/ecs.hpp>
+#include <kagami/runtime/nav_tiles.hpp>
 #include <kagami/runtime/schedule.hpp>
 #include <kagami/runtime/simulation_library.hpp>
 #include <kagami/runtime/ui_values.hpp>
@@ -58,6 +60,8 @@ struct SpawnEntity {
     std::optional<VirtualCamera> virtualCamera;
     std::optional<CameraRig> cameraRig; ///< Without a RigidBody or Character.
     std::optional<Sequence> sequence;
+    std::optional<NavBlocker> navBlocker;
+    std::optional<NavAgent> navAgent; ///< Walks when the entity has a Character.
     std::optional<AudioSource> audioSource;
     std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
@@ -131,6 +135,19 @@ struct SetCameraRig {
 struct SetSequence {
     Entity entity;
     Sequence sequence;
+};
+/// Replaces or adds a NavBlocker.
+struct SetNavBlocker {
+    Entity entity;
+    NavBlocker blocker;
+};
+/// Replaces or adds a NavAgent, which asks for a new path.
+struct SetNavAgent {
+    Entity entity;
+    NavAgent agent;
+};
+struct SetNavigation {
+    Navigation navigation;
 };
 /// Replaces or adds an AudioSource.
 struct SetAudioSource {
@@ -210,12 +227,12 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
-using Command =
-    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
-                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
-                 SetCharacter, SetAnimator, SetAnimationGraph, SetIkTarget, SetFootIk,
-                 SetVirtualCamera, SetCameraRig, SetSequence, SetAudioSource, SetAudioMix, SetMusic,
-                 SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
+                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetSequence,
+                             SetNavBlocker, SetNavAgent, SetNavigation, SetAudioSource, SetAudioMix,
+                             SetMusic, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -313,8 +330,8 @@ struct CharacterState {
 [[nodiscard]] std::string_view textOf(const std::array<char, 64>& field) noexcept;
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
-/// Moves every entity Transform, joint to the world, CameraRig box and the Camera by `offset`
-/// (places a scene in the world).
+/// Moves every entity Transform, joint to the world, CameraRig box, NavAgent goal, the Navigation
+/// box and the Camera by `offset` (places a scene in the world).
 void translateScene(Registry& registry, const Vec3d& offset);
 
 /// The Tier 1 physics world of a World and the physics ids of its entities. Ids are dense and
@@ -325,8 +342,13 @@ struct EntityPhysics {
     std::vector<physics::BodyId> bodyOf;           ///< By entity index, with characters.
     std::vector<physics::CharacterId> characterOf; ///< By entity index; invalid when none.
     std::vector<Entity> ownerOf;                   ///< By body slot: the entity of the body.
+    std::uint64_t staticEdits = 0; ///< Grows with every change of a static body; no state.
 };
 
+class Navigator;
+struct NavigatorDeleter {
+    void operator()(Navigator* navigator) const noexcept;
+};
 class ScriptHost;
 struct ScriptWorld;
 struct ScriptHostDeleter {
@@ -398,6 +420,14 @@ public:
     /// The entities whose bodies the RigidBody of `entity` penetrates deeper than `tolerance`
     /// meters, without sensors; empty when it has none.
     [[nodiscard]] std::vector<Entity> overlaps(Entity entity, float tolerance) const;
+
+    /// The shortest way for the agents of the resource Navigation, over the static bodies and
+    /// blockers as last applied. None when it is not active, or `from` or `to` is not near the
+    /// mesh.
+    [[nodiscard]] std::optional<navigation::Path> findPath(const Vec3d& from,
+                                                           const Vec3d& to) const;
+    /// The tiles of the navigation mesh, for the cooker.
+    [[nodiscard]] NavTiles navTiles() const;
 
     /// None when `entity` has no Character.
     [[nodiscard]] std::optional<CharacterState> characterState(Entity entity) const;
@@ -486,8 +516,9 @@ private:
     std::optional<Snapshot> snapshot_;
     std::vector<Command> pending_; ///< Commands of the open transaction, in order.
     std::vector<JournalEntry> journal_;
-    std::vector<ScriptSource> scripts_;                   ///< Sorted by name.
-    std::unique_ptr<ScriptHost, ScriptHostDeleter> host_; ///< Compiled scripts_.
+    std::vector<ScriptSource> scripts_;                      ///< Sorted by name.
+    std::unique_ptr<ScriptHost, ScriptHostDeleter> host_;    ///< Compiled scripts_.
+    std::unique_ptr<Navigator, NavigatorDeleter> navigator_; ///< Remembers the mesh; no state.
     std::vector<ScriptError> scriptErrors_;
     std::vector<SoundEvent> soundEvents_{SoundRewind{}};
     std::vector<Message> messages_; ///< By tick, then in the order of sending.

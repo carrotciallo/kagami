@@ -489,6 +489,30 @@ if("undefined" IN_LIST KAGAMI_SANITIZER AND NOT MSVC)
         PROPERTIES COMPILE_OPTIONS "-fno-sanitize=nonnull-attribute")
 endif()
 
+# --- Recast Navigation 1.6.0 (Zlib), navmesh tiles and paths (docs/gameplay.md §9.1) -------------
+# Approved 2026-12-24. Recast builds tiles and Detour searches them; no crowds, tile cache or demo.
+FetchContent_Declare(kagami_recast
+    URL "https://github.com/recastnavigation/recastnavigation/archive/refs/tags/v1.6.0.tar.gz"
+    URL_HASH SHA256=d48ca0121962fa0639502c0f56c4e3ae72f98e55d88727225444f500775c0074
+    DOWNLOAD_NAME "recastnavigation-1.6.0.tar.gz"
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/KagamiPatchRecast.cmake"
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR _kagami_sources_only)
+FetchContent_MakeAvailable(kagami_recast)
+file(GLOB _kagami_recast_sources "${kagami_recast_SOURCE_DIR}/Recast/Source/*.cpp"
+    "${kagami_recast_SOURCE_DIR}/Detour/Source/*.cpp")
+add_library(kagami_recast STATIC ${_kagami_recast_sources})
+target_include_directories(kagami_recast SYSTEM PUBLIC "${kagami_recast_SOURCE_DIR}/Recast/Include"
+                                                       "${kagami_recast_SOURCE_DIR}/Detour/Include")
+# 32 bits do not hold the tiles of a large mesh and their polygons.
+target_compile_definitions(kagami_recast PUBLIC DT_POLYREF64)
+target_compile_features(kagami_recast PRIVATE cxx_std_17)
+# A path must not depend on the machine that replays it. Optimized in debug builds too: a tick
+# builds the tiles that an edit changed.
+target_compile_options(kagami_recast PRIVATE
+    $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>
+    $<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2>)
+
 # --- Steam Audio 4.8.1 (Apache-2.0) and PFFFT (BSD-like), audio DSP (docs/audio.md §2) ------------
 # Approved 2026-12-23. Only the DSP sources that engine/audio uses are compiled: no scene, simulation
 # or serialization code, so no FlatBuffers, libmysofa, IPP, FFTW or ray tracer of any vendor.

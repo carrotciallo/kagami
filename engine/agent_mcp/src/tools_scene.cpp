@@ -260,6 +260,10 @@ template <typename T, typename Check, typename Make, typename Apply>
         });
     } else if (name == "Sequence") {
         into(command.sequence.emplace(), runtime::reflection::kSequenceInfo);
+    } else if (name == "NavBlocker") {
+        into(command.navBlocker.emplace(), runtime::reflection::kNavBlockerInfo);
+    } else if (name == "NavAgent") {
+        into(command.navAgent.emplace(), runtime::reflection::kNavAgentInfo);
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Persistent") {
@@ -593,6 +597,24 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
             },
             applyCommand);
     }
+    if (structName == "NavBlocker") {
+        return setOrAddComponent<runtime::NavBlocker>(
+            registry, call.args, runtime::reflection::kNavBlockerInfo,
+            [](runtime::Entity, const runtime::NavBlocker&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::NavBlocker& blocker) {
+                return runtime::SetNavBlocker{.entity = e, .blocker = blocker};
+            },
+            applyCommand);
+    }
+    if (structName == "NavAgent") {
+        return setOrAddComponent<runtime::NavAgent>(
+            registry, call.args, runtime::reflection::kNavAgentInfo,
+            [](runtime::Entity, const runtime::NavAgent&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::NavAgent& agent) {
+                return runtime::SetNavAgent{.entity = e, .agent = agent};
+            },
+            applyCommand);
+    }
     if (structName == "AudioSource") {
         return setOrAddComponent<runtime::AudioSource>(
             registry, call.args, runtime::reflection::kAudioSourceInfo,
@@ -601,6 +623,21 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
             },
             [](runtime::Entity e, const runtime::AudioSource& s) {
                 return runtime::SetAudioSource{.entity = e, .source = s};
+            },
+            applyCommand);
+    }
+    return setWorldStruct(structName, call);
+}
+
+ToolOutput Session::setWorldStruct(std::string_view structName, const ToolCall& call) {
+    const runtime::Registry& registry = targets_.world->registry();
+    const auto applyCommand = [this](const runtime::Command& command) { return apply(command); };
+    if (structName == "Navigation") {
+        return setResource(
+            registry.resource<runtime::Navigation>(), call.args,
+            runtime::reflection::kNavigationInfo,
+            [](const runtime::Navigation& navigation) {
+                return runtime::SetNavigation{.navigation = navigation};
             },
             applyCommand);
     }

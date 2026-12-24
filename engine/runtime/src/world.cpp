@@ -3,6 +3,7 @@
 #include "camera.hpp"
 #include "commands.hpp"
 #include "level.hpp"
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "sequence.hpp"
@@ -130,6 +131,10 @@ void translateScene(Registry& registry, const Vec3d& offset) {
         rig.boundsMin = rig.boundsMin + offset;
         rig.boundsMax = rig.boundsMax + offset;
     });
+    registry.each<NavAgent>([&offset](Entity, NavAgent& agent) { moveAgent(agent, offset); });
+    auto& navigation = registry.resource<Navigation>();
+    navigation.boundsMin = navigation.boundsMin + offset;
+    navigation.boundsMax = navigation.boundsMax + offset;
     registry.resource<Camera>().position = registry.resource<Camera>().position + offset;
 }
 
@@ -146,7 +151,7 @@ std::string_view nameOf(const Registry& registry, Entity entity) noexcept {
 World::World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,
              JobSystem* jobs)
     : registry_(std::move(registry)), physics_(std::move(physics)), scripts_(std::move(scripts)),
-      host_(new ScriptHost), schedule_(simulation()), jobs_(jobs) {
+      host_(new ScriptHost), navigator_(new Navigator(jobs)), schedule_(simulation()), jobs_(jobs) {
     host_->load(scripts_);
 }
 
@@ -291,6 +296,7 @@ ScriptWorld World::scriptWorld() noexcept {
             .sounds = &soundEvents_,
             .level = &levelRequest_,
             .actions = &actions_,
+            .navigator = navigator_.get(),
             .tick = tickIndex_};
 }
 
@@ -518,6 +524,7 @@ void World::tick() {
     stepSequences(scriptWorld(), scriptErrors_);
     advanceGraphs(registry_, physics_.library);
     host_->run(scriptWorld(), scriptErrors_);
+    stepAgents(registry_, physics_, *navigator_, kTickSeconds);
     moveByRoot(registry_, physics_.library);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     stepRigs(registry_, physics_, kTickSeconds);

@@ -407,9 +407,9 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Design**: [gameplay.md](./gameplay.md) (stages G0–G7).
 
-**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP. G1 is done: scripts and MCP change the level, the viewer loads it behind a progress bar, and a saved game survives new versions of its level. G2 is done: models have clip events, root motion, animation graphs, and IK for limbs and feet. G3 is done: cameras blend, cut and follow through rigs that walls do not block, and sequences play shots, placements, clips, sounds and messages. G4 is done: buses with ducking, sound cues with variants and limits, and music whose states fade at bar lines. G5 is done: UI documents take fonts from cooked sets with a fallback chain per locale, show cooked textures as nine-slice images, and end text that does not fit in an ellipsis. G7 is done but for navigation: `kagami_diorama`, a small game of two levels, uses all of the above from scripts and data, and a minute of recorded input plays it to its end with equal hashes. It showed what scripts and applications lacked, which is now there: action input in Luau and per tick, facing under root motion, and UI nodes that bindings hide. G6, navigation, waits for the approval of Recast/Detour.
+**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP. G1 is done: scripts and MCP change the level, the viewer loads it behind a progress bar, and a saved game survives new versions of its level. G2 is done: models have clip events, root motion, animation graphs, and IK for limbs and feet. G3 is done: cameras blend, cut and follow through rigs that walls do not block, and sequences play shots, placements, clips, sounds and messages. G4 is done: buses with ducking, sound cues with variants and limits, and music whose states fade at bar lines. G5 is done: UI documents take fonts from cooked sets with a fallback chain per locale, show cooked textures as nine-slice images, and end text that does not fit in an ellipsis. G6 is done: the solid static bodies of a world give a navigation mesh, the same on every platform and after every edit or rollback; scripts and MCP ask it for paths, and agents walk along them. G7 is done: `kagami_diorama`, a small game of two levels, uses all of the above from scripts and data, and a minute of recorded input plays it to its end with equal hashes. It showed what scripts and applications lacked, which is now there: action input in Luau and per tick, facing under root motion, and UI nodes that bindings hide.
 
-- Navigation: cooked navmeshes (Recast/Detour candidate), deterministic path queries and steering in the tick, rebuild on committed edits.
+- Navigation: cooked navmeshes (Recast/Detour), deterministic path queries and steering in the tick, rebuild on committed edits.
 - Animation gameplay layer on 9a: state machine with blending, root motion, animation events, two-bone/foot IK.
 - Camera system: orbit/follow/diorama cameras with collision; scripted shots and a simple sequencer.
 - Gameplay framework: per-entity teleports that keep scene-wide temporal history (no global history or particle reset; motion blur skipped for the teleported object), runtime prefab instantiation from Luau, level load/unload/transitions with a loading screen, gameplay events (contacts, triggers, animation events) to Luau, timers, save/load hooks for 10b.
@@ -421,7 +421,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - A gray-box sample diorama in the engine repository exercises all six areas.
 - MCP tools expose every new component.
 
-**Dependencies to approve**: Recast/Detour.
+**Dependencies**: Recast/Detour 1.6.0 (Zlib), approved 2026-12-24.
 
 ---
 

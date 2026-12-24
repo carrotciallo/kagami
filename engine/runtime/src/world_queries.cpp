@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // World spatial queries: physics bodies carry their packed entity (physics_sync.hpp).
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -73,6 +74,14 @@ std::vector<Entity> World::overlaps(Entity entity, float tolerance) const {
                      {.ignore = std::array{entity.packed()}});
     KAGAMI_ASSERT(found.has_value(), "validated rigid body shape rejected by physics");
     return found.value_or(std::vector<Entity>{});
+}
+
+std::optional<navigation::Path> World::findPath(const Vec3d& from, const Vec3d& to) const {
+    return navigator_->findPath(registry_, physics_, from, to);
+}
+
+NavTiles World::navTiles() const {
+    return navigator_->tiles(registry_, physics_);
 }
 
 std::optional<CharacterState> characterStateOf(const EntityPhysics& physics,

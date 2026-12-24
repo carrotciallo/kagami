@@ -4,6 +4,8 @@
 
 #include "cooker.hpp"
 
+#include "cook_navigation.hpp"
+#include "output.hpp"
 #include "stress7b.hpp"
 
 #include <kagami/core/binary_io.hpp>
@@ -268,19 +270,20 @@ Result<CookStats> Cooker::cookAll() {
     if (!manifest) {
         return std::unexpected(manifest.error());
     }
-    const std::filesystem::path manifestPath = options_.outDir / "manifest.bin";
-    const std::vector<std::byte> manifestBytes = runtime::writeManifest(*manifest);
-    const auto previousManifest = platform::readFile(manifestPath);
-    if (!previousManifest || *previousManifest != manifestBytes) {
-        if (auto written = platform::writeFileAtomic(manifestPath, manifestBytes); !written) {
-            return std::unexpected(written.error());
-        }
+    if (auto written =
+            writeIfChanged(options_.outDir / "manifest.bin", runtime::writeManifest(*manifest));
+        !written) {
+        return std::unexpected(written.error());
     }
     if (auto written = platform::writeFileAtomic(options_.outDir / "cookdb.bin", writeCookDb(next));
         !written) {
         return std::unexpected(written.error());
     }
     records_ = std::move(next);
+    const bool changed = stats.misses + stats.removed != 0;
+    if (auto cooked = cookNavigation(options_, *manifest, changed); !cooked) {
+        return std::unexpected(cooked.error());
+    }
     if (!options_.deferGarbageCollection) {
         collectGarbage(options_.outDir, *manifest);
     }

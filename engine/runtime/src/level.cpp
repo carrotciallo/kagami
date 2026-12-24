@@ -88,6 +88,11 @@ Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message
             removeEntity(registry, physics, messages, entity);
         }
     }
+    for (const Entity entity : command.keep) {
+        if (auto* agent = registry.get<NavAgent>(entity); agent != nullptr) {
+            agent->replan = 0;
+        }
+    }
     // Scripts run and characters move in index order: keep that of the scene.
     registry.sortFree();
     const Music playing = registry.resource<Music>();

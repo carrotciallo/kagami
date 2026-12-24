@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 25,
+  "version": 26,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -90,6 +90,13 @@
        {"name": "Effects"},
        {"name": "Voice", "doc": "Speech; the music and the ambience fall while it plays."},
        {"name": "Ui"}
+     ]},
+    {"name": "NavStatus", "doc": "NavAgent::status.",
+     "values": [
+       {"name": "Idle", "doc": "Not active."},
+       {"name": "Moving"},
+       {"name": "Arrived"},
+       {"name": "Blocked", "doc": "No path leads to the goal: it goes to the nearest place that one does and waits there."}
      ]},
     {"name": "CameraRigKind", "doc": "CameraRig::kind.",
      "values": [
@@ -354,6 +361,27 @@
       {"name": "settled", "type": "uint32", "default": 0, "doc": "0 places the camera at once in the next tick."},
       {"name": "teleports", "type": "uint32", "default": 0, "doc": "PreviousTransform.teleports of the target."}
     ]},
+    {"name": "NavBlocker", "component": true,
+     "doc": ["Cuts a box that turns with the yaw of the entity out of the navigation mesh, e.g. a",
+             "closed door (docs/gameplay.md §9.1). Transform.scale does not count."],
+     "fields": [
+      {"name": "halfExtents", "type": "float3", "default": [0.5, 1, 0.5], "doc": "Meters, about Transform.position."},
+      {"name": "active", "type": "uint32", "default": 1, "doc": "0: it cuts nothing."}
+    ]},
+    {"name": "NavAgent", "component": true,
+     "doc": ["Walks an entity with a Character to a place, by writing its CharacterInput",
+             "(docs/gameplay.md §9.1)."],
+     "fields": [
+      {"name": "goal", "type": "double3", "default": [0, 0, 0], "doc": "World space."},
+      {"name": "active", "type": "uint32", "default": 0, "doc": "1: writes the velocity and facing of CharacterInput every tick; 0: stops once and leaves them alone."},
+      {"name": "speed", "type": "float", "default": 2, "doc": "m/s, 0..1000."},
+      {"name": "stopDistance", "type": "float", "default": 0.2, "doc": "Horizontal meters from the goal that count as there."},
+      {"name": "status", "type": "NavStatus", "default": "Idle", "doc": "Written by the simulation, as all below."},
+      {"name": "corner", "type": "double3", "default": [0, 0, 0], "doc": "The point of the path it walks to."},
+      {"name": "planned", "type": "double3", "default": [0, 0, 0], "doc": "The goal of the path."},
+      {"name": "last", "type": "uint32", "default": 0, "doc": "1: corner is the end of the path."},
+      {"name": "replan", "type": "uint32", "default": 0, "doc": "Ticks until it asks for a new path; 0 asks in the next tick."}
+    ]},
     {"name": "Sequence", "component": true,
      "doc": ["Plays a sequence of placements, camera shots, clips, sounds and messages",
              "(docs/gameplay.md §7.2)."],
@@ -420,6 +448,20 @@
       {"name": "previousState", "type": "string64", "doc": "What plays until the bar line after changeTick."},
       {"name": "startTick", "type": "uint64", "default": 0, "doc": "When all states began to run."},
       {"name": "changeTick", "type": "uint64", "default": 0}
+    ]},
+    {"name": "Navigation", "resource": true,
+     "doc": ["The navigation mesh over the solid Static bodies (docs/gameplay.md §9.1), for agents",
+             "of one size."],
+     "fields": [
+      {"name": "boundsMin", "type": "double3", "default": [-32, -8, -32], "doc": "The box that the mesh covers, at most 128 tiles of 64 cells in X and Z."},
+      {"name": "boundsMax", "type": "double3", "default": [32, 24, 32]},
+      {"name": "active", "type": "uint32", "default": 0, "doc": "1: the world has a mesh."},
+      {"name": "agentRadius", "type": "float", "default": 0.3, "doc": "Meters."},
+      {"name": "agentHeight", "type": "float", "default": 1.5, "doc": "Meters."},
+      {"name": "maxClimb", "type": "float", "default": 0.3, "doc": "The highest step, meters."},
+      {"name": "maxSlope", "type": "float", "default": 0.7853982, "doc": "Radians, below pi/2."},
+      {"name": "cellSize", "type": "float", "default": 0.15, "doc": "Horizontal size of a voxel, meters; half of it vertically."},
+      {"name": "collidesWith", "type": "uint32", "default": 32767, "doc": "Collision groups that the mesh is made of, bits 0..14."}
     ]},
     {"name": "Level", "resource": true, "doc": "The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.",
      "fields": [

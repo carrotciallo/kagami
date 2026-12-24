@@ -64,6 +64,7 @@ struct ScriptWorld {
     std::vector<SoundEvent>* sounds = nullptr;
     std::optional<LoadLevel>* level = nullptr;
     const ActionState* actions = nullptr;
+    Navigator* navigator = nullptr;
     std::uint64_t tick = 0;
 };
 
@@ -149,6 +150,7 @@ private:
     static int luaContacts(lua_State* state);
     static int luaCharacter(lua_State* state);
     static int luaImpulse(lua_State* state);
+    static int luaFindPath(lua_State* state);
     // script_sound.cpp
     static int luaPlaySound(lua_State* state);
     static int luaMix(lua_State* state);

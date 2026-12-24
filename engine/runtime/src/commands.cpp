@@ -3,6 +3,7 @@
 
 #include "animate.hpp"
 #include "camera.hpp"
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "sequence.hpp"
@@ -121,6 +122,8 @@ template <typename T, typename F>
                            : validateCameraRig(registry, Entity{}, rig);
             });
         })
+        .and_then([&] { return validateOptional(c.navBlocker, validateNavBlocker); })
+        .and_then([&] { return validateOptional(c.navAgent, validateNavAgent); })
         .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
         .and_then([&] {
             return validateOptional(
@@ -217,6 +220,8 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         registry.set(entity, rig);
     }
     setOptional(registry, entity, c.sequence);
+    setOptional(registry, entity, c.navBlocker);
+    setOptional(registry, entity, c.navAgent);
     setOptional(registry, entity, c.audioSource);
     setOptional(registry, entity, c.decal);
     setOptional(registry, entity, c.persistent);
@@ -400,6 +405,26 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
 Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
                                  const SetSequence& c) {
     return setComponent(registry, c.entity, c.sequence, loadSequence(physics.library, c.sequence));
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetNavBlocker& c) {
+    return setComponent(registry, c.entity, c.blocker, validateNavBlocker(c.blocker));
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetNavAgent& c) {
+    NavAgent agent = c.agent;
+    agent.replan = 0;
+    return setComponent(registry, c.entity, agent, validateNavAgent(agent));
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetNavigation& c) {
+    return validateNavigation(c.navigation).transform([&] {
+        registry.resource<Navigation>() = c.navigation;
+        return CommandResult{};
+    });
 }
 
 Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,

@@ -5,6 +5,7 @@
 #include "sequence.hpp"
 #include "validation.hpp"
 
+#include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/cooked_collision.hpp>
 #include <kagami/runtime/scene_io.hpp>
@@ -43,7 +44,25 @@ Result<SimulationLibrary> SimulationLibrary::open(std::filesystem::path director
     SimulationLibrary library;
     library.directory_ = std::move(directory);
     library.manifest_ = std::move(*manifest);
+    if (const auto file = platform::readFile(library.directory_ / kNavTilesFile); file) {
+        auto tiles = readNavTiles(*file);
+        if (tiles) {
+            library.navTiles_ = std::move(*tiles);
+        } else {
+            logWarn("{}; worlds build them again", tiles.error().message);
+        }
+    }
     return library;
+}
+
+const std::vector<std::byte>* SimulationLibrary::findNavTile(const Hash128& key) const noexcept {
+    const auto it = navTiles_.find(key);
+    return it != navTiles_.end() ? &it->second : nullptr;
+}
+
+Hash128 SimulationLibrary::contentHash(const Guid& guid) const noexcept {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    return entry != nullptr ? Manifest::hashOf(*entry) : Hash128{};
 }
 
 Result<const cooked::ManifestEntry*> SimulationLibrary::find(const Guid& guid) const {

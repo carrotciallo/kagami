@@ -196,7 +196,8 @@ Result<EntityPhysics> createPhysics(JobSystem* jobs, SimulationLibrary* library)
                          .library = library,
                          .bodyOf = {},
                          .characterOf = {},
-                         .ownerOf = {}};
+                         .ownerOf = {},
+                         .staticEdits = 0};
 }
 
 Result<void> validateRigidBody(const RigidBody& body) {
@@ -382,6 +383,7 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
         .user = entity.packed(),
         .reportContacts = body.reportContacts != 0,
     };
+    physics.staticEdits += body.motion == MotionType::Static ? 1 : 0;
     const auto added = physics.world.addBody(desc, id);
     KAGAMI_ASSERT(added.has_value(), "validated rigid body rejected by physics");
     mapBody(physics, entity, added.value_or(physics::BodyId{}));
@@ -408,6 +410,7 @@ void insertCharacter(EntityPhysics& physics, Entity entity, const Character& cha
 }
 
 void clearPhysics(EntityPhysics& physics) {
+    ++physics.staticEdits;
     physics.world.clear();
     physics.bodyOf.clear();
     physics.characterOf.clear();
@@ -431,9 +434,11 @@ void removePhysics(EntityPhysics& physics, const Registry& registry, Entity enti
         physics.world.removeJoint(jointOf(entity));
     }
     const bool character = registry.get<Character>(entity) != nullptr;
-    if (!character && registry.get<RigidBody>(entity) == nullptr) {
+    const auto* body = registry.get<RigidBody>(entity);
+    if (!character && body == nullptr) {
         return;
     }
+    physics.staticEdits += body != nullptr && body->motion == MotionType::Static ? 1 : 0;
     const physics::BodyId id = bodyOf(physics, entity);
     if (character) {
         physics.world.removeCharacter(characterOf(physics, entity));
@@ -447,7 +452,8 @@ void removePhysics(EntityPhysics& physics, const Registry& registry, Entity enti
 
 void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity entity,
                      const Transform& transform) {
-    if (registry.get<RigidBody>(entity) != nullptr) {
+    if (const auto* body = registry.get<RigidBody>(entity); body != nullptr) {
+        physics.staticEdits += body->motion == MotionType::Static ? 1 : 0;
         physics.world.teleport(bodyOf(physics, entity), pose(transform));
     }
     if (registry.get<Character>(entity) != nullptr) {
@@ -458,6 +464,7 @@ void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity en
 void replaceBody(EntityPhysics& physics, Entity entity, const RigidBody& body) {
     const physics::BodyId id = bodyOf(physics, entity);
     const physics::BodyState state = physics.world.bodyState(id);
+    ++physics.staticEdits; // The old one may have been static.
     physics.world.removeBody(id);
     physics.ownerOf[id.value] = {};
     // The new body takes the lowest free id, which the removal just made room for.

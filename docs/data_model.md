@@ -108,7 +108,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   ([gameplay.md §6](./gameplay.md#6-animation-g2)), v23 the `VirtualCamera` and `CameraRig` components and the
   resources `PreviousCamera` and `CameraView`, which loading sets, v24 the `Sequence` component
   ([gameplay.md §7](./gameplay.md#7-cameras-and-sequences-g3)), v25 `AudioSource.bus` and the resources
-  `AudioMix` and `Music` ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)).
+  `AudioMix` and `Music` ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)), v26 the `NavBlocker` and
+  `NavAgent` components and the `Navigation` resource ([gameplay.md §9.1](./gameplay.md#91-navigation-g6)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -429,8 +430,9 @@ handlers:
 | Function | Meaning |
 | :--- | :--- |
 | `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
-| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `VirtualCamera`, `CameraRig`, `Sequence`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields; `Sequence` not its asset |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `VirtualCamera`, `CameraRig`, `Sequence`, `NavBlocker`, `NavAgent`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields; `Sequence` not its asset |
 | `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
+| `kagami.find_path(from, to)` | The points of the path on the navigation mesh and whether it reaches `to`, or `nil` ([gameplay.md §9.1](./gameplay.md#91-navigation-g6)) |
 | `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
 | `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |
 | `kagami.play_sound(guid, options?)` | Starts a sound once: `gain`, `pitch`, `position` (without one, at the listener's ears), `minDistance` and `bus`; at most 16 per call ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |

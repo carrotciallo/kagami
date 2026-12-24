@@ -43,6 +43,7 @@ add_library(kagami_cooker STATIC
     cooker/cook_scene.cpp
     cooker/cook_collision.cpp
     cooker/cook_acoustic.cpp
+    cooker/cook_navigation.cpp
     cooker/cook_font_set.cpp
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp

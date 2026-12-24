@@ -243,6 +243,22 @@ struct QueryHit {
     friend bool operator==(const QueryHit&, const QueryHit&) = default;
 };
 
+/// The surface of bodies as triangles, counterclockwise seen from outside.
+struct Triangles {
+    struct Part {
+        std::uint32_t firstVertex = 0;
+        std::uint32_t vertexCount = 0; ///< Three per triangle.
+        bool convex = false;           ///< Closed and convex, and all of it; else a part of a mesh.
+    };
+    std::vector<Vec3> vertices; ///< Relative to the origin that the caller chose.
+    std::vector<Part> parts;
+};
+
+struct Bounds {
+    Vec3d min;
+    Vec3d max;
+};
+
 struct WorldDesc {
     std::uint32_t maxBodies = 16384;
     std::uint32_t maxCharacters = 256;
@@ -345,6 +361,11 @@ public:
     [[nodiscard]] Result<std::uint32_t> overlapShape(const ShapeDesc& shape, const Pose& pose,
                                                      float tolerance, const QueryFilter& filter,
                                                      std::span<std::uint64_t> users) const;
+
+    [[nodiscard]] Bounds bodyBounds(BodyId id) const;
+    /// Appends the parts of a body near `box`, relative to `origin`. Thread-safe between edits, and
+    /// a function of the shape and pose.
+    void appendTriangles(BodyId id, const Bounds& box, const Vec3d& origin, Triangles& out) const;
 
     /// Removes every body, joint and character and resets the slot generations (before a rebuild).
     void clear();

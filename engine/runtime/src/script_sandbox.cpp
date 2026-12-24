@@ -114,7 +114,7 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
 
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 25> kFunctions{{
+    constexpr std::array<std::pair<const char*, lua_CFunction>, 26> kFunctions{{
         {"get", &ScriptHost::luaGet},
         {"set", &ScriptHost::luaSet},
         {"random", &ScriptHost::luaRandom},
@@ -129,6 +129,7 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
         {"contacts", &ScriptHost::luaContacts},
         {"character", &ScriptHost::luaCharacter},
         {"impulse", &ScriptHost::luaImpulse},
+        {"find_path", &ScriptHost::luaFindPath},
         {"play_sound", &ScriptHost::luaPlaySound},
         {"mix", &ScriptHost::luaMix},
         {"music", &ScriptHost::luaMusic},

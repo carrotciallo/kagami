@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The physics functions of the `kagami` script table (docs/physics.md §7.2). Handlers run before
 // the physics step: they see the bodies, characters and contacts as the last tick left them.
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "script_values.hpp"
@@ -31,6 +32,9 @@ constexpr std::uint64_t kShapeWeight = 2;
 /// Of each body that overlaps: the exact test and its sorting.
 constexpr std::uint64_t kOverlapSteps = 200;
 constexpr std::size_t kMaxOverlaps = 64;
+/// Of a path. A search visits up to 8192 polygons, and a mesh that is not up to date is brought up
+/// to date first; a replay does not reproduce when that happens.
+constexpr std::uint64_t kPathSteps = 50'000;
 constexpr std::size_t kMaxIgnored = 64;
 /// N·s, and m from the entity: keeps the arithmetic of the step finite.
 constexpr double kMaxImpulse = 1e9;
@@ -133,13 +137,17 @@ void setText(lua_State* state, const char* field, std::string_view value) {
     lua_setfield(state, -2, field);
 }
 
-void setVector(lua_State* state, const char* field, const Vec3d& v) {
+void pushVector(lua_State* state, const Vec3d& v) {
     lua_createtable(state, 3, 0);
     int i = 0;
     for (const double value : {v.x, v.y, v.z}) {
         lua_pushnumber(state, value);
         lua_rawseti(state, -2, ++i);
     }
+}
+
+void setVector(lua_State* state, const char* field, const Vec3d& v) {
+    pushVector(state, v);
     lua_setfield(state, -2, field);
 }
 
@@ -285,6 +293,27 @@ int ScriptHost::luaCharacter(lua_State* state) {
     setNumber(state, "halfHeight", character->halfHeight);
     host.setSurface(state, character->groundMaterial);
     return 1;
+}
+
+int ScriptHost::luaFindPath(lua_State* state) {
+    const ScriptHost& host = hostOf(state);
+    const Vec3d from = vectorArgument(state, 1, "from");
+    const Vec3d to = vectorArgument(state, 2, "to");
+    charge(state, kPathSteps);
+    const auto path =
+        host.world_->navigator->findPath(*host.world_->registry, *host.world_->physics, from, to);
+    if (!path) {
+        lua_pushnil(state);
+        return 1;
+    }
+    lua_createtable(state, static_cast<int>(path->points.size()), 0);
+    int i = 0;
+    for (const Vec3d& point : path->points) {
+        pushVector(state, point);
+        lua_rawseti(state, -2, ++i);
+    }
+    lua_pushboolean(state, path->reached ? 1 : 0);
+    return 2;
 }
 
 int ScriptHost::luaImpulse(lua_State* state) {

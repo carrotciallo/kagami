@@ -49,6 +49,9 @@ target_link_libraries(kagami_animation PRIVATE kagami_ozz)
 kagami_add_module(NAME audio LAYER 1 DEPS core platform)
 # Steam Audio and Opus stay private: the public API exposes only sounds, voices and samples.
 target_link_libraries(kagami_audio PRIVATE kagami_steam_audio Opus::opus)
+kagami_add_module(NAME navigation LAYER 1 DEPS core)
+# Recast and Detour stay private: the public API exposes only tiles as bytes, and points.
+target_link_libraries(kagami_navigation PRIVATE kagami_recast)
 
 # Layer 2
 kagami_add_module(NAME render_graph LAYER 2 DEPS core rhi)
@@ -70,7 +73,8 @@ endif()
 
 # Layer 4
 kagami_add_module(NAME runtime LAYER 4
-    DEPS core platform shader_lib renderer render_2d physics animation audio)
+    DEPS core platform shader_lib renderer render_2d physics animation audio
+         navigation)
 # Luau stays private: scripts reach the engine only through the script host (Charter §19.4).
 target_link_libraries(kagami_runtime PRIVATE kagami_meshoptimizer Luau.VM Luau.Compiler)
 

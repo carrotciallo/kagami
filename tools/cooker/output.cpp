@@ -93,4 +93,12 @@ Result<void> Output::add(const Guid& guid, std::string_view subPath, AssetType t
     return {};
 }
 
+Result<void> writeIfChanged(const std::filesystem::path& path, std::span<const std::byte> bytes) {
+    const auto previous = platform::readFile(path);
+    if (previous && std::ranges::equal(*previous, bytes)) {
+        return {};
+    }
+    return platform::writeFileAtomic(path, bytes);
+}
+
 } // namespace kagami::cooker

@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 25U;
+inline constexpr std::uint32_t kSchemaVersion = 26U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -121,6 +121,15 @@ enum class AudioBus : std::uint32_t {
     Effects = 2,
     Voice = 3, ///< Speech; the music and the ambience fall while it plays.
     Ui = 4,
+};
+
+/// NavAgent::status.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class NavStatus : std::uint32_t {
+    Idle = 0, ///< Not active.
+    Moving = 1,
+    Arrived = 2,
+    Blocked = 3, ///< No path leads to the goal: it goes to the nearest place that one does and waits there.
 };
 
 /// CameraRig::kind.
@@ -1076,6 +1085,74 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CameraRig& 
     value.teleports = in.u32();
 }
 
+struct NavBlocker {
+    Vec3 halfExtents{Vec3{0.5F, 1.0F, 0.5F}}; ///< Meters, about Transform.position.
+    std::uint32_t active{1U}; ///< 0: it cuts nothing.
+};
+
+static_assert(std::is_trivially_copyable_v<NavBlocker> && std::is_standard_layout_v<NavBlocker>);
+static_assert(sizeof(NavBlocker) == 16 && alignof(NavBlocker) == 4);
+static_assert(offsetof(NavBlocker, halfExtents) == 0);
+static_assert(offsetof(NavBlocker, active) == 12);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const NavBlocker& value) {
+    out.f32(value.halfExtents.x); out.f32(value.halfExtents.y); out.f32(value.halfExtents.z);
+    out.u32(value.active);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] NavBlocker& value) {
+    value.halfExtents.x = in.f32(); value.halfExtents.y = in.f32(); value.halfExtents.z = in.f32();
+    value.active = in.u32();
+}
+
+struct NavAgent {
+    Vec3d goal{Vec3d{0.0, 0.0, 0.0}}; ///< World space.
+    std::uint32_t active{0U}; ///< 1: writes the velocity and facing of CharacterInput every tick; 0: stops once and leaves them alone.
+    float speed{2.0F}; ///< m/s, 0..1000.
+    float stopDistance{0.2F}; ///< Horizontal meters from the goal that count as there.
+    NavStatus status{NavStatus::Idle}; ///< Written by the simulation, as all below.
+    Vec3d corner{Vec3d{0.0, 0.0, 0.0}}; ///< The point of the path it walks to.
+    Vec3d planned{Vec3d{0.0, 0.0, 0.0}}; ///< The goal of the path.
+    std::uint32_t last{0U}; ///< 1: corner is the end of the path.
+    std::uint32_t replan{0U}; ///< Ticks until it asks for a new path; 0 asks in the next tick.
+};
+
+static_assert(std::is_trivially_copyable_v<NavAgent> && std::is_standard_layout_v<NavAgent>);
+static_assert(sizeof(NavAgent) == 96 && alignof(NavAgent) == 8);
+static_assert(offsetof(NavAgent, goal) == 0);
+static_assert(offsetof(NavAgent, active) == 24);
+static_assert(offsetof(NavAgent, speed) == 28);
+static_assert(offsetof(NavAgent, stopDistance) == 32);
+static_assert(offsetof(NavAgent, status) == 36);
+static_assert(offsetof(NavAgent, corner) == 40);
+static_assert(offsetof(NavAgent, planned) == 64);
+static_assert(offsetof(NavAgent, last) == 88);
+static_assert(offsetof(NavAgent, replan) == 92);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const NavAgent& value) {
+    out.f64(value.goal.x); out.f64(value.goal.y); out.f64(value.goal.z);
+    out.u32(value.active);
+    out.f32(value.speed);
+    out.f32(value.stopDistance);
+    out.u32(static_cast<std::uint32_t>(value.status));
+    out.f64(value.corner.x); out.f64(value.corner.y); out.f64(value.corner.z);
+    out.f64(value.planned.x); out.f64(value.planned.y); out.f64(value.planned.z);
+    out.u32(value.last);
+    out.u32(value.replan);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] NavAgent& value) {
+    value.goal.x = in.f64(); value.goal.y = in.f64(); value.goal.z = in.f64();
+    value.active = in.u32();
+    value.speed = in.f32();
+    value.stopDistance = in.f32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 4U) { in.fail(); } else { value.status = static_cast<NavStatus>(raw); } }
+    value.corner.x = in.f64(); value.corner.y = in.f64(); value.corner.z = in.f64();
+    value.planned.x = in.f64(); value.planned.y = in.f64(); value.planned.z = in.f64();
+    value.last = in.u32();
+    value.replan = in.u32();
+}
+
 struct Sequence {
     Guid asset{}; ///< Manifest GUID of a sequence.
     double time{0.0}; ///< Seconds; while playing, every tick adds speed / 60. Writing it seeks, which fires no key.
@@ -1347,6 +1424,56 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Music& valu
     value.changeTick = in.u64();
 }
 
+struct Navigation {
+    Vec3d boundsMin{Vec3d{-32.0, -8.0, -32.0}}; ///< The box that the mesh covers, at most 128 tiles of 64 cells in X and Z.
+    Vec3d boundsMax{Vec3d{32.0, 24.0, 32.0}};
+    std::uint32_t active{0U}; ///< 1: the world has a mesh.
+    float agentRadius{0.3F}; ///< Meters.
+    float agentHeight{1.5F}; ///< Meters.
+    float maxClimb{0.3F}; ///< The highest step, meters.
+    float maxSlope{0.7853982F}; ///< Radians, below pi/2.
+    float cellSize{0.15F}; ///< Horizontal size of a voxel, meters; half of it vertically.
+    std::uint32_t collidesWith{32767U}; ///< Collision groups that the mesh is made of, bits 0..14.
+    std::uint32_t padding{};
+};
+
+static_assert(std::is_trivially_copyable_v<Navigation> && std::is_standard_layout_v<Navigation>);
+static_assert(sizeof(Navigation) == 80 && alignof(Navigation) == 8);
+static_assert(offsetof(Navigation, boundsMin) == 0);
+static_assert(offsetof(Navigation, boundsMax) == 24);
+static_assert(offsetof(Navigation, active) == 48);
+static_assert(offsetof(Navigation, agentRadius) == 52);
+static_assert(offsetof(Navigation, agentHeight) == 56);
+static_assert(offsetof(Navigation, maxClimb) == 60);
+static_assert(offsetof(Navigation, maxSlope) == 64);
+static_assert(offsetof(Navigation, cellSize) == 68);
+static_assert(offsetof(Navigation, collidesWith) == 72);
+static_assert(offsetof(Navigation, padding) == 76);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Navigation& value) {
+    out.f64(value.boundsMin.x); out.f64(value.boundsMin.y); out.f64(value.boundsMin.z);
+    out.f64(value.boundsMax.x); out.f64(value.boundsMax.y); out.f64(value.boundsMax.z);
+    out.u32(value.active);
+    out.f32(value.agentRadius);
+    out.f32(value.agentHeight);
+    out.f32(value.maxClimb);
+    out.f32(value.maxSlope);
+    out.f32(value.cellSize);
+    out.u32(value.collidesWith);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Navigation& value) {
+    value.boundsMin.x = in.f64(); value.boundsMin.y = in.f64(); value.boundsMin.z = in.f64();
+    value.boundsMax.x = in.f64(); value.boundsMax.y = in.f64(); value.boundsMax.z = in.f64();
+    value.active = in.u32();
+    value.agentRadius = in.f32();
+    value.agentHeight = in.f32();
+    value.maxClimb = in.f32();
+    value.maxSlope = in.f32();
+    value.cellSize = in.f32();
+    value.collidesWith = in.u32();
+}
+
 /// The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.
 struct Level {
     Guid scene{}; ///< Manifest GUID of the scene, or null.
@@ -1448,6 +1575,14 @@ inline constexpr std::array<reflect::EnumValue, 5> kAudioBusValues{{
     {.name = "Ui", .value = 4},
 }};
 inline constexpr reflect::EnumInfo kAudioBusEnum{.name = "AudioBus", .values = kAudioBusValues};
+
+inline constexpr std::array<reflect::EnumValue, 4> kNavStatusValues{{
+    {.name = "Idle", .value = 0},
+    {.name = "Moving", .value = 1},
+    {.name = "Arrived", .value = 2},
+    {.name = "Blocked", .value = 3},
+}};
+inline constexpr reflect::EnumInfo kNavStatusEnum{.name = "NavStatus", .values = kNavStatusValues};
 
 inline constexpr std::array<reflect::EnumValue, 3> kCameraRigKindValues{{
     {.name = "Follow", .value = 0},
@@ -1706,6 +1841,25 @@ inline constexpr std::array<reflect::FieldInfo, 18> kCameraRigFields{{
 }};
 inline constexpr reflect::TypeInfo kCameraRigInfo{.name = "CameraRig", .size = 152, .alignment = 8, .fields = kCameraRigFields};
 
+inline constexpr std::array<reflect::FieldInfo, 2> kNavBlockerFields{{
+    {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kNavBlockerInfo{.name = "NavBlocker", .size = 16, .alignment = 4, .fields = kNavBlockerFields};
+
+inline constexpr std::array<reflect::FieldInfo, 9> kNavAgentFields{{
+    {.name = "goal", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "stopDistance", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "status", .kind = reflect::FieldKind::Enum, .offset = 36, .size = 4, .count = 0, .enumInfo = &kNavStatusEnum},
+    {.name = "corner", .kind = reflect::FieldKind::Double3, .offset = 40, .size = 24, .count = 0},
+    {.name = "planned", .kind = reflect::FieldKind::Double3, .offset = 64, .size = 24, .count = 0},
+    {.name = "last", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
+    {.name = "replan", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kNavAgentInfo{.name = "NavAgent", .size = 96, .alignment = 8, .fields = kNavAgentFields};
+
 inline constexpr std::array<reflect::FieldInfo, 5> kSequenceFields{{
     {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
     {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0},
@@ -1781,13 +1935,27 @@ inline constexpr std::array<reflect::FieldInfo, 5> kMusicFields{{
 }};
 inline constexpr reflect::TypeInfo kMusicInfo{.name = "Music", .size = 160, .alignment = 8, .fields = kMusicFields};
 
+inline constexpr std::array<reflect::FieldInfo, 10> kNavigationFields{{
+    {.name = "boundsMin", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
+    {.name = "boundsMax", .kind = reflect::FieldKind::Double3, .offset = 24, .size = 24, .count = 0},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "agentRadius", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
+    {.name = "agentHeight", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
+    {.name = "maxClimb", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
+    {.name = "cellSize", .kind = reflect::FieldKind::Float, .offset = 68, .size = 4, .count = 0},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kNavigationInfo{.name = "Navigation", .size = 80, .alignment = 8, .fields = kNavigationFields};
+
 inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
     {.name = "scene", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 31> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 34> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1810,6 +1978,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 31> kComponentsTypes{{
     &kFootIkInfo,
     &kVirtualCameraInfo,
     &kCameraRigInfo,
+    &kNavBlockerInfo,
+    &kNavAgentInfo,
     &kSequenceInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
@@ -1818,12 +1988,13 @@ inline constexpr std::array<const reflect::TypeInfo*, 31> kComponentsTypes{{
     &kCameraViewInfo,
     &kAudioMixInfo,
     &kMusicInfo,
+    &kNavigationInfo,
     &kLevelInfo,
 }};
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 23> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 25> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1912,6 +2083,14 @@ inline constexpr std::array<reflect::TypeOps, 23> kComponents{{
      .construct = [](void* target) { new (target) CameraRig{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const CameraRig*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<CameraRig*>(value)); }},
+    {.info = &reflection::kNavBlockerInfo,
+     .construct = [](void* target) { new (target) NavBlocker{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const NavBlocker*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<NavBlocker*>(value)); }},
+    {.info = &reflection::kNavAgentInfo,
+     .construct = [](void* target) { new (target) NavAgent{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const NavAgent*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<NavAgent*>(value)); }},
     {.info = &reflection::kSequenceInfo,
      .construct = [](void* target) { new (target) Sequence{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Sequence*>(value)); },
@@ -1963,9 +2142,13 @@ inline constexpr std::uint32_t kComponentId<VirtualCamera> = 20;
 template <>
 inline constexpr std::uint32_t kComponentId<CameraRig> = 21;
 template <>
-inline constexpr std::uint32_t kComponentId<Sequence> = 22;
+inline constexpr std::uint32_t kComponentId<NavBlocker> = 22;
+template <>
+inline constexpr std::uint32_t kComponentId<NavAgent> = 23;
+template <>
+inline constexpr std::uint32_t kComponentId<Sequence> = 24;
 
-inline constexpr std::array<reflect::TypeOps, 8> kResources{{
+inline constexpr std::array<reflect::TypeOps, 9> kResources{{
     {.info = &reflection::kCameraInfo,
      .construct = [](void* target) { new (target) Camera{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Camera*>(value)); },
@@ -1994,6 +2177,10 @@ inline constexpr std::array<reflect::TypeOps, 8> kResources{{
      .construct = [](void* target) { new (target) Music{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Music*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Music*>(value)); }},
+    {.info = &reflection::kNavigationInfo,
+     .construct = [](void* target) { new (target) Navigation{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Navigation*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Navigation*>(value)); }},
     {.info = &reflection::kLevelInfo,
      .construct = [](void* target) { new (target) Level{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Level*>(value)); },
@@ -2015,6 +2202,8 @@ inline constexpr std::uint32_t kResourceId<AudioMix> = 5;
 template <>
 inline constexpr std::uint32_t kResourceId<Music> = 6;
 template <>
-inline constexpr std::uint32_t kResourceId<Level> = 7;
+inline constexpr std::uint32_t kResourceId<Navigation> = 7;
+template <>
+inline constexpr std::uint32_t kResourceId<Level> = 8;
 
 } // namespace kagami::runtime
