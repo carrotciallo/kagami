@@ -319,7 +319,7 @@ const AtlasGlyph* GlyphAtlas::find(FontId font, std::uint32_t glyph) {
                               g.image = renderGlyph(*g.font, g.glyph, g.emSize);
                           },
                       .userData = generation.get()};
-        impl_->jobs->submit(std::span(&job, 1), generation->counter);
+        impl_->jobs->submitBackground(job, generation->counter);
     }
     if (!found->second) {
         return nullptr;

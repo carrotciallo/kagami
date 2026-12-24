@@ -361,7 +361,7 @@ void AudioPlayer::updateReverb(const renderer::Acoustics& acoustics) {
     }
     const Job job{.function = [](void* reverb) { static_cast<Reverb*>(reverb)->make(); },
                   .userData = reverb_.get()};
-    reverb_->jobs->submit({&job, 1}, reverb_->running);
+    reverb_->jobs->submitBackground(job, reverb_->running);
 }
 
 void AudioPlayer::update(World& world, const AssetLibrary& assets, const Listener& listener,
