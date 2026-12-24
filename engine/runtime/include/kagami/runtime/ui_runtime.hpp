@@ -5,6 +5,7 @@
 #include <kagami/runtime/ui_document.hpp>
 #include <kagami/runtime/ui_fonts.hpp>
 
+#include <functional>
 #include <set>
 
 namespace kagami::render_2d {
@@ -16,6 +17,16 @@ namespace kagami::runtime {
 class AssetLibrary;
 class World;
 
+/// What the application gives the bindings of UiBindingSource::App and the events of
+/// UiDispatchKind::App. The UI calls these at once, also while the world is paused, and the journal
+/// does not have them. They may change the UI.
+struct UiApp {
+    /// std::monostate for an unknown key.
+    std::function<UiValue(std::string_view key)> read;
+    std::function<void(std::string_view key, const UiValue& value)> write;
+    std::function<void(std::string_view name)> call;
+};
+
 /// A live UI document. The UI tree is not simulation state and is not needed during replay.
 class UiRuntime {
 public:
@@ -26,6 +37,10 @@ public:
     [[nodiscard]] const render_2d::UiTree& tree() const noexcept { return tree_; }
     /// Changes the strings and the font chain.
     void setLocale(std::string_view locale);
+    /// The string `key` in the current locale, or `key` itself without one.
+    [[nodiscard]] std::string text(std::string_view key) const;
+    /// Before the first syncBindings() of a document that binds the application.
+    void setApp(UiApp app) { app_ = std::move(app); }
     /// Gives `batcher` the images of the document that it does not have yet, before the first
     /// draw. One that cannot be read is logged and shows as magenta.
     void loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& batcher) const;
@@ -38,6 +53,8 @@ public:
     bool push(ActionMapper& mapper, const platform::WindowEvent& event);
     bool push(ActionMapper& mapper, const platform::GamepadEvent& event);
 
+    /// Focuses node `id` (UiTree::focus).
+    bool focus(std::string_view id) { return tree_.focus(tree_.find(id)); }
     /// Activates node `id` (UiTree::activate) for tools. Its events apply in the next applyInput(),
     /// after the input already pending.
     [[nodiscard]] Result<void> activate(std::string_view id);
@@ -55,13 +72,18 @@ private:
     };
     UiRuntime(UiDocument document, const UiFonts& fonts, render_2d::UiTree tree);
     void collect(std::uint64_t timestampNs);
+    /// Gives the application its part of an event. True if the world has a part too.
+    [[nodiscard]] bool dispatchToApp(const render_2d::UiEvent& event) const;
+    [[nodiscard]] const UiBinding* written(const render_2d::UiEvent& event) const;
     [[nodiscard]] Result<void> writeBinding(World& world, const render_2d::UiEvent& event) const;
     [[nodiscard]] Result<void> dispatchEvent(World& world, const ActionMap& map,
                                              const render_2d::UiEvent& event,
                                              ActionState& actions) const;
 
     const UiFonts* fonts_;
+    UiApp app_;
     std::string defaultLocale_;
+    std::string locale_;
     std::map<std::string, UiStringTable, std::less<>> locales_;
     std::vector<UiBinding> bindings_;
     std::vector<UiDispatch> dispatch_;

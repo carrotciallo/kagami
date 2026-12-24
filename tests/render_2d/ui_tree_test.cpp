@@ -114,8 +114,16 @@ TEST_CASE("UI router consumes pointer capture, Tab and directional focus in stab
     CHECK(tree.setNeighbor(d, ui::UiNav::Right, c));
     CHECK(tree.gamepad(p::GamepadButton::DpadRight));
     CHECK(tree.focused() == c);
+    CHECK(tree.gamepad(p::GamepadButton::DpadRight)); // Moves the slider, not the focus.
+    CHECK(tree.focused() == c);
+    CHECK(tree.describe(c)->value == doctest::Approx(0.05F));
     tree.route(p::KeyEvent{.key = p::KeyCode::LeftShift, .pressed = true});
     CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}));
+    CHECK(tree.focused() == b);
+    CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Down, .pressed = true}));
+    CHECK(tree.focused() == d);
+    CHECK_FALSE(tree.focus(root));
+    CHECK(tree.focus(b));
     CHECK(tree.focused() == b);
 
     tree.takeEvents().clear();

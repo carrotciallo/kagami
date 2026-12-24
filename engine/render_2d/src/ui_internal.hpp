@@ -98,6 +98,8 @@ struct UiTree::Impl {
     bool button(const platform::MouseButtonEvent& data);
     bool wheel(const platform::ScrollEvent& data);
     void slide(UiNodeRecord& node);
+    /// Of a slider, by the keyboard and the gamepad.
+    void step(UiNodeRecord& slider, UiNav direction);
 };
 
 [[nodiscard]] bool uiContains(UiRect rect, float x, float y);

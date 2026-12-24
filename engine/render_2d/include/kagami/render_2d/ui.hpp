@@ -138,6 +138,8 @@ public:
     /// True if gameplay must not receive this event. Gamepad commands are press edges.
     bool route(const platform::WindowEventPayload& event);
     bool gamepad(platform::GamepadButton button);
+    /// Without an event of input, as for the first button of a page. False if `id` cannot have it.
+    bool focus(UiNodeId id);
     /// Focuses a visible button, toggle or text field and presses it, as gamepad South would.
     [[nodiscard]] Result<void> activate(UiNodeId id);
     [[nodiscard]] std::vector<UiEvent> takeEvents();
