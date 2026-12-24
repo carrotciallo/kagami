@@ -47,7 +47,7 @@ constexpr std::array kPrimitives{
     Primitive{"float4x4", FieldKind::Float4x4, 64, 4, true, false},
     Primitive{"address", FieldKind::Address, 8, 8, true, false},
     Primitive{"guid", FieldKind::Guid, 16, 8, false, true},
-    Primitive{"entity", FieldKind::Entity, 8, 8, false, true},
+    Primitive{"entity", FieldKind::Entity, 8, 4, false, true},
     Primitive{"string64", FieldKind::String64, 64, 1, false, true},
 };
 

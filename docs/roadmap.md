@@ -407,7 +407,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Design**: [gameplay.md](./gameplay.md) (stages G0–G7).
 
-**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP. G1 is done: scripts and MCP change the level, the viewer loads it behind a progress bar, and a saved game survives new versions of its level. Of G2, clip events, root motion and animation graphs are done.
+**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP. G1 is done: scripts and MCP change the level, the viewer loads it behind a progress bar, and a saved game survives new versions of its level. G2 is done: models have clip events, root motion, animation graphs, and IK for limbs and feet.
 
 - Navigation: cooked navmeshes (Recast/Detour candidate), deterministic path queries and steering in the tick, rebuild on committed edits.
 - Animation gameplay layer on 9a: state machine with blending, root motion, animation events, two-bone/foot IK.

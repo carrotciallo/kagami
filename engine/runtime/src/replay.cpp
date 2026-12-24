@@ -15,7 +15,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 18;        // 18: animation graphs; 17: levels
+constexpr std::uint32_t kSessionVersion = 19;        // 19: IK; 18: animation graphs
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -69,6 +69,8 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.joint);
     write(out, c.animator);
     write(out, c.animationGraph);
+    write(out, c.ikTarget);
+    write(out, c.footIk);
     write(out, c.audioSource);
     write(out, c.persistent);
     write(out, c.transform);
@@ -87,6 +89,8 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.joint);
     read(in, c.animator);
     read(in, c.animationGraph);
+    read(in, c.ikTarget);
+    read(in, c.footIk);
     read(in, c.audioSource);
     read(in, c.persistent);
     read(in, c.transform);
@@ -242,6 +246,24 @@ void writeFields(BinaryWriter& out, const SetAnimationGraph& c) {
 void readFields(BinaryReader& in, SetAnimationGraph& c) {
     read(in, c.entity);
     read(in, c.graph);
+}
+
+void writeFields(BinaryWriter& out, const SetIkTarget& c) {
+    write(out, c.entity);
+    write(out, c.target);
+}
+void readFields(BinaryReader& in, SetIkTarget& c) {
+    read(in, c.entity);
+    read(in, c.target);
+}
+
+void writeFields(BinaryWriter& out, const SetFootIk& c) {
+    write(out, c.entity);
+    write(out, c.feet);
+}
+void readFields(BinaryReader& in, SetFootIk& c) {
+    read(in, c.entity);
+    read(in, c.feet);
 }
 
 void writeFields(BinaryWriter& out, const SetAudioSource& c) {

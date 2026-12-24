@@ -59,8 +59,17 @@ private:
     /// Puts what the entity plays from `set` into pose_; returns a clip that `set` lacks, if any.
     std::optional<std::string_view> evaluatePose(const World& world, Entity entity,
                                                  const animation::AnimationSet& set);
-    /// Appends one pose per skin of `asset` to poses_ and returns the index of the first.
-    [[nodiscard]] std::uint32_t addPoses(const World& world, Entity entity, const Asset& asset);
+    /// Puts the feet of pose_ on the ground when the entity has a FootIk.
+    void moveFeet(const World& world, Entity entity, const renderer::Placement& placement,
+                  const animation::AnimationSet& set);
+    /// Pulls the limbs of pose_ to the IkTargets for the entity; returns a chain that `set` lacks,
+    /// if any.
+    std::optional<std::string_view> moveLimbs(Entity entity, const renderer::Placement& placement,
+                                              const animation::AnimationSet& set);
+    /// Appends one pose per skin of `asset`, drawn at `placement`, to poses_ and returns the index
+    /// of the first.
+    [[nodiscard]] std::uint32_t addPoses(const World& world, Entity entity,
+                                         const renderer::Placement& placement, const Asset& asset);
     /// An entity of a frame, for the motion vectors of the next one.
     struct Rendered {
         std::uint64_t entity = 0; ///< Packed handle.
@@ -114,15 +123,23 @@ private:
         /// skins of the model, one after another.
         std::vector<gpu::Float3x4> previous;
         std::vector<gpu::Float3x4> current;
-        std::string unknownClip; ///< Already reported.
-        bool seen = false;       ///< Used by the build in progress.
-        bool returned = false;   ///< `current` belongs to a returned frame.
+        std::string unknownClip;  ///< Already reported.
+        std::string unknownChain; ///< Already reported.
+        bool seen = false;        ///< Used by the build in progress.
+        bool returned = false;    ///< `current` belongs to a returned frame.
     };
     /// Per animated entity (packed handle).
     std::map<std::uint64_t, Skeleton> skeletons_;
     std::vector<renderer::PoseDesc> poses_;
     animation::Pose pose_;
     std::vector<animation::ClipSample> samples_;
+    std::vector<animation::Foothold> footholds_;
+    struct LimbTarget {
+        std::uint32_t entity = 0; ///< Index of the one with the IkTarget.
+        IkTarget target;
+        Vec3d position; ///< In the world.
+    };
+    std::vector<LimbTarget> limbTargets_; ///< Of the build in progress, in entity order.
     struct Particle {
         Vec3d position;
         Vec3 velocity;

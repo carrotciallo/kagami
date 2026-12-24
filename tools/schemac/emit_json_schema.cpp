@@ -177,7 +177,11 @@ yyjson_mut_val* structSchema(Builder& b, const Struct& type, bool inlined) {
             schema = b.fixedArray(schema, field.count);
         }
         if (!field.doc.empty()) {
-            b.setString(schema, "description", field.doc);
+            // The type may have a description of its own.
+            const yyjson_mut_val* own = yyjson_mut_obj_remove_key(schema, "description");
+            b.setString(schema, "description",
+                        own != nullptr ? std::format("{} {}", field.doc, yyjson_mut_get_str(own))
+                                       : field.doc);
         }
         if (field.defaultJson) {
             b.set(schema, "default", b.parse(*field.defaultJson));

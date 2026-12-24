@@ -24,6 +24,11 @@ namespace {
     return std::isfinite(value) && value > 0.0F;
 }
 
+/// False for NaN.
+[[nodiscard]] bool within(float value, float low, float high) noexcept {
+    return value >= low && value <= high;
+}
+
 [[nodiscard]] Result<void> validateColor(const Vec3& color) {
     const std::array<float, 3> c{color.x, color.y, color.z};
     const bool valid =
@@ -149,6 +154,10 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
             [](const Animator& animator) -> Result<void> {
                 return validated(animator, &animator).transform([](const Animator&) {});
             }),
+        checkComponent<IkTarget>(
+            registry, entity, "IkTarget",
+            [&](const IkTarget& target) { return validateIkTarget(registry, target); }),
+        checkComponent<FootIk>(registry, entity, "FootIk", validateFootIk),
         checkComponent<AudioSource>(registry, entity, "AudioSource", validateAudioSource),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
@@ -292,6 +301,27 @@ Result<Animator> validated(const Animator& animator, const Animator* current) {
         current == nullptr || current->time != next.time || current->clip != next.clip;
     next.previousTime = seek ? next.time : current->previousTime;
     return next;
+}
+
+Result<void> validateIkTarget(const Registry& registry, const IkTarget& target) {
+    if (target.model.isValid() && !registry.alive(target.model)) {
+        return makeError(ErrorCode::InvalidArgument, "names an unknown entity");
+    }
+    if (target.chain.back() != '\0') {
+        return makeError(ErrorCode::InvalidArgument, "chain names hold at most 63 bytes");
+    }
+    if (!within(target.weight, 0.0F, 1.0F)) {
+        return makeError(ErrorCode::InvalidArgument, "the weight of an IkTarget is in [0, 1]");
+    }
+    return {};
+}
+
+Result<void> validateFootIk(const FootIk& feet) {
+    if (!within(feet.weight, 0.0F, 1.0F) || !within(feet.reach, 0.01F, 10.0F)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "FootIk needs a weight in [0, 1] and a reach in [0.01, 10] m");
+    }
+    return {};
 }
 
 Result<void> validateAudioSource(const AudioSource& source) {

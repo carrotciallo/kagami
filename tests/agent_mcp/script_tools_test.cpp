@@ -8,6 +8,7 @@
 #include <format>
 #include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
+#include <string_view>
 
 namespace kagami::agent_mcp {
 
@@ -128,6 +129,34 @@ TEST_CASE("animate drives an animation graph by name") {
     room.ok("entity_spawn", R"({"name":"extra","components":{}})");
     CHECK(room.error("animate", R"({"id":"extra","state":"Hit"})").contains("no AnimationGraph"));
     room.ok("animate", std::format(R"({{"id":"extra","graph":"{}","state":"Turn"}})", graph));
+}
+
+TEST_CASE("IK components are set by name") {
+    Room room;
+    const std::uint64_t hero = Room::number(
+        room.ok("entity_spawn", R"({"name":"hero","components":{"FootIk":{"reach":0.3}}})"), "id");
+    const std::uint64_t id = Room::number(
+        room.ok("entity_spawn",
+                R"({"name":"cup","components":{"IkTarget":{"model":"hero","chain":"handR"}}})"),
+        "id");
+    const auto set = [](std::uint64_t entity, std::string_view value) {
+        return std::format(R"({{"id":{},"value":{}}})", entity, value);
+    };
+    room.ok("ik_target_set", set(id, R"({"weight":0.5})"));
+    room.ok("foot_ik_set", set(hero, R"({"weight":0.25})"));
+    const runtime::Registry& registry = room.world.registry();
+    const auto* target = registry.get<runtime::IkTarget>(runtime::entityFromPacked(id));
+    REQUIRE(target != nullptr);
+    CHECK(runtime::nameOf(registry, target->model) == "hero");
+    CHECK(std::string_view(target->chain.data()) == "handR");
+    CHECK(target->weight == 0.5F);
+    const auto* feet = registry.get<runtime::FootIk>(target->model);
+    REQUIRE(feet != nullptr);
+    CHECK(feet->reach == 0.3F);
+    CHECK(feet->weight == 0.25F);
+    CHECK(room.error("ik_target_set", set(id, R"({"model":"ghost"})")).contains("IkTarget.model"));
+    room.ok("ik_target_set", set(id, R"({"model":0})"));
+    CHECK_FALSE(registry.get<runtime::IkTarget>(runtime::entityFromPacked(id))->model.isValid());
 }
 
 } // namespace kagami::agent_mcp

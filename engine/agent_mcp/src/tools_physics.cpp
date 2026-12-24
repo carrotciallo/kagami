@@ -191,37 +191,55 @@ Result<runtime::Entity> entityNamed(yyjson_val const* value, const runtime::Regi
                : makeError(ErrorCode::NotFound, std::format("no entity named '{}'", name));
 }
 
-Result<runtime::Joint> readJoint(const runtime::Registry& registry, yyjson_val const* value,
-                                 const runtime::Joint& base) {
+namespace {
+
+/// `value` merged over `base`, a component of the type `info` that names other entities: by id or
+/// by unique name, 0 for none.
+template <typename T>
+[[nodiscard]] Result<T> readReferring(const runtime::Registry& registry,
+                                      const reflect::TypeInfo& info, yyjson_val const* value,
+                                      T base) {
     if (!yyjson_is_obj(value)) {
-        return makeError(ErrorCode::InvalidArgument, "Joint must be a JSON object");
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{} must be a JSON object", info.name));
     }
     // readStruct() takes scene ids, of which there are none here.
     const json::MutDoc rest = json::makeDoc();
     yyjson_mut_val* fields = yyjson_val_mut_copy(rest.get(), value);
-    runtime::Joint joint = base;
-    for (const auto& [key, member] :
-         {std::pair{"a", &runtime::Joint::a}, {"b", &runtime::Joint::b}}) {
-        yyjson_val const* named = yyjson_obj_get(value, key);
-        if (named == nullptr) {
+    for (const reflect::FieldInfo& field : info.fields) {
+        const std::string key(field.name);
+        yyjson_val const* named = yyjson_obj_get(value, key.c_str());
+        if (field.kind != reflect::FieldKind::Entity || named == nullptr) {
             continue;
         }
-        yyjson_mut_obj_remove_key(fields, key);
-        joint.*member = {};
-        if (yyjson_is_uint(named) && yyjson_get_uint(named) == 0) {
-            continue;
+        yyjson_mut_obj_remove_key(fields, key.c_str());
+        runtime::Entity entity;
+        if (!yyjson_is_uint(named) || yyjson_get_uint(named) != 0) {
+            const auto found = entityNamed(named, registry);
+            if (!found) {
+                return makeError(found.error().code,
+                                 std::format("{}.{}: {}", info.name, key, found.error().message));
+            }
+            entity = *found;
         }
-        const auto entity = entityNamed(named, registry);
-        if (!entity) {
-            return makeError(entity.error().code,
-                             std::format("Joint.{}: {}", key, entity.error().message));
-        }
-        joint.*member = *entity;
+        std::memcpy(std::as_writable_bytes(std::span(&base, 1)).subspan(field.offset).data(),
+                    &entity, sizeof(entity));
     }
     const auto read = json::read(json::write(rest.get(), fields));
-    return read ? readStruct(runtime::reflection::kJointInfo, yyjson_doc_get_root(read->get()),
-                             joint)
+    return read ? readStruct(info, yyjson_doc_get_root(read->get()), base)
                 : std::unexpected(read.error());
+}
+
+} // namespace
+
+Result<runtime::Joint> readJoint(const runtime::Registry& registry, yyjson_val const* value,
+                                 const runtime::Joint& base) {
+    return readReferring(registry, runtime::reflection::kJointInfo, value, base);
+}
+
+Result<runtime::IkTarget> readIkTarget(const runtime::Registry& registry, yyjson_val const* value,
+                                       const runtime::IkTarget& base) {
+    return readReferring(registry, runtime::reflection::kIkTargetInfo, value, base);
 }
 
 Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,

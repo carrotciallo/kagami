@@ -28,7 +28,7 @@ State machines, blending, root motion, clip events and IK are Phase 9c
 - **API**: `AnimationSet::load(bytes)` reads a `.kanim`; `AnimationSet::evaluate(clip, seconds,
   loop, pose)` writes the model-space joint matrices, `rest(pose)` those of the file without a clip,
   `blend(samples, pose)` the weighted mean of several clips and `skinMatrices(skin, pose, out)` the
-  palette of one skin. `passedEvents` and `rootMotion` tell what a clip does between two times. No ozz type leaves the module.
+  palette of one skin. `reach` and `plantFeet` (`ik.hpp`) move limbs in a pose. `passedEvents` and `rootMotion` tell what a clip does between two times. No ozz type leaves the module.
 
 ## 3. Cooked data
 

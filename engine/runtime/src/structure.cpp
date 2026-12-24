@@ -222,6 +222,11 @@ void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Messag
                   Entity entity) {
     removePhysics(physics, registry, entity);
     detachJoints(registry, entity);
+    registry.each<IkTarget>([entity](Entity, IkTarget& target) {
+        if (target.model == entity) {
+            target.model = {};
+        }
+    });
     registry.destroy(entity);
     std::erase_if(messages, [entity](const Message& m) { return m.to == entity; });
 }

@@ -383,5 +383,57 @@ end)");
     }
 }
 
+TEST_CASE("IK components take edits, survive replay and forget a model that is removed") {
+    Fixture f;
+    const Entity body = f.spawn({.name = "body", .footIk = FootIk{}});
+    IkTarget target{.model = body, .weight = 0.0F};
+    std::ranges::copy(std::string_view("hand"), target.chain.begin());
+    REQUIRE(f.world.apply(SetScript{.name = "grab", .source = R"(
+function tick(self)
+    kagami.set(self, "IkTarget", { weight = kagami.get(self, "IkTarget").weight + 0.25 })
+    kagami.set(kagami.find("body"), "FootIk", { weight = 0.5 })
+end)"}));
+    Script script;
+    std::ranges::copy(std::string_view("grab"), script.name.begin());
+    const Entity handle = f.spawn({.script = script, .ikTarget = target});
+    const auto held = [&] { return *f.world.registry().get<IkTarget>(handle); };
+
+    Session session{.start = f.world.snapshot()};
+    for (int i = 0; i < 6; ++i) {
+        if (i == 2) {
+            REQUIRE(f.world.apply(SetIkTarget{.entity = handle, .target = target}));
+            REQUIRE(f.world.apply(SetFootIk{.entity = handle, .feet = {.reach = 1.0F}}));
+        }
+        f.world.tick();
+        session.hashes.push_back(f.world.stateHash());
+    }
+    CHECK(held().weight == 1.0F);
+    CHECK(held().model == body);
+    CHECK(f.world.registry().get<FootIk>(body)->weight == 0.5F);
+    session.journal = f.world.journal();
+    const auto read = readSession(writeSession(session));
+    REQUIRE(read.has_value());
+    const auto replayed =
+        World::replay(read->start, read->journal, session.hashes.size(), nullptr, f.library.get());
+    REQUIRE(replayed.has_value());
+    CHECK(*replayed == session.hashes);
+    f.world.tick(); // Beyond the weight 1: the script fails and changes nothing.
+    CHECK(f.world.scriptErrors().size() == 1);
+    CHECK(held().weight == 1.0F);
+
+    REQUIRE(f.world.apply(RemoveEntity{.entity = body}));
+    CHECK_FALSE(held().model.isValid());
+    const auto refuses = [&](const Command& command) {
+        CHECK_FALSE(f.world.apply(command).has_value());
+    };
+    refuses(SetIkTarget{.entity = handle, .target = target}); // Names the removed entity.
+    refuses(SetIkTarget{.entity = handle, .target = {.weight = 1.5F}});
+    refuses(SetIkTarget{.entity = body, .target = {}});
+    refuses(SetFootIk{.entity = handle, .feet = {.reach = 0.0F}});
+    refuses(SetFootIk{.entity = handle, .feet = {.weight = NAN}});
+    refuses(SpawnEntity{.ikTarget = target});
+    refuses(SpawnEntity{.footIk = FootIk{.weight = -1.0F}});
+}
+
 } // namespace
 } // namespace kagami::runtime

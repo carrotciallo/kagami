@@ -36,6 +36,7 @@ add_custom_target(kagami_schema
 add_library(kagami_cooker STATIC
     cooker/animation_keys.cpp
     cooker/clip_options.cpp
+    cooker/ik_options.cpp
     cooker/cooker.cpp
     cooker/cook_asset.cpp
     cooker/cook_audio.cpp

@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kagami::test {
@@ -116,5 +117,50 @@ struct RigGlb {
                         bin.size(), views, accessors);
     return glbOf(std::move(json), bin.view());
 }
+
+/// Hips at 1 m with two legs, each a thigh, a shin and a foot whose joint is 0.08 m over y = 0, and
+/// a triangle on the feet. The knees are bent forward, to -Z. The skin has the joints hips, thighL,
+/// shinL, footL, thighR, shinR and footR with identities at bind, so its palette is their pose.
+[[nodiscard]] inline std::vector<std::byte> legsGlb() {
+    BinaryWriter bin;
+    for (const float value :
+         {-0.12F, 0.0F, 0.0F, 0.12F, 0.0F, 0.0F, 0.0F, 0.0F, -0.3F, // positions
+          0.0F,   1.0F, 0.0F, 0.0F,  1.0F, 0.0F, 0.0F, 1.0F, 0.0F,  // normals
+          1.0F,   0.0F, 0.0F, 0.0F,  1.0F, 0.0F, 0.0F, 0.0F, 1.0F,  0.0F, 0.0F, 0.0F}) { // weights
+        bin.f32(value);
+    }
+    for (const int value : {3, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0}) { // joints
+        bin.u8(static_cast<std::uint8_t>(value));
+    }
+    std::string json =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,7]}],"nodes":[)"
+        R"({"name":"hips","children":[1,4],"translation":[0,1,0]},)";
+    for (const auto& [side, x] : {std::pair{'L', -0.12}, std::pair{'R', 0.12}}) {
+        const int first = side == 'L' ? 1 : 4;
+        json +=
+            std::format(R"({{"name":"thigh{0}","children":[{1}],"translation":[{2},-0.05,0]}},)"
+                        R"({{"name":"shin{0}","children":[{3}],"translation":[0,-0.43,-0.05]}},)"
+                        R"({{"name":"foot{0}","translation":[0,-0.44,0.05]}},)",
+                        side, first + 1, x, first + 2);
+    }
+    json +=
+        R"({"name":"skin","mesh":0,"skin":0}],"skins":[{"joints":[0,1,2,3,4,5,6]}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"WEIGHTS_0":2,)"
+        R"("JOINTS_0":3}}]}],"accessors":[)"
+        R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+        R"("min":[-0.12,0,-0.3],"max":[0.12,0,0]},)"
+        R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},)"
+        R"({"bufferView":3,"componentType":5121,"count":3,"type":"VEC4"}],"bufferViews":[)"
+        R"({"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":72,"byteLength":48},{"buffer":0,"byteOffset":120,"byteLength":12}],)"
+        R"("buffers":[{"byteLength":132}]})";
+    return glbOf(std::move(json), bin.view());
+}
+
+/// The member of a meta that names the legs of legsGlb().
+inline constexpr std::string_view kLegs = R"(, "ik": {"hips": "hips", "chains": {
+    "left": {"joints": ["thighL", "shinL", "footL"], "pole": [0, 0, -2], "foot": 0.08},
+    "right": {"joints": ["thighR", "shinR", "footR"], "pole": [0, 0, -1], "foot": 0.08}}})";
 
 } // namespace kagami::test

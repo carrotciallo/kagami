@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "animate.hpp"
 #include "particle_step.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -216,83 +215,6 @@ renderer::Placement FrameBuilder::previousOf(const Rendered& current) const {
     return moved ? it->placement : current.placement;
 }
 
-namespace {
-
-/// Points the head axes of `poses`, those of one model, along the head joint's `matrix`.
-void turnHead(std::span<renderer::PoseDesc> poses, const gpu::Float3x4& matrix) {
-    const auto& [x, y, z] = matrix.rows;
-    const Vec3 up{x.y, y.y, z.y};
-    const Vec3 forward{x.z, y.z, z.z};
-    // A clip may scale a joint to zero, which leaves no direction: keep those of the bind pose.
-    if (length(up) == 0.0F || length(forward) == 0.0F) {
-        return;
-    }
-    for (renderer::PoseDesc& pose : poses) {
-        pose.headUp = normalize(up);
-        pose.headForward = normalize(forward);
-    }
-}
-
-} // namespace
-
-std::optional<std::string_view> FrameBuilder::evaluatePose(const World& world, Entity entity,
-                                                           const animation::AnimationSet& set) {
-    const double alpha = world.interpolationAlpha();
-    if (const auto* graph = world.registry().get<AnimationGraph>(entity);
-        graph != nullptr && graph->layers > 0) {
-        samples_.clear();
-        const auto unknown = graphSamples(*world.library()->findMotionGraph(graph->graph), *graph,
-                                          set, alpha, samples_);
-        set.blend(samples_, pose_);
-        return unknown;
-    }
-    const auto* animator = world.registry().get<Animator>(entity);
-    const std::string_view name = animator != nullptr ? animator->clip.data() : "";
-    const auto clip = set.findClip(name);
-    if (!clip) {
-        set.rest(pose_);
-        return name.empty() ? std::nullopt : std::optional(name);
-    }
-    set.evaluate(*clip, std::lerp(animator->previousTime, animator->time, alpha),
-                 animator->playback == Playback::Loop, pose_);
-    return std::nullopt;
-}
-
-std::uint32_t FrameBuilder::addPoses(const World& world, Entity entity, const Asset& asset) {
-    const animation::AnimationSet& set = *asset.animation;
-    Skeleton& skeleton = skeletons_[entity.packed()];
-    skeleton.seen = true;
-    if (const auto unknown = evaluatePose(world, entity, set);
-        unknown && skeleton.unknownClip != *unknown) {
-        // A script may name any clip, so this must not stop the frame.
-        logWarn("model {} has no clip \"{}\"", asset.name, *unknown);
-        skeleton.unknownClip = *unknown;
-    }
-    std::size_t matrices = 0;
-    for (const animation::Skin& skin : set.skins()) {
-        matrices += skin.joints.size();
-    }
-    skeleton.current.resize(matrices);
-    // Without a frame before this one, the pose does not move.
-    const std::span<const gpu::Float3x4> previous =
-        skeleton.previous.size() == matrices ? skeleton.previous : skeleton.current;
-    const auto first = static_cast<std::uint32_t>(poses_.size());
-    std::size_t offset = 0;
-    for (std::uint32_t i = 0; i < set.skins().size(); ++i) {
-        const std::size_t joints = set.skins()[i].joints.size();
-        const std::span<gpu::Float3x4> current =
-            std::span(skeleton.current).subspan(offset, joints);
-        set.skinMatrices(i, pose_, current);
-        poses_.push_back({.current = current, .previous = previous.subspan(offset, joints)});
-        offset += joints;
-    }
-    if (asset.headSkin) {
-        const std::span<renderer::PoseDesc> poses = std::span(poses_).subspan(first);
-        turnHead(poses, poses[*asset.headSkin].current.front());
-    }
-    return first;
-}
-
 Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Model& model,
                                     const renderer::Placement& current,
                                     const renderer::Placement& previous,
@@ -303,7 +225,8 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
                          "entity references an unknown asset " + toString(model.asset));
     }
     const Asset& asset = assets.at(*index);
-    const std::uint32_t firstPose = asset.animation != nullptr ? addPoses(world, entity, asset) : 0;
+    const std::uint32_t firstPose =
+        asset.animation != nullptr ? addPoses(world, entity, current, asset) : 0;
     for (const AssetPart& part : asset.parts) {
         instances_.push_back(
             renderer::InstanceDesc{.mesh = part.mesh,
@@ -447,6 +370,14 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     unmark(proxyMaterials_);
     unmark(decalMaterials_);
     const Registry& registry = world.registry();
+    limbTargets_.clear();
+    registry.each<const IkTarget, const Transform>(
+        [&](Entity entity, const IkTarget& target, const Transform&) {
+            limbTargets_.push_back({.entity = entity.index(),
+                                    .target = target,
+                                    .position = world.renderTransform(entity).position});
+        });
+    std::ranges::sort(limbTargets_, {}, &LimbTarget::entity);
     for (const Entity entity : registry.entities()) {
         if (registry.get<Transform>(entity) == nullptr) {
             continue;

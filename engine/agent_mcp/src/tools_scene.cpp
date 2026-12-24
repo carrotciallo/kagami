@@ -156,6 +156,28 @@ template <typename T, typename Check, typename Make, typename Apply>
     return idResult(apply(runtime::Command{make(*entity, *merged)}));
 }
 
+/// Fails when the model of the target is resident and has no chain of that name.
+[[nodiscard]] Result<void> checkChain(const runtime::Registry& registry,
+                                      const runtime::AssetLibrary& assets,
+                                      const runtime::IkTarget& target) {
+    const auto* model = registry.get<runtime::Model>(target.model);
+    const auto index = model != nullptr ? assets.find(model->asset) : std::nullopt;
+    if (!index) {
+        return {};
+    }
+    const std::string_view text(target.chain.data(), target.chain.size());
+    const std::string_view name = text.substr(0, text.find('\0'));
+    const runtime::Asset& asset = assets.at(*index);
+    if (asset.animation == nullptr ||
+        !std::ranges::contains(asset.animation->ik().chains, name, &animation::IkChain::name)) {
+        return makeError(ErrorCode::NotFound,
+                         std::format("the model {} has no IK chain \"{}\"; scene_describe lists "
+                                     "them",
+                                     asset.name, name));
+    }
+    return {};
+}
+
 /// Fails when `model` is resident and has no clip of the animator's name.
 [[nodiscard]] Result<void> checkClip(const runtime::AssetLibrary& assets,
                                      const std::optional<Guid>& model,
@@ -222,6 +244,12 @@ template <typename T, typename Check, typename Make, typename Apply>
         into(command.animator.emplace(), runtime::reflection::kAnimatorInfo);
     } else if (name == "AnimationGraph") {
         into(command.animationGraph.emplace(), runtime::reflection::kAnimationGraphInfo);
+    } else if (name == "FootIk") {
+        into(command.footIk.emplace(), runtime::reflection::kFootIkInfo);
+    } else if (name == "IkTarget") {
+        return readIkTarget(registry, value, {}).transform([&](const runtime::IkTarget& target) {
+            command.ikTarget = target;
+        });
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Persistent") {
@@ -235,6 +263,43 @@ template <typename T, typename Check, typename Make, typename Apply>
                          std::format("entity_spawn cannot set component {}", name));
     }
     return read;
+}
+
+/// The clip, IK chain and sound that a spawn names.
+[[nodiscard]] Result<void> checkNames(const runtime::Registry& registry,
+                                      const runtime::AssetLibrary& assets,
+                                      const runtime::SpawnEntity& command) {
+    const auto clip =
+        command.animator ? checkClip(assets, command.model, *command.animator) : Result<void>{};
+    return clip
+        .and_then([&] {
+            return command.ikTarget ? checkChain(registry, assets, *command.ikTarget)
+                                    : Result<void>{};
+        })
+        .and_then([&] {
+            return command.audioSource ? checkSound(assets, *command.audioSource) : Result<void>{};
+        });
+}
+
+template <typename Apply>
+[[nodiscard]] ToolOutput setIkTarget(const runtime::Registry& registry,
+                                     const runtime::AssetLibrary& assets, yyjson_val* args,
+                                     const Apply& apply) {
+    const auto entity = readId(args, registry);
+    if (!entity) {
+        return toolError("id must name a live entity");
+    }
+    const auto* current = registry.get<runtime::IkTarget>(*entity);
+    const auto target = readIkTarget(registry, yyjson_obj_get(args, "value"),
+                                     current != nullptr ? *current : runtime::IkTarget{});
+    if (!target) {
+        return toolError(target.error().message);
+    }
+    if (const auto valid = checkChain(registry, assets, *target); !valid) {
+        return toolError(valid.error().message);
+    }
+    return idResult(
+        apply(runtime::Command{runtime::SetIkTarget{.entity = *entity, .target = *target}}));
 }
 
 } // namespace
@@ -269,6 +334,10 @@ ToolOutput Session::describe() const {
         yyjson_mut_obj_add_val(d, obj, "bounds_max", json::vec3(d, asset.boundsMax));
         if (asset.animation != nullptr) {
             yyjson_mut_obj_add_val(d, obj, "clips", clipsJson(d, *asset.animation));
+            yyjson_mut_val* chains = yyjson_mut_obj_add_arr(d, obj, "ik_chains");
+            for (const animation::IkChain& chain : asset.animation->ik().chains) {
+                yyjson_mut_arr_add_strncpy(d, chains, chain.name.data(), chain.name.size());
+            }
         }
     }
     yyjson_mut_obj_add_val(d, root, "assets", assets);
@@ -336,15 +405,8 @@ ToolOutput Session::spawn(const ToolCall& call) {
             return toolError(placed.error().message);
         }
     }
-    if (command.animator) {
-        if (auto known = checkClip(*targets_.assets, command.model, *command.animator); !known) {
-            return toolError(known.error().message);
-        }
-    }
-    if (command.audioSource) {
-        if (auto known = checkSound(*targets_.assets, *command.audioSource); !known) {
-            return toolError(known.error().message);
-        }
+    if (auto known = checkNames(targets_.world->registry(), *targets_.assets, command); !known) {
+        return toolError(known.error().message);
     }
     return idResult(apply(command));
 }
@@ -457,6 +519,18 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
             },
             [](runtime::Entity e, const runtime::Animator& a) {
                 return runtime::SetAnimator{.entity = e, .animator = a};
+            },
+            applyCommand);
+    }
+    if (structName == "IkTarget") {
+        return setIkTarget(registry, *targets_.assets, call.args, applyCommand);
+    }
+    if (structName == "FootIk") {
+        return setOrAddComponent<runtime::FootIk>(
+            registry, call.args, runtime::reflection::kFootIkInfo,
+            [](runtime::Entity, const runtime::FootIk&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::FootIk& feet) {
+                return runtime::SetFootIk{.entity = e, .feet = feet};
             },
             applyCommand);
     }

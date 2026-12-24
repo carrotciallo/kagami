@@ -104,7 +104,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)). v20 adds the `Persistent`
   component and the `Level` resource ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)); the
   cooker resets `Level`, which names the scene a world was loaded from. v21 adds `Animator.rootMotion` and
-  the `AnimationGraph` component ([gameplay.md §6](./gameplay.md#6-animation-g2)).
+  the `AnimationGraph` component, v22 the `IkTarget` and `FootIk` components
+  ([gameplay.md §6](./gameplay.md#6-animation-g2)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -181,7 +182,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 - **Animation** ([animation.md §3](./animation.md#3-cooked-data)). The skins and clips of a glTF
   file become an animation sub-asset. `"animation": false` in the model's meta ignores them: every
   part is then rigid at its rest transform and keeps its LODs. `"head"` names the joint that
-  carries the head of a toon character. `"clips"` gives clips their events and root motion
+  carries the head of a toon character. `"ik"` names limbs ([gameplay.md §6.3](./gameplay.md#63-inverse-kinematics)), `"clips"` gives clips their events and root motion
   ([gameplay.md §6.1](./gameplay.md#61-clip-events-and-root-motion)). Any of these keys in another meta is an error.
 - **Identity.** Sub-assets get GUIDs derived as XXH3-128 of the parent GUID and the sub-asset
   path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `collision`, `animation`), so they are stable across re-cooks. Each
@@ -419,7 +420,7 @@ handlers:
 | Function | Meaning |
 | :--- | :--- |
 | `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
-| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `IkTarget`, `FootIk`, `AudioSource`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
 | `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
 | `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
 | `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |
