@@ -61,9 +61,9 @@ public:
     [[nodiscard]] static Result<AudioPlayer> create(std::span<const std::byte> hrtf,
                                                     JobSystem* jobs = nullptr);
     ~AudioPlayer();
-    /// Not after the first update().
+    /// Not after the first update(): a job may be using the player.
     AudioPlayer(AudioPlayer&&) noexcept;
-    AudioPlayer& operator=(AudioPlayer&&) noexcept;
+    AudioPlayer& operator=(AudioPlayer&&) = delete;
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
 

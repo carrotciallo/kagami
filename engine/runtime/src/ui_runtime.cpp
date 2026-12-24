@@ -133,7 +133,7 @@ void UiRuntime::setLocale(std::string_view locale) {
         const auto* text = lookup(locales_, locale, key);
         if (text == nullptr) {
             text = lookup(locales_, defaultLocale_, key);
-            if (missingKeys_.insert(key).second) {
+            if (missingKeys_.emplace(locale, key).second) {
                 logWarn("UI locale '{}': missing string '{}'", locale, key);
             }
         }

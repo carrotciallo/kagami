@@ -163,12 +163,12 @@ int ScriptHost::luaTeleport(lua_State* state) {
     Transform base;
     std::memcpy(&base, current, sizeof(base));
     const Transform placed = transformArgument(state, 2, base);
-    host.teleports_.push_back({.entity = entity, .transform = placed});
     // Reads of this handler see the new place.
     const std::span<const std::byte> bytes = std::as_bytes(std::span(&placed, 1));
     host.writes_.push_back({.entity = entity,
                             .component = kComponentId<Transform>,
-                            .offset = host.writeBytes_.size()});
+                            .offset = host.writeBytes_.size(),
+                            .teleport = true});
     host.writeBytes_.insert(host.writeBytes_.end(), bytes.begin(), bytes.end());
     return 0;
 }

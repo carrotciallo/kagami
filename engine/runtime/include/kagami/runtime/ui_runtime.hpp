@@ -67,7 +67,7 @@ private:
     std::vector<UiDispatch> dispatch_;
     std::vector<std::pair<render_2d::UiNodeId, std::string>> localized_;
     render_2d::UiTree tree_;
-    std::set<std::string> missingKeys_;
+    std::set<std::pair<std::string, std::string>> missingKeys_; ///< Reported: (locale, key).
     std::vector<Pending> pending_;
     /// Presses the UI took: their releases stay from gameplay too, and no others.
     std::set<platform::KeyCode> consumedKeys_;

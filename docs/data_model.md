@@ -449,8 +449,8 @@ handlers:
 | `kagami.tick()`, `kagami.dt` | Tick index and the 1/60 s step |
 
 The events and the tick of an entity are one handler. Its effects are buffered and applied when it returns:
-writes, teleports, impulses, spawns, messages and cancels in the order of the calls, removals, the level
-request, sounds.
+writes and teleports in the order of the calls, impulses, spawns, messages and cancels in the order of
+the calls, removals, the level request, sounds.
 Entities later in the order see them, and reads inside a handler see its own writes.
 
 **Sandbox.** Only the base, table, string, math, bit32, utf8, buffer and vector libraries are

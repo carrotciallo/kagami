@@ -17,6 +17,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace kagami::runtime {
 namespace {
@@ -68,7 +69,6 @@ Result<void> readStruct(const TypeInfo& type, yyjson_val const* object, std::spa
 
 Result<void> readNumber(FieldKind kind, yyjson_val const* value, std::span<std::byte> dst,
                         const std::string& path) {
-    using I32 = std::numeric_limits<std::int32_t>;
     if (kind == FieldKind::Float || kind == FieldKind::Double) {
         if (!yyjson_is_num(value)) {
             return invalid(path, "expected a number");
@@ -84,8 +84,11 @@ Result<void> readNumber(FieldKind kind, yyjson_val const* value, std::span<std::
         return {};
     }
     if (kind == FieldKind::Int32) {
-        if (!yyjson_is_int(value) || yyjson_get_sint(value) < I32::min() ||
-            yyjson_get_sint(value) > I32::max()) {
+        const bool fits =
+            yyjson_is_uint(value)
+                ? std::in_range<std::int32_t>(yyjson_get_uint(value))
+                : yyjson_is_sint(value) && std::in_range<std::int32_t>(yyjson_get_sint(value));
+        if (!fits) {
             return invalid(path, "expected a 32-bit integer");
         }
         store(dst, static_cast<std::int32_t>(yyjson_get_sint(value)));

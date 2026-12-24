@@ -400,7 +400,6 @@ void ScriptHost::beginHandler(Entity entity) {
     sounds_.clear();
     mix_.reset();
     music_.reset();
-    teleports_.clear();
     spawns_.clear();
     removals_.clear();
     messages_.clear();
@@ -415,15 +414,19 @@ void ScriptHost::beginHandler(Entity entity) {
 void ScriptHost::commitHandler() {
     const ScriptWorld& world = *world_;
     for (const Write& write : writes_) {
+        if (write.teleport) {
+            Transform placed;
+            std::memcpy(&placed, std::span(writeBytes_).subspan(write.offset).data(),
+                        sizeof(placed));
+            teleportEntity(*world.registry, *world.physics, write.entity, placed);
+            continue;
+        }
         std::memcpy(world.registry->component(write.entity, write.component),
                     std::span(writeBytes_).subspan(write.offset).data(),
                     kComponents[write.component].info->size);
         if (write.component == kComponentId<Joint>) {
             syncJoint(*world.physics, *world.registry, write.entity);
         }
-    }
-    for (const Teleport& teleport : teleports_) {
-        teleportEntity(*world.registry, *world.physics, teleport.entity, teleport.transform);
     }
     for (const Impulse& push : impulses_) {
         world.physics->world.addImpulse(bodyOf(*world.physics, push.entity), push.impulse,
