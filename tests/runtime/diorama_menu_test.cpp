@@ -69,7 +69,7 @@ struct Fixture {
         REQUIRE(synced.has_value());
         menu->ui().layout({1280, 720, 1.0});
     }
-    void press(std::string_view node) {
+    void press(std::string_view node) const {
         sync();
         CAPTURE(node);
         const auto activated = menu->ui().activate(node);
@@ -77,11 +77,11 @@ struct Fixture {
         REQUIRE(activated.has_value());
         sync();
     }
-    bool key(KeyCode key) const {
+    [[nodiscard]] bool key(KeyCode key) const {
         return menu->push(
             platform::WindowEvent{1, platform::KeyEvent{.key = key, .pressed = true}});
     }
-    bool pad(GamepadButton button) const {
+    [[nodiscard]] bool pad(GamepadButton button) const {
         return menu->push(platform::GamepadEvent{
             1, platform::GamepadButtonEvent{.id = 1, .button = button, .pressed = true}});
     }
@@ -157,7 +157,7 @@ TEST_CASE("every button of the menu does something, in both languages") {
                 f.sync();
                 if (f.menu->ui().tree().visible(f.menu->ui().tree().find(dispatch.node))) {
                     f.press(dispatch.node);
-                    f.key(KeyCode::Escape); // Ends a capture.
+                    CHECK(f.key(KeyCode::Escape)); // Ends a capture.
                 }
             }
         }

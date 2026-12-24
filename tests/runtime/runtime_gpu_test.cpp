@@ -176,20 +176,25 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     writeText("lamp.ies", iesFile(range(0.0, 90.0, 10.0), {0.0},
                                   [](double theta, double) { return 100.0 + theta; }));
     writeText("lamp.ies.meta.json", std::format(R"({{"guid": "{}"}})", toString(profile)));
-    std::vector<std::byte> png;
-    const std::array<std::uint8_t, 64> rgba{}; // 4 x 4 RGBA8.
-    REQUIRE(stbi_write_png_to_func(
-                [](void* context, void* data, int length) {
-                    const std::span bytes(static_cast<const std::byte*>(data),
-                                          static_cast<std::size_t>(length));
-                    auto* sink = static_cast<std::vector<std::byte>*>(context);
-                    sink->insert(sink->end(), bytes.begin(), bytes.end());
-                },
-                &png, 4, 4, 4, rgba.data(), 16) != 0);
-    write("gobo.png", png);
+    // 4 x 4 RGBA8, every byte `level`.
+    const auto pngOf = [](std::uint8_t level) {
+        std::array<std::uint8_t, 64> texels{};
+        texels.fill(level);
+        std::vector<std::byte> png;
+        REQUIRE(stbi_write_png_to_func(
+                    [](void* context, void* data, int length) {
+                        const std::span bytes(static_cast<const std::byte*>(data),
+                                              static_cast<std::size_t>(length));
+                        auto* sink = static_cast<std::vector<std::byte>*>(context);
+                        sink->insert(sink->end(), bytes.begin(), bytes.end());
+                    },
+                    &png, 4, 4, 4, texels.data(), 16) != 0);
+        return png;
+    };
+    write("gobo.png", pngOf(0));
     writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
     const Guid spark = deriveGuid(Guid{}, "light-assets-spark"); // Cooked, not in the scene.
-    write("spark.png", png);
+    write("spark.png", pngOf(128)); // The library shares images with equal content.
     writeText("spark.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(spark)));
     writeText("scene.scene.json",
               std::format(R"({{"schema_version": 9, "resources": {{}}, "entities": [)"
@@ -257,21 +262,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
 
     // Recooking the texture alone republishes it at the next reload, for the gobo and the
     // particles alike; until then the old image stays bound.
-    png.clear();
-    const std::array<std::uint8_t, 64> white = [] {
-        std::array<std::uint8_t, 64> texels{};
-        texels.fill(255);
-        return texels;
-    }();
-    REQUIRE(stbi_write_png_to_func(
-                [](void* context, void* data, int length) {
-                    const std::span bytes(static_cast<const std::byte*>(data),
-                                          static_cast<std::size_t>(length));
-                    auto* sink = static_cast<std::vector<std::byte>*>(context);
-                    sink->insert(sink->end(), bytes.begin(), bytes.end());
-                },
-                &png, 4, 4, 4, white.data(), 16) != 0);
-    write("gobo.png", png);
+    write("gobo.png", pngOf(255));
     cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "reopen");
     CHECK(value(cooker.cookAll(), "recook").misses >= 1);
     CHECK(assets.findImage(gobo) == goboImage);
@@ -290,17 +281,23 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     CHECK(respawned.front().texture == recooked.value_or(renderer::ImageId{}));
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
 
-    // A build that fails on an unresolved particle texture changes no history: once the texture
-    // is resident, the retry still resets for the edit that preceded the failure.
+    // A build that fails on a particle texture that cannot be read changes no history: once its
+    // file is there, the retry still resets for the edit that preceded the failure.
+    const auto* sparkEntry = assets.manifest().find(spark);
+    REQUIRE(sparkEntry != nullptr);
+    const std::filesystem::path sparkFile = out / runtime::Manifest::pathOf(*sparkEntry);
+    const std::filesystem::path away = root / "away";
+    std::filesystem::rename(sparkFile, away);
     unwrap(world.apply(runtime::SpawnEntity{
                .name = "sparks",
                .particleEmitter = runtime::ParticleEmitter{.rate = 600.0F, .texture = spark}}),
            "apply");
     unwrap(fixture.device->beginFrame(), "beginFrame");
     CHECK_FALSE(builder.build(world, assets, *fixture.renderer).has_value());
-    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
+    std::filesystem::rename(away, sparkFile);
     const renderer::FrameDesc retried =
         value(builder.build(world, assets, *fixture.renderer), "build");
+    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
     CHECK(retried.resetHistory);
     unwrap(fixture.renderer->renderFrame(retried, {.extent = kExtent}), "renderFrame");
     const std::vector<renderer::ParticleDesc> sparks = particlesAfter(1);
