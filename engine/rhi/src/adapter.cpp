@@ -11,6 +11,7 @@
 #include <format>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kagami::rhi {
@@ -234,6 +235,19 @@ void forEachFsr4Feature(Chain& f, const Fn& fn) {
     fn(f.derivatives.computeDerivativeGroupLinear);
 }
 
+[[nodiscard]] bool supportsAntiLag(VkPhysicalDevice device,
+                                   std::span<const VkExtensionProperties> extensions) {
+    if (!vk::hasExtension(extensions, VK_AMD_ANTI_LAG_EXTENSION_NAME)) {
+        return false;
+    }
+    VkPhysicalDeviceAntiLagFeaturesAMD antiLag{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD};
+    VkPhysicalDeviceFeatures2 features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                       .pNext = &antiLag};
+    vkGetPhysicalDeviceFeatures2(device, &features);
+    return antiLag.antiLag != VK_FALSE;
+}
+
 /// What the optional upscalers of vendors need (Impl::ngxExtensions, Impl::fsr4Features).
 void enableVendorUpscalers(bool ngx, bool fsr4, FeatureChain& enable,
                            std::vector<const char*>& extensions) {
@@ -402,6 +416,7 @@ Result<void> Device::Impl::selectAdapter() {
         optional.bufferMarkers = vk::hasExtension(extensions, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
         optional.hdrMetadata =
             desc.presentation && vk::hasExtension(extensions, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+        optional.antiLag = desc.presentation && supportsAntiLag(candidate, extensions);
         optional.cooperativeMatrix =
             coopMatrixExtension && supportsCooperativeMatrix(candidate, features);
     }
@@ -455,22 +470,20 @@ Result<void> Device::Impl::createDevice() {
     if (desc.presentation) {
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
-    if (optional.hdrMetadata) {
-        extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
-    }
-    if (optional.memoryBudget) {
-        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    for (const auto& [enabled, name] :
+         {std::pair{optional.hdrMetadata, VK_EXT_HDR_METADATA_EXTENSION_NAME},
+          std::pair{optional.memoryBudget, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME},
+          std::pair{optional.calibratedTimestamps, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME},
+          std::pair{optional.bufferMarkers, VK_AMD_BUFFER_MARKER_EXTENSION_NAME},
+          std::pair{optional.antiLag, VK_AMD_ANTI_LAG_EXTENSION_NAME}}) {
+        if (enabled) {
+            extensions.push_back(name);
+        }
     }
     if (khrDeviceFault) {
         extensions.push_back(VK_KHR_DEVICE_FAULT_EXTENSION_NAME);
     } else if (extDeviceFault) {
         extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
-    }
-    if (optional.calibratedTimestamps) {
-        extensions.push_back(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
-    }
-    if (optional.bufferMarkers) {
-        extensions.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
     }
 
     // Enable exactly what the engine relies on, not everything the device offers.
@@ -487,10 +500,14 @@ Result<void> Device::Impl::createDevice() {
 #ifdef KAGAMI_HAS_XESS
     openXess(&enable.core, extensions);
 #endif
-
+    const VkPhysicalDeviceAntiLagFeaturesAMD antiLag{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD,
+        .pNext = &enable.core,
+        .antiLag = VK_TRUE,
+    };
     const VkDeviceCreateInfo createInfo{
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-        .pNext = &enable.core,
+        .pNext = optional.antiLag ? static_cast<const void*>(&antiLag) : &enable.core,
         .queueCreateInfoCount = static_cast<std::uint32_t>(queueInfos.size()),
         .pQueueCreateInfos = queueInfos.data(),
         .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),

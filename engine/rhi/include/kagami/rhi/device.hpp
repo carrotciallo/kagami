@@ -85,6 +85,7 @@ struct OptionalFeatures {
     /// in compute shaders, a required subgroup size of 32, shaderFloat16, 16-bit storage and the
     /// Vulkan memory model at device scope; all are enabled together (RFC 0005 §4.4).
     bool cooperativeMatrix = false;
+    bool antiLag = false; ///< VK_AMD_anti_lag, used by Device::waitForInput().
 };
 
 struct MemoryCategoryStats {
@@ -357,6 +358,10 @@ public:
 
     // --- Frames and submission ---
 
+    /// Call right before reading the input of the next frame of a window. Waits until its
+    /// beginFrame() can start, so that the input does not age there. With
+    /// OptionalFeatures::antiLag the driver waits longer, so that no frames queue up for the GPU.
+    Result<void> waitForInput();
     Result<void> beginFrame();
     /// Index of the frame opened by the last beginFrame() (starts at 1).
     [[nodiscard]] std::uint64_t frameIndex() const noexcept;

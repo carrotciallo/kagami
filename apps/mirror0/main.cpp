@@ -287,6 +287,9 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
 /// Renders and presents one window frame; false when the window asked to close.
 [[nodiscard]] Result<bool> windowFrame(Viewer& v, const agent_mcp::Session& session,
                                        const Options& options, std::uint64_t sinceLastFrame) {
+    if (auto waited = v.device->waitForInput(); !waited) {
+        return std::unexpected(waited.error());
+    }
     std::vector<platform::WindowEvent> events;
     if (auto polled = v.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());

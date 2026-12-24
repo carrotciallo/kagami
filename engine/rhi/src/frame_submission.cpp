@@ -120,6 +120,47 @@ std::span<const std::uint64_t> Device::resolvedTimestamps(QueueType queue) const
     return impl_->queues[static_cast<std::size_t>(queue)].resolvedTimestamps;
 }
 
+Result<void> Device::Impl::waitForFrame(const FrameState& frame) {
+    std::array<VkSemaphore, kQueueTypeCount> semaphores{};
+    std::array<std::uint64_t, kQueueTypeCount> values{};
+    for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
+        semaphores[q] = queues[q].timeline;
+        values[q] = frame.fence[q];
+    }
+    return waitTimelines(semaphores, values, "vkWaitSemaphores(frame)");
+}
+
+Result<void> Device::waitForInput() {
+    KAGAMI_PROFILE_ZONE("Device::waitForInput");
+    Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    const std::uint64_t next = d.frameIndex + 1;
+    if (auto waited = d.waitForFrame(d.frames[next % kFramesInFlight]); !waited) {
+        return waited;
+    }
+    if (d.optional.antiLag && d.antiLagFrame != next) {
+        d.updateAntiLag(VK_ANTI_LAG_STAGE_INPUT_AMD, next);
+        d.antiLagFrame = next;
+    }
+    return {};
+}
+
+void Device::Impl::updateAntiLag(VkAntiLagStageAMD stage, std::uint64_t frame) const {
+    const VkAntiLagPresentationInfoAMD presentation{
+        .sType = VK_STRUCTURE_TYPE_ANTI_LAG_PRESENTATION_INFO_AMD,
+        .stage = stage,
+        .frameIndex = frame,
+    };
+    const VkAntiLagDataAMD data{
+        .sType = VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD,
+        .mode = VK_ANTI_LAG_MODE_ON_AMD,
+        .pPresentationInfo = &presentation,
+    };
+    vkAntiLagUpdateAMD(device, &data);
+}
+
 Result<void> Device::beginFrame() {
     // A frame boundary on the profiler timeline (no-op without KAGAMI_ENABLE_TRACY).
     KAGAMI_PROFILE_FRAME();
@@ -138,14 +179,7 @@ Result<void> Device::beginFrame() {
     }
     ++d.frameIndex;
     FrameState& frame = d.currentFrame();
-
-    std::array<VkSemaphore, kQueueTypeCount> semaphores{};
-    std::array<std::uint64_t, kQueueTypeCount> values{};
-    for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
-        semaphores[q] = d.queues[q].timeline;
-        values[q] = frame.fence[q];
-    }
-    if (auto waited = d.waitTimelines(semaphores, values, "vkWaitSemaphores(frame)"); !waited) {
+    if (auto waited = d.waitForFrame(frame); !waited) {
         return waited;
     }
     d.refreshCompleted();

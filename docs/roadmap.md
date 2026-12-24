@@ -440,7 +440,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Exit criteria**
 - Full test suite passes with every vendor adapter absent.
-- On the Linux development machine (RX 7900 XT / RADV): **FSR-SR** and **`VK_AMD_anti_lag`** (via `VK_LAYER_MESA_anti_lag`) are verified with zero validation messages; **FSR-FG** is verified on Linux/Wayland if the FidelityFX Vulkan proxy swapchain functions there, or listed as unverified with the exact reason. Local Proton runs may be used as opt-in smoke tests for Windows builds, standalone packages, and XeSS-SR (Vulkan DP4a), but do not replace physical Windows verification.
+- On the Linux development machine (RX 7900 XT / RADV): **FSR-SR** and **`VK_AMD_anti_lag`** (in RADV since Mesa 26.3) are verified with zero validation messages; **FSR-FG** is verified on Linux/Wayland if the FidelityFX Vulkan proxy swapchain functions there, or listed as unverified with the exact reason. Local Proton runs may be used as opt-in smoke tests for Windows builds, standalone packages, and XeSS-SR (Vulkan DP4a), but do not replace physical Windows verification.
 - On the Windows RT-GPU test machine: full GPU validation suite (both Sync and GPU-AV passes, zero messages), WASAPI audio, HDR (`IDXGIOutput6` + swapchain), gamepad input, **FSR-SR/FG**, and **XeSS-SR** (Vulkan DP4a path on AMD, or XMX on Intel) pass; NVIDIA/Intel-exclusive adapters are validated on their respective hardware or listed as unverified with the exact reason.
 - Frame generation: automated FLIP on UI regions shows no UI warping.
 - **VLM self-verification gate**: multimodal model inspects upscaler/FG comparison captures for UI warping or disocclusion artifacts.
@@ -452,6 +452,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - FSR 4 is an optional build option for Windows targets ([rendering.md](./rendering.md) §7.7). Checked with version 4.1.2 under Proton on the RX 7900 XT, not on Windows.
 - XeSS is an optional build option for Windows targets ([rendering.md](./rendering.md) §7.8). Checked with version 2.0.2 under Wine on the RX 7900 XT, not on Windows or an Intel GPU.
 - Packages carry the runtimes of these SDKs only on request ([shipping.md](./shipping.md) §7). Checked with a Linux package that has the DLSS libraries: it plays its self-test on the RX 7900 XT, which has no DLSS. Loading them from a package is not verified on an NVIDIA GPU, and no Windows package has been built with vendor runtimes.
+- `VK_AMD_anti_lag` and a wait before the input is read shorten the way from input to image on every GPU ([rendering.md](./rendering.md) §7.9): 26.7 to 12.4 ms at 9.3 ms per frame on the RX 7900 XT (RADV), with zero validation messages. `VK_NV_low_latency2` needs an NVIDIA GPU with a display.
 - The rest needs a Windows machine or a display.
 
 **Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.

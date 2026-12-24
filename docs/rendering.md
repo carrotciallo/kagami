@@ -2039,6 +2039,31 @@ engine denoiser; in motion it is level with FSR 4. On the A4 scene, 1080p → 14
 the three passes take 1.29 ms, 1.05 ms of it XeSS, against 1.78 ms for FSR 4 and 0.27 ms for `taau`.
 The driver reports 111 MiB more in total than with TAAU.
 
+### 7.9 Input latency (`rhi::Device::waitForInput()`)
+
+Two frames are in flight. When the GPU is the limit, the CPU therefore waits in every frame, and input
+that was read before the wait is old before its frame is recorded. A program with a window calls
+`waitForInput()` right before it reads the input. The call waits for what `beginFrame()` would wait
+for. Where the device has `VK_AMD_anti_lag` (`OptionalFeatures::antiLag`), it then tells the driver
+that a frame starts, and the driver holds the CPU back until the GPU is nearly free. `present()`
+marks the end of the same frame. RADV has the extension since Mesa 26.3. Mesa's anti-lag layer, which
+offered it before, is gone.
+
+From the return of the wait to the last GPU work of the frame (median), and the mean frame time.
+Mirror-0 viewer on the RX 7900 XT, RADV 26.3.3, mailbox presents on headless Weston:
+
+| Window | Input read before the wait | With the wait | And `VK_AMD_anti_lag` |
+| :--- | :--- | :--- | :--- |
+| 1280×720 | 10.2 ms, frame 3.70 ms | 7.4 ms, frame 3.71 ms | 7.2 ms, frame 3.80 ms |
+| 3200×1800 | 26.7 ms, frame 9.28 ms | 18.6 ms, frame 9.28 ms | 12.4 ms, frame 9.37 ms |
+
+There is no setting for it: the driver's part costs 1 % to 3 % of the frame rate. The time to the
+display is not in these numbers, and vertical sync can add a wait in the acquire of the image.
+Captures and performance runs do not call it.
+
+`VK_NV_low_latency2` is not implemented. It works on a swapchain, and the NVIDIA GPU at hand, a cloud
+L4, cannot present.
+
 ## 8. Geometry Features
 
 ### 8.1 Double-sided materials

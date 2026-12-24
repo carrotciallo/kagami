@@ -423,6 +423,9 @@ struct Device::Impl {
     void collectBreadcrumbs(DeviceLostReport& report) const;
     void collectFaultInfo(DeviceLostReport& report) const;
     void enterDeviceLost(DeviceLostCause cause, const InjectedFault* injected);
+    /// Waits for the submissions that used `frame` last.
+    Result<void> waitForFrame(const FrameState& frame);
+    void updateAntiLag(VkAntiLagStageAMD stage, std::uint64_t frame) const;
     [[nodiscard]] FrameState& currentFrame() { return frames[frameIndex % kFramesInFlight]; }
 
     DeviceDesc desc;
@@ -498,6 +501,7 @@ struct Device::Impl {
 
     std::array<FrameState, kFramesInFlight> frames{};
     std::uint64_t frameIndex = 0;
+    std::uint64_t antiLagFrame = 0; ///< The last frame that waitForInput() told the driver about.
     bool frameOpen = false;
     std::deque<RetiredObject> retired;
 
