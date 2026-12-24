@@ -187,7 +187,7 @@ TEST_CASE("A pipeline cache file is read back only whole and by the driver that 
         damaged.at(size) ^= std::byte{1};
         CHECK(unpackPipelineCache(key, damaged).empty());
     }
-    std::vector<std::byte> longer = file;
-    longer.push_back(std::byte{0});
+    std::vector<std::byte> longer(file.size() + 1);
+    std::ranges::copy(file, longer.begin());
     CHECK(unpackPipelineCache(key, longer).empty());
 }

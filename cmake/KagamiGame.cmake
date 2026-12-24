@@ -31,8 +31,10 @@ function(kagami_package_game program)
             kernel32.dll ole32.dll shell32.dll user32.dll)
         set(_split COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_PDB_FILE:${program}>"
                    "${_packages}/${_name}-${_version}-windows-x86_64.pdb")
-        set(_archive "${CMAKE_COMMAND}" -E tar cf "${_name}-${_version}-windows-x86_64.zip" --format=zip
-                     --mtime=2000-01-01T00:00:00 "${_name}-${_version}-windows-x86_64")
+        # A zip file has local times.
+        set(_archive "${CMAKE_COMMAND}" -E env TZ=UTC0
+                     "${CMAKE_COMMAND}" -E tar cf "${_name}-${_version}-windows-x86_64.zip" --format=zip
+                     "--mtime=2000-01-01 00:00:00 UTC" "${_name}-${_version}-windows-x86_64")
     else()
         set(_platform linux)
         set(_program "${_work}/${_name}")
