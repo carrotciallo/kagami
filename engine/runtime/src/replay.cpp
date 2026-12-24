@@ -15,7 +15,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 21;        // 21: sequences; 20: cameras
+constexpr std::uint32_t kSessionVersion = 22;        // 22: AudioMix and Music; 21: sequences
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -306,6 +306,22 @@ void writeFields(BinaryWriter& out, const SetAudioSource& c) {
 void readFields(BinaryReader& in, SetAudioSource& c) {
     read(in, c.entity);
     read(in, c.source);
+}
+
+void writeFields(BinaryWriter& out, const SetAudioMix& c) {
+    write(out, c.mix);
+}
+void readFields(BinaryReader& in, SetAudioMix& c) {
+    read(in, c.mix);
+}
+
+void writeFields(BinaryWriter& out, const SetMusic& c) {
+    write(out, c.asset);
+    out.string(c.state);
+}
+void readFields(BinaryReader& in, SetMusic& c) {
+    read(in, c.asset);
+    c.state = in.string();
 }
 
 void writeFields(BinaryWriter& out, const SpawnPrefab& c) {

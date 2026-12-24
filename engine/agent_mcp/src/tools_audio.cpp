@@ -4,9 +4,17 @@
 
 #include <kagami/runtime/audio_player.hpp>
 
+#include <cstddef>
 #include <string_view>
 
 namespace kagami::agent_mcp {
+namespace {
+
+[[nodiscard]] std::string_view nameOf(runtime::AudioBus bus) {
+    return runtime::reflection::kAudioBusEnum.values[static_cast<std::size_t>(bus)].name;
+}
+
+} // namespace
 
 ToolOutput Session::audioVoices() const {
     if (targets_.audio == nullptr) {
@@ -29,6 +37,8 @@ ToolOutput Session::audioVoices() const {
             const std::string_view name = runtime::Manifest::nameOf(*entry);
             yyjson_mut_obj_add_strncpy(d, item, "sound", name.data(), name.size());
         }
+        const std::string_view bus = nameOf(sound.bus);
+        yyjson_mut_obj_add_strncpy(d, item, "bus", bus.data(), bus.size());
         yyjson_mut_obj_add_real(d, item, "loudness", static_cast<double>(sound.loudness));
         yyjson_mut_obj_add_real(d, item, "gain", static_cast<double>(sound.params.gain));
         yyjson_mut_obj_add_real(d, item, "pitch", static_cast<double>(sound.params.pitch));

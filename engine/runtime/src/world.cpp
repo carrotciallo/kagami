@@ -6,6 +6,7 @@
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "sequence.hpp"
+#include "soundtrack.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -132,13 +133,14 @@ void translateScene(Registry& registry, const Vec3d& offset) {
     registry.resource<Camera>().position = registry.resource<Camera>().position + offset;
 }
 
+std::string_view textOf(const std::array<char, 64>& field) noexcept {
+    const std::string_view text(field.data(), field.size());
+    return text.substr(0, text.find('\0'));
+}
+
 std::string_view nameOf(const Registry& registry, Entity entity) noexcept {
     const Name* name = registry.get<Name>(entity);
-    if (name == nullptr) {
-        return {};
-    }
-    const std::string_view text(name->value.data(), name->value.size());
-    return text.substr(0, text.find('\0'));
+    return name != nullptr ? textOf(name->value) : std::string_view{};
 }
 
 World::World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,
@@ -180,6 +182,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         return std::unexpected(built.error());
     }
     startView(initial, *physics);
+    startMusic(initial.resource<Music>(), Music{}, 0);
     const Guid level = initial.resource<Level>().scene;
     if (library != nullptr && !level.isNull()) {
         if (auto loaded = library->preload(level); !loaded) {
@@ -334,8 +337,8 @@ Result<CommandResult> World::load(const LoadLevel& command) {
     return validateLevel(registry_, **scene, command)
         .and_then([&] { return host_->loadAssets(scripts_, physics_.library, **scene); })
         .transform([&] {
-            return CommandResult{.entity =
-                                     loadLevel(registry_, physics_, messages_, **scene, command)};
+            return CommandResult{
+                .entity = loadLevel(registry_, physics_, messages_, **scene, command, tickIndex_)};
         });
 }
 
@@ -401,6 +404,10 @@ Result<CommandResult> World::execute(const Command& command) {
                 return load(c);
             } else if constexpr (std::is_same_v<C, RestoreState>) {
                 return restoreState(registry_, physics_, messages_, c.state).transform([] {
+                    return CommandResult{};
+                });
+            } else if constexpr (std::is_same_v<C, SetMusic>) {
+                return changeMusic(registry_.resource<Music>(), c, tickIndex_).transform([] {
                     return CommandResult{};
                 });
             } else if constexpr (std::is_same_v<C, SetUiValue>) {

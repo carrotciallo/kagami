@@ -251,6 +251,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return loadLevel(call);
     case Handler::Animate:
         return animate(call);
+    case Handler::PlayMusic:
+        return playMusic(call);
     case Handler::SendMessage:
         return sendMessage(call);
     case Handler::Step:

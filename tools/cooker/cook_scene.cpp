@@ -28,6 +28,7 @@ Result<std::vector<Guid>> sceneDependencies(const runtime::Registry& scene, yyjs
         [&add](runtime::Entity, const runtime::ParticleEmitter& emitter) { add(emitter.texture); });
     scene.each<const runtime::AudioSource>(
         [&add](runtime::Entity, const runtime::AudioSource& audio) { add(audio.sound); });
+    add(scene.resource<runtime::Music>().asset);
     scene.each<const runtime::AnimationGraph>(
         [&add](runtime::Entity, const runtime::AnimationGraph& motion) { add(motion.graph); });
     scene.each<const runtime::Sequence>(

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "music_player.hpp"
+#include "sound_bank.hpp"
+
 #include <kagami/audio/reverb.hpp>
-#include <kagami/core/log.hpp>
+#include <kagami/core/random.hpp>
 #include <kagami/runtime/audio_player.hpp>
 
 #include <algorithm>
@@ -9,17 +12,15 @@
 #include <functional>
 #include <iterator>
 #include <numeric>
+#include <ranges>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace kagami::runtime {
 namespace {
 
-/// How far a voice may be from its source, in seconds. Covers the time until the audio thread
-/// starts it (up to 50 ms with ALSA, 21 ms more for Opus) and the jitter of frames; a voice that
-/// starts anew is always well within it.
-constexpr double kMaxDrift = 0.1;
 /// Sources fade out when the world has not ticked for this long: before their voices drift.
 constexpr std::uint64_t kMaxStall = 50'000'000;
 constexpr float kInaudible = 1.0e-4F; ///< -80 dB
@@ -29,7 +30,13 @@ constexpr float kVoiceBonus = 1.1F;
 constexpr std::uint32_t kMaxWait = rhi::kFramesInFlight + 1;
 /// Marks the keys of started sounds; those of entities have it clear.
 constexpr std::uint64_t kStartedKey = std::uint64_t{1} << 63U;
+constexpr std::uint64_t kNoTick = ~std::uint64_t{0};
+/// The shown time of a source falls back by up to a tick when the world pauses and goes on.
+constexpr double kJitter = 1.5 * audio::kMaxPitch / World::kTicksPerSecond;
 constexpr float kSourceRadius = 0.25F;
+/// Seconds that music and ambience take to fall when something plays on the bus Voice, and to rise.
+constexpr float kDuckSeconds = 0.2F;
+constexpr float kUnduckSeconds = 0.6F;
 /// Sum of absolute differences between scaled energies that is worth a new response.
 constexpr float kReverbChange = 0.1F;
 static_assert(gpu::kAcousticBins * gpu::kAcousticBinSeconds * audio::kSampleRate <=
@@ -81,7 +88,8 @@ struct AudioPlayer::Reverb {
 };
 
 AudioPlayer::AudioPlayer(audio::Mixer mixer, JobSystem* jobs)
-    : mixer_(std::move(mixer)), reverb_(std::make_unique<Reverb>()) {
+    : mixer_(std::move(mixer)), bank_(std::make_unique<SoundBank>()),
+      music_(std::make_unique<MusicPlayer>()), reverb_(std::make_unique<Reverb>()) {
     reverb_->jobs = jobs;
 }
 
@@ -104,15 +112,23 @@ void AudioPlayer::takeEvents(World& world) {
         std::visit(
             [this]<typename E>(const E& e) {
                 if constexpr (std::is_same_v<E, SoundStart>) {
-                    playing_.push_back({.state = {.sound = e.sound,
-                                                  .params = {.gain = e.gain,
-                                                             .pitch = e.pitch,
-                                                             .minDistance = e.minDistance}},
-                                        .key = kStartedKey | ++started_,
-                                        .position = e.position,
-                                        .startTick = e.tick});
+                    startNumber_ = e.tick == startTick_ ? startNumber_ + 1 : 0;
+                    startTick_ = e.tick;
+                    playing_.push_back(
+                        {.state = {.bus = e.bus,
+                                   .params = {.pitch = e.pitch, .minDistance = e.minDistance}},
+                         .named = e.sound,
+                         .gain = e.gain,
+                         .key = kStartedKey | ++started_,
+                         .position = e.position,
+                         .startTick = e.tick,
+                         .number = startNumber_});
                 } else {
                     static_assert(std::is_same_v<E, SoundRewind>);
+                    startTick_ = kNoTick;
+                    std::erase_if(cueTicks_,
+                                  [&](const auto& start) { return start.second >= e.tick; });
+                    music_->rewind();
                     std::erase_if(playing_, [&](const Playing& playing) {
                         const bool undone =
                             !playing.state.source.isValid() && playing.startTick >= e.tick;
@@ -127,19 +143,49 @@ void AudioPlayer::takeEvents(World& world) {
     }
 }
 
-std::shared_ptr<const audio::Sound> AudioPlayer::load(const AssetLibrary& assets,
-                                                      const Guid& guid) {
-    const cooked::ManifestEntry* entry = assets.manifest().find(guid);
-    const Hash128 hash = entry != nullptr ? Manifest::hashOf(*entry) : Hash128{};
-    const auto [found, added] = loaded_.try_emplace(guid);
-    if (added || found->second.hash != hash) {
-        auto sound = assets.loadSound(guid);
-        if (!sound) {
-            logWarn("audio: {}", sound.error().message);
-        }
-        found->second = {.hash = hash, .sound = std::move(sound).value_or(nullptr)};
+AudioPlayer::Take AudioPlayer::take(const AssetLibrary& assets, const Guid& named,
+                                    std::uint64_t seed, std::uint64_t stream) {
+    const auto* cue = std::get_if<SoundCue>(&bank_->get(assets, named));
+    if (cue == nullptr) {
+        return {.sound = named, .data = bank_->sound(assets, named)};
     }
-    return found->second.sound;
+    Pcg32 random(splitMix64(seed), stream);
+    const auto within = [&random](const SoundCue::Range& range) {
+        return std::lerp(range.low, range.high, random.nextFloat01());
+    };
+    float total = 0.0F;
+    for (const SoundCue::Variant& variant : cue->variants) {
+        total += variant.weight;
+    }
+    float left = random.nextFloat01() * total;
+    // The last one takes what rounding leaves.
+    const auto chosen = std::ranges::find_if(
+        cue->variants.begin(), cue->variants.end() - 1,
+        [&left](const SoundCue::Variant& variant) { return (left -= variant.weight) < 0.0F; });
+    return {.sound = chosen->sound,
+            .data = bank_->sound(assets, chosen->sound),
+            .gain = within(cue->gain),
+            .pitch = within(cue->pitch),
+            .bus = cue->bus,
+            .minDistance = cue->minDistance};
+}
+
+float AudioPlayer::gainOf(const World& world, AudioBus bus) const {
+    const auto& mix = world.registry().resource<AudioMix>();
+    const float ducked = 1.0F - (mix.duck * ducked_);
+    switch (bus) {
+    case AudioBus::Music:
+        return mix.music * ducked;
+    case AudioBus::Ambience:
+        return mix.ambience * ducked;
+    case AudioBus::Effects:
+        return mix.effects;
+    case AudioBus::Voice:
+        return mix.voice;
+    case AudioBus::Ui:
+        return mix.ui;
+    }
+    return 1.0F;
 }
 
 void AudioPlayer::inherit(Playing& next) {
@@ -150,11 +196,8 @@ void AudioPlayer::inherit(Playing& next) {
     next.waited = old->waited;
     next.state.params.bandGains = old->state.params.bandGains;
     next.state.params.reverbSend = old->state.params.reverbSend;
-    // The interpolated time falls back by up to a tick when the world pauses and goes on.
-    const double jitter = 1.5 * next.state.params.pitch / World::kTicksPerSecond;
-    if (old->data != next.data || old->loop != next.loop ||
-        old->state.spatial != next.state.spatial ||
-        next.state.time < old->state.time - jitter) { // sought backwards
+    if (old->take.data != next.take.data || old->loop != next.loop ||
+        old->state.spatial != next.state.spatial || next.sourceTime < old->sourceTime - kJitter) {
         return;
     }
     next.voice = std::exchange(old->voice, std::nullopt);
@@ -169,39 +212,89 @@ void AudioPlayer::addSources(const World& world, const AssetLibrary& assets,
         if (source == nullptr || source->playing == 0 || source->sound.isNull()) {
             continue;
         }
+        const double time = std::max(source->time - (behind * source->pitch), 0.0);
+        const auto old = std::ranges::find(playing_, entity.packed(), &Playing::key);
+        const bool goesOn = old != playing_.end() && old->named == source->sound && old->take.bus &&
+                            time >= old->sourceTime - kJitter;
+        const auto ticks = static_cast<std::uint64_t>(
+            std::llround(source->time * World::kTicksPerSecond / source->pitch));
+        Take now = goesOn
+                       ? old->take // Of a cue: whatever the pitch does, it stays with its choice.
+                       : take(assets, source->sound, tick_ - ticks, entity.packed());
+        const float pitch =
+            std::clamp(source->pitch * now.pitch, audio::kMinPitch, audio::kMaxPitch);
         const bool placed =
             source->spatial != 0 && world.registry().get<Transform>(entity) != nullptr;
-        Playing next{.state = {.source = entity,
-                               .sound = source->sound,
-                               .time = std::max(source->time - (behind * source->pitch), 0.0),
-                               .params = {.gain = source->gain,
-                                          .pitch = source->pitch,
-                                          .minDistance = source->minDistance}},
-                     .key = entity.packed(),
-                     .position = placed ? std::optional(world.renderTransform(entity).position)
-                                        : std::nullopt,
-                     .data = load(assets, source->sound),
-                     .loop = source->playback == Playback::Loop};
-        if (next.data == nullptr || (!next.loop && next.state.time >= seconds(*next.data))) {
+        Playing next{
+            .state = {.source = entity,
+                      .sound = now.sound,
+                      .time = time * (pitch / source->pitch),
+                      .bus = now.bus.value_or(source->bus),
+                      .params = {.pitch = pitch,
+                                 .minDistance = now.minDistance.value_or(source->minDistance)}},
+            .named = source->sound,
+            .take = std::move(now),
+            .key = entity.packed(),
+            .position =
+                placed ? std::optional(world.renderTransform(entity).position) : std::nullopt,
+            .sourceTime = time,
+            .loop = source->playback == Playback::Loop};
+        if (next.take.data == nullptr ||
+            (!next.loop && next.state.time >= seconds(*next.take.data))) {
             continue;
         }
+        next.state.params.gain = source->gain * next.take.gain * gainOf(world, next.state.bus);
         place(next.state, next.position, listener);
         inherit(next);
         next_.push_back(std::move(next));
     }
 }
 
-void AudioPlayer::addStarted(const AssetLibrary& assets, const Listener& listener) {
+bool AudioPlayer::begin(const AssetLibrary& assets, Playing& started) {
+    started.take = take(assets, started.named, started.startTick, started.number);
+    if (started.take.data == nullptr) {
+        return false;
+    }
+    AudibleSound& state = started.state;
+    state.sound = started.take.sound;
+    state.bus = started.take.bus.value_or(state.bus);
+    state.params.pitch =
+        std::clamp(state.params.pitch * started.take.pitch, audio::kMinPitch, audio::kMaxPitch);
+    state.params.minDistance = started.take.minDistance.value_or(state.params.minDistance);
+    started.gain *= started.take.gain;
+    const auto* cue = std::get_if<SoundCue>(&bank_->get(assets, started.named));
+    if (cue == nullptr) {
+        return true;
+    }
+    const auto [last, first] = cueTicks_.try_emplace(started.named, started.startTick);
+    if (!first && started.startTick < last->second + cue->cooldownTicks) {
+        return false;
+    }
+    last->second = started.startTick;
+    const auto same = [&started](const Playing& other) {
+        return !other.state.source.isValid() && other.named == started.named;
+    };
+    if (cue->maxInstances > 0 &&
+        std::cmp_greater_equal(std::ranges::count_if(next_, same), cue->maxInstances)) {
+        auto playing = next_ | std::views::filter(same);
+        const auto oldest = std::ranges::min_element(playing, {}, &Playing::key).base();
+        if (oldest->voice) {
+            mixer_.stop(*oldest->voice);
+        }
+        next_.erase(oldest);
+    }
+    return true;
+}
+
+void AudioPlayer::addStarted(const World& world, const AssetLibrary& assets,
+                             const Listener& listener) {
     for (Playing& started : playing_) {
-        if (started.state.source.isValid()) {
+        if (started.state.source.isValid() ||
+            (started.take.data == nullptr && !begin(assets, started)) ||
+            (started.voice && !mixer_.playing(*started.voice))) {
             continue;
         }
-        if (started.data == nullptr) {
-            started.data = load(assets, started.state.sound);
-        }
-        if (started.data == nullptr || (started.voice && !mixer_.playing(*started.voice))) {
-            continue;
-        }
+        started.state.params.gain = started.gain * gainOf(world, started.state.bus);
         place(started.state, started.position, listener);
         next_.push_back(started);
         started.voice.reset();
@@ -211,7 +304,7 @@ void AudioPlayer::addStarted(const AssetLibrary& assets, const Listener& listene
 void AudioPlayer::follow(Playing& playing, bool pending) {
     const AudibleSound& state = playing.state;
     if (playing.voice && state.source.isValid()) {
-        const double length = seconds(*playing.data);
+        const double length = seconds(*playing.take.data);
         double drift = state.time - mixer_.position(*playing.voice).value_or(length);
         if (playing.loop) {
             drift = std::remainder(drift, length);
@@ -233,7 +326,7 @@ void AudioPlayer::follow(Playing& playing, bool pending) {
     const audio::PlayDesc desc{.startSeconds = state.time < kMaxDrift ? 0.0 : state.time,
                                .loop = playing.loop,
                                .spatial = state.spatial};
-    if (const auto voice = mixer_.play(playing.data, desc, state.params)) {
+    if (const auto voice = mixer_.play(playing.take.data, desc, state.params)) {
         playing.voice = *voice;
     }
     // Else voices are still fading out: again in the next frame.
@@ -276,11 +369,22 @@ void AudioPlayer::update(World& world, const AssetLibrary& assets, const Listene
     takeEvents(world);
     stalled_ = world.tickIndex() == tick_ ? stalled_ + elapsedNanoseconds : 0;
     tick_ = world.tickIndex();
+    const auto elapsed = static_cast<float>(static_cast<double>(elapsedNanoseconds) * 1.0e-9);
+    const bool speech = std::ranges::contains(audible_, AudioBus::Voice, &AudibleSound::bus);
+    ducked_ = std::clamp(ducked_ + (speech ? elapsed / kDuckSeconds : -elapsed / kUnduckSeconds),
+                         0.0F, 1.0F);
+    const float musicGain = gainOf(world, AudioBus::Music);
     next_.clear();
     if (stalled_ < kMaxStall) {
         addSources(world, assets, listener);
+        music_->update(mixer_, *bank_, assets, world.registry().resource<Music>(),
+                       {.tick = static_cast<double>(tick_) - 1.0 + world.interpolationAlpha(),
+                        .elapsed = elapsed,
+                        .gain = musicGain});
+    } else {
+        music_->pause(mixer_);
     }
-    addStarted(assets, listener);
+    addStarted(world, assets, listener);
     std::ranges::stable_sort(next_, std::greater{}, [](const Playing& playing) {
         return playing.state.loudness * (playing.voice ? kVoiceBonus : 1.0F);
     });
@@ -292,8 +396,9 @@ void AudioPlayer::update(World& world, const AssetLibrary& assets, const Listene
     std::ranges::for_each(playing_, stop); // Whose voices nothing took over.
     const auto silent = std::ranges::find_if(
         next_, [](const Playing& playing) { return playing.state.loudness < kInaudible; });
-    const auto kept = std::min(std::distance(next_.begin(), silent),
-                               static_cast<std::ptrdiff_t>(audio::kMaxVoices));
+    const auto kept =
+        std::min(std::distance(next_.begin(), silent),
+                 static_cast<std::ptrdiff_t>(audio::kMaxVoices - music_->voiceCount()));
     std::ranges::for_each(next_.begin() + kept, next_.end(), stop);
     next_.erase(next_.begin() + kept, next_.end());
     audible_.clear();
@@ -327,6 +432,8 @@ void AudioPlayer::update(World& world, const AssetLibrary& assets, const Listene
         }
     }
     playing_.swap(next_);
+    music_->describe(audible_, musicGain);
+    std::ranges::stable_sort(audible_, std::greater{}, &AudibleSound::loudness);
     if (acoustics != nullptr) {
         updateReverb(*acoustics);
     }

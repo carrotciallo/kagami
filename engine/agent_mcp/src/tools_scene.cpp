@@ -204,9 +204,11 @@ template <typename T, typename Check, typename Make, typename Apply>
         return {};
     }
     const auto* entry = assets.manifest().find(source.sound);
-    if (entry == nullptr || entry->type != runtime::cooked::AssetType::Sound) {
-        return makeError(ErrorCode::NotFound,
-                         std::format("no sound {} (see scene_describe)", toString(source.sound)));
+    if (entry == nullptr || (entry->type != runtime::cooked::AssetType::Sound &&
+                             entry->type != runtime::cooked::AssetType::SoundCue)) {
+        return makeError(
+            ErrorCode::NotFound,
+            std::format("no sound or sound cue {} (see scene_describe)", toString(source.sound)));
     }
     return {};
 }
@@ -289,6 +291,15 @@ template <typename T, typename Check, typename Make, typename Apply>
         });
 }
 
+/// Applies the command that `make` builds from `current` with the fields of `value`.
+template <typename T, typename Make, typename Apply>
+[[nodiscard]] ToolOutput setResource(const T& current, yyjson_val* args,
+                                     const reflect::TypeInfo& info, const Make& make,
+                                     const Apply& apply) {
+    const auto next = readStruct(info, yyjson_obj_get(args, "value"), current);
+    return next ? idResult(apply(make(*next))) : toolError(next.error().message);
+}
+
 template <typename Apply>
 [[nodiscard]] ToolOutput setIkTarget(const runtime::Registry& registry,
                                      const runtime::AssetLibrary& assets, yyjson_val* args,
@@ -368,6 +379,8 @@ ToolOutput Session::describe() const {
     using runtime::cooked::AssetType;
     const runtime::Manifest& manifest = targets_.assets->manifest();
     yyjson_mut_obj_add_val(d, root, "sounds", cookedJson(d, manifest, AssetType::Sound));
+    yyjson_mut_obj_add_val(d, root, "sound_cues", cookedJson(d, manifest, AssetType::SoundCue));
+    yyjson_mut_obj_add_val(d, root, "music", cookedJson(d, manifest, AssetType::Music));
     yyjson_mut_obj_add_val(d, root, "prefabs", cookedJson(d, manifest, AssetType::Scene));
     yyjson_mut_obj_add_val(d, root, "graphs", cookedJson(d, manifest, AssetType::MotionGraph));
     yyjson_mut_obj_add_val(d, root, "sequences", cookedJson(d, manifest, AssetType::Sequence));
@@ -591,13 +604,17 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
             },
             applyCommand);
     }
-    KAGAMI_ASSERT(structName == "Camera", "set tool without a command");
-    auto camera = readStruct(runtime::reflection::kCameraInfo, yyjson_obj_get(call.args, "value"),
-                             targets_.world->camera());
-    if (!camera) {
-        return toolError(camera.error().message);
+    if (structName == "AudioMix") {
+        return setResource(
+            registry.resource<runtime::AudioMix>(), call.args, runtime::reflection::kAudioMixInfo,
+            [](const runtime::AudioMix& mix) { return runtime::SetAudioMix{.mix = mix}; },
+            applyCommand);
     }
-    return idResult(apply(runtime::SetCamera{.camera = *camera}));
+    KAGAMI_ASSERT(structName == "Camera", "set tool without a command");
+    return setResource(
+        targets_.world->camera(), call.args, runtime::reflection::kCameraInfo,
+        [](const runtime::Camera& camera) { return runtime::SetCamera{.camera = camera}; },
+        applyCommand);
 }
 
 ToolOutput Session::lookAt(const ToolCall& call) {

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -174,6 +175,23 @@ TEST_CASE("audio: voices end, free their slot and their ids never reach a later 
     mixer.stop(loops.front());
     static_cast<void>(render(mixer, 5 * std::size_t{kBlockFrames}));
     CHECK(mixer.playing(*later));
+}
+
+TEST_CASE("audio: voices started together stay in phase, and start all or none") {
+    Mixer mixer = makeMixer();
+    const auto tone = sine(440.0F, 0.3F);
+    std::vector<std::int16_t> inverse = std::get<std::vector<std::int16_t>>(tone->data);
+    std::ranges::transform(inverse, inverse.begin(), std::negate{});
+    const PlayDesc desc{.startSeconds = 0.4, .loop = true, .spatial = false};
+    std::vector<VoiceStart> pair{{.sound = tone, .desc = desc, .params = {}},
+                                 {.sound = mono(std::move(inverse)), .desc = desc, .params = {}}};
+    REQUIRE(mixer.play(pair).has_value());
+    CHECK(peak(render(mixer, kSampleRate)) < 1.0e-6F);
+
+    pair.resize(kMaxVoices - 1, pair.front());
+    CHECK_FALSE(mixer.play(pair).has_value());
+    pair.pop_back();
+    CHECK(mixer.play(pair).has_value());
 }
 
 TEST_CASE("audio gate A-spatial: side, distance and air") {

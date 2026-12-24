@@ -6,6 +6,7 @@
 #include "physics_sync.hpp"
 #include "script_values.hpp"
 #include "sequence.hpp"
+#include "soundtrack.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -349,6 +350,8 @@ void ScriptHost::beginHandler(Entity entity) {
     writeBytes_.clear();
     impulses_.clear();
     sounds_.clear();
+    mix_.reset();
+    music_.reset();
     teleports_.clear();
     spawns_.clear();
     removals_.clear();
@@ -405,6 +408,14 @@ void ScriptHost::commitHandler() {
     }
     for (const SoundStart& sound : sounds_) {
         pushSound(*world.sounds, sound);
+    }
+    if (mix_) {
+        world.registry->resource<AudioMix>() = *mix_;
+    }
+    if (music_) {
+        const bool valid =
+            changeMusic(world.registry->resource<Music>(), *music_, world.tick).has_value();
+        KAGAMI_ASSERT(valid, "kagami.music checked the state");
     }
 }
 

@@ -35,18 +35,19 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 
 | Tool | Capability | Purpose |
 | :--- | :--- | :--- |
-| `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds, clips and IK chains, cooked sounds, prefabs, animation graphs, sequences and scripts, camera, environment, world bounds |
+| `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds, clips and IK chains, cooked sounds, sound cues, music, prefabs, animation graphs, sequences and scripts, camera, environment, world bounds |
 | `txn_begin`, `txn_commit`, `txn_rollback` | SceneEdit | Transactions (§5) |
 | `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Joint`, `Script`, `ScriptState`, `ParticleEmitter`, `Decal`, `Animator`, `AnimationGraph`, `IkTarget`, `FootIk`, `VirtualCamera`, `CameraRig`, `Sequence`, `AudioSource`, `Persistent`) and an optional asset; `joint_frame` places a joint by a world-space anchor |
 | `prefab_spawn` | SceneEdit | Create the entities of a cooked prefab at a place ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)) |
 | `level_load` | SceneEdit | Replace the world by a cooked scene, but for the entities in `keep` ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)) |
 | `animate` | SceneEdit | Give an entity an animation graph, set its parameters by name or enter a state ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)) |
-| `transform_set`, `light_set`, `rigid_body_set`, `character_set`, `character_input_set`, `joint_set`, `animator_set`, `ik_target_set`, `foot_ik_set`, `virtual_camera_set`, `camera_rig_set`, `sequence_set`, `audio_source_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest. `animator_set`, `ik_target_set`, `foot_ik_set`, `virtual_camera_set`, `camera_rig_set`, `sequence_set` and `audio_source_set` add the component when the entity has none; clips, IK chains, sounds and sequences must exist |
+| `music_play` | SceneEdit | Start music, change its state at the next bar line, or end it ([gameplay.md §8.3](./gameplay.md#83-music)) |
+| `transform_set`, `light_set`, `rigid_body_set`, `character_set`, `character_input_set`, `joint_set`, `animator_set`, `ik_target_set`, `foot_ik_set`, `virtual_camera_set`, `camera_rig_set`, `sequence_set`, `audio_source_set`, `audio_mix_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest. `animator_set`, `ik_target_set`, `foot_ik_set`, `virtual_camera_set`, `camera_rig_set`, `sequence_set` and `audio_source_set` add the component when the entity has none; clips, IK chains, sounds and sequences must exist |
 | `camera_look_at` | SceneEdit | Aim the camera at a point; an active `VirtualCamera` overrides this and `camera_set` in the next tick |
 | `layout_place_on`, `layout_next_to`, `layout_row` | SceneEdit | Semantic layout (§3) |
 | `query_raycast`, `query_sweep`, `query_overlap` | Perception | Physics queries over the current bodies, with a filter for groups, sensors, characters and ignored entities ([physics.md §7](./physics.md#7-queries-and-bindings)) |
 | `physics_contacts` | Perception | Contact events of the last tick, of one entity or all |
-| `audio_voices` | Perception | The sounds heard in the last frame: source, gain, loudness, offset from the listener, and what occlusion and the room make of them ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
+| `audio_voices` | Perception | The sounds heard in the last frame: source, bus, gain, loudness, offset from the listener, and what occlusion and the room make of them ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
 | `script_send` | SceneEdit | Send a message to the script of an entity, now or after a delay ([gameplay.md §3](./gameplay.md#3-events-and-timers-g0)) |

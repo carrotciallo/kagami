@@ -107,7 +107,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   the `AnimationGraph` component, v22 the `IkTarget` and `FootIk` components
   ([gameplay.md §6](./gameplay.md#6-animation-g2)), v23 the `VirtualCamera` and `CameraRig` components and the
   resources `PreviousCamera` and `CameraView`, which loading sets, v24 the `Sequence` component
-  ([gameplay.md §7](./gameplay.md#7-cameras-and-sequences-g3)).
+  ([gameplay.md §7](./gameplay.md#7-cameras-and-sequences-g3)), v25 `AudioSource.bus` and the resources
+  `AudioMix` and `Music` ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -222,6 +223,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
     [animation.md §3](./animation.md#3-cooked-data)).
   - `.kgraph`: an animation graph ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)).
   - `.kseq`: a sequence ([gameplay.md §7.2](./gameplay.md#72-sequences)). Its sounds are its dependencies.
+  - `.kcue`, `.kmusic`: a sound cue and music ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)).
+    Their sounds are their dependencies.
   - `.kies`: an IES profile (IESNA LM-63, type C, `TILT=NONE`) resampled to 64 x 128 R16F
     values of candela / peak, with the peak candela and the profile's solid-angle integral
     (docs/rendering.md §3.5).
@@ -229,7 +232,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   - `.kphysmat`: the friction, restitution and surface name of a physics material.
   - `.kaudio`: a sound at 48 kHz as 16-bit PCM or Opus ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)).
   - `.luau`: the source of a script, which the cooker checks by compiling it.
-  - `.kscene`: see §3. Its manifest dependencies are the models, IES profiles, gobo textures, sounds,
+  - `.kscene`: see §3. Its manifest dependencies are the models, IES profiles, gobo textures, sounds, sound cues, music,
     colliders, physics materials, animation graphs, sequences and scripts its entities reference, and the `"preload"` list of its meta.
     A scene also serves as a prefab ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)).
 - **Manifest.** `<out>/manifest.bin` holds `ManifestEntry {guid, type, dependency range,
@@ -357,7 +360,7 @@ scripts (name and source, by name), the pending messages, the physics state (ent
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 16 (older versions are rejected: re-record) |
+| Magic, version | `u32` `KRPL`, `u32` 22 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
@@ -427,10 +430,11 @@ handlers:
 | `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
 | `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
 | `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |
-| `kagami.play_sound(guid, options?)` | Starts a sound once: `gain`, `pitch`, `position` (without one, at the listener's ears) and `minDistance`; at most 16 per call ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
+| `kagami.play_sound(guid, options?)` | Starts a sound once: `gain`, `pitch`, `position` (without one, at the listener's ears), `minDistance` and `bus`; at most 16 per call ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
 | `kagami.send(id, name, options?)`, `kagami.cancel(id, name)` | Queues a message with `value` and `delay`, a timer when `id` is the caller; drops the pending ones of that name |
 | `kagami.spawn(guid, options?)`, `kagami.remove(id)` | Creates a prefab with `position`, `rotation`, `name` and `state` and returns the id of its first entity; removes an entity ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)) |
 | `kagami.teleport(id, placement)`, `kagami.find(name)` | Places any entity at rest and without interpolation; the entity of that name, or `nil` |
+| `kagami.mix(values)`, `kagami.music(guid?, state?)` | Set gains of the `AudioMix`; start music, change its state at the next bar line, or end it ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)) |
 | `kagami.animate(id, values)` | Writes parameters of an `AnimationGraph` by name; `state` enters a state at once ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)) |
 | `kagami.load_level(guid, options?)` | Asks the application for another level; the entities in `keep` stay ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)) |
 | `kagami.random()` | `[0, 1)` from a core `Pcg32` seeded by (tick, entity) |

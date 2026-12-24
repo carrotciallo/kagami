@@ -44,7 +44,7 @@ constexpr std::string_view kRotation =
     return {
         {"scene_describe", Capability::Perception, Handler::Describe,
          "Entities with their components (scene-file form), assets with bounds and clips, sounds, "
-         "prefabs and scripts by name and GUID, camera, "
+         "sound cues, music, prefabs, graphs, sequences and scripts by name and GUID, camera, "
          "environment and units. Lengths in meters (double), rotations as unit quaternions "
          "[x,y,z,w], light intensities in the unit of their kind. Right-handed, +Y up, -Z forward.",
          kNoArguments},
@@ -116,11 +116,17 @@ constexpr std::string_view kRotation =
          "sensors and bodies with reportContacts have them. At most 256; total counts all.",
          ""},
         {"audio_voices", Capability::Perception, Handler::AudioVoices,
-         "The sounds heard in the last frame, loudest first: entity id and name (none for a sound "
-         "that a script started), sound, loudness (gain with distance attenuation), gain, pitch, "
+         "The sounds heard in the last frame, loudest first: entity id and name (none for music "
+         "and "
+         "sounds that scripts or sequences started), sound, bus, loudness (gain with distance "
+         "attenuation), gain, pitch, "
          "and for spatial ones the offset in the listener's frame (+X right, +Y up, -Z forward, "
          "meters). At most 64.",
          kNoArguments},
+        {"music_play", Capability::SceneEdit, Handler::PlayMusic,
+         "Start music in a state or, when it plays already, change to another state at its next "
+         "bar line. Without music: end it.",
+         ""},
         {"view_capture", Capability::Perception, Handler::Capture,
          "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
          "the camera exposure) and scene luminance percentiles in nits. The default "
@@ -151,8 +157,10 @@ constexpr std::string_view kRotation =
          "sensors, characters, ignore=id|{ids}}; kagami.contacts(id) -> list of {id, phase, "
          "sensor, position, normal, impulse, surface}; kagami.character(id) -> {ground, groundId, "
          "groundNormal, velocity, halfHeight, surface}|nil; kagami.impulse(id, impulse, point?); "
-         "kagami.play_sound(guid, {gain, pitch, position, minDistance}?), without a position at "
-         "the listener's ears; "
+         "kagami.play_sound(guid, {gain, pitch, position, minDistance, bus}?) for a sound or a "
+         "sound cue, without a position at the listener's ears; bus is Music, Ambience, Effects, "
+         "Voice or Ui; kagami.mix({music, ambience, effects, voice, ui, duck}) sets fields of the "
+         "AudioMix; kagami.music(guid, state?) as music_play, kagami.music() ends it; "
          "kagami.animate(id, {<parameter> = number, state = name}) drives its AnimationGraph; "
          "kagami.send(id, name, {value, delay}?) queues a message for the next tick or delay "
          "seconds later, a timer when id is self, and kagami.cancel(id, name) drops the pending "
@@ -221,6 +229,11 @@ constexpr std::string_view kRotation =
         return object(
             R"("id")",
             R"("id":{"type":["integer","string"],"description":"Entity id or unique name"},"graph":{"type":"string","description":"GUID or unique name from the graphs of scene_describe"},"parameters":{"type":"object","additionalProperties":{"type":"number"}},"state":{"type":"string"},"root_motion":{"type":"boolean","description":"Whether the clips move the entity"})");
+    }
+    if (name == "music_play") {
+        return object(
+            "",
+            R"("music":{"type":"string","description":"GUID or unique name from the music of scene_describe"},"state":{"type":"string","maxLength":63,"description":"The first state by default"})");
     }
     if (name == "script_send") {
         return object(
@@ -314,10 +327,10 @@ constexpr std::string_view kRotation =
 }
 
 /// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 14> kSettable{
-    "Sequence",       "VirtualCamera", "CameraRig", "IkTarget",  "FootIk",
-    "AudioSource",    "Transform",     "Light",     "RigidBody", "Character",
-    "CharacterInput", "Joint",         "Animator",  "Camera"};
+constexpr std::array<std::string_view, 15> kSettable{
+    "AudioMix",  "Sequence",       "VirtualCamera", "CameraRig", "IkTarget",
+    "FootIk",    "AudioSource",    "Transform",     "Light",     "RigidBody",
+    "Character", "CharacterInput", "Joint",         "Animator",  "Camera"};
 
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;

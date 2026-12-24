@@ -17,7 +17,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x5145534B; // "KSEQ"
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;
 constexpr std::size_t kMaxName = 63;
 constexpr float kMaxFade = 60.0F;
 constexpr float kMaxSpeed = 100.0F;
@@ -185,13 +185,14 @@ void readAll(BinaryReader& in, std::vector<Key>& items, const F& get) {
     }
 }
 
-[[nodiscard]] Timeline::Ease readEase(BinaryReader& in) {
-    const std::uint32_t ease = in.u32();
-    if (ease > static_cast<std::uint32_t>(Timeline::Ease::Smooth)) {
+template <typename Enum>
+[[nodiscard]] Enum readEnum(BinaryReader& in, Enum last) {
+    const std::uint32_t value = in.u32();
+    if (value > static_cast<std::uint32_t>(last)) {
         in.fail();
-        return Timeline::Ease::Step;
+        return {};
     }
-    return static_cast<Timeline::Ease>(ease);
+    return static_cast<Enum>(value);
 }
 
 void writeTrack(BinaryWriter& out, const Timeline::Track& track) {
@@ -238,6 +239,7 @@ void writeTrack(BinaryWriter& out, const Timeline::Track& track) {
         out.f32(key.gain);
         out.f32(key.pitch);
         out.f32(key.minDistance);
+        out.u32(static_cast<std::uint32_t>(key.bus));
         out.u32(key.spatial ? 1 : 0);
     });
     writeAll(out, track.cues, [&](const Timeline::Cue& key) {
@@ -268,14 +270,14 @@ void readTrack(BinaryReader& in, Timeline::Track& track) {
             q.w = in.f32();
             return q;
         });
-        key.ease = readEase(in);
+        key.ease = readEnum(in, Timeline::Ease::Smooth);
     });
     readAll(in, track.lenses, [&](Timeline::Lens& key) {
         key.time = in.f32();
         read(in, key.verticalFov, f32);
         read(in, key.focusDistance, f32);
         read(in, key.ev100, f32);
-        key.ease = readEase(in);
+        key.ease = readEnum(in, Timeline::Ease::Smooth);
     });
     readAll(in, track.animations, [&](Timeline::Animation& key) {
         key.time = in.f32();
@@ -300,6 +302,7 @@ void readTrack(BinaryReader& in, Timeline::Track& track) {
         key.gain = in.f32();
         key.pitch = in.f32();
         key.minDistance = in.f32();
+        key.bus = readEnum(in, AudioBus::Ui);
         key.spatial = in.u32() != 0;
     });
     readAll(in, track.cues, [&](Timeline::Cue& key) {

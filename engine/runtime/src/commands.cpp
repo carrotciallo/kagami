@@ -402,4 +402,12 @@ Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physic
     return setComponent(registry, c.entity, c.sequence, loadSequence(physics.library, c.sequence));
 }
 
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetAudioMix& c) {
+    return validateAudioMix(c.mix).transform([&] {
+        registry.resource<AudioMix>() = c.mix;
+        return CommandResult{};
+    });
+}
+
 } // namespace kagami::runtime

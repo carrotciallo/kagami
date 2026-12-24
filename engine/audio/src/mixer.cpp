@@ -10,10 +10,13 @@
 #include <xmmintrin.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace kagami::audio {
 namespace {
@@ -358,21 +361,35 @@ Result<Mixer> Mixer::create(std::span<const std::byte> hrtf) {
 
 Result<VoiceId> Mixer::play(std::shared_ptr<const Sound> sound, const PlayDesc& desc,
                             const VoiceParams& params) {
-    KAGAMI_ASSERT(sound != nullptr && sound->frames > 0, "a valid sound");
+    const std::array one{VoiceStart{.sound = std::move(sound), .desc = desc, .params = params}};
+    return play(one).transform([](const std::vector<VoiceId>& ids) { return ids.front(); });
+}
+
+Result<std::vector<VoiceId>> Mixer::play(std::span<const VoiceStart> starts) {
     Impl& d = *impl_;
     static_cast<void>(d.find({})); // frees the voices that ended
-    const auto slot = static_cast<std::uint32_t>(
-        std::ranges::find(d.slots, nullptr, &Impl::Slot::sound) - d.slots.begin());
-    if (slot == kMaxVoices) {
+    if (std::cmp_less(std::ranges::count(d.slots, nullptr, &Impl::Slot::sound), starts.size())) {
         return makeError(ErrorCode::OutOfMemory, "every voice is in use");
     }
-    const VoiceId id{(++d.played << kSlotBits) | slot};
-    d.params.at(slot).write(params);
-    d.positions.at(slot).store(desc.startSeconds, std::memory_order_relaxed);
-    d.commands.push(
-        {.kind = Command::Kind::Start, .slot = slot, .id = id, .sound = sound.get(), .desc = desc});
-    d.slots.at(slot) = {.id = id, .sound = std::move(sound)};
-    return id;
+    std::vector<VoiceId> ids;
+    std::vector<Command> commands;
+    for (const VoiceStart& start : starts) {
+        KAGAMI_ASSERT(start.sound != nullptr && start.sound->frames > 0, "a valid sound");
+        const auto slot = static_cast<std::uint32_t>(
+            std::ranges::find(d.slots, nullptr, &Impl::Slot::sound) - d.slots.begin());
+        const VoiceId id{(++d.played << kSlotBits) | slot};
+        d.params.at(slot).write(start.params);
+        d.positions.at(slot).store(start.desc.startSeconds, std::memory_order_relaxed);
+        d.slots.at(slot) = {.id = id, .sound = start.sound};
+        ids.push_back(id);
+        commands.push_back({.kind = Command::Kind::Start,
+                            .slot = slot,
+                            .id = id,
+                            .sound = start.sound.get(),
+                            .desc = start.desc});
+    }
+    d.commands.push(commands);
+    return ids;
 }
 
 void Mixer::set(VoiceId voice, const VoiceParams& params) {

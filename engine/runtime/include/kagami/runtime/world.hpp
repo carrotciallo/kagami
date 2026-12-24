@@ -136,6 +136,15 @@ struct SetAudioSource {
     Entity entity;
     AudioSource source;
 };
+struct SetAudioMix {
+    AudioMix mix;
+};
+/// Starts music from its beginning or, when that asset plays already, changes to another of its
+/// states at the next bar line (docs/gameplay.md §8). A null asset ends the music.
+struct SetMusic {
+    Guid asset;
+    std::string state; ///< At most 63 bytes; empty is the first.
+};
 /// Loads, replaces (hot reload at the frame boundary) or, with an empty source, unloads a
 /// Luau script that Script components name. Fails when the source does not compile.
 struct SetScript {
@@ -200,11 +209,12 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
-using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
-                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetSequence,
-                             SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+using Command =
+    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
+                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
+                 SetCharacter, SetAnimator, SetAnimationGraph, SetIkTarget, SetFootIk,
+                 SetVirtualCamera, SetCameraRig, SetSequence, SetAudioSource, SetAudioMix, SetMusic,
+                 SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -249,6 +259,7 @@ struct SoundStart {
     float gain = 1.0F;
     float pitch = 1.0F;
     float minDistance = 1.0F;
+    AudioBus bus = AudioBus::Effects;
     std::optional<Vec3d> position; ///< None: at the listener's ears.
 };
 /// The world went back to `tick`: what started then or later never happened.
@@ -297,6 +308,8 @@ struct CharacterState {
 /// The box, sphere or capsule of a RigidBody, for queries. Fails when it is invalid or a Collider.
 [[nodiscard]] Result<physics::ShapeDesc> queryShape(const RigidBody& body);
 
+/// The text of a string64 field.
+[[nodiscard]] std::string_view textOf(const std::array<char, 64>& field) noexcept;
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
 /// Moves every entity Transform, joint to the world, CameraRig box and the Camera by `offset`

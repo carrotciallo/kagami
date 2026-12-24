@@ -18,6 +18,7 @@
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
 #include <kagami/runtime/simulation_library.hpp>
+#include <kagami/runtime/sound_assets.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -116,6 +117,8 @@ public:
                                                       const Guid& guid);
     /// Reads a cooked sound. The library does not keep it.
     [[nodiscard]] Result<std::shared_ptr<const audio::Sound>> loadSound(const Guid& guid) const;
+    [[nodiscard]] Result<SoundCue> loadSoundCue(const Guid& guid) const;
+    [[nodiscard]] Result<MusicPiece> loadMusic(const Guid& guid) const;
     /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
     /// Makes resident what the prefabs of `library` reference, those that it loaded since the last

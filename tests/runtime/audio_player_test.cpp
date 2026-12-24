@@ -22,37 +22,20 @@
 namespace kagami::runtime {
 namespace {
 
+using test::kFrameNanoseconds;
 using test::kRamp;
 using test::kRampSeconds;
 using test::kRampTop;
 using test::makePlayer;
+using test::makeWorld;
+using test::run;
 using test::SoundAssets;
-
-/// At least a tick: every frame runs one.
-constexpr std::uint64_t kFrameNanoseconds = 16'666'667;
-
-World makeWorld() {
-    auto world = World::create(Registry{});
-    REQUIRE(world.has_value());
-    return std::move(*world);
-}
 
 Entity spawn(World& world, const AudioSource& source, Vec3d position = {}) {
     const auto spawned = world.apply(
         SpawnEntity{.name = "speaker", .audioSource = source, .transform = {.position = position}});
     REQUIRE(spawned.has_value());
     return spawned->entity;
-}
-
-/// Runs `frames` frames of 1/60 s and returns the last sample of the left ear.
-float run(World& world, AudioPlayer& player, SoundAssets& assets, int frames) {
-    std::vector<float> block(std::size_t{2} * 800);
-    for (int i = 0; i < frames; ++i) {
-        world.advance(kFrameNanoseconds);
-        player.update(world, assets.library(), {}, kFrameNanoseconds);
-        player.render(block);
-    }
-    return block[block.size() - 2];
 }
 
 /// The time that a sample of the ramp stands for.

@@ -107,6 +107,7 @@ simulation / frame thread                        audio thread (real time)
   - Voices of sources fade out once the world has not ticked for 50 ms, and start again at their time
     afterwards.
   - A sound that does not loop and is past its end plays nothing.
+- Buses, sound cues and music build on this: [gameplay.md §8](./gameplay.md#8-gameplay-audio-g4).
 - **One-shots**: `kagami.play_sound(sound, options)` records an event once its handler has
   succeeded, at most 16 per call. The player takes the events of every tick since the last frame (at
   most the latest 256); they are not part of the state hash. A rollback, and a world made from a

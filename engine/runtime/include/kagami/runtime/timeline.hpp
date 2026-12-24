@@ -7,6 +7,7 @@
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/runtime/components.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -72,6 +73,7 @@ struct Timeline {
         float gain = 1.0F;
         float pitch = 1.0F;
         float minDistance = 1.0F;
+        AudioBus bus = AudioBus::Effects;
         bool spatial = true; ///< At the entity, else at the listener's ears.
     };
     struct Cue { ///< A message to the script of the entity.

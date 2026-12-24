@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 24U;
+inline constexpr std::uint32_t kSchemaVersion = 25U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -111,6 +111,16 @@ enum class JointMotor : std::uint32_t {
 enum class Playback : std::uint32_t {
     Loop = 0, ///< The clip or sound repeats.
     Once = 1, ///< The first or last pose holds; a sound is silent.
+};
+
+/// What a sound belongs to (docs/gameplay.md §8). AudioMix has a gain for each.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class AudioBus : std::uint32_t {
+    Music = 0,
+    Ambience = 1,
+    Effects = 2,
+    Voice = 3, ///< Speech; the music and the ambience fall while it plays.
+    Ui = 4,
 };
 
 /// CameraRig::kind.
@@ -816,7 +826,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AnimationGr
 
 /// Plays a sound (docs/audio.md §6).
 struct AudioSource {
-    Guid sound{}; ///< Manifest GUID of a sound; null is silent.
+    Guid sound{}; ///< Manifest GUID of a sound or sound cue; null is silent.
     double time{0.0}; ///< Seconds into the sound; while playing, every tick adds pitch / 60. Not wrapped: it keeps growing over the loops and past the end.
     float gain{1.0F}; ///< Linear, in [0, 16].
     float pitch{1.0F}; ///< Playback rate, in [0.25, 4].
@@ -824,10 +834,12 @@ struct AudioSource {
     std::uint32_t playing{1U}; ///< 0: silent, and its time stands still.
     std::uint32_t spatial{1U}; ///< 1: heard from the entity's Transform; 0: at the listener's ears (music, interface).
     Playback playback{Playback::Loop};
+    AudioBus bus{AudioBus::Effects}; ///< A sound cue has its own, and its own minDistance.
+    std::uint32_t padding{};
 };
 
 static_assert(std::is_trivially_copyable_v<AudioSource> && std::is_standard_layout_v<AudioSource>);
-static_assert(sizeof(AudioSource) == 48 && alignof(AudioSource) == 8);
+static_assert(sizeof(AudioSource) == 56 && alignof(AudioSource) == 8);
 static_assert(offsetof(AudioSource, sound) == 0);
 static_assert(offsetof(AudioSource, time) == 16);
 static_assert(offsetof(AudioSource, gain) == 24);
@@ -836,6 +848,8 @@ static_assert(offsetof(AudioSource, minDistance) == 32);
 static_assert(offsetof(AudioSource, playing) == 36);
 static_assert(offsetof(AudioSource, spatial) == 40);
 static_assert(offsetof(AudioSource, playback) == 44);
+static_assert(offsetof(AudioSource, bus) == 48);
+static_assert(offsetof(AudioSource, padding) == 52);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const AudioSource& value) {
     out.u64(value.sound.high); out.u64(value.sound.low);
@@ -846,6 +860,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Aud
     out.u32(value.playing);
     out.u32(value.spatial);
     out.u32(static_cast<std::uint32_t>(value.playback));
+    out.u32(static_cast<std::uint32_t>(value.bus));
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AudioSource& value) {
@@ -857,6 +872,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AudioSource
     value.playing = in.u32();
     value.spatial = in.u32();
     { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.playback = static_cast<Playback>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 5U) { in.fail(); } else { value.bus = static_cast<AudioBus>(raw); } }
 }
 
 /// Transform and ScriptState of the entity belong to a saved game (docs/gameplay.md §5).
@@ -1261,6 +1277,76 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CameraView&
     read(in, value.from);
 }
 
+/// Linear gains of the buses, each in [0, 4] (docs/gameplay.md §8).
+struct AudioMix {
+    float music{1.0F};
+    float ambience{1.0F};
+    float effects{1.0F};
+    float voice{1.0F};
+    float ui{1.0F};
+    float duck{0.5F}; ///< In [0, 1]: the part of their gain that music and ambience lose while something plays on the bus Voice.
+};
+
+static_assert(std::is_trivially_copyable_v<AudioMix> && std::is_standard_layout_v<AudioMix>);
+static_assert(sizeof(AudioMix) == 24 && alignof(AudioMix) == 4);
+static_assert(offsetof(AudioMix, music) == 0);
+static_assert(offsetof(AudioMix, ambience) == 4);
+static_assert(offsetof(AudioMix, effects) == 8);
+static_assert(offsetof(AudioMix, voice) == 12);
+static_assert(offsetof(AudioMix, ui) == 16);
+static_assert(offsetof(AudioMix, duck) == 20);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const AudioMix& value) {
+    out.f32(value.music);
+    out.f32(value.ambience);
+    out.f32(value.effects);
+    out.f32(value.voice);
+    out.f32(value.ui);
+    out.f32(value.duck);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AudioMix& value) {
+    value.music = in.f32();
+    value.ambience = in.f32();
+    value.effects = in.f32();
+    value.voice = in.f32();
+    value.ui = in.f32();
+    value.duck = in.f32();
+}
+
+/// The music that plays (docs/gameplay.md §8). Loading sets the ticks and previousState; their values in a scene file do not count.
+struct Music {
+    Guid asset{}; ///< Manifest GUID of music; null is silent.
+    std::array<char, 64> state{}; ///< Name of a state of it; empty is the first.
+    std::array<char, 64> previousState{}; ///< What plays until the bar line after changeTick.
+    std::uint64_t startTick{0U}; ///< When all states began to run.
+    std::uint64_t changeTick{0U};
+};
+
+static_assert(std::is_trivially_copyable_v<Music> && std::is_standard_layout_v<Music>);
+static_assert(sizeof(Music) == 160 && alignof(Music) == 8);
+static_assert(offsetof(Music, asset) == 0);
+static_assert(offsetof(Music, state) == 16);
+static_assert(offsetof(Music, previousState) == 80);
+static_assert(offsetof(Music, startTick) == 144);
+static_assert(offsetof(Music, changeTick) == 152);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Music& value) {
+    out.u64(value.asset.high); out.u64(value.asset.low);
+    out.bytes(std::as_bytes(std::span(value.state)));
+    out.bytes(std::as_bytes(std::span(value.previousState)));
+    out.u64(value.startTick);
+    out.u64(value.changeTick);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Music& value) {
+    value.asset.high = in.u64(); value.asset.low = in.u64();
+    { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.state.data(), bytes.data(), 64); value.state[63] = '\0'; } }
+    { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.previousState.data(), bytes.data(), 64); value.previousState[63] = '\0'; } }
+    value.startTick = in.u64();
+    value.changeTick = in.u64();
+}
+
 /// The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.
 struct Level {
     Guid scene{}; ///< Manifest GUID of the scene, or null.
@@ -1353,6 +1439,15 @@ inline constexpr std::array<reflect::EnumValue, 2> kPlaybackValues{{
     {.name = "Once", .value = 1},
 }};
 inline constexpr reflect::EnumInfo kPlaybackEnum{.name = "Playback", .values = kPlaybackValues};
+
+inline constexpr std::array<reflect::EnumValue, 5> kAudioBusValues{{
+    {.name = "Music", .value = 0},
+    {.name = "Ambience", .value = 1},
+    {.name = "Effects", .value = 2},
+    {.name = "Voice", .value = 3},
+    {.name = "Ui", .value = 4},
+}};
+inline constexpr reflect::EnumInfo kAudioBusEnum{.name = "AudioBus", .values = kAudioBusValues};
 
 inline constexpr std::array<reflect::EnumValue, 3> kCameraRigKindValues{{
     {.name = "Follow", .value = 0},
@@ -1542,7 +1637,7 @@ inline constexpr std::array<reflect::FieldInfo, 12> kAnimationGraphFields{{
 }};
 inline constexpr reflect::TypeInfo kAnimationGraphInfo{.name = "AnimationGraph", .size = 216, .alignment = 8, .fields = kAnimationGraphFields};
 
-inline constexpr std::array<reflect::FieldInfo, 8> kAudioSourceFields{{
+inline constexpr std::array<reflect::FieldInfo, 10> kAudioSourceFields{{
     {.name = "sound", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
     {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0},
     {.name = "gain", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
@@ -1551,8 +1646,10 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAudioSourceFields{{
     {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
     {.name = "playback", .kind = reflect::FieldKind::Enum, .offset = 44, .size = 4, .count = 0, .enumInfo = &kPlaybackEnum},
+    {.name = "bus", .kind = reflect::FieldKind::Enum, .offset = 48, .size = 4, .count = 0, .enumInfo = &kAudioBusEnum},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kAudioSourceInfo{.name = "AudioSource", .size = 48, .alignment = 8, .fields = kAudioSourceFields};
+inline constexpr reflect::TypeInfo kAudioSourceInfo{.name = "AudioSource", .size = 56, .alignment = 8, .fields = kAudioSourceFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kPersistentFields{{
     {.name = "key", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -1665,13 +1762,32 @@ inline constexpr std::array<reflect::FieldInfo, 9> kCameraViewFields{{
 }};
 inline constexpr reflect::TypeInfo kCameraViewInfo{.name = "CameraView", .size = 120, .alignment = 8, .fields = kCameraViewFields};
 
+inline constexpr std::array<reflect::FieldInfo, 6> kAudioMixFields{{
+    {.name = "music", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "ambience", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "effects", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+    {.name = "voice", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "ui", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
+    {.name = "duck", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAudioMixInfo{.name = "AudioMix", .size = 24, .alignment = 4, .fields = kAudioMixFields};
+
+inline constexpr std::array<reflect::FieldInfo, 5> kMusicFields{{
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "state", .kind = reflect::FieldKind::String64, .offset = 16, .size = 64, .count = 0},
+    {.name = "previousState", .kind = reflect::FieldKind::String64, .offset = 80, .size = 64, .count = 0},
+    {.name = "startTick", .kind = reflect::FieldKind::UInt64, .offset = 144, .size = 8, .count = 0},
+    {.name = "changeTick", .kind = reflect::FieldKind::UInt64, .offset = 152, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kMusicInfo{.name = "Music", .size = 160, .alignment = 8, .fields = kMusicFields};
+
 inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
     {.name = "scene", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 29> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 31> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1700,6 +1816,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 29> kComponentsTypes{{
     &kFogInfo,
     &kPreviousCameraInfo,
     &kCameraViewInfo,
+    &kAudioMixInfo,
+    &kMusicInfo,
     &kLevelInfo,
 }};
 
@@ -1847,7 +1965,7 @@ inline constexpr std::uint32_t kComponentId<CameraRig> = 21;
 template <>
 inline constexpr std::uint32_t kComponentId<Sequence> = 22;
 
-inline constexpr std::array<reflect::TypeOps, 6> kResources{{
+inline constexpr std::array<reflect::TypeOps, 8> kResources{{
     {.info = &reflection::kCameraInfo,
      .construct = [](void* target) { new (target) Camera{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Camera*>(value)); },
@@ -1868,6 +1986,14 @@ inline constexpr std::array<reflect::TypeOps, 6> kResources{{
      .construct = [](void* target) { new (target) CameraView{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const CameraView*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<CameraView*>(value)); }},
+    {.info = &reflection::kAudioMixInfo,
+     .construct = [](void* target) { new (target) AudioMix{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const AudioMix*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<AudioMix*>(value)); }},
+    {.info = &reflection::kMusicInfo,
+     .construct = [](void* target) { new (target) Music{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Music*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Music*>(value)); }},
     {.info = &reflection::kLevelInfo,
      .construct = [](void* target) { new (target) Level{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Level*>(value)); },
@@ -1885,6 +2011,10 @@ inline constexpr std::uint32_t kResourceId<PreviousCamera> = 3;
 template <>
 inline constexpr std::uint32_t kResourceId<CameraView> = 4;
 template <>
-inline constexpr std::uint32_t kResourceId<Level> = 5;
+inline constexpr std::uint32_t kResourceId<AudioMix> = 5;
+template <>
+inline constexpr std::uint32_t kResourceId<Music> = 6;
+template <>
+inline constexpr std::uint32_t kResourceId<Level> = 7;
 
 } // namespace kagami::runtime

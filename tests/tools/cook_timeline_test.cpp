@@ -35,7 +35,7 @@ std::string source() {
                        {{"time": 3, "position": [1, 0, 0], "rotation": [0, 0, 0, 1], "ease": "step"}}],
          "animation": [{{"time": 0, "clip": "Walk", "speed": 1.5, "loop": false}},
                        {{"time": 1, "state": "Hit", "fade": 0.2}}],
-         "sound": [{{"time": 1, "sound": "{}", "gain": 0.5, "spatial": false}}],
+         "sound": [{{"time": 1, "sound": "{}", "gain": 0.5, "bus": "Ui", "spatial": false}}],
          "message": [{{"time": 4, "name": "open", "value": 0.1}}]}},
         {{"entity": "Close", "lens": [{{"time": 0, "verticalFov": 0.5, "ease": "smooth"}}]}}]}})",
                        kSound);
@@ -84,6 +84,7 @@ TEST_CASE("a sequence cooks into the timeline that its file describes") {
     CHECK(enter->fade == 0.2F);
     REQUIRE(hero.sounds.size() == 1);
     CHECK_FALSE(hero.sounds[0].spatial);
+    CHECK(hero.sounds[0].bus == runtime::AudioBus::Ui);
     REQUIRE(hero.cues.size() == 1);
     CHECK(hero.cues[0].value == 0.1);
     REQUIRE(read->tracks[1].lenses.size() == 1);

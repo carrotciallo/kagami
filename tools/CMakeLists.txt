@@ -46,6 +46,7 @@ add_library(kagami_cooker STATIC
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp
     cooker/cook_motion_graph.cpp
+    cooker/cook_sound_assets.cpp
     cooker/cook_timeline.cpp
     cooker/cook_procmesh.cpp
     cooker/cook_texture.cpp

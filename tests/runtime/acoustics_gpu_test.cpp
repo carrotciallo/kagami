@@ -31,8 +31,6 @@ using runtime::World;
 
 /// Radians: the door along the line from the listener to the speaker.
 constexpr float kOpen = -1.39F;
-/// At least a tick.
-constexpr std::uint64_t kFrameNanoseconds = 16'666'667;
 
 [[nodiscard]] Entity find(const Registry& registry, std::string_view name) {
     for (const Entity entity : registry.entities()) {

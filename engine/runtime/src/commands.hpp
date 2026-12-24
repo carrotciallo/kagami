@@ -32,6 +32,8 @@ namespace kagami::runtime {
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetAudioSource& c);
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
+                                               const SetAudioMix& c);
+[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetIkTarget& c);
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetFootIk& c);

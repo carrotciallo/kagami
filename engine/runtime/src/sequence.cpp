@@ -204,6 +204,7 @@ void playTrack(const Stage& stage, const Timeline::Track& track, const Interval&
                                          .gain = key.gain,
                                          .pitch = key.pitch,
                                          .minDistance = key.minDistance,
+                                         .bus = key.bus,
                                          .position = key.spatial && transform != nullptr
                                                          ? std::optional(transform->position)
                                                          : std::nullopt});

@@ -118,6 +118,8 @@ function tick(self)
     if s.values[2] % 60 == 0 then
         kagami.set(self, "AudioSource", { time = 0, pitch = 1 + s.values[1] % 1 })
         kagami.play_sound("00000000-0000-0000-0000-000000000001", { position = t.position })
+        kagami.mix({ music = kagami.random(), duck = kagami.random() })
+        kagami.music("00000000-0000-0000-0000-000000000002", if kagami.random() < 0.5 then "a" else "b")
     end
 end
 )"});
