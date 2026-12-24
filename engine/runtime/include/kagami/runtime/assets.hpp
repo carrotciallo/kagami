@@ -223,7 +223,7 @@ private:
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
     struct ResidentMesh {
         renderer::MeshId id;
-        bool mayEmit;
+        bool mayEmit = false;
     };
     std::map<Hash128, ResidentMesh> meshes_; ///< By cooked mesh content hash.
     std::map<Guid, LightProfileAsset> profiles_;
