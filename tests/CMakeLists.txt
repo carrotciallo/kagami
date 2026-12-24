@@ -350,8 +350,12 @@ set_tests_properties(audio.unit PROPERTIES RUN_SERIAL ON)
 # A-cost: a budget of the development machine, by hand in a release build (docs/audio.md §9).
 add_test(NAME audio.perf COMMAND kagami_audio_tests "-tc=audio perf*")
 set_tests_properties(audio.perf PROPERTIES LABELS "live;perf" RUN_SERIAL ON)
-add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
-set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
+# By hand (`ctest -L soak`): 30 minutes on the sound card of the desktop. A slower build takes most of
+# each period of the PipeWire graph, which other programs share, and its underruns say nothing.
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
+    set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
+endif()
 
 # --- runtime -------------------------------------------------------------------------------------
 

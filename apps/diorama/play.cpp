@@ -13,6 +13,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -22,6 +23,7 @@ namespace {
 
 /// Seconds of loading per frame behind the loading screen.
 constexpr double kLoadPerFrame = 0.008;
+constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 
 [[nodiscard]] Result<void> openSwapchain(Game& game) {
     auto swapchain = game.device->createSwapchain(
@@ -230,17 +232,33 @@ void noteWindowSize(Game& game, const platform::ResizeEvent& size) {
     return {};
 }
 
+/// Keeps audio advancing and yields the CPU while the window has a zero extent (minimized).
+void idleMinimized(Game& game, std::uint64_t sinceLastFrame) {
+    if (game.sound && !game.progress) {
+        const runtime::Camera& camera = game.world->camera();
+        game.sound->player.update(*game.world, *game.assets, {camera.position, camera.rotation},
+                                  sinceLastFrame, &game.renderer->acoustics());
+    }
+    std::this_thread::sleep_for(kMinimizedWait);
+}
+
 /// Renders and presents one window frame.
 [[nodiscard]] Result<void> windowFrame(Game& game, std::uint64_t sinceLastFrame) {
+    const platform::Extent extent = game.window->framebufferExtent();
+    if (extent.width == 0 || extent.height == 0) {
+        idleMinimized(game, sinceLastFrame);
+        return {};
+    }
     if (auto begun = game.device->beginFrame(); !begun) {
         return begun;
     }
-    auto acquired = game.device->acquireNextImage(game.swapchain, game.window->framebufferExtent());
+    auto acquired = game.device->acquireNextImage(game.swapchain, extent);
     if (!acquired) {
         return std::unexpected(acquired.error());
     }
     if (!acquired->has_value()) {
-        return {}; // Zero extent: nothing to present this frame.
+        idleMinimized(game, sinceLastFrame);
+        return {}; // Zero extent reported by the swapchain: nothing to present.
     }
     const rhi::SwapchainInfo info = game.device->swapchainInfo(game.swapchain);
     const platform::DisplayColorInfo display = game.window->displayColorInfo();
