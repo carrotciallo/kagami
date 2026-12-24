@@ -265,6 +265,9 @@ public:
 
     void buildBlas(AccelerationStructureHandle blas, std::span<const BlasTriangles> geometries,
                    BuildMode mode, BufferHandle scratch, std::uint64_t scratchOffset);
+    /// Records one unordered batch. Each build needs its own BLAS storage and aligned,
+    /// non-overlapping range of the shared scratch buffer. Synchronize dependent work separately.
+    void buildBlas(std::span<const BlasBuild> builds, BufferHandle scratch);
     void buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,
                    std::uint64_t instancesOffset, std::uint32_t instanceCount, BuildMode mode,
                    BufferHandle scratch, std::uint64_t scratchOffset);

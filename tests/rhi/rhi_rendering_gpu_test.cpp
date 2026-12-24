@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Headless RHI rendering GPU tests: mesh-shader triangle, compute RayQuery against a
-// one-triangle BLAS/TLAS (with refit), and bindless texture sampling.
+// batched BLAS/TLAS builds and refits, and bindless texture sampling.
 
 #include "gpu_test_support.hpp"
 
@@ -103,8 +103,7 @@ TEST_CASE("mesh-shader triangle renders the expected pixels") {
     test::requireCleanValidation(*device);
 }
 
-TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected, before and "
-          "after a TLAS refit") {
+TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/ray_query");
     const auto pipeline =
@@ -122,22 +121,33 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
     test::upload(*device, vertices, std::span<const float>(positions));
     const std::array triangles{
         rhi::BlasTriangles{.vertexBuffer = vertices, .vertexCount = 3, .triangleCount = 1}};
-    const auto blas = test::value(
-        device->createBlas(rhi::BlasDesc{.geometries = triangles, .debugName = "triangle_blas"}),
-        "createBlas");
+    const auto makeBlas = [&](const char* name) {
+        return test::value(
+            device->createBlas(rhi::BlasDesc{.geometries = triangles,
+                                             .flags = rhi::AccelerationStructureFlags::AllowUpdate,
+                                             .debugName = name}),
+            "createBlas");
+    };
+    const std::array blasHandles{makeBlas("left_blas"), makeBlas("right_blas")};
     const auto tlas = test::value(
-        device->createTlas(rhi::TlasDesc{.maxInstances = 1,
+        device->createTlas(rhi::TlasDesc{.maxInstances = 2,
                                          .flags = rhi::AccelerationStructureFlags::AllowUpdate |
                                                   rhi::AccelerationStructureFlags::PreferFastTrace,
                                          .debugName = "triangle_tlas"}),
         "createTlas");
 
-    kagami::gpu::Float3x4 identity{};
-    identity.rows[0] = {.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = 0.0F};
-    identity.rows[1] = {.x = 0.0F, .y = 1.0F, .z = 0.0F, .w = 0.0F};
-    identity.rows[2] = {.x = 0.0F, .y = 0.0F, .z = 1.0F, .w = 0.0F};
-    std::array instance{rhi::makeInstance(identity, device->accelerationStructureAddress(blas), 0,
-                                          0xFF, rhi::kInstanceForceOpaque)};
+    constexpr float kHorizontalOffset = 0.4F;
+    kagami::gpu::Float3x4 transform{};
+    transform.rows[0] = {.x = 1.0F, .y = 0.0F, .z = 0.0F, .w = -kHorizontalOffset};
+    transform.rows[1] = {.x = 0.0F, .y = 1.0F, .z = 0.0F, .w = 0.0F};
+    transform.rows[2] = {.x = 0.0F, .y = 0.0F, .z = 1.0F, .w = 0.0F};
+    const auto left =
+        rhi::makeInstance(transform, device->accelerationStructureAddress(blasHandles[0]), 0, 0xFF,
+                          rhi::kInstanceForceOpaque);
+    transform.rows[0].w = kHorizontalOffset;
+    std::array instance{
+        left, rhi::makeInstance(transform, device->accelerationStructureAddress(blasHandles[1]), 1,
+                                0xFF, rhi::kInstanceForceOpaque)};
     const auto instances = test::value(
         device->createBuffer(rhi::BufferDesc{.size = sizeof(instance),
                                              .usage = rhi::BufferUsage::AccelerationStructureInput,
@@ -154,7 +164,17 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
                                .debugName = name}),
                            "scratch");
     };
-    const auto blasScratch = scratch(blas, "blas_scratch");
+    const auto alignment = device->accelerationStructureScratchAlignment();
+    const auto blasSizes = device->accelerationStructureSizes(blasHandles[0]);
+    const auto blasBytes = std::max(blasSizes.buildScratch, blasSizes.updateScratch);
+    const auto secondScratchOffset = ((blasBytes + alignment - 1) / alignment) * alignment;
+    const auto blasScratch =
+        test::value(device->createBuffer(
+                        rhi::BufferDesc{.size = secondScratchOffset + blasBytes,
+                                        .usage = rhi::BufferUsage::AccelerationStructureScratch,
+                                        .category = rhi::MemoryCategory::AccelerationStructures,
+                                        .debugName = "blas_scratch"}),
+                    "batch scratch");
     const auto tlasScratch = scratch(tlas, "tlas_scratch");
 
     constexpr std::uint32_t kGrid = 32;
@@ -166,38 +186,50 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
                                      .accelerationStructure =
                                          device->accelerationStructureIndex(tlas),
                                      .gridSize = kGrid};
-    // Builds (or refits) the TLAS, optionally the BLAS first, then traces the grid.
-    const auto declare = [&](rg::RenderGraph& g, bool buildBlas) {
+    // Both BLASes are built/refitted in one pass, then consumed by a separate TLAS pass.
+    const auto declare = [&](rg::RenderGraph& g, bool initialBuild) {
         auto tlasId = g.importAccelerationStructure(tlas, rg::ImportDesc{.name = "tlas"});
         auto tlasScratchId = test::importBuffer(g, tlasScratch, "tlas_scratch");
         const auto instancesId = test::importBuffer(g, instances, "instances");
         auto out = test::importBuffer(g, hits, "hits");
-        const rhi::BuildMode tlasMode = buildBlas ? rhi::BuildMode::Build : rhi::BuildMode::Update;
-        auto blasId = g.importAccelerationStructure(blas, rg::ImportDesc{.name = "blas"});
-        if (buildBlas) {
-            const auto verticesId = test::importBuffer(g, vertices, "vertices");
-            auto blasScratchId = test::importBuffer(g, blasScratch, "blas_scratch");
+        const auto mode = initialBuild ? rhi::BuildMode::Build : rhi::BuildMode::Update;
+        std::array blasIds{
+            g.importAccelerationStructure(blasHandles[0], rg::ImportDesc{.name = "left_blas"}),
+            g.importAccelerationStructure(blasHandles[1], rg::ImportDesc{.name = "right_blas"})};
+        const auto verticesId = test::importBuffer(g, vertices, "vertices");
+        auto blasScratchId = test::importBuffer(g, blasScratch, "blas_scratch");
+        {
             const rhi::BlasTriangles* geometry = triangles.data();
-            auto pass =
-                g.addPass("build_blas", QueueType::Graphics,
-                          [blasId, blasScratchId, geometry](rg::PassContext& context) {
-                              context.commands().buildBlas(
-                                  context.accelerationStructure(blasId), std::span(geometry, 1),
-                                  rhi::BuildMode::Build, context.buffer(blasScratchId), 0);
-                          });
+            auto pass = g.addPass(
+                "batch_blas", QueueType::Graphics,
+                [blasIds, blasScratchId, geometry, mode, secondScratchOffset](rg::PassContext& c) {
+                    const std::array builds{
+                        rhi::BlasBuild{.blas = c.accelerationStructure(blasIds[0]),
+                                       .geometries = std::span(geometry, 1),
+                                       .mode = mode},
+                        rhi::BlasBuild{.blas = c.accelerationStructure(blasIds[1]),
+                                       .geometries = std::span(geometry, 1),
+                                       .mode = mode,
+                                       .scratchOffset = secondScratchOffset}};
+                    c.commands().buildBlas(builds, c.buffer(blasScratchId));
+                });
             pass.read(verticesId, rg::Access::AccelerationStructureBuildInput);
             blasScratchId = pass.write(blasScratchId, rg::Access::AccelerationStructureScratch);
-            blasId = pass.write(blasId, rg::Access::AccelerationStructureWrite);
+            for (auto& id : blasIds) {
+                id = pass.write(id, rg::Access::AccelerationStructureWrite);
+            }
         }
         {
-            auto pass = g.addPass(
-                buildBlas ? "build_tlas" : "refit_tlas", QueueType::Graphics,
-                [tlasId, instancesId, tlasScratchId, tlasMode](rg::PassContext& context) {
-                    context.commands().buildTlas(context.accelerationStructure(tlasId),
-                                                 context.buffer(instancesId), 0, 1, tlasMode,
-                                                 context.buffer(tlasScratchId), 0);
-                });
-            pass.read(blasId, rg::Access::AccelerationStructureBuildRead);
+            auto pass =
+                g.addPass(initialBuild ? "build_tlas" : "refit_tlas", QueueType::Graphics,
+                          [tlasId, instancesId, tlasScratchId, mode](rg::PassContext& context) {
+                              context.commands().buildTlas(context.accelerationStructure(tlasId),
+                                                           context.buffer(instancesId), 0, 2, mode,
+                                                           context.buffer(tlasScratchId), 0);
+                          });
+            for (const auto id : blasIds) {
+                pass.read(id, rg::Access::AccelerationStructureBuildRead);
+            }
             pass.read(instancesId, rg::Access::AccelerationStructureBuildInput);
             tlasScratchId = pass.write(tlasScratchId, rg::Access::AccelerationStructureScratch);
             tlasId = pass.write(tlasId, rg::Access::AccelerationStructureWrite);
@@ -218,7 +250,7 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
     rg::RenderGraph graph(device.get());
     test::runFrame(*device, graph, [&](rg::RenderGraph& g) { return declare(g, true); });
 
-    // Compares every ray against a CPU point-in-triangle test for the instance moved by offsetX.
+    // Compares every ray against a CPU point-in-triangle test for both translated instances.
     const auto checkHits = [&](float offsetX) {
         const auto result = test::readback<std::uint32_t>(*device, hits);
         std::uint32_t hitCount = 0;
@@ -227,33 +259,42 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
             for (std::uint32_t x = 0; x < kGrid; ++x) {
                 const float px = (((static_cast<float>(x) + 0.5F) / kGrid) * 2.0F) - 1.0F - offsetX;
                 const float py = 1.0F - (((static_cast<float>(y) + 0.5F) / kGrid) * 2.0F);
-                // Inside the triangle (-0.5,-0.5), (0.5,-0.5), (0,0.5): above the base and inside
-                // both slanted edges. Rays within 1e-3 of an edge may go either way.
-                const float edgeLeft = py - ((2.0F * px) + 0.5F);
-                const float edgeRight = py - ((-2.0F * px) + 0.5F);
-                const float base = py + 0.5F;
-                const float margin =
-                    std::min({std::abs(edgeLeft), std::abs(edgeRight), std::abs(base)});
-                if (margin < 1e-3F) {
+                // Positive margin means inside the triangle. Ignore edge ties only where
+                // neither of the two triangles strictly covers the ray.
+                const auto triangleMargin = [py](float triangleX) {
+                    return std::min({(2.0F * triangleX) + 0.5F - py,
+                                     (-2.0F * triangleX) + 0.5F - py, py + 0.5F});
+                };
+                const float margin = std::max(triangleMargin(px + kHorizontalOffset),
+                                              triangleMargin(px - kHorizontalOffset));
+                if (std::abs(margin) < 1e-3F) {
                     continue;
                 }
-                const bool inside = edgeLeft < 0.0F && edgeRight < 0.0F && base > 0.0F;
+                const bool inside = margin > 0.0F;
                 const std::uint32_t hit = result[(std::size_t{y} * kGrid) + x];
                 hitCount += hit;
                 mismatches += (hit == 1) != inside ? 1U : 0U;
             }
         }
         CHECK(mismatches == 0);
-        CHECK(hitCount > 64); // ~1/8 of the grid
+        CHECK(hitCount > 128);
     };
     checkHits(0.0F);
 
-    // Refit: move the instance by +0.4 along X and update the TLAS in place.
-    constexpr float kOffsetX = 0.4F;
-    instance[0].transform.rows[0].w = kOffsetX;
+    // Change vertex data for the BLAS refits as well as both TLAS transforms.
+    constexpr float kVertexOffset = 0.1F;
+    constexpr float kInstanceOffset = 0.05F;
+    auto movedPositions = positions;
+    for (std::size_t i = 0; i < movedPositions.size(); i += 3) {
+        movedPositions[i] += kVertexOffset;
+    }
+    test::upload(*device, vertices, std::span<const float>(movedPositions));
+    for (auto& item : instance) {
+        item.transform.rows[0].w += kInstanceOffset;
+    }
     test::upload(*device, instances, std::span<const rhi::AccelerationStructureInstance>(instance));
     test::runFrame(*device, graph, [&](rg::RenderGraph& g) { return declare(g, false); });
-    checkHits(kOffsetX);
+    checkHits(kVertexOffset + kInstanceOffset);
 
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);

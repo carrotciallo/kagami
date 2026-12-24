@@ -268,6 +268,9 @@ struct Renderer::Impl {
     std::vector<gpu::DecalRecord> scratchDecals;
     /// This frame's graph ids of every created BLAS (BlasLevel::graphIndex; declareUploads).
     std::vector<rg::AccelerationStructureId> scratchBlas;
+    // Pass callbacks record serially; uploads and refits reuse these descriptor arrays.
+    std::vector<rhi::BlasBuild> scratchBlasBuilds;
+    std::vector<rhi::BlasTriangles> scratchRefitTriangles;
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
     FogResources fog;

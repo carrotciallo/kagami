@@ -504,6 +504,13 @@ struct TlasDesc {
 
 enum class BuildMode : std::uint8_t { Build, Update };
 
+struct BlasBuild {
+    AccelerationStructureHandle blas;
+    std::span<const BlasTriangles> geometries;
+    BuildMode mode = BuildMode::Build;
+    std::uint64_t scratchOffset = 0;
+};
+
 struct AccelerationStructureSizes {
     std::uint64_t storage = 0;
     std::uint64_t buildScratch = 0;
