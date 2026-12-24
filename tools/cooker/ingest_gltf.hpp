@@ -69,7 +69,8 @@ struct IngestOptions {
     std::string_view skipNodes; ///< Leaves out the nodes whose name starts with it.
     bool animation = true;      ///< Else skins and clips are ignored.
     std::string_view head;      ///< Name of the joint that carries a character's head, if any.
-    std::span<const ClipOptions> clips;
+    std::vector<ClipOptions> clips;
+    IkOptions ik;
 };
 
 [[nodiscard]] Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,

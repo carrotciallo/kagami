@@ -52,6 +52,8 @@ struct SpawnEntity {
     std::optional<Joint> joint; ///< Between entities that exist already.
     std::optional<Animator> animator;
     std::optional<AnimationGraph> animationGraph; ///< Instead of an Animator.
+    std::optional<IkTarget> ikTarget;
+    std::optional<FootIk> footIk;
     std::optional<AudioSource> audioSource;
     std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
@@ -100,6 +102,16 @@ struct SetAnimator {
 struct SetAnimationGraph {
     Entity entity;
     AnimationGraph graph;
+};
+/// Replaces or adds an IkTarget.
+struct SetIkTarget {
+    Entity entity;
+    IkTarget target;
+};
+/// Replaces or adds a FootIk.
+struct SetFootIk {
+    Entity entity;
+    FootIk feet;
 };
 /// Replaces or adds an AudioSource.
 struct SetAudioSource {
@@ -170,10 +182,11 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
-using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
-                             SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+using Command =
+    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
+                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
+                 SetCharacter, SetAnimator, SetAnimationGraph, SetIkTarget, SetFootIk,
+                 SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.

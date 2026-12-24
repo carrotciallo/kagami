@@ -31,5 +31,9 @@ namespace kagami::runtime {
                                                const SetAnimationGraph& c);
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetAudioSource& c);
+[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
+                                               const SetIkTarget& c);
+[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
+                                               const SetFootIk& c);
 
 } // namespace kagami::runtime

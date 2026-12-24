@@ -289,7 +289,7 @@ kagami_configure_target(kagami_physics_bench)
 
 # --- animation -----------------------------------------------------------------------------------
 
-add_executable(kagami_animation_tests animation/animation_set_test.cpp)
+add_executable(kagami_animation_tests animation/animation_set_test.cpp animation/ik_test.cpp)
 target_link_libraries(kagami_animation_tests
     PRIVATE kagami::animation kagami_ozz_offline doctest::doctest_with_main)
 kagami_configure_target(kagami_animation_tests)

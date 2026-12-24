@@ -280,6 +280,50 @@ TEST_CASE("events and root motion come from the meta") {
     CHECK(fails({.walk = true}, R"({"bend": {"rootMotion": "tip"}})")); // The root moves above it.
 }
 
+TEST_CASE("the meta of a model names its limbs") {
+    const ScratchDir root("cooker-ik");
+    const Guid guid = deriveGuid(Guid{}, "legs-model");
+    int run = 0;
+    const auto cookLegs = [&](std::string_view meta) {
+        const std::filesystem::path directory = root.path() / std::to_string(run++);
+        std::filesystem::create_directories(directory / "source");
+        REQUIRE(platform::writeFileAtomic(directory / "source/legs.glb", legsGlb()).has_value());
+        writeText(directory / "source/legs.glb.meta.json",
+                  std::format(R"({{"guid": "{}"{}}})", toString(guid), meta));
+        return cook(directory / "source", directory / "out").failed == 0 ? directory / "out"
+                                                                         : std::filesystem::path{};
+    };
+    const std::filesystem::path out = cookLegs(kLegs);
+    REQUIRE_FALSE(out.empty());
+    const Guid clips = cookedModel(out, guid).animation;
+    const auto set = animation::AnimationSet::load(artifactOf(out, clips));
+    REQUIRE(set.has_value());
+    const animation::IkRig& rig = set->ik();
+    REQUIRE(rig.chains.size() == 2);
+    animation::Pose pose;
+    set->rest(pose);
+    checkNear(animation::originOf(pose.joints()[rig.hips]), {0.0F, 1.0F, 0.0F});
+    CHECK(rig.chains[0].name == "left");
+    CHECK(rig.chains[0].pole == Vec3{0.0F, 0.0F, -1.0F});
+    CHECK(rig.chains[0].foot == 0.08F);
+    checkNear(animation::originOf(pose.joints()[rig.chains[0].joints[1]]), {-0.12F, 0.52F, -0.05F});
+    checkNear(animation::originOf(pose.joints()[rig.chains[1].joints[2]]), {0.12F, 0.08F, 0.0F});
+
+    for (const std::string_view chain :
+         {R"("a": {"joints": ["thighL", "shinL"], "pole": [0, 0, 1]})",
+          R"("a": {"joints": ["thighL", "shinL", "toe"], "pole": [0, 0, 1]})",
+          R"("a": {"joints": ["shinL", "thighL", "footL"], "pole": [0, 0, 1]})",
+          R"("a": {"joints": ["thighL", "shinL", "footR"], "pole": [0, 0, 1]})",
+          R"("a": {"joints": ["thighL", "shinL", "footL"], "pole": [0, 0, 0]})",
+          R"("a": {"joints": ["thighL", "shinL", "footL"]})",
+          R"("a": {"joints": ["thighL", "shinL", "footL"], "pole": [0, 0, 1], "foot": 0.1})",
+          R"("a": {"joints": ["thighL", "shinL", "footL"], "pole": [0, 0, 1], "feet": 0.1})", ""}) {
+        CAPTURE(chain);
+        CHECK(cookLegs(std::format(R"(, "ik": {{"chains": {{{}}}}})", chain)).empty());
+    }
+    CHECK(cookLegs(std::string(kLegs) + R"(, "animation": false)").empty());
+}
+
 TEST_CASE("a clip without its root motion is the same clip when the motion comes back") {
     using ozz::animation::offline::RawAnimation;
     // Above the root as exporters of Z-up tools leave it: lying down and in centimeters.

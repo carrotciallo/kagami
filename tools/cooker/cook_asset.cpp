@@ -434,6 +434,32 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
                    std::move(dependencies));
 }
 
+/// What `meta` says about reading a model; the result refers to its strings.
+[[nodiscard]] Result<IngestOptions> ingestOptions(yyjson_val const* meta,
+                                                  std::string_view skipNodes) {
+    const yyjson_val* animation = yyjson_obj_get(meta, "animation");
+    if (animation != nullptr && !yyjson_is_bool(animation)) {
+        return makeError(ErrorCode::InvalidArgument, "animation: expected true or false");
+    }
+    const yyjson_val* head = yyjson_obj_get(meta, "head");
+    if (head != nullptr && (!yyjson_is_str(head) || yyjson_get_len(head) == 0)) {
+        return makeError(ErrorCode::InvalidArgument, "head: expected the name of a joint");
+    }
+    auto clips = parseClipOptions(yyjson_obj_get(meta, "clips"));
+    if (!clips) {
+        return std::unexpected(clips.error());
+    }
+    auto ik = parseIkOptions(yyjson_obj_get(meta, "ik"));
+    if (!ik) {
+        return std::unexpected(ik.error());
+    }
+    return IngestOptions{.skipNodes = skipNodes,
+                         .animation = animation == nullptr || yyjson_get_bool(animation),
+                         .head = head != nullptr ? yyjson_get_str(head) : "",
+                         .clips = std::move(*clips),
+                         .ik = std::move(*ik)};
+}
+
 [[nodiscard]] Result<void> cookGltf(Output& out, const Source& source) {
     const auto meta = parseJson(source.meta, "meta");
     if (!meta) {
@@ -443,24 +469,13 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
     if (!collision) {
         return std::unexpected(collision.error());
     }
-    const yyjson_val* animation = yyjson_obj_get(yyjson_doc_get_root(meta->get()), "animation");
-    if (animation != nullptr && !yyjson_is_bool(animation)) {
-        return makeError(ErrorCode::InvalidArgument, "animation: expected true or false");
+    const auto options =
+        ingestOptions(yyjson_doc_get_root(meta->get()),
+                      *collision ? std::string_view((*collision)->nodes) : std::string_view{});
+    if (!options) {
+        return std::unexpected(options.error());
     }
-    const yyjson_val* head = yyjson_obj_get(yyjson_doc_get_root(meta->get()), "head");
-    if (head != nullptr && (!yyjson_is_str(head) || yyjson_get_len(head) == 0)) {
-        return makeError(ErrorCode::InvalidArgument, "head: expected the name of a joint");
-    }
-    const auto clips = parseClipOptions(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "clips"));
-    if (!clips) {
-        return std::unexpected(clips.error());
-    }
-    auto ingested =
-        ingestGltf(source.bytes, source.guid,
-                   {.skipNodes = *collision ? std::string_view((*collision)->nodes) : "",
-                    .animation = animation == nullptr || yyjson_get_bool(animation),
-                    .head = head != nullptr ? yyjson_get_str(head) : "",
-                    .clips = *clips});
+    auto ingested = ingestGltf(source.bytes, source.guid, *options);
     if (!ingested) {
         return std::unexpected(ingested.error());
     }
@@ -607,7 +622,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
               {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head",
-               "sound", "acoustic", "preload", "clips"});
+               "sound", "acoustic", "preload", "clips", "ik"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -633,7 +648,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
-    for (const char* key : {"toon", "subsurface", "animation", "head", "acoustic", "clips"}) {
+    for (const char* key : {"toon", "subsurface", "animation", "head", "acoustic", "clips", "ik"}) {
         if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), key) != nullptr &&
             kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
             return makeError(

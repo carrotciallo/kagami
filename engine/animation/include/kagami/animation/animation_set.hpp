@@ -5,6 +5,7 @@
 // matrices of a clip at a time. A pose is a pure function of its inputs, bit-identical on every
 // machine, so gameplay state holds only the clip and the time.
 
+#include <kagami/animation/ik.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/shader_lib/types.hpp>
 
@@ -59,6 +60,7 @@ struct AnimationSource {
     std::vector<std::byte> skeleton;
     std::vector<Skin> skins;
     std::vector<Clip> clips;
+    IkRig ik;
 };
 
 [[nodiscard]] std::vector<std::byte> writeAnimationSet(const AnimationSource& source);
@@ -129,6 +131,9 @@ public:
     void blend(std::span<const ClipSample> samples, Pose& pose) const;
     /// The pose of the source file without any clip.
     void rest(Pose& pose) const;
+    [[nodiscard]] const IkRig& ik() const noexcept;
+    /// The joints of `pose`, of this set, for reach() and plantFeet().
+    [[nodiscard]] JointTree treeOf(Pose& pose) const;
     /// The palette of `skin` in `pose`, mesh space to model space; `out` has an entry per skin
     /// joint.
     void skinMatrices(std::uint32_t skin, const Pose& pose, std::span<gpu::Float3x4> out) const;

@@ -496,7 +496,7 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
 } // namespace
 
 Result<Rig> ingestRig(const cgltf_data& data, std::string_view head,
-                      std::span<const ClipOptions> clips) {
+                      std::span<const ClipOptions> clips, const IkOptions& ik) {
     Rig rig;
     rig.rigidSkins.assign(data.nodes_count, runtime::cooked::kNoSkin);
     const auto animated = animatedNodes(data);
@@ -537,6 +537,11 @@ Result<Rig> ingestRig(const cgltf_data& data, std::string_view head,
     if (auto added = addClips(data, *order, rest, **skeleton, clips, rig.source); !added) {
         return std::unexpected(added.error());
     }
+    auto limbs = resolveIk(ik, **skeleton);
+    if (!limbs) {
+        return std::unexpected(limbs.error());
+    }
+    rig.source.ik = std::move(*limbs);
     return rig;
 }
 

@@ -4,6 +4,7 @@
 // Skeleton, skins and clips of a glTF file (docs/animation.md §3).
 
 #include "clip_options.hpp"
+#include "ik_options.hpp"
 
 #include <kagami/animation/animation_set.hpp>
 #include <kagami/core/error.hpp>
@@ -31,9 +32,10 @@ struct Rig {
 };
 
 /// The rig of a file with a skin or an animation; an empty one for any other. `head` names the node
-/// that carries a character's head; empty for none. `clips` describe clips of the file.
+/// that carries a character's head; empty for none. `clips` describe clips of the file and
+/// `ik` its limbs.
 [[nodiscard]] Result<Rig> ingestRig(const cgltf_data& data, std::string_view head,
-                                    std::span<const ClipOptions> clips);
+                                    std::span<const ClipOptions> clips, const IkOptions& ik);
 
 /// JOINTS_0 and WEIGHTS_0 of a primitive that `skin` moves, one record per vertex.
 [[nodiscard]] Result<std::vector<gpu::SkinInfluence>>

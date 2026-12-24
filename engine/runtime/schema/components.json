@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 21,
+  "version": 22,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -284,6 +284,21 @@
     {"name": "Persistent", "component": true, "doc": "Transform and ScriptState of the entity belong to a saved game (docs/gameplay.md §5).",
      "fields": [
       {"name": "key", "type": "uint32", "default": 0, "doc": "Names the entity in saved games; not 0 and unique in the world."}
+    ]},
+    {"name": "IkTarget", "component": true,
+     "doc": ["Pulls a limb of an animated model to this entity (docs/gameplay.md §6.3), in the drawn",
+             "frame only."],
+     "fields": [
+      {"name": "model", "type": "entity", "doc": "The entity with the Model; 0 for none. Removing it sets this to 0."},
+      {"name": "chain", "type": "string64", "doc": "Name of a chain that the meta of the model gives."},
+      {"name": "weight", "type": "float", "default": 1, "doc": "In [0, 1]: how much of the way the end of the chain goes."}
+    ]},
+    {"name": "FootIk", "component": true,
+     "doc": ["Puts the feet of the entity's Model on the ground (docs/gameplay.md §6.3), in the drawn",
+             "frame only."],
+     "fields": [
+      {"name": "weight", "type": "float", "default": 1, "doc": "In [0, 1]."},
+      {"name": "reach", "type": "float", "default": 0.4, "doc": "How far above and below the entity a foot looks for the ground, meters, in [0.01, 10]."}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [

@@ -104,6 +104,12 @@ template <typename T, typename F>
         }
     }
     return validateOptional(c.audioSource, validateAudioSource)
+        .and_then([&] { return validateOptional(c.footIk, validateFootIk); })
+        .and_then([&] {
+            return validateOptional(c.ikTarget, [&](const IkTarget& target) {
+                return validateIkTarget(registry, target);
+            });
+        })
         .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
         .and_then([&] {
             return validateOptional(
@@ -173,6 +179,12 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         AnimationGraph graph = *c.animationGraph;
         settle(graph);
         registry.set(entity, graph);
+    }
+    if (c.ikTarget) {
+        registry.set(entity, *c.ikTarget);
+    }
+    if (c.footIk) {
+        registry.set(entity, *c.footIk);
     }
     if (c.audioSource) {
         registry.set(entity, *c.audioSource);
@@ -344,6 +356,30 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
         return std::unexpected(valid.error());
     }
     registry.set(c.entity, c.source);
+    return CommandResult{.entity = c.entity};
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetIkTarget& c) {
+    if (!registry.alive(c.entity)) {
+        return makeError(ErrorCode::NotFound, "no entity with that id");
+    }
+    if (auto valid = validateIkTarget(registry, c.target); !valid) {
+        return std::unexpected(valid.error());
+    }
+    registry.set(c.entity, c.target);
+    return CommandResult{.entity = c.entity};
+}
+
+Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+                                 const SetFootIk& c) {
+    if (!registry.alive(c.entity)) {
+        return makeError(ErrorCode::NotFound, "no entity with that id");
+    }
+    if (auto valid = validateFootIk(c.feet); !valid) {
+        return std::unexpected(valid.error());
+    }
+    registry.set(c.entity, c.feet);
     return CommandResult{.entity = c.entity};
 }
 

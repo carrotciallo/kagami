@@ -83,7 +83,8 @@ bool writable(std::uint32_t id) noexcept {
     return id == kComponentId<Transform> || id == kComponentId<Light> || id == kComponentId<Spin> ||
            id == kComponentId<CharacterInput> || id == kComponentId<ScriptState> ||
            id == kComponentId<Joint> || id == kComponentId<Animator> ||
-           id == kComponentId<AudioSource>;
+           id == kComponentId<AudioSource> || id == kComponentId<IkTarget> ||
+           id == kComponentId<FootIk>;
 }
 
 Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
@@ -122,6 +123,13 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
         return check<Animator>(bytes, [&](const Animator& animator) {
             return validated(animator, registry.get<Animator>(entity));
         });
+    }
+    if (id == kComponentId<IkTarget>) {
+        return check<IkTarget>(
+            bytes, [&](const IkTarget& target) { return validateIkTarget(registry, target); });
+    }
+    if (id == kComponentId<FootIk>) {
+        return check<FootIk>(bytes, [](const FootIk& feet) { return validateFootIk(feet); });
     }
     if (id == kComponentId<AudioSource>) {
         return check<AudioSource>(bytes,

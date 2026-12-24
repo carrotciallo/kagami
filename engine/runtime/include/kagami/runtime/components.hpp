@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 21U;
+inline constexpr std::uint32_t kSchemaVersion = 22U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -868,6 +868,50 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Persistent&
     value.key = in.u32();
 }
 
+struct IkTarget {
+    Entity model; ///< The entity with the Model; 0 for none. Removing it sets this to 0.
+    std::array<char, 64> chain{}; ///< Name of a chain that the meta of the model gives.
+    float weight{1.0F}; ///< In [0, 1]: how much of the way the end of the chain goes.
+};
+
+static_assert(std::is_trivially_copyable_v<IkTarget> && std::is_standard_layout_v<IkTarget>);
+static_assert(sizeof(IkTarget) == 76 && alignof(IkTarget) == 4);
+static_assert(offsetof(IkTarget, model) == 0);
+static_assert(offsetof(IkTarget, chain) == 8);
+static_assert(offsetof(IkTarget, weight) == 72);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const IkTarget& value) {
+    out.u64(value.model.packed());
+    out.bytes(std::as_bytes(std::span(value.chain)));
+    out.f32(value.weight);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] IkTarget& value) {
+    value.model = entityFromPacked(in.u64());
+    { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.chain.data(), bytes.data(), 64); value.chain[63] = '\0'; } }
+    value.weight = in.f32();
+}
+
+struct FootIk {
+    float weight{1.0F}; ///< In [0, 1].
+    float reach{0.4F}; ///< How far above and below the entity a foot looks for the ground, meters, in [0.01, 10].
+};
+
+static_assert(std::is_trivially_copyable_v<FootIk> && std::is_standard_layout_v<FootIk>);
+static_assert(sizeof(FootIk) == 8 && alignof(FootIk) == 4);
+static_assert(offsetof(FootIk, weight) == 0);
+static_assert(offsetof(FootIk, reach) == 4);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const FootIk& value) {
+    out.f32(value.weight);
+    out.f32(value.reach);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] FootIk& value) {
+    value.weight = in.f32();
+    value.reach = in.f32();
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -1264,6 +1308,19 @@ inline constexpr std::array<reflect::FieldInfo, 1> kPersistentFields{{
 }};
 inline constexpr reflect::TypeInfo kPersistentInfo{.name = "Persistent", .size = 4, .alignment = 4, .fields = kPersistentFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kIkTargetFields{{
+    {.name = "model", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
+    {.name = "chain", .kind = reflect::FieldKind::String64, .offset = 8, .size = 64, .count = 0},
+    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 72, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kIkTargetInfo{.name = "IkTarget", .size = 76, .alignment = 4, .fields = kIkTargetFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kFootIkFields{{
+    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "reach", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kFootIkInfo{.name = "FootIk", .size = 8, .alignment = 4, .fields = kFootIkFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -1299,7 +1356,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 22> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 24> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1318,6 +1375,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 22> kComponentsTypes{{
     &kAnimationGraphInfo,
     &kAudioSourceInfo,
     &kPersistentInfo,
+    &kIkTargetInfo,
+    &kFootIkInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
@@ -1326,7 +1385,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 22> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 18> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 20> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1399,6 +1458,14 @@ inline constexpr std::array<reflect::TypeOps, 18> kComponents{{
      .construct = [](void* target) { new (target) Persistent{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Persistent*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Persistent*>(value)); }},
+    {.info = &reflection::kIkTargetInfo,
+     .construct = [](void* target) { new (target) IkTarget{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const IkTarget*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<IkTarget*>(value)); }},
+    {.info = &reflection::kFootIkInfo,
+     .construct = [](void* target) { new (target) FootIk{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const FootIk*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<FootIk*>(value)); }},
 }};
 
 template <>
@@ -1437,6 +1504,10 @@ template <>
 inline constexpr std::uint32_t kComponentId<AudioSource> = 16;
 template <>
 inline constexpr std::uint32_t kComponentId<Persistent> = 17;
+template <>
+inline constexpr std::uint32_t kComponentId<IkTarget> = 18;
+template <>
+inline constexpr std::uint32_t kComponentId<FootIk> = 19;
 
 inline constexpr std::array<reflect::TypeOps, 4> kResources{{
     {.info = &reflection::kCameraInfo,

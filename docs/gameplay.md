@@ -209,14 +209,25 @@ MCP work.
 
 ### 6.3 Inverse kinematics
 
-IK changes the drawn pose only. It runs in `FrameBuilder` after the graph, on interpolated placements.
-- **Chains** are named by the model's meta: `"ik": {"hips": "Hips", "chains": {"handR": {"joints":
-  ["ArmR", "ForeArmR", "HandR"], "pole": [0, 0, 1]}}}`.
+IK changes the drawn pose only. It runs in `FrameBuilder` after the clip or graph, on interpolated
+placements: feet first, then targets. The solver (`kagami/animation/ik.hpp`) works on joint matrices of any
+scale, without ozz's IK jobs: those take the hinge of the middle joint as an input, and this one reads the
+bend from the pose.
+- **Chains** are named by the model's meta, with the joints by name, each below the one before it:
+  `"ik": {"hips": "Hips", "chains": {"handR": {"joints": ["ArmR", "ForeArmR", "HandR"], "pole": [0, 0, 1]}}}`.
+  The limb bends to the side that the clip bends it to. `pole`, a direction in model space, takes over when it is
+  straight to within 2 % of its length.
 - **Two-bone**: an entity with `IkTarget {model, chain, weight}` pulls the end of that chain of the entity
-  `model` to its own place, so a model may have several.
-- **Feet**: `FootIk {weight}` casts a ray down at each chain that the meta marks with `"foot": <height of
-  the ankle>`, against static and kinematic bodies, never the character's own. It lowers the hips by the
-  deepest foot, puts each foot on its hit and turns it to the ground's normal.
+  `model` to its own place, so a model may have several. Out of reach, the limb stretches towards it. A chain
+  that the model does not have is reported once. Removing the model sets `model` to 0.
+- **Feet**: `FootIk {weight, reach}` casts a ray down at each chain that the meta marks with `"foot": <height of
+  the ankle over the sole>`, from `reach` above the entity to `reach` below it. It takes static and kinematic
+  bodies no steeper than 60°, for a character only those in its `collidesWith`. It lowers the hips by the deepest foot,
+  puts each sole on its hit, as high over it as the clip lifts it, and turns the foot to the ground's normal. A
+  character in the air keeps the pose of the clip.
+- The feet have no memory, so a foot that crosses the edge of a step in the air changes its height at once.
+  Smoothing would need state per foot in the frame; it waits for a game that shows the need.
+- Scripts write both components with `kagami.set`, MCP with `ik_target_set` and `foot_ik_set`.
 
 ## 7. Cameras and sequences (G3)
 

@@ -41,7 +41,8 @@ inline constexpr std::size_t kMaxEntities = 65536;
 Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& prefab,
                    const SpawnPrefab& spawn);
 
-/// Removes a live entity, its body, character and joint, and the messages to it.
+/// Removes a live entity, its body, character and joint, the messages to it, and the references of
+/// Joint and IkTarget components to it.
 void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Message>& messages,
                   Entity entity);
 

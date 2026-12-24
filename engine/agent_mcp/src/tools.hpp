@@ -80,9 +80,12 @@ template <typename T>
     return base;
 }
 
-/// readStruct() for a Joint, whose entities may be given by id or name (tools_physics.cpp).
+/// readStruct() for components whose entities may be given by id or name (tools_physics.cpp).
 [[nodiscard]] Result<runtime::Joint> readJoint(const runtime::Registry& registry,
                                                yyjson_val const* value, const runtime::Joint& base);
+[[nodiscard]] Result<runtime::IkTarget> readIkTarget(const runtime::Registry& registry,
+                                                     yyjson_val const* value,
+                                                     const runtime::IkTarget& base);
 /// Gives `joint` the frames that hold its entities where they are now, from `frame`: {"anchor",
 /// "axis", "normal"} in world space.
 [[nodiscard]] Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,

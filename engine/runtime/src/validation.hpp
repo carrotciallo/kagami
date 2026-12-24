@@ -41,6 +41,9 @@ inline constexpr std::size_t kMaxDecals = 64;
 /// `animator` with a valid clip name, time and speed. Its previousTime becomes its time when the
 /// clip or the time differ from `current` (null: a new component), else that of `current`.
 [[nodiscard]] Result<Animator> validated(const Animator& animator, const Animator* current);
+/// `target` names an entity of `registry` or none.
+[[nodiscard]] Result<void> validateIkTarget(const Registry& registry, const IkTarget& target);
+[[nodiscard]] Result<void> validateFootIk(const FootIk& feet);
 /// Linear, and metres.
 inline constexpr float kMaxSoundGain = 16.0F;
 inline constexpr float kMinSoundDistance = 0.01F;

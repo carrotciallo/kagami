@@ -24,7 +24,7 @@ namespace {
 
 constexpr std::uint32_t kMagic = 0x4D4E414B; // "KANM"
 /// Bump with the record layout or the ozz version.
-constexpr std::uint32_t kVersion = 2;
+constexpr std::uint32_t kVersion = 3;
 
 static_assert(ozz::animation::Skeleton::kMaxJoints == kMaxJoints);
 
@@ -68,6 +68,32 @@ template <typename T>
         skin.inverseBind.push_back(matrix);
     }
     return skin;
+}
+
+/// Joints beyond `count` fail the reader.
+[[nodiscard]] IkRig readIk(BinaryReader& in, std::uint32_t count) {
+    const auto joint = [&in, count] {
+        const std::uint32_t index = in.u32();
+        if (index >= count) {
+            in.fail();
+            return std::uint16_t{0};
+        }
+        return static_cast<std::uint16_t>(index);
+    };
+    IkRig rig{.hips = joint(), .chains = {}};
+    const std::uint32_t chains = in.u32();
+    for (std::uint32_t i = 0; in.ok() && i < chains; ++i) {
+        IkChain& chain = rig.chains.emplace_back();
+        chain.name = in.string();
+        std::ranges::generate(chain.joints, joint);
+        chain.pole = {.x = in.f32(), .y = in.f32(), .z = in.f32()};
+        const bool leg = in.u32() != 0;
+        const float height = in.f32();
+        if (leg) {
+            chain.foot = height;
+        }
+    }
+    return rig;
 }
 
 [[nodiscard]] gpu::Float3x4 fromOzz(const ozz::math::Float4x4& m) {
@@ -149,6 +175,7 @@ struct AnimationSet::Data {
     ozz::animation::Skeleton skeleton;
     std::vector<Skin> skins;
     std::vector<Clip> clips;
+    IkRig ik;
 };
 
 AnimationSet::AnimationSet() : data_(std::make_unique<Data>()) {}
@@ -189,6 +216,19 @@ std::vector<std::byte> writeAnimationSet(const AnimationSource& source) {
                 out.f64(value);
             }
         }
+    }
+    out.u32(source.ik.hips);
+    out.u32(static_cast<std::uint32_t>(source.ik.chains.size()));
+    for (const IkChain& chain : source.ik.chains) {
+        out.string(chain.name);
+        for (const std::uint16_t joint : chain.joints) {
+            out.u32(joint);
+        }
+        for (const float value : {chain.pole.x, chain.pole.y, chain.pole.z}) {
+            out.f32(value);
+        }
+        out.u32(chain.foot ? 1 : 0);
+        out.f32(chain.foot.value_or(0.0F));
     }
     return out.take();
 }
@@ -232,6 +272,7 @@ Result<AnimationSet> AnimationSet::load(std::span<const std::byte> bytes) {
         }
         valid = valid && clip.root.size() != 1;
     }
+    data.ik = readIk(in, static_cast<std::uint32_t>(std::max(joints, 0)));
     if (!valid || !in.ok() || in.remaining() != 0) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kanim");
     }
@@ -403,6 +444,16 @@ void AnimationSet::blend(std::span<const ClipSample> samples, Pose& pose) const 
 
 void AnimationSet::rest(Pose& pose) const {
     pose.data_->toModel(data_->skeleton, data_->skeleton.joint_rest_poses());
+}
+
+const IkRig& AnimationSet::ik() const noexcept {
+    return data_->ik;
+}
+
+JointTree AnimationSet::treeOf(Pose& pose) const {
+    KAGAMI_ASSERT(pose.data_->joints.size() == jointCount(), "a pose of this set");
+    const auto parents = data_->skeleton.joint_parents();
+    return {.joints = pose.data_->joints, .parents = {parents.data(), parents.size()}};
 }
 
 void AnimationSet::skinMatrices(std::uint32_t skin, const Pose& pose,
