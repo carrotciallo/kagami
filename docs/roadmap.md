@@ -445,7 +445,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - Frame generation: automated FLIP on UI regions shows no UI warping.
 - **VLM self-verification gate**: multimodal model inspects upscaler/FG comparison captures for UI warping or disocclusion artifacts.
 
-**Dependencies to approve**: each vendor SDK separately, including redistribution terms.
+**Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.
 
 ---
 
@@ -453,7 +453,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Goal**: Turn any game built on Kagami into self-contained, legally compliant Windows and Linux release packages.
 
-**Design**: [shipping.md](./shipping.md) (stages E0–E6). They need nothing from Phase 10a, which waits for the approval of vendor SDKs and for a Windows machine, so they start before it. The phase still closes after 10a.
+**Design**: [shipping.md](./shipping.md) (stages E0–E6). They need nothing from Phase 10a, whose exit needs a Windows machine, so they start before it. The phase still closes after 10a.
 
 - Standalone export/packaging pipeline in `tools/`: packages a game target's reachable cooked asset bundle, precompiled `.spv` shaders, Luau scripts, bundled fonts, audio, and release binary into self-contained **Windows** and **Linux** distribution packages runnable outside the source tree and dev toolchain.
 - Shipping build stripping (roadmap release-package policy; Dear ImGui also per Charter §14.4): compile-time exclusion of the MCP server (unless explicitly enabled for test builds), Dear ImGui debug overlay, Tracy client, and Slang compiler/runtime libraries; explicit runtime dependency manifest (e.g., Windows GameInput redistributable if used).

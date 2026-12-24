@@ -20,8 +20,7 @@ No stage needs a new dependency.
 
 **Order against Phase 10a.** The roadmap lists 10a as an input. What 10b takes from it is one more setting (which
 upscaler) and one more kind of file in a package (vendor runtimes). Both have their place below, and no
-stage waits for them. So the stages start now, while 10a waits for the approval of vendor SDKs and for a Windows
-machine. The phase closes after 10a, because its exit criteria ask for a run on physical Windows.
+stage waits for them. So the stages come first, while 10a waits for a Windows machine. The phase closes after 10a, because its exit criteria ask for a run on physical Windows.
 
 **Left out**: installers, signing, store integration, delta updates, archives instead of loose files, cloud saves.
 A package is a directory and its archive.
