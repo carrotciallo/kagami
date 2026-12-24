@@ -72,7 +72,9 @@ jobs:
     name: linux (${{ matrix.preset }})
     needs: changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # clang-tidy (dev) with a cold compiler cache takes more than 30 minutes, and a cancelled job
+    # saves no cache for the next one.
+    timeout-minutes: 60
     env:
       # Compiles are cached per preset across runs; clang-tidy (dev) still runs on every file.
       CCACHE_DIR: ${{ github.workspace }}/.ccache
