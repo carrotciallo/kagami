@@ -214,7 +214,7 @@ struct RenderGraph::Impl {
     Result<void> createBlocks();
     Result<void> createPhysical(SlotCache& slot);
     /// Retires the slot's placed resources and keeps its memory block.
-    void releaseEntries(SlotCache& slot) const;
+    void releaseEntries(SlotCache& slot, rhi::Retire when) const;
     /// Retires the placed resources and the memory block.
     void releaseSlot(SlotCache& slot) const;
     Result<rhi::SyncPoint> submitBatch(const RenderGraph& graph, SlotCache& slot,

@@ -354,7 +354,7 @@ struct Device::Impl {
                                std::span<const std::uint64_t> values, std::string_view what);
     void refreshCompleted();
     [[nodiscard]] std::array<std::uint64_t, kQueueTypeCount> retireFence() const;
-    void retire(RetiredObject object);
+    void retire(RetiredObject object, Retire when = Retire::AfterSubmitted);
     void collectRetired();
     void destroyRetired(RetiredObject& object);
     /// Reads the recycled slot's timestamps into queue.resolvedTimestamps and resets its pool.

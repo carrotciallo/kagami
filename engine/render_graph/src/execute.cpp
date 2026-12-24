@@ -49,16 +49,16 @@ bool sameDesc(const rhi::BufferDesc& lhs, const rhi::BufferDesc& rhs) {
 
 } // namespace
 
-void RenderGraph::Impl::releaseEntries(SlotCache& slot) const {
+void RenderGraph::Impl::releaseEntries(SlotCache& slot, rhi::Retire when) const {
     for (const PhysicalEntry& entry : slot.entries) {
         std::visit(
             [&](const auto& item) {
                 using T = std::decay_t<decltype(item)>;
                 if constexpr (std::is_same_v<T, PhysicalTexture>) {
-                    device->destroyTexture(item.handle);
+                    device->destroyTexture(item.handle, when);
                 } else {
                     static_assert(std::is_same_v<T, PhysicalBuffer>);
-                    device->destroyBuffer(item.handle);
+                    device->destroyBuffer(item.handle, when);
                 }
             },
             entry.payload);
@@ -67,7 +67,7 @@ void RenderGraph::Impl::releaseEntries(SlotCache& slot) const {
 }
 
 void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
-    releaseEntries(slot);
+    releaseEntries(slot, rhi::Retire::AfterSubmitted);
     if (slot.block.isValid()) {
         device->destroyMemoryBlock(slot.block);
     }
@@ -108,31 +108,28 @@ bool RenderGraph::Impl::cacheMatches(const SlotCache& slot) const {
 
 Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
     if (!cacheMatches(slot)) {
-        // Retired through the RHI's deferred destruction: frames in flight keep using them. A
-        // block that still fits is kept: the slot's previous frame has completed (beginFrame waits
-        // for it), and a second block alive next to the retired one could exceed the category
-        // budget. A larger block also releases every other slot's block that cannot hold this
-        // plan, so a plan change (an accumulation mode switch) does not charge the new block next
-        // to the old blocks of every frame slot (#119).
         const auto fits = [&](const SlotCache& s) {
             return s.size >= plan.blockBytes && s.memoryTypeBits == plan.memoryTypeBits;
         };
+        // The old entries go before new ones take their memory: destroying a buffer after another
+        // one got its device addresses would drop these from the tracking of GPU-assisted
+        // validation.
         if (fits(slot)) {
-            releaseEntries(slot);
+            // Common: a pass came or went. Only the slot's previous frame used the entries, and
+            // beginFrame() waited for it.
+            releaseEntries(slot, rhi::Retire::Now);
         } else {
+            // A larger block also releases every other slot's block that cannot hold this plan, so
+            // that a plan change (an accumulation mode switch) does not charge the new block next
+            // to the old blocks of every frame slot (#119). Waiting refunds them.
             for (SlotCache& other : slots) {
                 if (!fits(other)) {
                     releaseSlot(other);
                 }
             }
-        }
-        // The drain refunds the released blocks before the new one is charged. The new entries
-        // can also land on the exact device-address ranges of the retired ones; destroying a
-        // retired buffer after its replacement exists would drop the shared range from
-        // GPU-assisted validation's address tracking. Plan changes are rare (mode switches,
-        // resizes), so wait and destroy the retired objects first.
-        if (auto idle = device->waitIdle(); !idle) {
-            return idle;
+            if (auto idle = device->waitIdle(); !idle) {
+                return idle;
+            }
         }
         auto created = createBlocks();
         if (created) {
