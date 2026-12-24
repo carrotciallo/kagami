@@ -37,7 +37,7 @@ namespace kagami::runtime {
 /// Component id of a schema component name, or kNoTypeId.
 [[nodiscard]] std::uint32_t componentNamed(std::string_view name) noexcept;
 /// Every component fits.
-inline constexpr std::size_t kMaxComponentBytes = 160;
+inline constexpr std::size_t kMaxComponentBytes = 224;
 /// Scripts and UI bindings may write these components (when the entity has them).
 [[nodiscard]] bool writable(std::uint32_t id) noexcept;
 /// Validates (and normalizes) a write of component `id`, which `entity` has, held in `bytes`.
@@ -153,6 +153,7 @@ private:
     static int luaSend(lua_State* state);
     static int luaCancel(lua_State* state);
     static int luaLoadLevel(lua_State* state);
+    static int luaAnimate(lua_State* state); // script_animation.cpp
     // Sandbox wrappers around library functions (the original is upvalue 1).
     static int luaToString(lua_State* state);
     static int luaFormat(lua_State* state);
@@ -174,7 +175,7 @@ private:
     /// else leaves the message on the stack; the error message when something failed.
     [[nodiscard]] std::optional<std::string> call(std::string_view script,
                                                   const std::function<bool(lua_State*)>& body);
-    /// Calls `event` for the contacts of `entity` and `messages`, then `tick`.
+    /// Calls `event` for the contacts and clip events of `entity` and for `messages`, then `tick`.
     [[nodiscard]] bool callTick(lua_State* thread, Entity entity,
                                 std::span<const Message> messages) const;
     void beginHandler(Entity entity);
@@ -208,6 +209,8 @@ private:
     std::optional<LoadLevel> level_;
     /// The contacts of the last step by the packed entities they concern, built once per tick.
     std::vector<std::pair<std::uint64_t, const physics::ContactEvent*>> contacts_;
+    /// The clip events of this tick, likewise; the names belong to the library.
+    std::vector<std::pair<std::uint64_t, std::string_view>> clipEvents_;
 };
 
 } // namespace kagami::runtime

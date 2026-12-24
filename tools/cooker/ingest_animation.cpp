@@ -2,6 +2,7 @@
 #include "ingest_animation.hpp"
 
 #include "animation_keys.hpp"
+#include "root_motion.hpp"
 
 #include <cgltf.h>
 #include <ozz/animation/offline/animation_builder.h>
@@ -233,9 +234,60 @@ buildSkeleton(const JointOrder& order, std::span<const ozz::math::Transform> res
     return {};
 }
 
-[[nodiscard]] Result<std::vector<std::byte>>
+/// The joint `name`, and before it its ancestors from the root on.
+[[nodiscard]] Result<std::vector<RawAnimation::JointTrack*>> tracksTo(const cgltf_data& data,
+                                                                      const JointOrder& order,
+                                                                      std::string_view name,
+                                                                      RawAnimation& animation) {
+    const auto named = [name](const cgltf_node* node) { return nameOf(node->name) == name; };
+    if (std::ranges::count_if(order.nodes, named) != 1) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format("rootMotion: '{}' is not the name of exactly one joint", name));
+    }
+    std::vector<RawAnimation::JointTrack*> out;
+    for (const cgltf_node* node = *std::ranges::find_if(order.nodes, named); node != nullptr;
+         node = node->parent) {
+        out.push_back(&animation.tracks[order.joints[cgltf_node_index(&data, node)]]);
+    }
+    std::ranges::reverse(out);
+    return out;
+}
+
+/// Moves what `options` say about the clip into `clip` and its root motion out of `raw`.
+[[nodiscard]] Result<void> applyOptions(const cgltf_data& data, const JointOrder& order,
+                                        const ClipOptions& options, RawAnimation& raw,
+                                        animation::AnimationSource::Clip& clip) {
+    if (raw.duration < animation::kMinGameplayClip) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "a clip with events or root motion lasts at least 1/60 s");
+    }
+    if (!options.events.empty() && options.events.back().seconds > raw.duration) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("the event '{}' comes after the end of the clip, {} s",
+                                     options.events.back().name, raw.duration));
+    }
+    clip.events = options.events;
+    if (options.rootJoint.empty()) {
+        return {};
+    }
+    const auto tracks = tracksTo(data, order, options.rootJoint, raw);
+    if (!tracks) {
+        return std::unexpected(tracks.error());
+    }
+    auto root = extractRootMotion(*tracks, raw.duration);
+    if (!root) {
+        return std::unexpected(root.error());
+    }
+    clip.root = std::move(*root);
+    return {};
+}
+
+/// The content of a clip but for its name; `options` may be null.
+[[nodiscard]] Result<animation::AnimationSource::Clip>
 buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrder& order,
-          std::span<const ozz::math::Transform> rest, const ozz::animation::Skeleton& skeleton) {
+          std::span<const ozz::math::Transform> rest, const ozz::animation::Skeleton& skeleton,
+          const ClipOptions* options) {
     RawAnimation raw;
     raw.duration = 0.0F;
     raw.tracks.resize(order.nodes.size());
@@ -265,6 +317,12 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
             track.scales.push_back({.time = 0.0F, .value = rest[i].scale});
         }
     }
+    animation::AnimationSource::Clip clip;
+    if (options != nullptr) {
+        if (auto applied = applyOptions(data, order, *options, raw, clip); !applied) {
+            return std::unexpected(applied.error());
+        }
+    }
     ozz::animation::offline::AnimationOptimizer optimizer;
     optimizer.setting = {kKeyTolerance, 1.0F};
     RawAnimation reduced;
@@ -277,12 +335,14 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
     if (animation == nullptr) {
         return makeError(ErrorCode::InvalidArgument, "ozz rejected the animation");
     }
-    return archiveOf(*animation);
+    clip.stream = archiveOf(*animation);
+    return clip;
 }
 
 [[nodiscard]] Result<void> addClips(const cgltf_data& data, const JointOrder& order,
                                     std::span<const ozz::math::Transform> rest,
                                     const ozz::animation::Skeleton& skeleton,
+                                    std::span<const ClipOptions> options,
                                     animation::AnimationSource& out) {
     for (const cgltf_animation& source : std::span(data.animations, data.animations_count)) {
         std::string name(nameOf(source.name));
@@ -295,13 +355,22 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
                              std::format("animation name '{}' is taken or longer than {} bytes",
                                          name, kMaxClipName));
         }
-        auto stream = buildClip(data, source, order, rest, skeleton);
-        if (!stream) {
-            return std::unexpected(
-                Error{stream.error().code,
-                      std::format("animation '{}': {}", name, stream.error().message)});
+        const auto described = std::ranges::find(options, name, &ClipOptions::clip);
+        auto clip = buildClip(data, source, order, rest, skeleton,
+                              described != options.end() ? &*described : nullptr);
+        if (!clip) {
+            return std::unexpected(Error{
+                clip.error().code, std::format("animation '{}': {}", name, clip.error().message)});
         }
-        out.clips.push_back({.name = std::move(name), .stream = std::move(*stream)});
+        clip->name = std::move(name);
+        out.clips.push_back(std::move(*clip));
+    }
+    for (const ClipOptions& option : options) {
+        if (!std::ranges::contains(out.clips, option.clip,
+                                   &animation::AnimationSource::Clip::name)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("clips.{}: the model has no such clip", option.clip));
+        }
     }
     return {};
 }
@@ -426,7 +495,8 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
 
 } // namespace
 
-Result<Rig> ingestRig(const cgltf_data& data, std::string_view head) {
+Result<Rig> ingestRig(const cgltf_data& data, std::string_view head,
+                      std::span<const ClipOptions> clips) {
     Rig rig;
     rig.rigidSkins.assign(data.nodes_count, runtime::cooked::kNoSkin);
     const auto animated = animatedNodes(data);
@@ -464,7 +534,7 @@ Result<Rig> ingestRig(const cgltf_data& data, std::string_view head) {
             return std::unexpected(added.error());
         }
     }
-    if (auto added = addClips(data, *order, rest, **skeleton, rig.source); !added) {
+    if (auto added = addClips(data, *order, rest, **skeleton, clips, rig.source); !added) {
         return std::unexpected(added.error());
     }
     return rig;

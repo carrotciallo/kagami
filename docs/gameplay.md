@@ -28,24 +28,25 @@ G6 needs Recast/Detour (Zlib), which the owner has to approve. No other stage ad
 
 **Order of a tick**
 
-1. Schedule: last placements, `Spin`, sequences (§7), clips and animation graphs with their root motion
-   (§6), playback times of sounds.
+1. Schedule: last placements, `Spin`, sequences (§7), clips and animation graphs (§6), playback times of
+   sounds.
 2. Scripts, per entity in index order: contacts of the last step, clip events of step 1, messages that are
    due, then `tick`.
-3. Physics: characters with their input and root motion, then bodies.
-4. Camera rigs (§7), which follow what physics moved.
+3. Root motion (§6.1) of what is no character.
+4. Physics: characters with their input and root motion, then bodies.
+5. Camera rigs (§7), which follow what physics moved.
 
 Clip events and root motion therefore live for one tick only and are not part of the state. A parameter
 of an animation graph that a script writes takes effect in the next tick.
 
 ## 2. Assets that ticks read (G0)
 
-Ticks read colliders, physics materials, prefabs and scripts through **`SimulationLibrary`**; clip
-events, root motion, animation graphs, sequences and navmeshes join them. It has one loader per asset
+Ticks read colliders, physics materials, prefabs, scripts, clip events, root motion and animation graphs
+through **`SimulationLibrary`**; sequences and navmeshes join them. It has one loader per asset
 type and the rules of [physics.md §3.3](./physics.md#33-loading-and-lifetime): it loads an asset when a
 command, a scene or a script first names it, never reloads it, and keeps it for as long as the library
-lives. A snapshot records the content hash of the assets it uses and of every prefab and script that is
-resident, and a world with other content refuses the snapshot.
+lives. A snapshot records the content hash of the colliders and materials it uses and of every other asset
+that is resident, and a world with other content refuses the snapshot.
 
 - Loading in a tick reads a small file and blocks. A level names what it will spawn (§5), so this
   happens while the level loads.
@@ -148,43 +149,61 @@ MCP work.
 
 - The meta of a model may describe clips:
   `"clips": {"Walk": {"events": [{"time": 0.31, "name": "step"}], "rootMotion": "Hips"}}`. The cooker
-  stores the events, sorted by time, and the root track in the `.kanim`.
+  stores the events, sorted by time, and the root track in the `.kanim`. A clip that has either lasts at
+  least 1/60 s.
 - **Root track**: the horizontal translation and the turn about +Y of the named joint, against its
-  value at time 0, as 60 keys per second. The cooker takes them out of the clip, so the pose stays over the
-  entity's origin.
+  value at time 0, as evenly spaced keys at 60 per second or a little more, with both ends. The cooker
+  takes them out of the clip, so the pose stays over the entity's origin. No clip may move the joints
+  above the named one, and their scale must be uniform.
 - `SimulationLibrary` loads the `.kanim` that the manifest gives for `Model.asset`, for clip durations,
   events and root tracks. It keeps it when `AssetLibrary::reload()` replaces the drawn one, as it does with
   colliders: a changed clip needs a new session. An unknown clip shows the rest pose, has no events and
-  no root motion.
-- A tick passes the time from `previousTime` to `time`. Events in that half-open interval fire, once
-  per loop crossed, forwards or backwards.
+  no root motion, and counts as 1 s long in a graph. In a world without a library, an `Animator` only
+  counts time and an `AnimationGraph` is an error.
+- A tick passes the time from `previousTime` to `time`. Events in that interval fire, once per loop
+  crossed, forwards or backwards. The start of the interval counts and its end does not, so intervals
+  that follow each other pass every event once.
 - **Root motion** moves the entity by the motion of the root over the interval, in the frame of the
-  entity: it replaces the horizontal velocity and the turn of a `Character` in this tick's step, so that it
-  collides and stays on the ground (`CharacterInput` still gives jumps and crouching), and places a
-  kinematic body or an entity without physics. Dynamic bodies ignore it.
+  entity and times its scale. It replaces the horizontal velocity and the turn of a `Character` in this
+  tick's step, so that it collides and stays on the ground (`CharacterInput`, if there is one, still gives
+  jumps and crouching). It places a kinematic body or an entity without physics. Dynamic and static bodies ignore it.
 - It is opt-in per entity (`rootMotion` of `Animator` and `AnimationGraph`), since the same clip may serve a
   character that is moved by its script.
 
 ### 6.2 Animation graphs
 
-- An asset `<name>.animgraph.json`: up to 8 named parameters (numbers), states and transitions.
-  - A **state** plays a clip, or blends clips along one parameter: `"blend": {"parameter": "speed",
-    "clips": [{"at": 0, "clip": "Idle"}, {"at": 1.4, "clip": "Walk"}]}`. Blended clips run in phase, each
-    stretched to the blended duration. `speed` and `loop` as in `Animator`.
+- An asset `<name>.animgraph.json` with a meta, cooked into a `.kgraph`: up to 8 named parameters
+  (numbers), states and transitions. It names clips, so one graph serves every model that has them.
+
+  ```json
+  {
+    "parameters": ["speed", "grounded"],
+    "states": [
+      {"name": "Move", "blend": {"parameter": "speed", "clips": [
+        {"at": 0, "clip": "Idle"}, {"at": 1.4, "clip": "Walk"}]}},
+      {"name": "Land", "clip": "Land", "speed": 1.2, "loop": false}],
+    "transitions": [
+      {"from": "Land", "to": "Move", "seconds": 0.2, "when": [{"ended": true}]},
+      {"from": "*", "to": "Land", "seconds": 0.1, "when": [{"parameter": "grounded", "above": 0.5}]}]
+  }
+  ```
+
+  - A **state** plays a clip, or blends up to 8 clips along one parameter. Blended clips run in phase, each
+    stretched to the blended duration. `speed` is 0 to 100. The first state is the start.
   - A **transition** has `from` (a state or `"*"`), `to`, `seconds` and `when`: a list of comparisons that must
     all hold, each `{"parameter", "above" | "below"}` or `{"ended": true}`. The first in file order wins; at
     most one per tick. `"*"` does not match the state it leads to.
-- The component `AnimationGraph {graph, parameters[8], layers[4], rootMotion}` excludes `Animator`. A
-  **layer** holds the index of its state, its phase (0 to 1 over the state's duration) and its weight, both with
-  the value of the last tick for interpolation, and the seconds of its fade. A transition puts a new layer
-  on top with the weight 0, which rises to 1; every pose is blended with the one below it. A layer
-  is dropped in the tick after one above it reached 1, so that the frames between still have it. A
-  transition may start while another fades, and the image does not jump. With four layers in use,
-  the lowest goes.
+- The component `AnimationGraph` excludes `Animator`. It holds the graph, its parameters in the order of the file,
+  `rootMotion` and up to 4 **layers**. A layer holds the index of its state, its phase (passes through the
+  state), the value of the parameter that blends it and its weight, all three also as of the last tick for
+  interpolation, and the seconds of its fade. A transition puts a new layer on top with the weight 0,
+  which rises to 1; every pose is blended with the one below it. A layer is dropped in the tick after one
+  above it reached 1, so that the frames between still have it. A transition may start while another
+  fades, and the image does not jump. With four layers in use, the lowest goes, which can show.
 - **Events** come from the top layer only, of a blend from the clip with the larger weight. **Root motion**
   is weighted like the pose.
-- `kagami.animate(id, {speed = 1.4, …})` writes parameters by name, and `{state = "Hit"}` forces a state
-  with a fade of 0.
+- `kagami.animate(id, {speed = 1.4, …})` writes parameters by name, and `{state = "Hit"}` enters a state
+  without a fade. The MCP tool `animate` does the same and can give an entity its graph.
 - Blending interpolates local joint transforms with ozz's `BlendingJob`, under the scalar maths of
   [animation.md §2](./animation.md#2-pose-evaluation-engineanimation-l1).
 

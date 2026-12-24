@@ -4,6 +4,7 @@
 #include <kagami/core/binary_io.hpp>
 
 #include <ozz/animation/runtime/animation.h>
+#include <ozz/animation/runtime/blending_job.h>
 #include <ozz/animation/runtime/local_to_model_job.h>
 #include <ozz/animation/runtime/sampling_job.h>
 #include <ozz/animation/runtime/skeleton.h>
@@ -23,7 +24,7 @@ namespace {
 
 constexpr std::uint32_t kMagic = 0x4D4E414B; // "KANM"
 /// Bump with the record layout or the ozz version.
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;
 
 static_assert(ozz::animation::Skeleton::kMaxJoints == kMaxJoints);
 
@@ -103,6 +104,7 @@ template <typename T>
 struct Pose::Data {
     ozz::animation::SamplingJob::Context context;
     std::vector<ozz::math::SoaTransform> locals;
+    std::vector<std::vector<ozz::math::SoaTransform>> samples; ///< Of a blend.
     std::vector<ozz::math::Float4x4> models;
     std::vector<gpu::Float3x4> joints;
 
@@ -135,7 +137,15 @@ struct AnimationSet::Data {
     struct Clip {
         std::string name;
         ozz::animation::Animation animation;
+        std::vector<ClipEvent> events;
+        std::vector<GroundMotion> root;
     };
+
+    /// The local transforms of `clip` at `seconds`.
+    void sample(std::uint32_t clip, double seconds, bool loop,
+                ozz::animation::SamplingJob::Context& context,
+                std::vector<ozz::math::SoaTransform>& out) const;
+
     ozz::animation::Skeleton skeleton;
     std::vector<Skin> skins;
     std::vector<Clip> clips;
@@ -168,6 +178,17 @@ std::vector<std::byte> writeAnimationSet(const AnimationSource& source) {
     for (const AnimationSource::Clip& clip : source.clips) {
         out.string(clip.name);
         writeStream(out, clip.stream);
+        out.u32(static_cast<std::uint32_t>(clip.events.size()));
+        for (const ClipEvent& event : clip.events) {
+            out.f32(event.seconds);
+            out.string(event.name);
+        }
+        out.u32(static_cast<std::uint32_t>(clip.root.size()));
+        for (const GroundMotion& key : clip.root) {
+            for (const double value : {key.x, key.z, key.yaw}) {
+                out.f64(value);
+            }
+        }
     }
     return out.take();
 }
@@ -197,6 +218,19 @@ Result<AnimationSet> AnimationSet::load(std::span<const std::byte> bytes) {
         clip.name = in.string();
         valid = loadArchive(in.bytes(in.u32()), clip.animation) &&
                 clip.animation.num_tracks() == joints && clip.animation.duration() > 0.0F;
+        const std::uint32_t events = in.u32();
+        for (std::uint32_t k = 0; in.ok() && k < events; ++k) {
+            const float seconds = in.f32();
+            clip.events.push_back({.seconds = seconds, .name = std::string(in.string())});
+        }
+        const std::uint32_t keys = in.u32();
+        for (std::uint32_t k = 0; in.ok() && k < keys; ++k) {
+            GroundMotion& key = clip.root.emplace_back();
+            key.x = in.f64();
+            key.z = in.f64();
+            key.yaw = in.f64();
+        }
+        valid = valid && clip.root.size() != 1;
     }
     if (!valid || !in.ok() || in.remaining() != 0) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kanim");
@@ -232,24 +266,135 @@ std::optional<std::uint32_t> AnimationSet::findClip(std::string_view name) const
     return static_cast<std::uint32_t>(it - data_->clips.begin());
 }
 
-void AnimationSet::evaluate(std::uint32_t clip, double seconds, bool loop, Pose& pose) const {
-    const ozz::animation::Animation& animation = data_->clips[clip].animation;
-    Pose::Data& work = *pose.data_;
-    const int joints = data_->skeleton.num_joints();
-    work.locals.resize(static_cast<std::size_t>(data_->skeleton.num_soa_joints()));
-    if (work.context.max_tracks() < joints) {
-        work.context.Resize(joints);
+GroundMotion then(const GroundMotion& a, const GroundMotion& b) noexcept {
+    const double c = std::cos(a.yaw);
+    const double s = std::sin(a.yaw);
+    return {
+        .x = a.x + (c * b.x) + (s * b.z), .z = a.z - (s * b.x) + (c * b.z), .yaw = a.yaw + b.yaw};
+}
+
+namespace {
+
+/// The motion that undoes `motion`.
+[[nodiscard]] GroundMotion inverseOf(const GroundMotion& motion) {
+    GroundMotion out = then({.yaw = -motion.yaw}, {.x = -motion.x, .z = -motion.z});
+    out.yaw = -motion.yaw;
+    return out;
+}
+
+/// `keys`, evenly spaced over a clip, at the share `ratio` of it.
+[[nodiscard]] GroundMotion at(std::span<const GroundMotion> keys, double ratio) {
+    const double place = std::clamp(ratio, 0.0, 1.0) * static_cast<double>(keys.size() - 1);
+    const std::size_t index = std::min(static_cast<std::size_t>(place), keys.size() - 2);
+    const double t = place - static_cast<double>(index);
+    const GroundMotion& a = keys[index];
+    const GroundMotion& b = keys[index + 1];
+    return {.x = std::lerp(a.x, b.x, t),
+            .z = std::lerp(a.z, b.z, t),
+            .yaw = std::lerp(a.yaw, b.yaw, t)};
+}
+
+} // namespace
+
+bool AnimationSet::hasRootMotion(std::uint32_t clip) const {
+    return !data_->clips[clip].root.empty();
+}
+
+GroundMotion AnimationSet::rootMotion(std::uint32_t clip, double from, double to, bool loop) const {
+    const std::span<const GroundMotion> keys = data_->clips[clip].root;
+    if (keys.empty() || from == to) {
+        return {};
+    }
+    const auto duration = static_cast<double>(clipDuration(clip));
+    const double first = std::min(from, to) / duration;
+    const double last = std::max(from, to) / duration;
+    GroundMotion out;
+    if (loop) {
+        const auto loops = static_cast<std::int64_t>(std::floor(last) - std::floor(first));
+        out = inverseOf(at(keys, first - std::floor(first)));
+        for (std::int64_t i = 0; i < loops; ++i) {
+            out = then(out, keys.back());
+        }
+        out = then(out, at(keys, last - std::floor(last)));
+    } else {
+        out = then(inverseOf(at(keys, first)), at(keys, last));
+    }
+    return from < to ? out : inverseOf(out);
+}
+
+void AnimationSet::passedEvents(std::uint32_t clip, double from, double to, bool loop,
+                                std::vector<std::string_view>& out) const {
+    const std::span<const ClipEvent> events = data_->clips[clip].events;
+    if (events.empty() || from == to) {
+        return;
+    }
+    const auto duration = static_cast<double>(clipDuration(clip));
+    const double low = std::min(from, to);
+    const double high = std::max(from, to);
+    const auto first = loop ? static_cast<std::int64_t>(std::floor(low / duration)) - 1 : 0;
+    const auto last = loop ? static_cast<std::int64_t>(std::floor(high / duration)) + 1 : 0;
+    const std::size_t before = out.size();
+    for (std::int64_t cycle = first; cycle <= last; ++cycle) {
+        for (const ClipEvent& event : events) {
+            const double time =
+                (static_cast<double>(cycle) * duration) + static_cast<double>(event.seconds);
+            if (from < to ? time >= low && time < high : time > low && time <= high) {
+                out.emplace_back(event.name);
+            }
+        }
+    }
+    if (to < from) {
+        std::ranges::reverse(std::span(out).subspan(before));
+    }
+}
+
+void AnimationSet::Data::sample(std::uint32_t clip, double seconds, bool loop,
+                                ozz::animation::SamplingJob::Context& context,
+                                std::vector<ozz::math::SoaTransform>& out) const {
+    const ozz::animation::Animation& animation = clips[clip].animation;
+    out.resize(static_cast<std::size_t>(skeleton.num_soa_joints()));
+    if (context.max_tracks() < skeleton.num_joints()) {
+        context.Resize(skeleton.num_joints());
     }
     // The context caches the keys around the last sample and tells clips apart by address only.
     // Starting empty costs a seek, bounded by the key snapshots in the clip, and keeps the pose
     // independent of what was evaluated before.
-    work.context.Invalidate();
+    context.Invalidate();
     const double cycles = seconds / static_cast<double>(animation.duration());
     ozz::animation::SamplingJob job;
     job.ratio =
         static_cast<float>(loop ? cycles - std::floor(cycles) : std::clamp(cycles, 0.0, 1.0));
     job.animation = &animation;
-    job.context = &work.context;
+    job.context = &context;
+    job.output = ozz::make_span(out);
+    const bool ran = job.Run();
+    KAGAMI_ASSERT(ran, "the buffers have the size of the skeleton");
+}
+
+void AnimationSet::evaluate(std::uint32_t clip, double seconds, bool loop, Pose& pose) const {
+    Pose::Data& work = *pose.data_;
+    data_->sample(clip, seconds, loop, work.context, work.locals);
+    work.toModel(data_->skeleton, ozz::make_span(std::as_const(work.locals)));
+}
+
+void AnimationSet::blend(std::span<const ClipSample> samples, Pose& pose) const {
+    Pose::Data& work = *pose.data_;
+    const auto rest = data_->skeleton.joint_rest_poses();
+    work.samples.resize(std::max(work.samples.size(), samples.size()));
+    std::vector<ozz::animation::BlendingJob::Layer> layers(samples.size());
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const ClipSample& sample = samples[i];
+        layers[i].weight = sample.weight;
+        layers[i].transform = rest;
+        if (sample.clip) {
+            data_->sample(*sample.clip, sample.seconds, sample.loop, work.context, work.samples[i]);
+            layers[i].transform = ozz::make_span(std::as_const(work.samples[i]));
+        }
+    }
+    work.locals.resize(static_cast<std::size_t>(data_->skeleton.num_soa_joints()));
+    ozz::animation::BlendingJob job;
+    job.layers = ozz::make_span(std::as_const(layers));
+    job.rest_pose = rest;
     job.output = ozz::make_span(work.locals);
     const bool ran = job.Run();
     KAGAMI_ASSERT(ran, "the buffers have the size of the skeleton");

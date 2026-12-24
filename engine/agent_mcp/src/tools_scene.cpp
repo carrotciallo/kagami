@@ -75,6 +75,12 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
             yyjson_mut_obj_add_strncpy(doc, obj, "asset", asset.data(), asset.size());
         }
     }
+    if (const auto* motion = registry.get<runtime::AnimationGraph>(entity);
+        motion != nullptr && motion->layers > 0) {
+        const runtime::MotionGraph& graph = *world.library()->findMotionGraph(motion->graph);
+        const std::string& state = graph.states[motion->states.at(motion->layers - 1)].name;
+        yyjson_mut_obj_add_strncpy(doc, obj, "animation_state", state.data(), state.size());
+    }
     const auto* transform = registry.get<runtime::Transform>(entity);
     if (const auto box = localBox(world, entity, assets); box && transform != nullptr) {
         const auto [lo, hi] = worldBounds(*box, *transform);
@@ -214,6 +220,8 @@ template <typename T, typename Check, typename Make, typename Apply>
         into(command.decal.emplace(), runtime::reflection::kDecalInfo);
     } else if (name == "Animator") {
         into(command.animator.emplace(), runtime::reflection::kAnimatorInfo);
+    } else if (name == "AnimationGraph") {
+        into(command.animationGraph.emplace(), runtime::reflection::kAnimationGraphInfo);
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Persistent") {
@@ -268,6 +276,7 @@ ToolOutput Session::describe() const {
     const runtime::Manifest& manifest = targets_.assets->manifest();
     yyjson_mut_obj_add_val(d, root, "sounds", cookedJson(d, manifest, AssetType::Sound));
     yyjson_mut_obj_add_val(d, root, "prefabs", cookedJson(d, manifest, AssetType::Scene));
+    yyjson_mut_obj_add_val(d, root, "graphs", cookedJson(d, manifest, AssetType::MotionGraph));
     yyjson_mut_obj_add_val(d, root, "scripts", cookedJson(d, manifest, AssetType::Script));
     yyjson_mut_val* entities = yyjson_mut_arr(d);
     for (const runtime::Entity entity : registry.entities()) {

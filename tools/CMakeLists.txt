@@ -35,6 +35,7 @@ add_custom_target(kagami_schema
 
 add_library(kagami_cooker STATIC
     cooker/animation_keys.cpp
+    cooker/clip_options.cpp
     cooker/cooker.cpp
     cooker/cook_asset.cpp
     cooker/cook_audio.cpp
@@ -43,12 +44,14 @@ add_library(kagami_cooker STATIC
     cooker/cook_acoustic.cpp
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp
+    cooker/cook_motion_graph.cpp
     cooker/cook_procmesh.cpp
     cooker/cook_texture.cpp
     cooker/cook_toon.cpp
     cooker/mesh_tangents.cpp
     cooker/ingest_animation.cpp
-    cooker/ingest_gltf.cpp)
+    cooker/ingest_gltf.cpp
+    cooker/root_motion.cpp)
 target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
 target_link_libraries(kagami_cooker
     PUBLIC kagami::runtime kagami::animation kagami::audio kagami::platform kagami::core

@@ -2,11 +2,13 @@
 #pragma once
 
 // The cooked assets that ticks read, by GUID: colliders and physics materials (docs/physics.md
-// §3.3), prefabs and scripts (docs/gameplay.md §2). Needs no renderer. Each asset is loaded once,
-// when a command, scene or script first names it, and shared by every World opened with this
-// library. Nothing is hot-reloaded: replacing an asset between two ticks would be an edit outside
-// the journal. Not thread-safe: use it, and the worlds that hold it, from one thread at a time.
+// §3.3), prefabs, scripts, clips and motion graphs (docs/gameplay.md §2). Needs no renderer. Each
+// asset is loaded once, when a command, scene or script first names it, and shared by every World
+// opened with this library. Nothing is hot-reloaded: replacing an asset between two ticks would be
+// an edit outside the journal. Not thread-safe: use it, and the worlds that hold it, from one
+// thread at a time.
 
+#include <kagami/animation/animation_set.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
 #include <kagami/core/hash.hpp>
@@ -14,6 +16,7 @@
 #include <kagami/physics/world.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
+#include <kagami/runtime/motion_graph.hpp>
 
 #include <cstddef>
 #include <filesystem>
@@ -57,11 +60,18 @@ public:
     /// The source of the script `guid`, which compiles.
     [[nodiscard]] Result<const std::string*> script(const Guid& guid);
 
+    /// The skeleton and clips of the model `guid`, or null for a rigid one.
+    [[nodiscard]] Result<const animation::AnimationSet*> animation(const Guid& model);
+    [[nodiscard]] Result<const MotionGraph*> motionGraph(const Guid& guid);
+    /// Those that are resident, or null.
+    [[nodiscard]] const animation::AnimationSet* findAnimation(const Guid& model) const noexcept;
+    [[nodiscard]] const MotionGraph* findMotionGraph(const Guid& guid) const noexcept;
+
     /// The surface name of the resident material `guid`, or an empty view.
     [[nodiscard]] std::string_view surfaceName(const Guid& guid) const noexcept;
 
     /// Every collider and material that the bodies of `registry` use, every material that
-    /// `contacts` name, whose bodies may be gone, and every resident prefab and script, sorted by
+    /// `contacts` name, whose bodies may be gone, and every other resident asset, sorted by
     /// GUID.
     [[nodiscard]] std::vector<AssetVersion>
     versions(const Registry& registry, std::span<const physics::ContactEvent> contacts) const;
@@ -78,6 +88,9 @@ private:
     /// Loads what ticks need for `entity` of a prefab.
     [[nodiscard]] Result<void> loadAssets(const Registry& prefab, Entity entity);
     [[nodiscard]] Result<const cooked::ManifestEntry*> find(const Guid& guid) const;
+    /// The .kanim of the model, or null.
+    [[nodiscard]] const cooked::ManifestEntry*
+    animationOf(const cooked::ManifestEntry& model) const;
 
     std::filesystem::path directory_;
     Manifest manifest_;
@@ -85,6 +98,8 @@ private:
     std::map<Guid, cooked::PhysicsMaterial> materials_;
     std::map<Guid, Registry> prefabs_;
     std::map<Guid, std::string> scripts_;
+    std::map<Guid, animation::AnimationSet> animations_; ///< By .kanim.
+    std::map<Guid, MotionGraph> graphs_;
 };
 
 } // namespace kagami::runtime

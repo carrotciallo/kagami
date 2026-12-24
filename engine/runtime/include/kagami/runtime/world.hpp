@@ -51,6 +51,7 @@ struct SpawnEntity {
     std::optional<Decal> decal; ///< At most kMaxDecals per world.
     std::optional<Joint> joint; ///< Between entities that exist already.
     std::optional<Animator> animator;
+    std::optional<AnimationGraph> animationGraph; ///< Instead of an Animator.
     std::optional<AudioSource> audioSource;
     std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
@@ -93,6 +94,12 @@ struct SetCharacter {
 struct SetAnimator {
     Entity entity;
     Animator animator;
+};
+
+/// Replaces or adds an AnimationGraph.
+struct SetAnimationGraph {
+    Entity entity;
+    AnimationGraph graph;
 };
 /// Replaces or adds an AudioSource.
 struct SetAudioSource {
@@ -165,8 +172,8 @@ struct RestoreState {
 };
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
                              SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAudioSource,
-                             SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
+                             SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -407,7 +414,7 @@ public:
            JobSystem* jobs = nullptr, SimulationLibrary* library = nullptr);
 
     /// The library passed to create(), or null.
-    [[nodiscard]] const SimulationLibrary* library() const noexcept { return physics_.library; }
+    [[nodiscard]] SimulationLibrary* library() const noexcept { return physics_.library; }
 
 private:
     World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,

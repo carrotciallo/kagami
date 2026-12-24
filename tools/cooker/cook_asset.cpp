@@ -6,6 +6,7 @@
 #include "cook_collision.hpp"
 #include "cook_ies.hpp"
 #include "cook_mesh.hpp"
+#include "cook_motion_graph.hpp"
 #include "cook_procmesh.hpp"
 #include "cook_scene.hpp"
 #include "cook_toon.hpp"
@@ -22,6 +23,7 @@
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ktx2.hpp>
+#include <kagami/runtime/motion_graph.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -68,7 +70,8 @@ enum class SourceKind : std::uint8_t {
     LightProfile,
     PhysicsMaterial,
     Sound,
-    Script
+    Script,
+    MotionGraph
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -97,6 +100,9 @@ enum class SourceKind : std::uint8_t {
     if (name.ends_with(".luau")) {
         return SourceKind::Script;
     }
+    if (name.ends_with(".animgraph.json")) {
+        return SourceKind::MotionGraph;
+    }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
 
@@ -122,6 +128,8 @@ enum class SourceKind : std::uint8_t {
         return "kaudio";
     case AssetType::Script:
         return "luau";
+    case AssetType::MotionGraph:
+        return "kgraph";
     }
     return "bin";
 }
@@ -443,11 +451,16 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
     if (head != nullptr && (!yyjson_is_str(head) || yyjson_get_len(head) == 0)) {
         return makeError(ErrorCode::InvalidArgument, "head: expected the name of a joint");
     }
+    const auto clips = parseClipOptions(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "clips"));
+    if (!clips) {
+        return std::unexpected(clips.error());
+    }
     auto ingested =
         ingestGltf(source.bytes, source.guid,
                    {.skipNodes = *collision ? std::string_view((*collision)->nodes) : "",
                     .animation = animation == nullptr || yyjson_get_bool(animation),
-                    .head = head != nullptr ? yyjson_get_str(head) : ""});
+                    .head = head != nullptr ? yyjson_get_str(head) : "",
+                    .clips = *clips});
     if (!ingested) {
         return std::unexpected(ingested.error());
     }
@@ -594,7 +607,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
               {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head",
-               "sound", "acoustic", "preload"});
+               "sound", "acoustic", "preload", "clips"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -620,7 +633,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
-    for (const char* key : {"toon", "subsurface", "animation", "head", "acoustic"}) {
+    for (const char* key : {"toon", "subsurface", "animation", "head", "acoustic", "clips"}) {
         if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), key) != nullptr &&
             kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
             return makeError(
@@ -724,6 +737,17 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
             return out.add(source.guid, {}, AssetType::Script, source.bytes);
         });
         break;
+    case SourceKind::MotionGraph: {
+        const auto doc = parseJson(source.bytes, source.path.string());
+        if (!doc) {
+            return std::unexpected(doc.error());
+        }
+        const auto graph = parseMotionGraph(yyjson_doc_get_root(doc->get()));
+        cooked = graph ? out.add(source.guid, {}, AssetType::MotionGraph,
+                                 runtime::writeMotionGraph(*graph))
+                       : std::unexpected(graph.error());
+        break;
+    }
     }
     if (!cooked) {
         return std::unexpected(

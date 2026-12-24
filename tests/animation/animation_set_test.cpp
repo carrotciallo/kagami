@@ -20,8 +20,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -33,6 +35,7 @@ using ozz::animation::offline::RawSkeleton;
 
 constexpr int kJoints = 9; // Two full SoA groups and a partial one.
 constexpr float kDuration = 4.0F;
+constexpr double kQuarter = std::numbers::pi / 2.0;
 
 template <typename T>
 std::vector<std::byte> archiveOf(const T& object) {
@@ -111,7 +114,10 @@ animation::AnimationSource testSource() {
     return {.skeleton = archiveOf(*skeleton),
             .skins = {{.joints = {8}, .inverseBind = {inverseBind}}},
             .clips = {{.name = "random", .stream = archiveOf(*random)},
-                      {.name = "slide", .stream = archiveOf(*sliding)}}};
+                      {.name = "slide",
+                       .stream = archiveOf(*sliding),
+                       .events = {{0.0F, "start"}, {1.0F, "left"}, {3.0F, "right"}},
+                       .root = {{}, {.x = 1.0}, {.x = 1.0, .z = -1.0, .yaw = kQuarter}}}}};
 }
 
 animation::AnimationSet testSet() {
@@ -196,6 +202,108 @@ TEST_CASE("poses are the same bits on every compiler and machine") {
     }
     // Changes only with the sampling code: a new value invalidates recorded replays.
     CHECK(toHex(hash128(all)) == "c86996d23d3f10c449d2e6bcb46ea59b");
+}
+
+TEST_CASE("playing passes every event once, in order and over loops") {
+    const animation::AnimationSet set = testSet();
+    const auto passed = [&set](double from, double to, bool loop) {
+        std::vector<std::string_view> names;
+        set.passedEvents(1, from, to, loop, names);
+        std::string out;
+        for (const std::string_view name : names) {
+            out += std::string(name.substr(0, 1)); // start, left, right
+        }
+        return out;
+    };
+    CHECK(passed(0.0, 0.5, true) == "s");
+    CHECK(passed(0.5, 1.0, true).empty()); // Up to the event, not including it.
+    CHECK(passed(1.0, 1.5, true) == "l");
+    CHECK(passed(2.5, 9.5, true) == "rslrsl");
+    CHECK(passed(2.5, 9.5, false) == "r");
+    CHECK(passed(3.5, 0.5, true) == "rl"); // Backwards.
+    CHECK(passed(0.5, -1.5, true) == "sr");
+    CHECK(passed(2.0, 2.0, true).empty());
+    std::vector<std::string_view> none;
+    set.passedEvents(0, 0.0, 4.0, true, none);
+    CHECK(none.empty());
+
+    // Ticks that follow each other lose no event and repeat none, at any speed.
+    for (const double step : {1.0 / 60.0, 0.07, 1.7, -0.013}) {
+        CAPTURE(step);
+        std::size_t count = 0;
+        double time = 0.0;
+        while (std::abs(time) < 400.0) {
+            count += passed(time, time + step, true).size();
+            time += step;
+        }
+        const double cycles = std::abs(time) / 4.0;
+        CHECK(std::abs(static_cast<double>(count) - (cycles * 3.0)) <= 3.0);
+    }
+}
+
+TEST_CASE("root motion adds up over any split of the time") {
+    const animation::AnimationSet set = testSet();
+    CHECK(set.hasRootMotion(1));
+    CHECK_FALSE(set.hasRootMotion(0));
+    CHECK(set.rootMotion(0, 0.0, 2.0, true).x == 0.0);
+    const auto near = [](const animation::GroundMotion& a, const animation::GroundMotion& b) {
+        return std::abs(a.x - b.x) < 1e-9 && std::abs(a.z - b.z) < 1e-9 &&
+               std::abs(a.yaw - b.yaw) < 1e-9;
+    };
+    CHECK(near(set.rootMotion(1, 0.0, 1.0, false), {.x = 0.5}));
+    CHECK(near(set.rootMotion(1, 0.0, 9.0, false), {.x = 1.0, .z = -1.0, .yaw = kQuarter}));
+    // Forward 1 m and 1 m to the left, a quarter turn to the left: four loops close the circle.
+    CHECK(near(set.rootMotion(1, 0.0, 16.0, true), {.yaw = 4.0 * kQuarter}));
+    for (const auto& [from, to] :
+         {std::pair(0.3, 11.1), std::pair(11.1, 0.3), std::pair(-3.0, 5.5), std::pair(2.0, 2.01)}) {
+        for (const bool loop : {false, true}) {
+            CAPTURE(from);
+            CAPTURE(to);
+            animation::GroundMotion sum;
+            for (int i = 0; i < 64; ++i) {
+                sum = then(sum, set.rootMotion(1, std::lerp(from, to, i / 64.0),
+                                               std::lerp(from, to, (i + 1) / 64.0), loop));
+            }
+            CHECK(near(sum, set.rootMotion(1, from, to, loop)));
+        }
+    }
+}
+
+TEST_CASE("a blend weighs its samples and ends in each of them") {
+    const animation::AnimationSet set = testSet();
+    animation::Pose one;
+    animation::Pose other;
+    animation::Pose mixed;
+    set.evaluate(1, 1.0, false, one);
+    set.evaluate(1, 3.0, false, other);
+    const auto blend = [&](float weight) {
+        set.blend(
+            std::array{animation::ClipSample{.clip = 1, .seconds = 1.0, .weight = weight},
+                       animation::ClipSample{.clip = 1, .seconds = 3.0, .weight = 1.0F - weight}},
+            mixed);
+        return rootX(mixed);
+    };
+    CHECK(blend(1.0F) == doctest::Approx(rootX(one)));
+    CHECK(blend(0.0F) == doctest::Approx(rootX(other)));
+    CHECK(blend(0.25F) == doctest::Approx(2.5F).epsilon(1e-3));
+    // Without a clip, a sample is the rest pose.
+    set.blend(std::array{animation::ClipSample{.clip = 1, .seconds = 2.0, .weight = 0.5F},
+                         animation::ClipSample{.weight = 0.5F}},
+              mixed);
+    CHECK(rootX(mixed) == doctest::Approx(1.0F).epsilon(1e-3));
+    // The digest of a blend of three, like that of the clips alone.
+    std::vector<std::byte> all;
+    for (int i = 0; i < 64; ++i) {
+        const double t = i / 60.0;
+        set.blend(std::array{animation::ClipSample{.clip = 0, .seconds = t, .weight = 0.5F},
+                             animation::ClipSample{
+                                 .clip = 0, .seconds = 3.0 * t, .loop = true, .weight = 0.375F},
+                             animation::ClipSample{.clip = 1, .seconds = t, .weight = 0.125F}},
+                  mixed);
+        const std::vector<std::byte> bytes = bytesOf(mixed);
+        all.insert(all.end(), bytes.begin(), bytes.end());
+    }
+    CHECK(toHex(hash128(all)) == "ff8eb9b091f486825c539ddc9c77f218");
 }
 
 TEST_CASE("damaged sets are rejected") {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "commands.hpp"
 
+#include "animate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "structure.hpp"
@@ -133,12 +134,20 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     if (auto valid = validatePhysics(registry, physics, c); !valid) {
         return std::unexpected(valid.error());
     }
+    const Model model{.asset = c.model.value_or(Guid{})};
+    if (auto loaded =
+            loadMotion(physics.library, {.model = c.model ? &model : nullptr,
+                                         .animator = c.animator ? &*c.animator : nullptr,
+                                         .graph = c.animationGraph ? &*c.animationGraph : nullptr});
+        !loaded) {
+        return std::unexpected(loaded.error());
+    }
     const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
     std::memcpy(registry.get<Name>(entity)->value.data(), c.name.data(), c.name.size());
     *registry.get<Transform>(entity) = *transform;
     *registry.get<PreviousTransform>(entity) = PreviousTransform{.value = *transform};
     if (c.model) {
-        registry.set(entity, Model{.asset = *c.model});
+        registry.set(entity, model);
     }
     if (c.light) {
         registry.set(entity, *c.light);
@@ -159,6 +168,11 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         Animator animator = *c.animator;
         animator.previousTime = animator.time;
         registry.set(entity, animator);
+    }
+    if (c.animationGraph) {
+        AnimationGraph graph = *c.animationGraph;
+        settle(graph);
+        registry.set(entity, graph);
     }
     if (c.audioSource) {
         registry.set(entity, *c.audioSource);
@@ -289,7 +303,7 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
     return CommandResult{.entity = c.entity};
 }
 
-Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
+Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
                                  const SetAnimator& c) {
     if (!registry.alive(c.entity)) {
         return makeError(ErrorCode::NotFound, "no entity with that id");
@@ -298,7 +312,26 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
     if (!animator) {
         return std::unexpected(animator.error());
     }
+    MotionParts parts = MotionParts::of(registry, c.entity);
+    parts.animator = &*animator;
+    if (auto loaded = loadMotion(physics.library, parts); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     registry.set(c.entity, *animator);
+    return CommandResult{.entity = c.entity};
+}
+
+Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
+                                 const SetAnimationGraph& c) {
+    if (!registry.alive(c.entity)) {
+        return makeError(ErrorCode::NotFound, "no entity with that id");
+    }
+    MotionParts parts = MotionParts::of(registry, c.entity);
+    parts.graph = &c.graph;
+    if (auto loaded = loadMotion(physics.library, parts); !loaded) {
+        return std::unexpected(loaded.error());
+    }
+    registry.set(c.entity, c.graph);
     return CommandResult{.entity = c.entity};
 }
 

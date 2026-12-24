@@ -40,7 +40,8 @@
        {"name": "PhysicsMaterial", "doc": ".kphysmat"},
        {"name": "Animation", "doc": ".kanim (animation::AnimationSet)"},
        {"name": "Sound", "doc": ".kaudio (audio::Sound)"},
-       {"name": "Script", "doc": ".luau (source text)"}
+       {"name": "Script", "doc": ".luau (source text)"},
+       {"name": "MotionGraph", "doc": ".kgraph (runtime::MotionGraph)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},

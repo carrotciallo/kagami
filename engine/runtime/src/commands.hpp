@@ -25,8 +25,10 @@ namespace kagami::runtime {
                                                const SetJoint& c);
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetCharacter& c);
-[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
+[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
                                                const SetAnimator& c);
+[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
+                                               const SetAnimationGraph& c);
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetAudioSource& c);
 

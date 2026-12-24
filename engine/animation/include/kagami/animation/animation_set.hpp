@@ -28,11 +28,33 @@ struct Skin {
     std::vector<gpu::Float3x4> inverseBind; ///< Mesh space to the space of that joint at bind.
 };
 
+/// What a clip tells the gameplay at a time (docs/gameplay.md §6.1).
+struct ClipEvent {
+    float seconds = 0.0F; ///< In [0, duration].
+    std::string name;
+};
+
+/// A motion of a model over the ground: a turn about +Y through the origin, then a move.
+struct GroundMotion {
+    double x = 0.0;
+    double z = 0.0;
+    double yaw = 0.0; ///< Radians, not wrapped.
+};
+/// `a`, then `b` in the frame that `a` led to.
+[[nodiscard]] GroundMotion then(const GroundMotion& a, const GroundMotion& b) noexcept;
+
+/// A clip with events or root motion lasts at least this long, which bounds the loops of a tick.
+inline constexpr float kMinGameplayClip = 1.0F / 60.0F;
+
 /// The content of a .kanim. `skeleton` and the clip streams are ozz archives.
 struct AnimationSource {
     struct Clip {
         std::string name; ///< Unique in the set.
         std::vector<std::byte> stream;
+        std::vector<ClipEvent> events; ///< By time.
+        /// Where the root has moved the model since time 0, evenly spaced over the clip and with
+        /// both ends; the joints of the stream do not have it. Empty: the clip has no root motion.
+        std::vector<GroundMotion> root;
     };
     std::vector<std::byte> skeleton;
     std::vector<Skin> skins;
@@ -61,6 +83,14 @@ private:
     std::unique_ptr<Data> data_;
 };
 
+/// A clip at a time, as AnimationSet::evaluate() takes them.
+struct ClipSample {
+    std::optional<std::uint32_t> clip; ///< None: the rest pose.
+    double seconds = 0.0;
+    bool loop = false;
+    float weight = 1.0F;
+};
+
 /// A loaded .kanim. Immutable; evaluations may run on several threads, each with its own Pose.
 class AnimationSet {
 public:
@@ -81,9 +111,22 @@ public:
     [[nodiscard]] float clipDuration(std::uint32_t clip) const;
     [[nodiscard]] std::optional<std::uint32_t> findClip(std::string_view name) const;
 
+    [[nodiscard]] bool hasRootMotion(std::uint32_t clip) const;
+    /// How `clip` moves the model from one time to another, over any number of loops, forwards or
+    /// backwards.
+    [[nodiscard]] GroundMotion rootMotion(std::uint32_t clip, double from, double to,
+                                          bool loop) const;
+    /// Appends the names of the events of `clip` that playing from one time to another passes, in
+    /// that order: `from` counts and `to` does not, so that intervals that follow each other pass
+    /// every event once. The names live as long as the set.
+    void passedEvents(std::uint32_t clip, double from, double to, bool loop,
+                      std::vector<std::string_view>& out) const;
+
     /// The pose of `clip` at `seconds` (finite), wrapped into the clip when `loop` is set and else
     /// clamped to it.
     void evaluate(std::uint32_t clip, double seconds, bool loop, Pose& pose) const;
+    /// The mean of `samples`, joint by joint, by their weights, whose sum is 1.
+    void blend(std::span<const ClipSample> samples, Pose& pose) const;
     /// The pose of the source file without any clip.
     void rest(Pose& pose) const;
     /// The palette of `skin` in `pose`, mesh space to model space; `out` has an entry per skin

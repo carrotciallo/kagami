@@ -56,6 +56,9 @@ private:
                                         const renderer::Placement& current,
                                         const renderer::Placement& previous,
                                         const AssetLibrary& assets);
+    /// Puts what the entity plays from `set` into pose_; returns a clip that `set` lacks, if any.
+    std::optional<std::string_view> evaluatePose(const World& world, Entity entity,
+                                                 const animation::AnimationSet& set);
     /// Appends one pose per skin of `asset` to poses_ and returns the index of the first.
     [[nodiscard]] std::uint32_t addPoses(const World& world, Entity entity, const Asset& asset);
     /// An entity of a frame, for the motion vectors of the next one.
@@ -119,6 +122,7 @@ private:
     std::map<std::uint64_t, Skeleton> skeletons_;
     std::vector<renderer::PoseDesc> poses_;
     animation::Pose pose_;
+    std::vector<animation::ClipSample> samples_;
     struct Particle {
         Vec3d position;
         Vec3 velocity;

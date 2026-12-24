@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-// Scripts, their messages and prefabs (docs/gameplay.md §3, §4).
+// Scripts, their messages, prefabs, levels and animation graphs (docs/gameplay.md §3 to §6).
 #include "tools.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 
 namespace kagami::agent_mcp {
 namespace {
 
-/// The scene that a string names: its GUID, or its unique name in the manifest.
-[[nodiscard]] std::optional<Guid> sceneNamed(const runtime::Manifest& manifest,
+using runtime::cooked::AssetType;
+
+/// The asset that a string names: its GUID, or its name in the manifest if it is the only one of
+/// `type`.
+[[nodiscard]] std::optional<Guid> assetNamed(const runtime::Manifest& manifest, AssetType type,
                                              std::string_view text) {
     if (const auto guid = parseGuid(text)) {
         return guid;
     }
     std::optional<Guid> found;
     for (const runtime::cooked::ManifestEntry& entry : manifest.entries) {
-        if (entry.type == runtime::cooked::AssetType::Scene &&
-            runtime::Manifest::nameOf(entry) == text) {
+        if (entry.type == type && runtime::Manifest::nameOf(entry) == text) {
             if (found) {
                 return std::nullopt;
             }
@@ -44,6 +47,34 @@ namespace {
         state.values.at(i) = yyjson_get_num(item);
     }
     return state;
+}
+
+/// The names of `items`, for a message that says what exists.
+[[nodiscard]] std::string listed(const auto& items, auto name) {
+    std::string out;
+    for (const auto& item : items) {
+        out += (out.empty() ? "" : ", ") + std::invoke(name, item);
+    }
+    return out;
+}
+
+/// Sets the members of `values` in `component` by their names in `graph`.
+[[nodiscard]] Result<void> setParameters(yyjson_val const* values,
+                                         const runtime::MotionGraph& graph,
+                                         runtime::AnimationGraph& component) {
+    yyjson_obj_iter iter = yyjson_obj_iter_with(values);
+    while (yyjson_val* key = yyjson_obj_iter_next(&iter)) {
+        const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
+        yyjson_val const* value = yyjson_obj_iter_get_val(key);
+        const auto parameter = graph.findParameter(name);
+        if (!parameter || !yyjson_is_num(value)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("parameters are numbers named {}; got \"{}\"",
+                                         listed(graph.parameters, std::identity{}), name));
+        }
+        component.parameters.at(*parameter) = static_cast<float>(yyjson_get_num(value));
+    }
+    return {};
 }
 
 } // namespace
@@ -83,7 +114,8 @@ ToolOutput Session::scriptErrors() const {
 
 ToolOutput Session::spawnPrefab(const ToolCall& call) {
     const auto text = json::string(call.args, "prefab");
-    const auto prefab = text ? sceneNamed(targets_.assets->manifest(), *text) : std::nullopt;
+    const auto prefab =
+        text ? assetNamed(targets_.assets->manifest(), AssetType::Scene, *text) : std::nullopt;
     if (!prefab) {
         return toolError("prefab must be the GUID or the unique name of one (see scene_describe)");
     }
@@ -121,7 +153,8 @@ ToolOutput Session::spawnPrefab(const ToolCall& call) {
 
 ToolOutput Session::loadLevel(const ToolCall& call) {
     const auto text = json::string(call.args, "scene");
-    const auto scene = text ? sceneNamed(targets_.assets->manifest(), *text) : std::nullopt;
+    const auto scene =
+        text ? assetNamed(targets_.assets->manifest(), AssetType::Scene, *text) : std::nullopt;
     if (!scene) {
         return toolError("scene must be the GUID or the unique name of a prefab of scene_describe");
     }
@@ -135,6 +168,53 @@ ToolOutput Session::loadLevel(const ToolCall& call) {
         command.keep.push_back(*entity);
     }
     return idResult(apply(command));
+}
+
+ToolOutput Session::animate(const ToolCall& call) {
+    const runtime::Registry& registry = targets_.world->registry();
+    const auto entity = entityNamed(yyjson_obj_get(call.args, "id"), registry);
+    if (!entity) {
+        return toolError(entity.error().message);
+    }
+    const auto* current = registry.get<runtime::AnimationGraph>(*entity);
+    runtime::AnimationGraph next = current != nullptr ? *current : runtime::AnimationGraph{};
+    if (yyjson_obj_get(call.args, "graph") != nullptr) {
+        const auto text = json::string(call.args, "graph");
+        const auto guid =
+            text ? assetNamed(targets_.assets->manifest(), AssetType::MotionGraph, *text)
+                 : std::nullopt;
+        if (!guid) {
+            return toolError("graph must be the GUID or the unique name of one of scene_describe");
+        }
+        if (*guid != next.graph) {
+            next = {.graph = *guid, .rootMotion = next.rootMotion};
+        }
+    } else if (current == nullptr) {
+        return toolError("the entity has no AnimationGraph; name a graph of scene_describe");
+    }
+    if (yyjson_val const* root = yyjson_obj_get(call.args, "root_motion"); root != nullptr) {
+        next.rootMotion = yyjson_get_bool(root) ? 1 : 0;
+    }
+    if (targets_.world->library() == nullptr) {
+        return toolError("this host has no cooked assets for the simulation");
+    }
+    const auto graph = targets_.world->library()->motionGraph(next.graph);
+    if (!graph) {
+        return toolError(graph.error().message);
+    }
+    if (auto set = setParameters(yyjson_obj_get(call.args, "parameters"), **graph, next); !set) {
+        return toolError(set.error().message);
+    }
+    if (yyjson_obj_get(call.args, "state") != nullptr) {
+        const auto state = (*graph)->findState(json::string(call.args, "state").value_or(""));
+        if (!state) {
+            return toolError(
+                std::format("the states of the graph are {}",
+                            listed((*graph)->states, &runtime::MotionGraph::State::name)));
+        }
+        runtime::enterState(next, **graph, *state, 0.0F);
+    }
+    return idResult(apply(runtime::SetAnimationGraph{.entity = *entity, .graph = next}));
 }
 
 ToolOutput Session::sendMessage(const ToolCall& call) {

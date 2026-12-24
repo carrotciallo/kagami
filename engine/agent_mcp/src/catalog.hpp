@@ -42,6 +42,7 @@ enum class Handler : std::uint8_t {
     ScriptErrors,
     SpawnPrefab,
     LoadLevel,
+    Animate,
     SendMessage,
     Step,
     DescribeUi,

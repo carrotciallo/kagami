@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "animate.hpp"
 #include "commands.hpp"
 #include "level.hpp"
 #include "physics_sync.hpp"
@@ -108,6 +109,16 @@ Schedule simulation() {
     return schedule;
 }
 
+/// loadMotion() for every entity.
+[[nodiscard]] Result<void> loadMotions(SimulationLibrary* library, const Registry& registry) {
+    for (const Entity entity : registry.entities()) {
+        if (auto loaded = loadMotion(library, MotionParts::of(registry, entity)); !loaded) {
+            return loaded;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 void translateScene(Registry& registry, const Vec3d& offset) {
@@ -146,12 +157,18 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         if (auto* animator = initial.get<Animator>(entity); animator != nullptr) {
             animator->previousTime = animator->time;
         }
+        if (auto* graph = initial.get<AnimationGraph>(entity); graph != nullptr) {
+            settle(*graph);
+        }
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
             continue;
         }
         *transform = *validated(*transform); // Normalizes the rotation.
         initial.set(entity, PreviousTransform{.value = *transform});
+    }
+    if (auto loaded = loadMotions(library, initial); !loaded) {
+        return std::unexpected(loaded.error());
     }
     auto physics = createPhysics(jobs, library);
     if (!physics) {
@@ -206,6 +223,9 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs, Simulatio
         if (auto same = library->check(snapshot.assets); !same) {
             return std::unexpected(same.error());
         }
+    }
+    if (auto loaded = loadMotions(library, snapshot.registry); !loaded) {
+        return std::unexpected(loaded.error());
     }
     if (auto restored = restorePhysics(*physics, snapshot.registry, snapshot.physics); !restored) {
         return std::unexpected(restored.error());
@@ -471,7 +491,9 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
+    advanceGraphs(registry_, physics_.library);
     host_->run(scriptWorld(), scriptErrors_);
+    moveByRoot(registry_, physics_.library);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     ++tickIndex_;
 }

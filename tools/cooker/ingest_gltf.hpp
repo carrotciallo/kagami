@@ -6,6 +6,7 @@
 // primitive becomes one part. Skinned and animated parts are in docs/animation.md §3. Sub-asset
 // GUIDs derive from the model GUID (docs/data_model.md §4).
 
+#include "clip_options.hpp"
 #include "cook_texture.hpp"
 #include "ingest_animation.hpp"
 
@@ -68,6 +69,7 @@ struct IngestOptions {
     std::string_view skipNodes; ///< Leaves out the nodes whose name starts with it.
     bool animation = true;      ///< Else skins and clips are ignored.
     std::string_view head;      ///< Name of the joint that carries a character's head, if any.
+    std::span<const ClipOptions> clips;
 };
 
 [[nodiscard]] Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,

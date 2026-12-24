@@ -1,7 +1,8 @@
 # Animation & Skinning LLD — Phase 9a
 
 Low-level design for Charter §16 and roadmap [Phase 9a](./roadmap.md#phase-9a--animation--gpu-skinning).
-State machines, blending, root motion, events and IK are Phase 9c.
+State machines, blending, root motion, clip events and IK are Phase 9c
+([gameplay.md §6](./gameplay.md#6-animation-g2)).
 
 ## 1. Scope and stages
 
@@ -20,19 +21,20 @@ State machines, blending, root motion, events and IK are Phase 9c.
   contraction. The SSE path uses `rcpps` and `rsqrtps`, whose results differ between AMD and Intel
   CPUs, so a pose would depend on the machine that replays it.
 - **A pose is not state.** It is a pure function of the clip, the time and the skeleton. Snapshots,
-  the state hash and replays hold only the `Animator` (§5), which makes poses part of them
+  the state hash and replays hold only the `Animator` (§5) or `AnimationGraph`, which makes poses part of them
   (Charter §16) without storing any matrix. ozz caches the keys around the last sample and tells
   clips apart by address only, so every evaluation starts with an empty cache. The seek is bounded
   by key snapshots, which the cooker stores for every second of a clip.
 - **API**: `AnimationSet::load(bytes)` reads a `.kanim`; `AnimationSet::evaluate(clip, seconds,
   loop, pose)` writes the model-space joint matrices, `rest(pose)` those of the file without a clip,
-  and `skinMatrices(skin, pose, out)` the palette of one skin. No ozz type leaves the module.
+  `blend(samples, pose)` the weighted mean of several clips and `skinMatrices(skin, pose, out)` the
+  palette of one skin. `passedEvents` and `rootMotion` tell what a clip does between two times. No ozz type leaves the module.
 
 ## 3. Cooked data
 
 - **`.kanim`** (`AssetType::Animation`), one per glTF file with a skin or an animation: the ozz
   skeleton, the skins (joint index and inverse bind matrix per skin joint) and the clips (name,
-  duration, ozz animation). Its layout belongs to `engine/animation`. ozz archives are read only after the manifest's content hash matched.
+  duration, ozz animation, events, root track). Its layout belongs to `engine/animation`. ozz archives are read only after the manifest's content hash matched.
 - **Skeleton**: the nodes that a skin names or an animation moves, and all their ancestors, so
   that static transforms above the root joint are kept. At most 1024 joints.
 - **Clips**: ozz interpolates linearly. The cooker adds keys where that would leave the glTF curve:
@@ -124,9 +126,9 @@ translucent sort use the sphere around it.
 
 ## 5. Runtime (A2)
 
-- `Animator { clip, time, previousTime, speed, playback }`: `clip` names a clip of the entity's
+- `Animator { clip, time, previousTime, speed, playback, rootMotion }`: `clip` names a clip of the entity's
   model, empty is the rest pose. The tick adds `speed / 60` to `time`, a double in seconds that is
-  wrapped (`Loop`) or clamped (`Once`) at evaluation only, so a tick needs no asset.
+  wrapped (`Loop`) or clamped (`Once`) at evaluation only.
 - Without an `Animator`, a model with a skeleton shows its rest pose. So does a clip name that the
   model lacks, with one warning: a script may write any name, and that must not stop the frame. The
   MCP tools know the assets and reject such a name.

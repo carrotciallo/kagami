@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 20U;
+inline constexpr std::uint32_t kSchemaVersion = 21U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -678,15 +678,19 @@ struct Animator {
     double previousTime{0.0}; ///< Written by the simulation: time before the latest tick, for render interpolation. A new time or clip sets it to time.
     float speed{1.0F}; ///< Clip seconds per second, within +-100; negative plays backwards.
     Playback playback{Playback::Loop};
+    std::uint32_t rootMotion{0U}; ///< 1: the root motion of the clip moves the entity (docs/gameplay.md §6.1). A dynamic or static body ignores it.
+    std::uint32_t padding{};
 };
 
 static_assert(std::is_trivially_copyable_v<Animator> && std::is_standard_layout_v<Animator>);
-static_assert(sizeof(Animator) == 88 && alignof(Animator) == 8);
+static_assert(sizeof(Animator) == 96 && alignof(Animator) == 8);
 static_assert(offsetof(Animator, clip) == 0);
 static_assert(offsetof(Animator, time) == 64);
 static_assert(offsetof(Animator, previousTime) == 72);
 static_assert(offsetof(Animator, speed) == 80);
 static_assert(offsetof(Animator, playback) == 84);
+static_assert(offsetof(Animator, rootMotion) == 88);
+static_assert(offsetof(Animator, padding) == 92);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Animator& value) {
     out.bytes(std::as_bytes(std::span(value.clip)));
@@ -694,6 +698,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Ani
     out.f64(value.previousTime);
     out.f32(value.speed);
     out.u32(static_cast<std::uint32_t>(value.playback));
+    out.u32(value.rootMotion);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Animator& value) {
@@ -702,6 +707,103 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Animator& v
     value.previousTime = in.f64();
     value.speed = in.f32();
     { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.playback = static_cast<Playback>(raw); } }
+    value.rootMotion = in.u32();
+}
+
+struct AnimationGraph {
+    Guid graph{}; ///< Manifest GUID of an animation graph.
+    std::array<float, 8> parameters{}; ///< By their order in the graph.
+    std::uint32_t rootMotion{0U}; ///< As in Animator.
+    std::uint32_t layers{0U}; ///< Used entries of the arrays below, the lowest layer first; 0: the graph starts with the next tick.
+    std::array<std::uint32_t, 4> states{}; ///< State of each layer, by its order in the graph.
+    std::array<double, 4> phases{}; ///< Passes through the state; not wrapped.
+    std::array<double, 4> previousPhases{}; ///< phases before the latest tick, for render interpolation.
+    std::array<float, 4> places{}; ///< Value of the parameter along which the state blends, in the latest tick.
+    std::array<float, 4> previousPlaces{};
+    std::array<float, 4> weights{}; ///< How much each layer covers those below it.
+    std::array<float, 4> previousWeights{};
+    std::array<float, 4> fades{}; ///< Seconds in which the weight rises to 1.
+};
+
+static_assert(std::is_trivially_copyable_v<AnimationGraph> && std::is_standard_layout_v<AnimationGraph>);
+static_assert(sizeof(AnimationGraph) == 216 && alignof(AnimationGraph) == 8);
+static_assert(offsetof(AnimationGraph, graph) == 0);
+static_assert(offsetof(AnimationGraph, parameters) == 16);
+static_assert(offsetof(AnimationGraph, rootMotion) == 48);
+static_assert(offsetof(AnimationGraph, layers) == 52);
+static_assert(offsetof(AnimationGraph, states) == 56);
+static_assert(offsetof(AnimationGraph, phases) == 72);
+static_assert(offsetof(AnimationGraph, previousPhases) == 104);
+static_assert(offsetof(AnimationGraph, places) == 136);
+static_assert(offsetof(AnimationGraph, previousPlaces) == 152);
+static_assert(offsetof(AnimationGraph, weights) == 168);
+static_assert(offsetof(AnimationGraph, previousWeights) == 184);
+static_assert(offsetof(AnimationGraph, fades) == 200);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const AnimationGraph& value) {
+    out.u64(value.graph.high); out.u64(value.graph.low);
+    for (const auto& element : value.parameters) {
+        out.f32(element);
+    }
+    out.u32(value.rootMotion);
+    out.u32(value.layers);
+    for (const auto& element : value.states) {
+        out.u32(element);
+    }
+    for (const auto& element : value.phases) {
+        out.f64(element);
+    }
+    for (const auto& element : value.previousPhases) {
+        out.f64(element);
+    }
+    for (const auto& element : value.places) {
+        out.f32(element);
+    }
+    for (const auto& element : value.previousPlaces) {
+        out.f32(element);
+    }
+    for (const auto& element : value.weights) {
+        out.f32(element);
+    }
+    for (const auto& element : value.previousWeights) {
+        out.f32(element);
+    }
+    for (const auto& element : value.fades) {
+        out.f32(element);
+    }
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AnimationGraph& value) {
+    value.graph.high = in.u64(); value.graph.low = in.u64();
+    for (auto& element : value.parameters) {
+        element = in.f32();
+    }
+    value.rootMotion = in.u32();
+    value.layers = in.u32();
+    for (auto& element : value.states) {
+        element = in.u32();
+    }
+    for (auto& element : value.phases) {
+        element = in.f64();
+    }
+    for (auto& element : value.previousPhases) {
+        element = in.f64();
+    }
+    for (auto& element : value.places) {
+        element = in.f32();
+    }
+    for (auto& element : value.previousPlaces) {
+        element = in.f32();
+    }
+    for (auto& element : value.weights) {
+        element = in.f32();
+    }
+    for (auto& element : value.previousWeights) {
+        element = in.f32();
+    }
+    for (auto& element : value.fades) {
+        element = in.f32();
+    }
 }
 
 /// Plays a sound (docs/audio.md §6).
@@ -1118,14 +1220,32 @@ inline constexpr std::array<reflect::FieldInfo, 18> kJointFields{{
 }};
 inline constexpr reflect::TypeInfo kJointInfo{.name = "Joint", .size = 152, .alignment = 8, .fields = kJointFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kAnimatorFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kAnimatorFields{{
     {.name = "clip", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
     {.name = "time", .kind = reflect::FieldKind::Double, .offset = 64, .size = 8, .count = 0},
     {.name = "previousTime", .kind = reflect::FieldKind::Double, .offset = 72, .size = 8, .count = 0},
     {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0},
     {.name = "playback", .kind = reflect::FieldKind::Enum, .offset = 84, .size = 4, .count = 0, .enumInfo = &kPlaybackEnum},
+    {.name = "rootMotion", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 92, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kAnimatorInfo{.name = "Animator", .size = 88, .alignment = 8, .fields = kAnimatorFields};
+inline constexpr reflect::TypeInfo kAnimatorInfo{.name = "Animator", .size = 96, .alignment = 8, .fields = kAnimatorFields};
+
+inline constexpr std::array<reflect::FieldInfo, 12> kAnimationGraphFields{{
+    {.name = "graph", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "parameters", .kind = reflect::FieldKind::Float, .offset = 16, .size = 32, .count = 8},
+    {.name = "rootMotion", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "layers", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "states", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 16, .count = 4},
+    {.name = "phases", .kind = reflect::FieldKind::Double, .offset = 72, .size = 32, .count = 4},
+    {.name = "previousPhases", .kind = reflect::FieldKind::Double, .offset = 104, .size = 32, .count = 4},
+    {.name = "places", .kind = reflect::FieldKind::Float, .offset = 136, .size = 16, .count = 4},
+    {.name = "previousPlaces", .kind = reflect::FieldKind::Float, .offset = 152, .size = 16, .count = 4},
+    {.name = "weights", .kind = reflect::FieldKind::Float, .offset = 168, .size = 16, .count = 4},
+    {.name = "previousWeights", .kind = reflect::FieldKind::Float, .offset = 184, .size = 16, .count = 4},
+    {.name = "fades", .kind = reflect::FieldKind::Float, .offset = 200, .size = 16, .count = 4},
+}};
+inline constexpr reflect::TypeInfo kAnimationGraphInfo{.name = "AnimationGraph", .size = 216, .alignment = 8, .fields = kAnimationGraphFields};
 
 inline constexpr std::array<reflect::FieldInfo, 8> kAudioSourceFields{{
     {.name = "sound", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
@@ -1179,7 +1299,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 21> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 22> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1195,6 +1315,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 21> kComponentsTypes{{
     &kDecalInfo,
     &kJointInfo,
     &kAnimatorInfo,
+    &kAnimationGraphInfo,
     &kAudioSourceInfo,
     &kPersistentInfo,
     &kCameraInfo,
@@ -1205,7 +1326,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 21> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 17> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 18> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1266,6 +1387,10 @@ inline constexpr std::array<reflect::TypeOps, 17> kComponents{{
      .construct = [](void* target) { new (target) Animator{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Animator*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Animator*>(value)); }},
+    {.info = &reflection::kAnimationGraphInfo,
+     .construct = [](void* target) { new (target) AnimationGraph{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const AnimationGraph*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<AnimationGraph*>(value)); }},
     {.info = &reflection::kAudioSourceInfo,
      .construct = [](void* target) { new (target) AudioSource{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const AudioSource*>(value)); },
@@ -1307,9 +1432,11 @@ inline constexpr std::uint32_t kComponentId<Joint> = 13;
 template <>
 inline constexpr std::uint32_t kComponentId<Animator> = 14;
 template <>
-inline constexpr std::uint32_t kComponentId<AudioSource> = 15;
+inline constexpr std::uint32_t kComponentId<AnimationGraph> = 15;
 template <>
-inline constexpr std::uint32_t kComponentId<Persistent> = 16;
+inline constexpr std::uint32_t kComponentId<AudioSource> = 16;
+template <>
+inline constexpr std::uint32_t kComponentId<Persistent> = 17;
 
 inline constexpr std::array<reflect::TypeOps, 4> kResources{{
     {.info = &reflection::kCameraInfo,

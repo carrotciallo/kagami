@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "animate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "validation.hpp"
@@ -133,6 +134,68 @@ Result<const std::string*> SimulationLibrary::script(const Guid& guid) {
     return &scripts_.emplace(guid, std::move(source)).first->second;
 }
 
+const cooked::ManifestEntry*
+SimulationLibrary::animationOf(const cooked::ManifestEntry& model) const {
+    for (const Guid& guid : manifest_.dependenciesOf(model)) {
+        const cooked::ManifestEntry* entry = manifest_.find(guid);
+        if (entry != nullptr && entry->type == cooked::AssetType::Animation) {
+            return entry;
+        }
+    }
+    return nullptr;
+}
+
+const animation::AnimationSet* SimulationLibrary::findAnimation(const Guid& model) const noexcept {
+    const cooked::ManifestEntry* entry = manifest_.find(model);
+    const cooked::ManifestEntry* clips = entry != nullptr ? animationOf(*entry) : nullptr;
+    const auto it = clips != nullptr ? animations_.find(clips->guid) : animations_.end();
+    return it != animations_.end() ? &it->second : nullptr;
+}
+
+Result<const animation::AnimationSet*> SimulationLibrary::animation(const Guid& model) {
+    if (const animation::AnimationSet* resident = findAnimation(model); resident != nullptr) {
+        return resident;
+    }
+    const auto entry = find(model);
+    if (!entry) {
+        return std::unexpected(entry.error());
+    }
+    const cooked::ManifestEntry* clips = animationOf(**entry);
+    if (clips == nullptr) {
+        return nullptr;
+    }
+    auto set = readArtifact(directory_, *clips, cooked::AssetType::Animation)
+                   .and_then([](const std::vector<std::byte>& bytes) {
+                       return animation::AnimationSet::load(bytes);
+                   });
+    if (!set) {
+        return named(*clips, set.error());
+    }
+    return &animations_.emplace(clips->guid, std::move(*set)).first->second;
+}
+
+const MotionGraph* SimulationLibrary::findMotionGraph(const Guid& guid) const noexcept {
+    const auto it = graphs_.find(guid);
+    return it != graphs_.end() ? &it->second : nullptr;
+}
+
+Result<const MotionGraph*> SimulationLibrary::motionGraph(const Guid& guid) {
+    if (const MotionGraph* resident = findMotionGraph(guid); resident != nullptr) {
+        return resident;
+    }
+    const auto entry = find(guid);
+    if (!entry) {
+        return std::unexpected(entry.error());
+    }
+    auto graph =
+        readArtifact(directory_, **entry, cooked::AssetType::MotionGraph)
+            .and_then([](const std::vector<std::byte>& bytes) { return readMotionGraph(bytes); });
+    if (!graph) {
+        return named(**entry, graph.error());
+    }
+    return &graphs_.emplace(guid, std::move(*graph)).first->second;
+}
+
 Result<const Registry*> SimulationLibrary::prefab(const Guid& guid) {
     if (!prefabs_.contains(guid)) {
         if (auto loaded = loadPrefabs({guid}); !loaded) {
@@ -232,6 +295,9 @@ Result<void> SimulationLibrary::loadAssets(const Registry& prefab, Entity entity
             return loaded;
         }
     }
+    if (auto loaded = loadMotion(this, MotionParts::of(prefab, entity)); !loaded) {
+        return loaded;
+    }
     const auto* named = prefab.get<Script>(entity);
     const std::optional<Guid> asset = named != nullptr ? scriptAsset(*named) : std::nullopt;
     if (!asset) {
@@ -275,6 +341,8 @@ SimulationLibrary::versions(const Registry& registry,
     };
     resident(prefabs_);
     resident(scripts_);
+    resident(animations_);
+    resident(graphs_);
     std::ranges::sort(guids);
     guids.erase(std::ranges::unique(guids).begin(), guids.end());
     std::vector<AssetVersion> out;

@@ -163,6 +163,7 @@ private:
     [[nodiscard]] ToolOutput scriptErrors() const;
     [[nodiscard]] ToolOutput spawnPrefab(const ToolCall& call);
     [[nodiscard]] ToolOutput loadLevel(const ToolCall& call);
+    [[nodiscard]] ToolOutput animate(const ToolCall& call);
     [[nodiscard]] ToolOutput sendMessage(const ToolCall& call);
     [[nodiscard]] ToolOutput step(const ToolCall& call) const;
     [[nodiscard]] ToolOutput remove(const ToolCall& call);
