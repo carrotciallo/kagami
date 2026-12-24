@@ -84,6 +84,16 @@ private:
     std::unique_ptr<yyjson_mut_doc, Deleter> doc_;
 };
 
+/// Joins line-wrapped doc text into single-line prose for JSON Schema descriptions.
+std::string prose(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        out += c == '\n' ? ' ' : c;
+    }
+    return out;
+}
+
 yyjson_mut_val* structSchema(Builder& b, const Struct& type, bool inlined);
 
 /// An enum's schema: its value names.
@@ -94,7 +104,7 @@ yyjson_mut_val* enumSchema(Builder& b, const Enum& entry) {
     }
     yyjson_mut_val* def = b.object();
     if (!entry.doc.empty()) {
-        b.setString(def, "description", entry.doc);
+        b.setString(def, "description", prose(entry.doc));
     }
     b.set(def, "enum", names);
     return def;
@@ -164,7 +174,7 @@ yyjson_mut_val* elementSchema(Builder& b, const Field& field, bool inlined) {
 yyjson_mut_val* structSchema(Builder& b, const Struct& type, bool inlined) {
     yyjson_mut_val* out = b.type("object");
     if (!type.doc.empty()) {
-        b.setString(out, "description", type.doc);
+        b.setString(out, "description", prose(type.doc));
     }
     b.set(out, "additionalProperties", b.no());
     yyjson_mut_val* properties = b.object();

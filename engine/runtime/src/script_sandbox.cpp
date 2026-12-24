@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <limits>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -20,6 +21,28 @@ namespace {
 
 /// Byte comparisons the plain-search wrappers charge as one safepoint.
 constexpr std::uint64_t kComparesPerStep = 1024;
+/// Bytes copied, filled or transformed by a native string/buffer call per safepoint.
+constexpr std::uint64_t kBytesPerStep = 256;
+/// Table elements scanned, moved or initialized by a native table call per safepoint.
+constexpr std::uint64_t kElementsPerStep = 8;
+
+enum class CostKind : std::uint8_t {
+    BufferFill,
+    BufferCopy,
+    TableFind,
+    TableConcat,
+    TableMove,
+    TableClone,
+    TableCreate,
+    StringRep,
+    StringArg1,
+};
+
+struct ChargedBuiltin {
+    const char* library;
+    const char* name;
+    CostKind kind;
+};
 
 /// Worst-case comparisons of a naive search for a `needle`-byte string in `haystack` bytes, in
 /// safepoints. Luau's plain search (string.find, string.split) runs without interrupts.
@@ -76,6 +99,16 @@ void wrap(lua_State* state, const char* table, const char* name, lua_CFunction w
     lua_setglobal(state, name);
 }
 
+/// Replaces `table[name]` with `wrapper`, passing the original as upvalue 1 and `kind` as upvalue
+/// 2.
+void wrapCharged(lua_State* state, const ChargedBuiltin& builtin, lua_CFunction wrapper) {
+    lua_getglobal(state, builtin.library);
+    lua_getfield(state, -1, builtin.name);
+    lua_pushinteger(state, static_cast<int>(builtin.kind));
+    lua_pushcclosure(state, wrapper, builtin.name, 2);
+    lua_setfield(state, -2, builtin.name);
+    lua_pop(state, 1);
+}
 void enableLuauFixes() noexcept {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -130,6 +163,22 @@ ScriptHost::ScriptHost() : state_((enableLuauFixes(), lua_newstate(&ScriptHost::
     wrap(state_, LUA_STRLIBNAME, "format", &ScriptHost::luaFormat);
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
+    constexpr std::array<ChargedBuiltin, 11> kCharged{{
+        {LUA_BUFFERLIBNAME, "fill", CostKind::BufferFill},
+        {LUA_BUFFERLIBNAME, "copy", CostKind::BufferCopy},
+        {LUA_TABLIBNAME, "find", CostKind::TableFind},
+        {LUA_TABLIBNAME, "concat", CostKind::TableConcat},
+        {LUA_TABLIBNAME, "move", CostKind::TableMove},
+        {LUA_TABLIBNAME, "clone", CostKind::TableClone},
+        {LUA_TABLIBNAME, "create", CostKind::TableCreate},
+        {LUA_STRLIBNAME, "rep", CostKind::StringRep},
+        {LUA_STRLIBNAME, "reverse", CostKind::StringArg1},
+        {LUA_STRLIBNAME, "upper", CostKind::StringArg1},
+        {LUA_STRLIBNAME, "lower", CostKind::StringArg1},
+    }};
+    for (const ChargedBuiltin& builtin : kCharged) {
+        wrapCharged(state_, builtin, &ScriptHost::luaCharged);
+    }
 
     constexpr std::array<std::pair<const char*, lua_CFunction>, 26> kFunctions{{
         {"get", &ScriptHost::luaGet},
@@ -196,6 +245,9 @@ void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::si
     void* resized = std::realloc(block, newSize);
     if (resized != nullptr) {
         memory = memory - old + newSize;
+        if (newSize > old) {
+            self->allocatedBytes_ += newSize - old;
+        }
     }
     return resized;
 }
@@ -260,6 +312,177 @@ int ScriptHost::luaSplit(lua_State* state) {
     }
     charge(state, searchSteps(haystack, needle));
     return forward(state);
+}
+
+namespace {
+
+/// Saturating `a * b` for unsigned counts.
+[[nodiscard]] std::uint64_t satMul(std::uint64_t a, std::uint64_t b) noexcept {
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    return a > std::numeric_limits<std::uint64_t>::max() / b
+               ? std::numeric_limits<std::uint64_t>::max()
+               : a * b;
+}
+
+[[nodiscard]] std::uint64_t bufferFillSteps(lua_State* state) {
+    std::size_t length = 0;
+    if (lua_tobuffer(state, 1, &length) == nullptr || lua_isnumber(state, 2) == 0) {
+        return 0;
+    }
+    const std::int64_t offset = lua_tointeger(state, 2);
+    if (offset < 0 || !std::cmp_less_equal(offset, length)) {
+        return 0;
+    }
+    const std::size_t remaining = length - static_cast<std::size_t>(offset);
+    const std::int64_t count =
+        lua_isnoneornil(state, 4) ? static_cast<std::int64_t>(remaining) : lua_tointeger(state, 4);
+    if (count <= 0 || !std::cmp_less_equal(count, remaining)) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(count) / kBytesPerStep;
+}
+
+[[nodiscard]] std::uint64_t bufferCopySteps(lua_State* state) {
+    std::size_t targetLength = 0;
+    std::size_t sourceLength = 0;
+    if (lua_tobuffer(state, 1, &targetLength) == nullptr || lua_isnumber(state, 2) == 0 ||
+        lua_tobuffer(state, 3, &sourceLength) == nullptr) {
+        return 0;
+    }
+    const std::int64_t targetOffset = lua_tointeger(state, 2);
+    const std::int64_t sourceOffset = lua_isnoneornil(state, 4) ? 0 : lua_tointeger(state, 4);
+    if (targetOffset < 0 || sourceOffset < 0 || !std::cmp_less_equal(targetOffset, targetLength) ||
+        !std::cmp_less_equal(sourceOffset, sourceLength)) {
+        return 0;
+    }
+    const std::size_t sourceRemaining = sourceLength - static_cast<std::size_t>(sourceOffset);
+    const std::size_t targetRemaining = targetLength - static_cast<std::size_t>(targetOffset);
+    const std::int64_t count = lua_isnoneornil(state, 5)
+                                   ? static_cast<std::int64_t>(sourceRemaining)
+                                   : lua_tointeger(state, 5);
+    if (count <= 0 || !std::cmp_less_equal(count, sourceRemaining) ||
+        !std::cmp_less_equal(count, targetRemaining)) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(count) / kBytesPerStep;
+}
+
+[[nodiscard]] std::uint64_t tableFindSteps(lua_State* state) {
+    if (!lua_istable(state, 1)) {
+        return 0;
+    }
+    const auto length = static_cast<std::int64_t>(lua_objlen(state, 1));
+    const std::int64_t init = lua_isnoneornil(state, 3) ? 1 : lua_tointeger(state, 3);
+    if (init < 1 || length < init) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(length - init + 1) / kElementsPerStep;
+}
+
+[[nodiscard]] std::uint64_t tableConcatSteps(lua_State* state) {
+    if (!lua_istable(state, 1)) {
+        return 0;
+    }
+    std::size_t separatorLength = 0;
+    if (!lua_isnoneornil(state, 2) && lua_isstring(state, 2) != 0) {
+        lua_tolstring(state, 2, &separatorLength);
+    }
+    const std::int64_t first = lua_isnoneornil(state, 3) ? 1 : lua_tointeger(state, 3);
+    const std::int64_t last = lua_isnoneornil(state, 4)
+                                  ? static_cast<std::int64_t>(lua_objlen(state, 1))
+                                  : lua_tointeger(state, 4);
+    if (last < first) {
+        return 0;
+    }
+    const std::uint64_t count = static_cast<std::uint64_t>(last - first) + 1U;
+    return (count / kElementsPerStep) + (satMul(count - 1U, separatorLength) / kBytesPerStep);
+}
+
+[[nodiscard]] std::uint64_t tableMoveSteps(lua_State* state) {
+    if (!lua_istable(state, 1) || lua_isnumber(state, 2) == 0 || lua_isnumber(state, 3) == 0) {
+        return 0;
+    }
+    const std::int64_t first = lua_tointeger(state, 2);
+    const std::int64_t last = lua_tointeger(state, 3);
+    if (last < first) {
+        return 0;
+    }
+    return (static_cast<std::uint64_t>(last - first) + 1U) / kElementsPerStep;
+}
+
+[[nodiscard]] std::uint64_t tableCreateSteps(lua_State* state) {
+    if (lua_isnumber(state, 1) == 0) {
+        return 0;
+    }
+    const std::int64_t count = lua_tointeger(state, 1);
+    return count > 0 ? static_cast<std::uint64_t>(count) / kElementsPerStep : 0;
+}
+
+[[nodiscard]] std::uint64_t stringRepSteps(lua_State* state) {
+    if (lua_isstring(state, 1) == 0 || lua_isnumber(state, 2) == 0) {
+        return 0;
+    }
+    std::size_t length = 0;
+    lua_tolstring(state, 1, &length);
+    const std::int64_t count = lua_tointeger(state, 2);
+    if (count <= 0) {
+        return 0;
+    }
+    return satMul(static_cast<std::uint64_t>(count), length) / kBytesPerStep;
+}
+
+[[nodiscard]] std::uint64_t stringArg1Steps(lua_State* state) {
+    if (lua_isstring(state, 1) == 0) {
+        return 0;
+    }
+    std::size_t length = 0;
+    lua_tolstring(state, 1, &length);
+    return length / kBytesPerStep;
+}
+
+[[nodiscard]] std::uint64_t preCallSteps(lua_State* state, CostKind kind) {
+    switch (kind) {
+    case CostKind::BufferFill:
+        return bufferFillSteps(state);
+    case CostKind::BufferCopy:
+        return bufferCopySteps(state);
+    case CostKind::TableFind:
+        return tableFindSteps(state);
+    case CostKind::TableConcat:
+        return tableConcatSteps(state);
+    case CostKind::TableMove:
+        return tableMoveSteps(state);
+    case CostKind::TableClone:
+        return lua_istable(state, 1)
+                   ? static_cast<std::uint64_t>(lua_objlen(state, 1)) / kElementsPerStep
+                   : 0;
+    case CostKind::TableCreate:
+        return tableCreateSteps(state);
+    case CostKind::StringRep:
+        return stringRepSteps(state);
+    case CostKind::StringArg1:
+        return stringArg1Steps(state);
+    }
+    KAGAMI_ASSERT(false, "unhandled charged Luau builtin");
+    return 0;
+}
+
+} // namespace
+
+int ScriptHost::luaCharged(lua_State* state) {
+    const auto kind = static_cast<CostKind>(lua_tointeger(state, lua_upvalueindex(2)));
+    charge(state, preCallSteps(state, kind));
+    const ScriptHost& host = hostOf(state);
+    const std::uint64_t allocatedBefore = host.allocatedBytes_;
+    const int results = forward(state);
+    if (kind == CostKind::TableClone) {
+        charge(state, (host.allocatedBytes_ - allocatedBefore) / kBytesPerStep);
+    } else if (kind == CostKind::TableConcat && results > 0 && lua_type(state, -1) == LUA_TSTRING) {
+        charge(state, static_cast<std::uint64_t>(lua_objlen(state, -1)) / kBytesPerStep);
+    }
+    return results;
 }
 
 } // namespace kagami::runtime

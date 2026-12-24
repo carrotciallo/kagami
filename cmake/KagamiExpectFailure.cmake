@@ -3,7 +3,9 @@
 # output must match the EXPECT regular expression. Used for abort paths such as KAGAMI_ASSERT,
 # which ctest alone would report as a crash.
 #
-#   cmake -DRUN=<exe;args...> -DEXPECT=<regex> -P KagamiExpectFailure.cmake
+# With FILE, the command writes that file, which must match too.
+#
+#   cmake -DRUN=<exe;args...> -DEXPECT=<regex> [-DFILE=<path>] -P KagamiExpectFailure.cmake
 
 if(NOT DEFINED RUN OR NOT DEFINED EXPECT)
     message(FATAL_ERROR "KagamiExpectFailure: RUN and EXPECT are required.")
@@ -14,5 +16,11 @@ if(_result EQUAL 0)
 endif()
 if(NOT "${_out}${_err}" MATCHES "${EXPECT}")
     message(FATAL_ERROR "Output does not match '${EXPECT}':\n${_out}${_err}")
+endif()
+if(DEFINED FILE)
+    file(READ "${FILE}" _text)
+    if(NOT _text MATCHES "${EXPECT}")
+        message(FATAL_ERROR "${FILE} does not match '${EXPECT}':\n${_text}")
+    endif()
 endif()
 message(STATUS "Failed as expected (${_result}).")

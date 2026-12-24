@@ -53,7 +53,7 @@ physics::BodyDesc box(const Vec3d& position, const Vec3& halfExtents,
 
 void step(physics::World& world, int ticks, std::span<const physics::CharacterMove> moves = {}) {
     for (int tick = 0; tick < ticks; ++tick) {
-        world.step(kDt, moves);
+        REQUIRE(world.step(kDt, moves).has_value());
     }
 }
 
@@ -165,8 +165,8 @@ TEST_CASE("a motor opens a door and a platform carries a character, near and far
     float widest = 0.0F;
     double farthest = 0.0;
     for (int tick = 0; tick < 600; ++tick) {
-        here.step(kDt, {});
-        there.step(kDt, {});
+        REQUIRE(here.step(kDt, {}).has_value());
+        REQUIRE(there.step(kDt, {}).has_value());
         for (const BodyId body : near.bodies) {
             worst = std::max(worst, distance(here.bodyState(body).pose.position,
                                              there.bodyState(body).pose.position - far.origin));
@@ -209,7 +209,7 @@ TEST_CASE("joints do not depend on the workers, and a rollback resumes them") {
     std::vector<std::vector<std::byte>> history;
     for (int tick = 0; tick < 240; ++tick) {
         history.push_back(save(world));
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
     }
     const std::vector<std::byte> last = save(world);
     SUBCASE("four workers") {

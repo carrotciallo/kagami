@@ -22,6 +22,20 @@ if(MSVC)
     string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 endif()
 
+# Shipped programs name no path of this machine and need no Visual C++ runtime. Their symbols go to a
+# file of their own (KagamiGame.cmake). For third-party code too.
+if(KAGAMI_SHIPPING AND MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+    cmake_path(NATIVE_PATH PROJECT_SOURCE_DIR _native_source)
+    add_compile_options(/Zi "/d1trimfile:${_native_source}\\")
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:%_PDB%)
+elseif(KAGAMI_SHIPPING)
+    file(REAL_PATH "${PROJECT_BINARY_DIR}" _real_binary)
+    # The last one that matches wins, and the build tree may lie in the source tree.
+    add_compile_options(-g1 "-ffile-prefix-map=${PROJECT_SOURCE_DIR}/="
+        "-ffile-prefix-map=${PROJECT_BINARY_DIR}/=" "-ffile-prefix-map=${_real_binary}/=")
+endif()
+
 # Sanitizers apply to every target, including third-party code, so instrumentation is consistent.
 if(KAGAMI_SANITIZER)
     if(MSVC)

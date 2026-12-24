@@ -26,7 +26,7 @@ Prerequisites: Roadmap Phases 0–3 complete.
 - A closed room (walls, floor, ceiling, one window opening) plus 3–6 static glTF sample models and one continuously rotating object driven by the fixed-step simulation (exercises motion vectors and TLAS updates).
 - Lights: one directional sun through the window (`lx`), one spot light (`cd`, authored in `lm`), one emissive panel (nits). Conversions per Charter §4.
 - Test scenes: a Lambertian furnace sphere in a uniform environment; an analytic lighting plane; the room translated 100 km from the origin.
-- Sample assets come only from `CC0-1.0` or `CC-BY-4.0` sources, recorded in `assets/LICENSES.md`, each file under 5 MB.
+- Sample assets come only from `CC0-1.0` or `CC-BY-4.0` sources, recorded in `assets/licenses.json`, each file under 5 MB.
 
 ### 3.2 Rendering (in)
 - Mesh-shaded Visibility Buffer: task/mesh shaders, per-meshlet frustum + backface-cone culling; writes IDs, Reverse-Z depth and motion vectors.

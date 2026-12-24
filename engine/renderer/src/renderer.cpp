@@ -370,7 +370,7 @@ std::uint32_t Renderer::triangleCount(MeshId mesh) const {
     return resource != nullptr ? resource->triangleCount : 0;
 }
 
-Result<bool> Renderer::pipelinesReady() {
+Result<PipelineProgress> Renderer::pipelineProgress() {
     return impl_->pollPipelines();
 }
 

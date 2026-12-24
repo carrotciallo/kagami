@@ -385,9 +385,13 @@ struct Device::Impl {
     [[nodiscard]] std::unique_lock<std::mutex> lockPipelineBuild();
     Result<VkPipeline> buildComputePipeline(const ComputePipelineDesc& desc);
     Result<VkPipeline> buildMeshPipeline(const MeshPipelineDesc& desc);
-    Result<void> loadPipelineCache();
     /// Frees the build jobs of async pipelines whose job has finished.
     void reapPipelineJobs();
+
+    // pipeline_cache.cpp
+    Result<void> loadPipelineCache();
+    /// Called on the thread that built the pipeline.
+    void countPipeline(const VkPipelineCreationFeedback& feedback);
 
     // swapchain.cpp
     /// Returns false, building nothing, while the surface has a zero extent (minimized).
@@ -450,6 +454,10 @@ struct Device::Impl {
     VkDescriptorSet bindlessSet = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    bool pipelineCacheLoaded = false;              ///< From the file.
+    std::atomic<bool> pipelineCacheChanged{false}; ///< Since it was loaded or saved.
+    std::atomic<std::uint32_t> pipelinesBuilt{0};
+    std::atomic<std::uint32_t> pipelineCacheHits{0};
     bool serializePipelineBuilds = false;
     std::mutex gpuAssistedPipelineMutex;
     SlotAllocator sampledSlots;

@@ -205,7 +205,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(window.error());
     }
     v.window = std::move(*window);
-    auto sound = app::openSound(*v.jobs);
+    auto sound = app::openSound(*v.jobs, KAGAMI_DEFAULT_HRTF);
     if (!sound) {
         return std::unexpected(sound.error());
     }
