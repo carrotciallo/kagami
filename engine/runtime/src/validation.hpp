@@ -49,9 +49,12 @@ inline constexpr float kMaxSoundGain = 16.0F;
 inline constexpr float kMinSoundDistance = 0.01F;
 inline constexpr float kMaxSoundDistance = 1.0e4F;
 [[nodiscard]] Result<void> validateAudioSource(const AudioSource& source);
+[[nodiscard]] Result<void> validateAudioMix(const AudioMix& mix);
+/// Whether `name` fits Music::state.
+[[nodiscard]] bool validMusicState(std::string_view name) noexcept;
 /// Keys are not 0, and no two of `keys` are equal.
 [[nodiscard]] Result<void> validateKeys(std::vector<std::uint32_t> keys);
-/// The scene boundary validates resources this way: Fog has no command of its own.
+/// Fog has no command of its own: only the scene boundary validates it.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
 
 } // namespace kagami::runtime

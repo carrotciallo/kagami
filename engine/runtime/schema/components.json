@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 24,
+  "version": 25,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -82,6 +82,14 @@
      "values": [
        {"name": "Loop", "doc": "The clip or sound repeats."},
        {"name": "Once", "doc": "The first or last pose holds; a sound is silent."}
+     ]},
+    {"name": "AudioBus", "doc": "What a sound belongs to (docs/gameplay.md §8). AudioMix has a gain for each.",
+     "values": [
+       {"name": "Music"},
+       {"name": "Ambience"},
+       {"name": "Effects"},
+       {"name": "Voice", "doc": "Speech; the music and the ambience fall while it plays."},
+       {"name": "Ui"}
      ]},
     {"name": "CameraRigKind", "doc": "CameraRig::kind.",
      "values": [
@@ -278,14 +286,15 @@
     ]},
     {"name": "AudioSource", "component": true, "doc": "Plays a sound (docs/audio.md §6).",
      "fields": [
-      {"name": "sound", "type": "guid", "doc": "Manifest GUID of a sound; null is silent."},
+      {"name": "sound", "type": "guid", "doc": "Manifest GUID of a sound or sound cue; null is silent."},
       {"name": "time", "type": "double", "default": 0, "doc": "Seconds into the sound; while playing, every tick adds pitch / 60. Not wrapped: it keeps growing over the loops and past the end."},
       {"name": "gain", "type": "float", "default": 1, "doc": "Linear, in [0, 16]."},
       {"name": "pitch", "type": "float", "default": 1, "doc": "Playback rate, in [0.25, 4]."},
       {"name": "minDistance", "type": "float", "default": 1, "doc": "Meters, in [0.01, 10000]: the sound fades with distance beyond it. Spatial only."},
       {"name": "playing", "type": "uint32", "default": 1, "doc": "0: silent, and its time stands still."},
       {"name": "spatial", "type": "uint32", "default": 1, "doc": "1: heard from the entity's Transform; 0: at the listener's ears (music, interface)."},
-      {"name": "playback", "type": "Playback", "default": "Loop"}
+      {"name": "playback", "type": "Playback", "default": "Loop"},
+      {"name": "bus", "type": "AudioBus", "default": "Effects", "doc": "A sound cue has its own, and its own minDistance."}
     ]},
     {"name": "Persistent", "component": true, "doc": "Transform and ScriptState of the entity belong to a saved game (docs/gameplay.md §5).",
      "fields": [
@@ -394,6 +403,23 @@
       {"name": "elapsed", "type": "float", "default": 0, "doc": "Seconds since the entity became the view."},
       {"name": "duration", "type": "float", "default": 0, "doc": "Seconds that the blend takes."},
       {"name": "from", "type": "Camera", "doc": "What was shown when it began."}
+    ]},
+    {"name": "AudioMix", "resource": true, "doc": "Linear gains of the buses, each in [0, 4] (docs/gameplay.md §8).",
+     "fields": [
+      {"name": "music", "type": "float", "default": 1},
+      {"name": "ambience", "type": "float", "default": 1},
+      {"name": "effects", "type": "float", "default": 1},
+      {"name": "voice", "type": "float", "default": 1},
+      {"name": "ui", "type": "float", "default": 1},
+      {"name": "duck", "type": "float", "default": 0.5, "doc": "In [0, 1]: the part of their gain that music and ambience lose while something plays on the bus Voice."}
+    ]},
+    {"name": "Music", "resource": true, "doc": "The music that plays (docs/gameplay.md §8). Loading sets the ticks and previousState; their values in a scene file do not count.",
+     "fields": [
+      {"name": "asset", "type": "guid", "doc": "Manifest GUID of music; null is silent."},
+      {"name": "state", "type": "string64", "doc": "Name of a state of it; empty is the first."},
+      {"name": "previousState", "type": "string64", "doc": "What plays until the bar line after changeTick."},
+      {"name": "startTick", "type": "uint64", "default": 0, "doc": "When all states began to run."},
+      {"name": "changeTick", "type": "uint64", "default": 0}
     ]},
     {"name": "Level", "resource": true, "doc": "The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.",
      "fields": [

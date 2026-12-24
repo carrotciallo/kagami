@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace kagami::audio {
 
@@ -46,6 +47,12 @@ struct PlayDesc {
     bool spatial = true;
 };
 
+struct VoiceStart {
+    std::shared_ptr<const Sound> sound;
+    PlayDesc desc;
+    VoiceParams params;
+};
+
 /// Never reused.
 enum class VoiceId : std::uint64_t {};
 
@@ -67,6 +74,9 @@ public:
     /// use. A voice is free again once the audio thread ended it.
     [[nodiscard]] Result<VoiceId> play(std::shared_ptr<const Sound> sound, const PlayDesc& desc,
                                        const VoiceParams& params);
+    /// Voices that begin in the same block: looping sounds of one length and format stay in phase.
+    /// Fails without a change when there are not enough voices.
+    [[nodiscard]] Result<std::vector<VoiceId>> play(std::span<const VoiceStart> starts);
     /// No effect on a voice that ended.
     void set(VoiceId voice, const VoiceParams& params);
     /// Fades the voice out within a block.

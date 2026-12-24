@@ -43,6 +43,7 @@ enum class Handler : std::uint8_t {
     SpawnPrefab,
     LoadLevel,
     Animate,
+    PlayMusic,
     SendMessage,
     Step,
     DescribeUi,

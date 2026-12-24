@@ -144,7 +144,10 @@ private:
     static int luaContacts(lua_State* state);
     static int luaCharacter(lua_State* state);
     static int luaImpulse(lua_State* state);
-    static int luaPlaySound(lua_State* state); // script_sound.cpp
+    // script_sound.cpp
+    static int luaPlaySound(lua_State* state);
+    static int luaMix(lua_State* state);
+    static int luaMusic(lua_State* state);
     // script_entities.cpp
     static int luaFindEntity(lua_State* state);
     static int luaSpawn(lua_State* state);
@@ -201,6 +204,8 @@ private:
     std::vector<std::byte> writeBytes_;
     std::vector<Impulse> impulses_;
     std::vector<SoundStart> sounds_;
+    std::optional<AudioMix> mix_;
+    std::optional<SetMusic> music_;
     std::vector<Teleport> teleports_;
     std::vector<Spawn> spawns_;
     std::vector<Entity> removals_;

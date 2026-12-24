@@ -396,6 +396,24 @@ Result<std::shared_ptr<const audio::Sound>> AssetLibrary::loadSound(const Guid& 
         });
 }
 
+Result<SoundCue> AssetLibrary::loadSoundCue(const Guid& guid) const {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return makeError(ErrorCode::NotFound, "sound cue not in the manifest: " + toString(guid));
+    }
+    return readArtifact(directory_, *entry, cooked::AssetType::SoundCue)
+        .and_then([](const std::vector<std::byte>& bytes) { return readCue(bytes); });
+}
+
+Result<MusicPiece> AssetLibrary::loadMusic(const Guid& guid) const {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return makeError(ErrorCode::NotFound, "music not in the manifest: " + toString(guid));
+    }
+    return readArtifact(directory_, *entry, cooked::AssetType::Music)
+        .and_then([](const std::vector<std::byte>& bytes) { return readMusicPiece(bytes); });
+}
+
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                                    const cooked::ManifestEntry& model) {
     auto bytes = readArtifact(directory_, model, cooked::AssetType::Model);
@@ -571,7 +589,9 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::MotionGraph:
             case cooked::AssetType::Sequence: // Loaded by SimulationLibrary, like the four
                                               // above.
-            case cooked::AssetType::Sound:    // Loaded when something plays it.
+            case cooked::AssetType::Sound:    // Loaded when something plays it, like the two below.
+            case cooked::AssetType::SoundCue:
+            case cooked::AssetType::Music:
                 break;
             case cooked::AssetType::Animation:
             case cooked::AssetType::Mesh:

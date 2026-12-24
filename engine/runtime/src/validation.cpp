@@ -212,6 +212,9 @@ Result<void> validateLoaded(const Registry& registry) {
     if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
         return camera;
     }
+    if (auto mix = validateAudioMix(registry.resource<AudioMix>()); !mix) {
+        return mix;
+    }
     bool sun = false;
     for (const Entity e : registry.entities()) {
         if (auto valid = validateEntity(registry, e); !valid) {
@@ -350,6 +353,23 @@ Result<void> validateAudioSource(const AudioSource& source) {
         return makeError(ErrorCode::InvalidArgument, "playing and spatial are 0 or 1");
     }
     return {};
+}
+
+Result<void> validateAudioMix(const AudioMix& mix) {
+    static constexpr float kMaxBusGain = 4.0F;
+    const bool valid =
+        std::ranges::all_of(std::array{mix.music, mix.ambience, mix.effects, mix.voice, mix.ui},
+                            [](float gain) { return gain >= 0.0F && gain <= kMaxBusGain; }) &&
+        mix.duck >= 0.0F && mix.duck <= 1.0F;
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "an AudioMix has gains in [0, 4] and duck in [0, 1]");
+    }
+    return {};
+}
+
+bool validMusicState(std::string_view name) noexcept {
+    return name.size() < sizeof(Music::state) && !name.contains('\0');
 }
 
 Result<void> validateDecal(const Decal& decal) {

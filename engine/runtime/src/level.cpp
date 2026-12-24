@@ -3,6 +3,7 @@
 
 #include "camera.hpp"
 #include "physics_sync.hpp"
+#include "soundtrack.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -76,7 +77,7 @@ Result<void> validateLevel(const Registry& registry, const Registry& scene,
 }
 
 Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message>& messages,
-                 const Registry& scene, const LoadLevel& command) {
+                 const Registry& scene, const LoadLevel& command, std::uint64_t tick) {
     const auto kept = [&command](Entity entity) {
         return std::ranges::contains(command.keep, entity);
     };
@@ -89,9 +90,11 @@ Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message
     }
     // Scripts run and characters move in index order: keep that of the scene.
     registry.sortFree();
+    const Music playing = registry.resource<Music>();
     for (std::uint32_t id = 0; id < kResourceCount; ++id) {
         std::memcpy(registry.resource(id), scene.resource(id), kResources[id].info->size);
     }
+    startMusic(registry.resource<Music>(), playing, tick);
     registry.resource<Level>().scene = command.scene;
     const Entity first =
         spawnPrefab(registry, physics, scene, SpawnPrefab{.prefab = command.scene});

@@ -104,7 +104,7 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 # --- asset cooker --------------------------------------------------------------------------------
 
-add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph_test.cpp tools/cook_timeline_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
+add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph_test.cpp tools/cook_timeline_test.cpp tools/cook_sound_assets_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp tools/cook_script_test.cpp)
@@ -325,7 +325,7 @@ add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.c
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
     runtime/character_test.cpp runtime/collision_test.cpp runtime/framework_test.cpp
     runtime/joint_test.cpp runtime/level_test.cpp runtime/motion_test.cpp runtime/camera_test.cpp runtime/sequence_test.cpp
-    runtime/audio_player_test.cpp)
+    runtime/audio_player_test.cpp runtime/soundtrack_test.cpp)
 target_compile_definitions(kagami_runtime_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 target_include_directories(kagami_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")

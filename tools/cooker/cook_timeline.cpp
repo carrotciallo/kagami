@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cook_timeline.hpp"
 
+#include "cook_sound_assets.hpp"
 #include "json_members.hpp"
 
 #include <algorithm>
@@ -96,13 +97,14 @@ using runtime::Timeline;
 }
 
 [[nodiscard]] Result<Timeline::Sound> parseSound(const yyjson_val* json, const std::string& path) {
-    Members m(json, path, {"time", "sound", "gain", "pitch", "minDistance", "spatial"});
+    Members m(json, path, {"time", "sound", "gain", "pitch", "minDistance", "bus", "spatial"});
     const std::optional<Guid> sound = parseGuid(m.text("sound"));
     const Timeline::Sound key{.time = timeOf(m),
                               .sound = sound.value_or(Guid{}),
                               .gain = m.number("gain", 1.0F),
                               .pitch = m.number("pitch", 1.0F),
                               .minDistance = m.number("minDistance", 1.0F),
+                              .bus = busOf(m),
                               .spatial = m.flag("spatial", true)};
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());

@@ -217,6 +217,28 @@ ToolOutput Session::animate(const ToolCall& call) {
     return idResult(apply(runtime::SetAnimationGraph{.entity = *entity, .graph = next}));
 }
 
+ToolOutput Session::playMusic(const ToolCall& call) {
+    runtime::SetMusic command{.state = std::string(json::string(call.args, "state").value_or(""))};
+    if (yyjson_obj_get(call.args, "music") != nullptr) {
+        const auto text = json::string(call.args, "music");
+        const auto guid =
+            text ? assetNamed(targets_.assets->manifest(), AssetType::Music, *text) : std::nullopt;
+        if (!guid) {
+            return toolError("music must be the GUID or the unique name of one of scene_describe");
+        }
+        const auto piece = targets_.assets->loadMusic(*guid);
+        if (!piece) {
+            return toolError(piece.error().message);
+        }
+        if (piece->find(command.state) == nullptr) {
+            return toolError(std::format("the states of the music are {}",
+                                         listed(piece->states, &runtime::MusicPiece::State::name)));
+        }
+        command.asset = *guid;
+    }
+    return idResult(apply(command));
+}
+
 ToolOutput Session::sendMessage(const ToolCall& call) {
     const auto entity = entityNamed(yyjson_obj_get(call.args, "id"), targets_.world->registry());
     if (!entity) {

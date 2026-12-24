@@ -11,7 +11,7 @@ from [RFC 0004 §7](./rfc/0004-showcase-game.md).
 | G1 | Levels: load and unload, loading screen, saved state | CPU tests, viewer |
 | G2 | Clip events and root motion; animation graphs with blending; two-bone and foot IK | CPU and GPU tests |
 | G3 | Cameras: follow, orbit and diorama rigs with collision; sequences | CPU tests |
-| G4 | Gameplay audio: buses, sound events, music states | CPU tests |
+| G4 | Gameplay audio: buses, sound cues, music states | CPU tests |
 | G5 | Application UI: cooked fonts with fallback chains, images, ellipsis | CPU and GPU tests |
 | G6 | Navigation: cooked navmeshes, path queries, steering, rebuilds | CPU tests |
 | G7 | Gray-box diorama that uses all of it, docs, phase close | All gates of §10 |
@@ -287,7 +287,7 @@ bend from the pose.
 | `transform` | `position`, `rotation` or both. For entities without physics and kinematic bodies |
 | `lens` | `verticalFov`, `focusDistance`, `ev100` of the entity's `VirtualCamera`, any of them |
 | `animation` | `clip`, `speed`, `loop` for an `Animator`, or `state` and `fade` for an `AnimationGraph` |
-| `sound` | A sound at the entity, or with `"spatial": false` at the listener, with `gain`, `pitch`, `minDistance` |
+| `sound` | A sound at the entity, or with `"spatial": false` at the listener, with `gain`, `pitch`, `minDistance`, `bus` |
 | `message` | `name` and `value`, sent to the entity's script (§3) |
 
 - Keys ascend in time. `ease` (`step`, `linear`, `smooth`; `linear` by default) says how a `transform` or `lens`
@@ -311,23 +311,64 @@ bend from the pose.
 
 ## 8. Gameplay audio (G4)
 
-- **Buses**: `Music`, `Ambience`, `Effects`, `Voice`, `Interface`, all into the master. `AudioSource.bus`
-  selects one. The resource `AudioMix` holds a gain per bus and `duck`: how far the music and the
-  ambience fall while something plays on `Voice`. The mixer smooths all of them. The volume settings of the player are
-  another factor, set by the application and not part of the state. The gain of the bus counts when the
-  player ranks voices.
-- **Sound events**: an asset `<name>.sound.json`: variants with weights, ranges of gain and pitch, bus,
-  `minDistance`, `maxInstances` and `cooldown`. Whatever takes the GUID of a sound takes that of a
-  sound event. The audio player picks the variant, not the tick: from a generator seeded by the start tick,
-  the source and the number of the start within its tick, so that a replay sounds the same. The
-  cooldown counts ticks.
-- **Music**: an asset `<name>.music.json` with a tempo, beats per bar and named states, each a looping sound and
-  a gain. The resource `Music {asset, state, startTick, previousState, changeTick}` selects one. All states start
-  together at `startTick` and keep running, those that are not selected at the gain 0, so states of equal
-  length stay in phase without a scheduled start. A change fades over at the next bar line, to within
-  one update of the player.
-- Luau sets both with `kagami.mix({Music = 0.5})` and `kagami.music(guid, state)`; the commands are
-  `SetAudioMix` and `SetMusic`.
+### 8.1 Buses
+
+- `Music`, `Ambience`, `Effects`, `Voice` and `Ui`, all into the master. `AudioSource.bus`, the option
+  `bus` of `kagami.play_sound` and of a sound key of a sequence select one; the default is `Effects`.
+- The resource `AudioMix` holds a gain per bus and `duck`: the part of their gain that music and ambience
+  lose while something is heard on `Voice`. They fall within 0.2 s and rise within 0.6 s.
+- The audio player multiplies the gain of the bus into that of the voice, and the mixer smooths it. So it
+  counts when the player ranks voices, and a bus at 0 takes none. The volume settings of the
+  player will be another factor there, set by the application (§9) and not part of the state.
+- Luau: `kagami.mix({music = 0.5, duck = 0.8})` sets the fields it names. Command: `SetAudioMix`. MCP:
+  `audio_mix_set`.
+
+### 8.2 Sound cues
+
+`<name>.sound.json` cooks to a `.kcue`. Whatever takes the GUID of a sound takes that of a cue:
+`AudioSource`, `kagami.play_sound` and sequences.
+
+```json
+{
+  "variants": [{"sound": "<guid>", "weight": 2}, {"sound": "<guid>"}],
+  "gain": [0.8, 1], "pitch": [0.95, 1.05], "bus": "Effects", "minDistance": 2,
+  "maxInstances": 4, "cooldown": 0.05
+}
+```
+
+- `gain` and `pitch` are ranges and multiply those of what plays the cue. `bus` and `minDistance` replace
+  them.
+- The audio player chooses, not the tick: the state holds the GUID of the cue only. The choice comes from
+  a generator seeded by the start tick, and by the entity or by the number of the start within its tick. So a
+  replay sounds the same.
+- An `AudioSource` keeps its choice until its time goes back, it names another sound, or it stops playing. Its time runs at the
+  pitch of the component; the pitch of the variant comes on top.
+- `maxInstances` and `cooldown` (seconds, counted in ticks) concern started sounds, not an `AudioSource`.
+  One more than `maxInstances` ends the oldest; a start within `cooldown` of the last is dropped.
+
+### 8.3 Music
+
+`<name>.music.json` cooks to a `.kmusic`: up to 8 named states, each a looping sound.
+
+```json
+{
+  "tempo": 120, "beatsPerBar": 4, "fade": 1,
+  "states": [{"name": "calm", "sound": "<guid>"}, {"name": "tense", "sound": "<guid>", "gain": 0.8}]
+}
+```
+
+- The resource `Music {asset, state, previousState, startTick, changeTick}` says what plays. `SetMusic
+  {asset, state}` starts another asset from its beginning, changes the state of the same one, or does
+  nothing when that state plays already; a script may call it in every tick. A null asset ends the music.
+- All states run from `startTick` on, those that are not heard at the gain 0. The mixer starts their voices in
+  one block and the player restarts all or none, so states of one length and format stay in phase.
+- A change fades over within `fade` seconds from the next bar line on, to within one update of the player
+  (gate P-music). Before the bar line a further change only replaces the goal. Another asset starts at once, while the last one fades out.
+- A level takes `Music` from its scene (§5). With the asset that plays already it goes on, and only the state
+  changes.
+- The clock of music is the tick: it pauses with the world.
+- Luau: `kagami.music(guid, state)`, and `kagami.music()` for the end. MCP: `music_play`.
+- A state that the asset does not have is silent, with a warning in the log; ticks do not read `.kmusic`.
 
 ## 9. Application UI and navigation (G5, G6)
 

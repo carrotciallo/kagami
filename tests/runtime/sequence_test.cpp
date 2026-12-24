@@ -39,7 +39,7 @@ Timeline intro() {
          .placements = {{.time = 0.0F, .position = Vec3d{0.0, 0.0, 0.0}, .ease = Ease::Smooth},
                         {.time = 1.0F, .position = Vec3d{0.0, 2.0, 0.0}, .ease = Ease::Step},
                         {.time = 1.5F, .position = Vec3d{0.0, 0.0, 0.0}}},
-         .sounds = {{.time = 1.0F, .sound = kBell, .gain = 0.5F}},
+         .sounds = {{.time = 1.0F, .sound = kBell, .gain = 0.5F, .bus = AudioBus::Voice}},
          .cues = {{.time = 0.0F, .name = "begin", .value = 1.0},
                   {.time = 2.0F, .name = "late", .value = 100.0}}});
     out.tracks.push_back({.entity = "walker",
@@ -167,6 +167,7 @@ TEST_CASE("a sequence places, animates, sounds and sends, then ends") {
     REQUIRE(sounds.size() == 1);
     CHECK(sounds[0].sound == kBell);
     CHECK(sounds[0].gain == 0.5F);
+    CHECK(sounds[0].bus == AudioBus::Voice);
     CHECK(sounds[0].position.value_or(Vec3d{}).y == 2.0);
 
     const std::uint32_t teleports = world.registry().get<PreviousTransform>(stage.door)->teleports;

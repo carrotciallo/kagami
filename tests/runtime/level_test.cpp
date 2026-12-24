@@ -47,7 +47,8 @@ void writeScenes(const std::filesystem::path& directory) {
             "Transform": {{"position": [0.2, {}, 0]}}, "RigidBody": {{"motion": "Dynamic"}}}}}})",
                              10 + i, i, 1.0 + (1.1 * i));
     }
-    scene(kHall, R"("Camera": {"position": [0, 2, 9]}, "Environment": {"radiance": [1, 2, 3]})",
+    scene(kHall, R"("Camera": {"position": [0, 2, 9]}, "Environment": {"radiance": [1, 2, 3]},
+            "Music": {"asset": "00000000-0000-0008-0000-000000000001", "startTick": 9})",
           std::format(R"({{"id": 1, "components": {{"Name": {{"value": "floor"}},
                   "Transform": {{}},
                   "RigidBody": {{"motion": "Static", "halfExtents": [9, 0.5, 9]}}}}}},
@@ -59,7 +60,9 @@ void writeScenes(const std::filesystem::path& directory) {
                   "Transform": {{"position": [6, 1, 0]}}, "Persistent": {{"key": 2}}}}}}{})",
                       toString(kCounter), boxes),
           {kCounter});
-    scene(kYard, "", R"({"id": 1, "components": {"Name": {"value": "gate"}, "Transform": {}}})",
+    scene(kYard, R"("Music": {"asset": "00000000-0000-0008-0000-000000000001", "state": "night"},
+            "AudioMix": {"music": 0.5})",
+          R"({"id": 1, "components": {"Name": {"value": "gate"}, "Transform": {}}})",
           {kHall, kCoin});
     scene(kCoin, "", R"({"id": 1, "components": {"Name": {"value": "coin"}, "Transform": {}}})");
     scene(kSunny, "", R"({"id": 1, "components": {"Transform": {}, "Light": {"kind": "Sun"},
@@ -135,6 +138,22 @@ std::vector<std::vector<std::byte>> contents(const Registry& registry) {
         }
     }
     return out;
+}
+
+TEST_CASE_FIXTURE(Levels, "the music of a level goes on in a level with the same") {
+    run(4);
+    apply(LoadLevel{.scene = kHall});
+    const auto& music = world.registry().resource<Music>();
+    CHECK(music.startTick == 4);
+    run(6);
+    apply(LoadLevel{.scene = kYard});
+    CHECK(music.startTick == 4);
+    CHECK(music.changeTick == 10);
+    CHECK(textOf(music.state) == "night");
+    CHECK(textOf(music.previousState).empty());
+    CHECK(world.registry().resource<AudioMix>().music == 0.5F);
+    apply(LoadLevel{.scene = kCoin});
+    CHECK(music.asset.isNull());
 }
 
 TEST_CASE_FIXTURE(Levels, "P-level: a loaded level equals a world made from its scene") {

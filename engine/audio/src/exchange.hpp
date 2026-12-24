@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace kagami::audio {
 
@@ -21,10 +22,18 @@ template <typename T, std::uint32_t N>
 class Ring {
 public:
     void push(const T& item) noexcept {
+        const std::array one{item};
+        push(std::span<const T>(one));
+    }
+    /// The other side sees all of `items` or none.
+    void push(std::span<const T> items) noexcept {
         const std::uint32_t tail = tail_.load(std::memory_order_relaxed);
-        KAGAMI_ASSERT(tail - head_.load(std::memory_order_acquire) < N, "a full audio queue");
-        items_.at(tail % N) = item;
-        tail_.store(tail + 1, std::memory_order_release);
+        KAGAMI_ASSERT(tail - head_.load(std::memory_order_acquire) + items.size() <= N,
+                      "a full audio queue");
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            items_.at((tail + i) % N) = items[i];
+        }
+        tail_.store(tail + static_cast<std::uint32_t>(items.size()), std::memory_order_release);
     }
     [[nodiscard]] std::optional<T> pop() noexcept {
         const std::uint32_t head = head_.load(std::memory_order_relaxed);

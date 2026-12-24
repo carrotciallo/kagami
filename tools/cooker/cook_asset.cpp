@@ -9,6 +9,7 @@
 #include "cook_motion_graph.hpp"
 #include "cook_procmesh.hpp"
 #include "cook_scene.hpp"
+#include "cook_sound_assets.hpp"
 #include "cook_timeline.hpp"
 #include "cook_toon.hpp"
 #include "cooker.hpp"
@@ -73,7 +74,9 @@ enum class SourceKind : std::uint8_t {
     Sound,
     Script,
     MotionGraph,
-    Sequence
+    Sequence,
+    SoundCue,
+    Music
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -108,6 +111,12 @@ enum class SourceKind : std::uint8_t {
     if (name.ends_with(".sequence.json")) {
         return SourceKind::Sequence;
     }
+    if (name.ends_with(".sound.json")) {
+        return SourceKind::SoundCue;
+    }
+    if (name.ends_with(".music.json")) {
+        return SourceKind::Music;
+    }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
 
@@ -137,6 +146,10 @@ enum class SourceKind : std::uint8_t {
         return "kgraph";
     case AssetType::Sequence:
         return "kseq";
+    case AssetType::SoundCue:
+        return "kcue";
+    case AssetType::Music:
+        return "kmusic";
     }
     return "bin";
 }
@@ -592,6 +605,19 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
 }
 
 /// A WAV file; the "sound" object of its meta may choose the "format" (docs/audio.md §6).
+/// Cooks a JSON source into one artifact.
+[[nodiscard]] Result<void> cookJson(Output& out, const Source& source, AssetType type,
+                                    const auto& parse, const auto& write,
+                                    const auto& dependencies) {
+    const auto doc = parseJson(source.bytes, source.path.string());
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    return parse(yyjson_doc_get_root(doc->get())).and_then([&](const auto& asset) {
+        return out.add(source.guid, {}, type, write(asset), dependencies(asset));
+    });
+}
+
 [[nodiscard]] Result<void> cookSound(Output& out, const Source& source) {
     const auto doc = parseJson(source.meta, source.path.string());
     if (!doc) {
@@ -759,29 +785,23 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
             return out.add(source.guid, {}, AssetType::Script, source.bytes);
         });
         break;
-    case SourceKind::MotionGraph: {
-        const auto doc = parseJson(source.bytes, source.path.string());
-        if (!doc) {
-            return std::unexpected(doc.error());
-        }
-        const auto graph = parseMotionGraph(yyjson_doc_get_root(doc->get()));
-        cooked = graph ? out.add(source.guid, {}, AssetType::MotionGraph,
-                                 runtime::writeMotionGraph(*graph))
-                       : std::unexpected(graph.error());
+    case SourceKind::MotionGraph:
+        cooked = cookJson(out, source, AssetType::MotionGraph, parseMotionGraph,
+                          runtime::writeMotionGraph,
+                          [](const runtime::MotionGraph&) { return std::vector<Guid>{}; });
         break;
-    }
-    case SourceKind::Sequence: {
-        const auto doc = parseJson(source.bytes, source.path.string());
-        if (!doc) {
-            return std::unexpected(doc.error());
-        }
-        const auto timeline = parseTimeline(yyjson_doc_get_root(doc->get()));
-        cooked = timeline
-                     ? out.add(source.guid, {}, AssetType::Sequence,
-                               runtime::writeTimeline(*timeline), timelineDependencies(*timeline))
-                     : std::unexpected(timeline.error());
+    case SourceKind::Sequence:
+        cooked = cookJson(out, source, AssetType::Sequence, parseTimeline, runtime::writeTimeline,
+                          timelineDependencies);
         break;
-    }
+    case SourceKind::SoundCue:
+        cooked = cookJson(out, source, AssetType::SoundCue, parseCue, runtime::writeCue,
+                          [](const runtime::SoundCue& cue) { return dependenciesOf(cue); });
+        break;
+    case SourceKind::Music:
+        cooked = cookJson(out, source, AssetType::Music, parseMusicPiece, runtime::writeMusicPiece,
+                          [](const runtime::MusicPiece& piece) { return dependenciesOf(piece); });
+        break;
     }
     if (!cooked) {
         return std::unexpected(
