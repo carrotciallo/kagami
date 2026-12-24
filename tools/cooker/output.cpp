@@ -50,6 +50,8 @@ using runtime::cooked::AssetType;
         return "font";
     case AssetType::FontSet:
         return "kfontset";
+    case AssetType::UiDocument:
+        return "kui";
     }
     return "bin";
 }

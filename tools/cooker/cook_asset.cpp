@@ -22,11 +22,13 @@
 #include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/motion_graph.hpp>
 #include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/ui_document.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -52,7 +54,8 @@ enum class SourceKind : std::uint8_t {
     SoundCue,
     Music,
     Font,
-    FontSet
+    FontSet,
+    UiDocument
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -98,6 +101,9 @@ enum class SourceKind : std::uint8_t {
     }
     if (name.ends_with(".fontset.json")) {
         return SourceKind::FontSet;
+    }
+    if (name.ends_with(".ui.json")) {
+        return SourceKind::UiDocument;
     }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
@@ -170,6 +176,32 @@ resolve(const CookOptions& options, const std::filesystem::path& metaDir, std::s
     return parse(yyjson_doc_get_root(doc->get())).and_then([&](const auto& asset) {
         return out.add(source.guid, {}, type, write(asset), dependencies(asset));
     });
+}
+
+// NOLINTNEXTLINE(misc-no-recursion): the depth of the document, which its reader limits
+void collectImages(const runtime::UiDocumentNode& node, std::set<std::string>& names) {
+    if (!node.desc.image.empty()) {
+        names.insert(node.desc.image);
+    }
+    for (const runtime::UiDocumentNode& child : node.children) {
+        collectImages(child, names);
+    }
+}
+
+/// The textures that the nodes of a UI show, each once.
+[[nodiscard]] Result<std::vector<Guid>> imagesOf(const runtime::UiDocumentNode& root) {
+    std::set<std::string> names;
+    collectImages(root, names);
+    std::vector<Guid> images;
+    for (const std::string& name : names) {
+        const std::optional<Guid> guid = parseGuid(name);
+        if (!guid) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("image: expected a GUID, not '{}'", name));
+        }
+        images.push_back(*guid);
+    }
+    return images;
 }
 
 /// A WAV file; the "sound" object of its meta may choose the "format" (docs/audio.md §6).
@@ -365,6 +397,16 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
     case SourceKind::FontSet:
         cooked = cookJson(out, source, AssetType::FontSet, parseFontSet, runtime::writeFontSet,
                           [](const runtime::FontSet& set) { return dependenciesOf(set); });
+        break;
+    case SourceKind::UiDocument: // Only one that the UI can load.
+        cooked = runtime::parseUiDocument(asText(source.bytes))
+                     .and_then([](const runtime::UiDocument& document) {
+                         return imagesOf(document.root);
+                     })
+                     .and_then([&](std::vector<Guid> images) {
+                         return out.add(source.guid, {}, AssetType::UiDocument, source.bytes,
+                                        std::move(images));
+                     });
         break;
     }
     if (!cooked) {

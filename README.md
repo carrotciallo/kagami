@@ -38,7 +38,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **9a — Animation & GPU Skinning** | glTF skins & clips, deterministic pose evaluation, GPU skinning with per-instance BLAS refits, `Animator` for Luau, MCP & replay ([docs/animation.md](./docs/animation.md)) | Done |
 | **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb & limiter, PipeWire/ALSA/WASAPI outputs, PCM & Opus sounds, `AudioSource` for Luau, MCP & replay, ray-traced occlusion & reflections ([docs/audio.md](./docs/audio.md)) | Done |
 | **9c — Gameplay Foundations** | Prefabs, script events, timers, levels, saved state, animation graphs, root motion, IK, cameras, sequences, gameplay audio, application UI, navigation & a playable gray-box sample ([docs/gameplay.md](./docs/gameplay.md)) | Done |
-| **10a–10b — Export** | Windows parity & standalone export ([docs/shipping.md](./docs/shipping.md)) | In progress: settings and save files are done |
+| **10a–10b — Export** | Windows parity & standalone export ([docs/shipping.md](./docs/shipping.md)) | In progress: settings, save files, the pipeline cache and packages with notices are done; menus and Windows runs are not |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 
@@ -147,6 +147,7 @@ All presets in [CMakePresets.json](./CMakePresets.json):
 | `profile` | Linux | Clang RelWithDebInfo + Tracy |
 | `mingw-cross` | Linux | MinGW-w64 cross-compile (tests run under Wine) |
 | `msvc-dev` | Windows | MSVC Debug |
+| `ship`, `msvc-ship` | Linux, Windows | Packages of games for players, no tests |
 
 ### Mirror-0 Viewer & MCP Server
 
@@ -192,6 +193,9 @@ build/dev/apps/kagami_mirror0 --assets build/dev/assets/acoustics --scene acoust
 # Gray-box gameplay sample: two short levels from scripts and data (docs/gameplay.md §11)
 cmake --build build/dev --target kagami_diorama kagami_diorama_assets
 build/dev/apps/kagami_diorama
+
+# Its package for players, with notices and credits, in build/ship/packages (docs/shipping.md §7)
+cmake --preset ship && cmake --build --preset ship
 ```
 
 ### GPU Validation, Wayland & Diagnostics
@@ -222,10 +226,10 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 ├── engine/      # L0–L5 modules: core, platform, shader_lib, rhi, physics, render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer, kagami_diorama gameplay sample and kagami_render_demo offscreen diagnostics
-├── tools/       # Schema generator (schemac), offline cooker, optional Python denoiser training scripts
+├── tools/       # Schema generator (schemac), offline cooker, exporter of packages, optional Python denoiser training scripts
 ├── assets/      # Source-format sample scenes (Mirror-0, acoustics, diorama), default HRTF; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites (goldens in tests/data/)
-├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
+├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering, SPDX, notices and strip checks
 ├── docs/        # Roadmap, subsystem LLDs, RFCs, and diagnostics guides
 └── .github/     # Hosted CI workflows (Linux Clang/GCC + Windows MSVC + clang-format)
 ```
@@ -268,4 +272,4 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 
 Licensed under the [Apache License, Version 2.0](./LICENSE). Every source file carries an `SPDX-License-Identifier: Apache-2.0` header.
 
-Third-party notices: the optional Wayland protocol XML pin is `wayland-protocols` 1.47 (MIT), fetched from the official release artifact with SHA-256 verification (`COPYING` and per-protocol notices remain in the fetched source); AgX CPU math retains the Godot MIT sigmoid attribution in its header; sample content and bundled fonts are documented in [assets/LICENSES.md](./assets/LICENSES.md).
+Third-party software and its licenses are listed in [cmake/KagamiNotices.json](./cmake/KagamiNotices.json), from which packages of games get their `THIRD_PARTY_NOTICES.txt`; sample content and bundled fonts in [assets/LICENSES.md](./assets/LICENSES.md).

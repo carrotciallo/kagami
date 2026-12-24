@@ -217,7 +217,7 @@ breaking, which libunibreak does not provide, so those scripts stay out of scope
 A fallback chain is an ordered list of `FontId`s that the caller passes to layout and to `UiTree`; no
 system font lookup happens (no `fontconfig`). `UiRuntime` takes the chains from a font set, a cooked
 asset that names the fonts and has a chain per locale ([gameplay.md §9](./gameplay.md#9-application-ui-and-navigation-g5-g6)).
-Adding a locale means adding a font file (OFL-1.1, recorded in `assets/LICENSES.md`) and one chain. The
+Adding a locale means adding a font file (OFL-1.1, recorded in `assets/licenses.json`) and one chain. The
 tests use the fonts of `assets/fonts` in the order Noto Sans → Arabic → Hebrew → SC.
 
 ## 5. IME (`platform`)

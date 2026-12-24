@@ -19,6 +19,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(_kagami_overlay_default OFF)
 endif()
 option(KAGAMI_DEBUG_OVERLAY "Build the Dear ImGui debug overlay" ${_kagami_overlay_default})
+option(KAGAMI_SHIPPING "Build programs for players (docs/shipping.md §6)" OFF)
+if(KAGAMI_SHIPPING AND (KAGAMI_ENABLE_TRACY OR KAGAMI_DEBUG_OVERLAY OR KAGAMI_BUILD_TESTS))
+    message(FATAL_ERROR "KAGAMI_SHIPPING excludes Tracy, the debug overlay and the tests.")
+endif()
 set(KAGAMI_SANITIZER "" CACHE STRING
     "Sanitizers for all targets: empty, 'address;undefined' or 'thread'")
 
@@ -27,6 +31,8 @@ include(KagamiCompilerOptions)
 include(KagamiDependencies)
 include(KagamiSlang)
 include(KagamiModules)
+include(KagamiNotices)
+include(KagamiGame)
 
 # kagami_cook output for assets/mirror0 (tools/CMakeLists.txt: kagami_mirror0_assets).
 set(KAGAMI_MIRROR0_ASSET_DIR "${PROJECT_BINARY_DIR}/assets/mirror0")

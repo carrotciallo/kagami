@@ -409,9 +409,13 @@ endforeach()
 foreach(_option IN ITEMS OVERRIDE_CXX_FLAGS INTERPROCEDURAL_OPTIMIZATION
                          FLOATING_POINT_EXCEPTIONS_ENABLED ENABLE_ALL_WARNINGS ENABLE_OBJECT_STREAM
                          DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE
-                         ENABLE_INSTALL USE_STATIC_MSVC_RUNTIME_LIBRARY GENERATE_DEBUG_SYMBOLS
+                         ENABLE_INSTALL GENERATE_DEBUG_SYMBOLS
                          JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE)
     set(${_option} OFF CACHE BOOL "" FORCE)
+endforeach()
+# The C++ runtime is linked as KagamiCompilerOptions.cmake says: these three set their own.
+foreach(_option IN ITEMS USE_STATIC_MSVC_RUNTIME_LIBRARY OPUS_STATIC_RUNTIME LUAU_STATIC_CRT)
+    set(${_option} ${KAGAMI_SHIPPING} CACHE BOOL "" FORCE)
 endforeach()
 # Collision groups, mask and broad-phase tree in one object layer (docs/physics.md §2.2).
 set(OBJECT_LAYER_BITS 32 CACHE STRING "" FORCE)
@@ -589,7 +593,7 @@ target_compile_definitions(kagami_dr_wav PUBLIC DR_WAV_NO_STDIO)
 # Only Luau.VM and Luau.Compiler are linked; EXCLUDE_FROM_ALL keeps the CLI, analysis and code
 # generation targets out of the default build. Approved 2026-12-09.
 foreach(_option IN ITEMS LUAU_BUILD_CLI LUAU_BUILD_TESTS LUAU_BUILD_WEB LUAU_WERROR
-                         LUAU_BUILD_SHARED LUAU_STATIC_CRT)
+                         LUAU_BUILD_SHARED)
     set(${_option} OFF CACHE BOOL "" FORCE)
 endforeach()
 FetchContent_Declare(kagami_luau
@@ -615,6 +619,10 @@ file(DOWNLOAD
     "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/f95fbc0590c70bd06015b8d2fe03f55d9e2b821d/gamecontrollerdb.txt"
     "${KAGAMI_GAMECONTROLLERDB}"
     EXPECTED_HASH SHA256=b7f2b1ab1695e4522a4932cdb8b73313e0d3fd61298b5ceb3092a76c81c7b521)
+file(DOWNLOAD
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/f95fbc0590c70bd06015b8d2fe03f55d9e2b821d/LICENSE"
+    "${CMAKE_BINARY_DIR}/_deps/kagami_gamecontrollerdb/LICENSE"
+    EXPECTED_HASH SHA256=97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127)
 
 # --- Text stack (Charter §14.3, Phase 8): HarfBuzz, SheenBidi, msdfgen core ------------------
 # Approved 2026-12-15. Built from source with each library's defaults, outside the first-party
