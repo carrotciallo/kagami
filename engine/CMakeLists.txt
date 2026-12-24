@@ -81,3 +81,4 @@ target_link_libraries(kagami_runtime PRIVATE kagami_meshoptimizer Luau.VM Luau.C
 # Layer 5
 kagami_add_module(NAME agent_mcp LAYER 5 DEPS core platform rhi runtime renderer render_2d)
 target_link_libraries(kagami_agent_mcp PRIVATE kagami_stb)
+target_compile_definitions(kagami_agent_mcp PRIVATE KAGAMI_PROJECT_VERSION="${PROJECT_VERSION}")

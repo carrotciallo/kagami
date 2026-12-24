@@ -1,0 +1,38 @@
+{
+    "allowed": ["MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "BSL-1.0"],
+    "dependencies": [
+        {"name": "Wayland protocols", "declared": "kagami_wayland_protocols_source", "version": "1.47", "license": "MIT", "ships": ["linux"], "texts": ["staging/color-management/color-management-v1.xml", "stable/xdg-shell/xdg-shell.xml", "stable/viewporter/viewporter.xml", "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", "staging/fractional-scale/fractional-scale-v1.xml", "unstable/relative-pointer/relative-pointer-unstable-v1.xml", "unstable/pointer-constraints/pointer-constraints-unstable-v1.xml", "unstable/input-timestamps/input-timestamps-unstable-v1.xml", "unstable/text-input/text-input-unstable-v3.xml", "staging/cursor-shape/cursor-shape-v1.xml", "stable/tablet/tablet-v2.xml"]},
+        {"name": "Slang", "declared": "kagami_slang", "version": "2026.22.1", "license": "Apache-2.0 WITH LLVM-exception", "ships": [], "texts": ["LICENSE"]},
+        {"name": "Tracy", "declared": "kagami_tracy", "version": "0.15.0", "license": "BSD-3-Clause", "ships": [], "texts": ["LICENSE"]},
+        {"name": "doctest", "declared": "kagami_doctest", "version": "2.5.3", "license": "MIT", "ships": [], "texts": ["LICENSE.txt"]},
+        {"name": "Vulkan-Headers", "declared": "kagami_vulkan_headers", "version": "1.4.363.0", "license": "Apache-2.0 OR MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.md", "LICENSES/Apache-2.0.txt"]},
+        {"name": "volk", "declared": "kagami_volk", "version": "1.4.363.0", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.md"]},
+        {"name": "Vulkan Memory Allocator", "declared": "kagami_vma", "version": "3.5.0", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.txt"]},
+        {"name": "cgltf", "declared": "kagami_cgltf", "version": "1.15", "license": "MIT", "ships": [], "texts": ["LICENSE"]},
+        {"name": "meshoptimizer", "declared": "kagami_meshoptimizer", "version": "1.3", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.md"]},
+        {"name": "stb", "declared": "kagami_stb", "version": "6b5799b", "license": "MIT OR Unlicense", "ships": [], "texts": ["LICENSE"]},
+        {"name": "yyjson", "declared": "kagami_yyjson", "version": "0.13.0", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE"]},
+        {"name": "xxHash", "declared": "kagami_xxhash", "version": "0.8.4", "license": "BSD-2-Clause", "ships": ["linux", "windows"], "texts": ["xxhash.h"]},
+        {"name": "Compressonator CMP_Core", "declared": "kagami_cmp_core", "version": "4.6.0", "license": "MIT", "ships": [], "texts": ["license/corelicense.txt"]},
+        {"name": "glTF-Sample-Assets", "declared": "kagami_sample_models", "version": "e124e8d", "license": "CC0-1.0 OR CC-BY-4.0", "reason": "Models of the tests and samples; assets/licenses.json has the license of each.", "ships": [], "texts": []},
+        {"name": "Jolt Physics", "declared": "kagami_jolt", "version": "5.7.0", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE"]},
+        {"name": "ozz-animation", "declared": "kagami_ozz", "version": "0.17.0", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.md"]},
+        {"name": "Recast Navigation", "declared": "kagami_recast", "version": "1.6.0", "license": "Zlib", "ships": ["linux", "windows"], "texts": ["License.txt"]},
+        {"name": "PFFFT", "declared": "kagami_pffft", "version": "e0bf595", "license": "LicenseRef-FFTPACK", "reason": "The FFTPACK license: the terms of BSD-3-Clause in other words. Approved 2026-12-23.", "ships": ["linux", "windows"], "texts": ["LICENSE.txt"]},
+        {"name": "Steam Audio", "declared": "kagami_steam_audio", "version": "4.8.1", "license": "Apache-2.0", "ships": ["linux", "windows"], "texts": ["LICENSE.md", "core/src/core/sh/spherical_harmonics.cc"]},
+        {"name": "Opus", "declared": "kagami_opus", "version": "1.6.1", "license": "BSD-3-Clause", "ships": ["linux", "windows"], "texts": ["COPYING"]},
+        {"name": "dr_libs", "declared": "kagami_dr_libs", "version": "wav-0.14.6", "license": "MIT-0 OR Unlicense", "ships": [], "texts": ["LICENSE"]},
+        {"name": "Luau", "declared": "kagami_luau", "version": "0.748", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.txt", "lua_LICENSE.txt"]},
+        {"name": "SDL_GameControllerDB", "declared": "kagami_gamecontrollerdb", "version": "f95fbc0", "license": "Zlib", "ships": ["linux"], "texts": ["LICENSE"]},
+        {"name": "HarfBuzz", "declared": "kagami_harfbuzz", "version": "15.2.0", "license": "MIT-Modern-Variant", "reason": "The \"Old MIT\" license. Approved 2026-12-15.", "ships": ["linux", "windows"], "texts": ["COPYING", "src/ms-use/COPYING"]},
+        {"name": "SheenBidi", "declared": "kagami_sheenbidi", "version": "3.0.0", "license": "Apache-2.0", "ships": ["linux", "windows"], "texts": ["LICENSE"]},
+        {"name": "msdfgen", "declared": "kagami_msdfgen", "version": "1.13.1", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.txt"]},
+        {"name": "libunibreak", "declared": "kagami_libunibreak", "version": "8.0.1", "license": "Zlib", "ships": ["linux", "windows"], "texts": ["LICENCE"]},
+        {"name": "liburing", "declared": "kagami_liburing", "version": "2.15", "license": "MIT OR LGPL-2.1-or-later", "ships": ["linux"], "texts": ["LICENSE"]},
+        {"name": "Dear ImGui", "declared": "kagami_imgui", "version": "1.93.1", "license": "MIT", "ships": [], "texts": ["LICENSE.txt"]}
+    ],
+    "adapted": [
+        {"name": "ACES 2.0 Output Transform (aces-core)", "version": "069b0bc3", "license": "Apache-2.0", "ships": ["linux", "windows"], "texts": ["engine/renderer/src/aces.cpp", "LICENSE"]},
+        {"name": "AgX sigmoid (Godot Engine)", "version": "4.4", "license": "MIT", "ships": ["linux", "windows"], "texts": ["engine/core/include/kagami/core/agx.hpp"]}
+    ]
+}

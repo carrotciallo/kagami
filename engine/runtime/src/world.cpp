@@ -13,6 +13,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/hash.hpp>
+#include <kagami/core/log.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <algorithm>
@@ -349,11 +350,18 @@ Result<CommandResult> World::load(const LoadLevel& command) {
         });
 }
 
-std::optional<LoadLevel> World::takeLevelRequest() {
-    std::optional<LoadLevel> request = std::exchange(levelRequest_, std::nullopt);
-    if (request) {
-        std::erase_if(request->keep, [this](Entity entity) { return !registry_.alive(entity); });
+std::optional<LoadLevel> World::levelRequest() const {
+    if (!levelRequest_) {
+        return std::nullopt;
     }
+    LoadLevel request = *levelRequest_;
+    std::erase_if(request.keep, [this](Entity entity) { return !registry_.alive(entity); });
+    return request;
+}
+
+std::optional<LoadLevel> World::takeLevelRequest() {
+    auto request = levelRequest();
+    levelRequest_.reset();
     return request;
 }
 
@@ -490,6 +498,7 @@ Result<void> World::rollback() {
     });
     soundEvents_.emplace_back(SoundRewind{.tick = snapshot_->tick});
     levelRequest_.reset();
+    physicsError_.reset();
     snapshot_.reset();
     ++revision_;
     pending_.clear();
@@ -510,7 +519,7 @@ std::uint32_t World::advance(std::uint64_t elapsedNanoseconds,
                                                   kTickNanoseconds));
         }
         tick();
-        if (levelRequest_) {
+        if (levelRequest_ || paused_) {
             return i + 1;
         }
     }
@@ -526,7 +535,13 @@ void World::tick() {
     host_->run(scriptWorld(), scriptErrors_);
     stepAgents(registry_, physics_, *navigator_, kTickSeconds);
     moveByRoot(registry_, physics_.library);
-    stepPhysics(physics_, registry_, kTickSeconds, moves_);
+    if (auto stepped = stepPhysics(physics_, registry_, kTickSeconds, moves_); !stepped) {
+        physicsError_ = stepped.error();
+        paused_ = true;
+        logError("physics step failed at tick {}: {}", tickIndex_, stepped.error().message);
+    } else {
+        physicsError_.reset();
+    }
     stepRigs(registry_, physics_, kTickSeconds);
     stepView(registry_, physics_.library, kTickSeconds);
     ++tickIndex_;
@@ -584,6 +599,9 @@ Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
             }
         }
         world->tick();
+        if (world->physicsError()) {
+            return std::unexpected(*world->physicsError());
+        }
         hashes.push_back(world->stateHash());
     }
     return hashes;

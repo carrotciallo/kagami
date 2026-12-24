@@ -46,7 +46,8 @@
        {"name": "SoundCue", "doc": ".kcue (runtime::SoundCue)"},
        {"name": "Music", "doc": ".kmusic (runtime::MusicPiece)"},
        {"name": "Font", "doc": ".font (an OpenType or TrueType file)"},
-       {"name": "FontSet", "doc": ".kfontset (runtime::FontSet)"}
+       {"name": "FontSet", "doc": ".kfontset (runtime::FontSet)"},
+       {"name": "UiDocument", "doc": ".kui (JSON source of a runtime::UiDocument)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},

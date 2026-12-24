@@ -681,8 +681,8 @@ void steer(physics::CharacterMove& move, const animation::GroundMotion& root, co
 
 } // namespace
 
-void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
-                 std::vector<physics::CharacterMove>& moves) {
+Result<void> stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
+                         std::vector<physics::CharacterMove>& moves) {
     registry.each<const Transform, const RigidBody>(
         [&](Entity entity, const Transform& transform, const RigidBody& body) {
             if (body.motion == MotionType::Kinematic) {
@@ -704,7 +704,9 @@ void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
         }
     });
 
-    physics.world.step(seconds, moves);
+    if (auto stepped = physics.world.step(seconds, moves); !stepped) {
+        return stepped;
+    }
 
     registry.each<Transform, const RigidBody>(
         [&](Entity entity, Transform& transform, const RigidBody& body) {
@@ -720,6 +722,7 @@ void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
             transform.position = current.position;
             transform.rotation = current.rotation;
         });
+    return {};
 }
 
 } // namespace kagami::runtime

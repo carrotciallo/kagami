@@ -589,8 +589,9 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::Sound:    // Loaded when something plays it, like the two below.
             case cooked::AssetType::SoundCue:
             case cooked::AssetType::Music:
-            case cooked::AssetType::Font: // Loaded by UiFonts, like the one below.
+            case cooked::AssetType::Font: // Loaded for a UI, like the two below.
             case cooked::AssetType::FontSet:
+            case cooked::AssetType::UiDocument:
                 break;
             case cooked::AssetType::Animation:
             case cooked::AssetType::Mesh:

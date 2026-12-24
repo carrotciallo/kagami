@@ -337,7 +337,7 @@ TEST_CASE("P-query: a rebuilt world gives the same hits, and no query allocates"
     REQUIRE(character.has_value());
     const physics::BodyId inner = world.characterBody(*character);
     for (int tick = 0; tick < 90; ++tick) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
     }
     kagami::BinaryWriter saved;
     world.saveState(saved);
@@ -562,10 +562,10 @@ TEST_CASE("an impulse pushes and turns a dynamic body and wakes it") {
     crate.linearDamping = 0.0F;
     const physics::BodyId body = add(world, crate); // 1000 kg.
     for (int tick = 0; tick < 120; ++tick) {
-        world.step(kDt, {}); // It falls asleep.
+        REQUIRE(world.step(kDt, {}).has_value()); // It falls asleep.
     }
     world.addImpulse(body, {2000.0F, 0.0F, 0.0F});
-    world.step(kDt, {});
+    REQUIRE(world.step(kDt, {}).has_value());
     CHECK(world.bodyState(body).linearVelocity.x == doctest::Approx(2.0F));
     CHECK(world.bodyState(body).angularVelocity.z == doctest::Approx(0.0F));
     const Vec3d center = world.bodyState(body).pose.position;

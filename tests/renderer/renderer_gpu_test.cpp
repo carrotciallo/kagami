@@ -10,9 +10,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <format>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -134,7 +137,7 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
 
 TEST_CASE("A11: pipeline readiness is polled without rendering" *
           doctest::test_suite("gpu-smoke")) {
-    // Renderer::create() queues the builds on the job system; pipelinesReady() reports them
+    // Renderer::create() queues the builds on the job system; pipelineProgress() reports them
     // without joining, so an application can present something else until they finish.
     RendererFixture f;
     f.renderer.reset();
@@ -146,7 +149,7 @@ TEST_CASE("A11: pipeline readiness is polled without rendering" *
               "create renderer");
     const auto returned = Clock::now();
     std::uint32_t polls = 0;
-    while (!value(f.renderer->pipelinesReady(), "poll pipelines")) {
+    while (!value(f.renderer->pipelineProgress(), "poll pipelines").done()) {
         ++polls;
         REQUIRE(Clock::now() - created < std::chrono::minutes(5));
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -164,7 +167,40 @@ TEST_CASE("A11: pipeline readiness is polled without rendering" *
                                      << " pending polls); first frame and readback "
                                      << ms(rendered - ready) << " ms");
     CHECK(r.display.size() == std::size_t{kExtent.width} * kExtent.height);
-    CHECK(value(f.renderer->pipelinesReady(), "poll after rendering"));
+    CHECK(value(f.renderer->pipelineProgress(), "poll after rendering").done());
+}
+
+TEST_CASE("G-pipelines: a second start takes every pipeline from the cache on disk" *
+          doctest::test_suite("gpu-smoke")) {
+    if (validationFromEnvironment() == rhi::ValidationMode::GpuAssisted) {
+        return; // Its instrumentation gives each device other shaders.
+    }
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        std::format("kagami-pipelines-{}.bin",
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string file = path.string();
+    const auto start = [&] {
+        const auto begin = std::chrono::steady_clock::now();
+        const RendererFixture f({.pipelineCachePath = file});
+        while (!value(f.renderer->pipelineProgress(), "poll pipelines").done()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const std::chrono::duration<double, std::milli> built =
+            std::chrono::steady_clock::now() - begin;
+        const rhi::PipelineCacheStats stats = f.device->pipelineCacheStats();
+        MESSAGE(stats.hits << " of " << stats.built << " pipelines from the cache, ready after "
+                           << built.count() << " ms");
+        unwrap(f.device->savePipelineCache(), "save the pipelines");
+        return stats;
+    };
+    CHECK(start().hits == 0);
+    const auto written = std::filesystem::last_write_time(path);
+    const rhi::PipelineCacheStats second = start();
+    CHECK(second.built > 0);
+    CHECK(second.hits == second.built);
+    CHECK(std::filesystem::last_write_time(path) == written); // Nothing new to save.
+    std::filesystem::remove(path);
 }
 
 TEST_CASE("failed readback growth preserves the last submitted pixels" *

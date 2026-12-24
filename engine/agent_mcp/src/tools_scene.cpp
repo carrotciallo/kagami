@@ -465,7 +465,11 @@ ToolOutput Session::step(const ToolCall& call) const {
             uiInput = std::move(result);
         }
     };
-    for (int i = 0; i < ticks; ++i) {
+    int done = 0;
+    for (; done < ticks; ++done) {
+        if (world.levelRequest()) {
+            break;
+        }
         if (targets_.ui != nullptr) {
             // Everything queued is due: this host has no clock running between calls.
             keep(targets_.ui->applyInput(world, *targets_.input,
@@ -479,7 +483,19 @@ ToolOutput Session::step(const ToolCall& call) const {
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_uint(doc.get(), root, "tick", world.tickIndex());
+    yyjson_mut_obj_add_uint(doc.get(), root, "ticks_done", static_cast<std::uint64_t>(done));
     yyjson_mut_obj_add_uint(doc.get(), root, "script_errors", world.scriptErrors().size());
+    if (const std::optional<runtime::LoadLevel> pending = world.levelRequest()) {
+        yyjson_mut_val* level = yyjson_mut_obj(doc.get());
+        const std::string guid = toString(pending->scene);
+        yyjson_mut_obj_add_strncpy(doc.get(), level, "scene", guid.data(), guid.size());
+        yyjson_mut_val* keepArr = yyjson_mut_arr(doc.get());
+        for (const runtime::Entity entity : pending->keep) {
+            yyjson_mut_arr_add_uint(doc.get(), keepArr, entity.packed());
+        }
+        yyjson_mut_obj_add_val(doc.get(), level, "keep", keepArr);
+        yyjson_mut_obj_add_val(doc.get(), root, "pending_level", level);
+    }
     if (!uiInput) {
         const std::string& message = uiInput.error().message;
         yyjson_mut_obj_add_strncpy(doc.get(), root, "ui_error", message.data(), message.size());

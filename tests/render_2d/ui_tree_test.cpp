@@ -347,3 +347,61 @@ TEST_CASE("UI activation presses only visible nodes and walks in document order"
     CHECK(events[4].kind == ui::UiEventKind::Activate);
     CHECK(events[4].id == "button");
 }
+
+TEST_CASE("UI reuses shaped text when moving, scrolling or keeping the measured width") {
+    ui::FontLibrary fonts;
+    const ui::FontId noto = font(fonts);
+    const std::array fallback{noto};
+    ui::UiTree tree(fonts, fallback, 16);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto scroll =
+        tree.add(root, {.kind = ui::UiKind::Scroll, .id = "scroll", .width = 160, .height = 60})
+            .value();
+    const auto para = tree.add(scroll, {.kind = ui::UiKind::Text,
+                                        .id = "para",
+                                        .text = "A wrapped paragraph that fills a fixed width."})
+                          .value();
+    const auto panel = tree.add(root, {.id = "panel",
+                                       .style = {.crossAlign = ui::UiAlign::Start,
+                                                 .absolute = ui::UiRect{10, 80, 120, 40}}})
+                           .value();
+    const auto label =
+        tree.add(panel,
+                 {.kind = ui::UiKind::Text, .id = "label", .width = 100, .text = "Sliding label"})
+            .value();
+
+    // First layout: each text node is measured and arranged with a single shape.
+    tree.layout({320, 200, 1.0});
+    CHECK(tree.lastLayoutShapes() == 2);
+    REQUIRE(tree.textLayout(para) != nullptr);
+    REQUIRE(tree.textLayout(label) != nullptr);
+
+    // Scrolling the container moves `para` without shaping again.
+    CHECK(tree.setScroll(scroll, 12.0F));
+    tree.layout({320, 200, 1.0});
+    CHECK(tree.lastLayoutVisits() >= 2);
+    CHECK(tree.lastLayoutShapes() == 0);
+
+    // Sliding the absolute panel moves `label` without shaping again.
+    CHECK(tree.setStyle(
+        panel, {.crossAlign = ui::UiAlign::Start, .absolute = ui::UiRect{35, 95, 120, 40}}));
+    tree.layout({320, 200, 1.0});
+    CHECK(tree.lastLayoutVisits() >= 2);
+    CHECK(tree.lastLayoutShapes() == 0);
+
+    // Changing text, padding/width, scale or font fallback shapes again.
+    CHECK(tree.setText(label, "Updated label"));
+    tree.layout({320, 200, 1.0});
+    CHECK(tree.lastLayoutShapes() == 1);
+
+    CHECK(tree.setStyle(para, {.padding = 8.0F}));
+    tree.layout({320, 200, 1.0});
+    CHECK(tree.lastLayoutShapes() == 1);
+
+    tree.layout({320, 200, 2.0});
+    CHECK(tree.lastLayoutShapes() == 2);
+
+    tree.setFallback(fallback);
+    tree.layout({320, 200, 2.0});
+    CHECK(tree.lastLayoutShapes() == 2);
+}

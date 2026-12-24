@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -153,6 +154,17 @@ Result<void> writeFileAtomic(const std::filesystem::path& path, std::span<const 
         return makeError(ErrorCode::Io, "cannot replace " + path.string());
     }
     return {};
+}
+
+void attachParentConsole() noexcept {
+#ifdef _WIN32
+    // A caller that redirects stderr hands it over without a console.
+    if (GetStdHandle(STD_ERROR_HANDLE) == nullptr && AttachConsole(ATTACH_PARENT_PROCESS) != 0) {
+        std::FILE* reopened = nullptr;
+        (void)freopen_s(&reopened, "CONOUT$", "w",
+                        stderr); // Without it, only the log has the text.
+    }
+#endif
 }
 
 } // namespace kagami::platform

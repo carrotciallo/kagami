@@ -230,9 +230,13 @@ bool validScriptName(std::string_view name) noexcept {
 }
 
 Result<std::string> ScriptHost::compile(std::string_view source) {
+    // Disable fastcalls for builtins wrapped for instruction-budget charging so direct calls
+    // cannot bypass the sandbox wrappers.
+    static constexpr std::array<const char*, 2> kDisabledBuiltins{"table.create", nullptr};
     lua_CompileOptions options{};
     options.optimizationLevel = 1;
     options.debugLevel = 1;
+    options.disabledBuiltins = kDisabledBuiltins.data();
     std::size_t size = 0;
     const std::unique_ptr<char, decltype(&std::free)> bytecode(
         luau_compile(source.data(), source.size(), &options, &size), &std::free);

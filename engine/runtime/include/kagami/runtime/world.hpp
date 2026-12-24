@@ -454,6 +454,11 @@ public:
         return scriptErrors_;
     }
     static constexpr std::size_t kMaxScriptErrors = 64;
+    /// The physics limit overflow that paused the world, if any. Diagnostics only: not part of
+    /// the simulation state.
+    [[nodiscard]] const std::optional<Error>& physicsError() const noexcept {
+        return physicsError_;
+    }
 
     /// The sound events since the last call, oldest first: of kMaxSoundEvents at most, the latest.
     /// The first of a new world is a SoundRewind to its tick.
@@ -462,9 +467,11 @@ public:
     }
     static constexpr std::size_t kMaxSoundEvents = 256;
 
-    /// The level that a script asked for with kagami.load_level since the last call, the latest
-    /// one, with those of its `keep` that are still alive. The application answers with LoadLevel,
-    /// when AssetLibrary::preload() is done. Not part of the simulation state.
+    /// The level that a script asked for with kagami.load_level, if still pending, with those of
+    /// its `keep` that are still alive. Not part of the simulation state.
+    [[nodiscard]] std::optional<LoadLevel> levelRequest() const;
+    /// Takes and clears the pending level request. The application answers with LoadLevel, when
+    /// AssetLibrary::preload() is done.
     [[nodiscard]] std::optional<LoadLevel> takeLevelRequest();
 
     /// The saved game of the loaded level. Fails without one.
@@ -520,6 +527,7 @@ private:
     std::unique_ptr<ScriptHost, ScriptHostDeleter> host_;    ///< Compiled scripts_.
     std::unique_ptr<Navigator, NavigatorDeleter> navigator_; ///< Remembers the mesh; no state.
     std::vector<ScriptError> scriptErrors_;
+    std::optional<Error> physicsError_;
     std::vector<SoundEvent> soundEvents_{SoundRewind{}};
     std::vector<Message> messages_; ///< By tick, then in the order of sending.
     std::optional<LoadLevel> levelRequest_;

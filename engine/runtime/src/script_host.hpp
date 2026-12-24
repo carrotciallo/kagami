@@ -169,6 +169,7 @@ private:
     static int luaFormat(lua_State* state);
     static int luaFind(lua_State* state);
     static int luaSplit(lua_State* state);
+    static int luaCharged(lua_State* state);
 
     /// Adds `steps` safepoints to the handler's instruction budget; raises a Luau error past it.
     static void charge(lua_State* state, std::uint64_t steps);
@@ -199,6 +200,7 @@ private:
     [[nodiscard]] bool sunElsewhere(lua_State* state, Entity entity, const std::byte* bytes) const;
 
     std::size_t memory_ = 0; ///< Before state_: the allocator counts the state's own blocks.
+    std::uint64_t allocatedBytes_ = 0; ///< Monotonic bytes allocated; measures table.clone.
     lua_State* state_ = nullptr;
     std::vector<std::pair<std::string, std::string>> bytecode_; ///< Sorted by script name.
 

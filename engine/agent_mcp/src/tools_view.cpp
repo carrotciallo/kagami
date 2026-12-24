@@ -134,7 +134,7 @@ ToolOutput Session::capture(const ToolCall& call) {
         }
     }
 
-    const float ev100 = targets_.world->camera().ev100;
+    const float ev100 = targets_.renderer->stats().ev100;
     const LuminanceStats stats = luminanceStats(frame->radiance, ev100);
     auto sdr = png(*frame, displayBytes(frame->display));
     auto falseColorPng = png(*frame, falseColor(frame->radiance, ev100));

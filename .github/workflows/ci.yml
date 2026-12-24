@@ -106,6 +106,10 @@ jobs:
             cc: clang-19
             cxx: clang++-19
             packages: clang-19 libclang-rt-19-dev
+          - preset: ship # Packages of games, with the checks of docs/shipping.md §8; no tests
+            cc: clang-19
+            cxx: clang++-19
+            packages: clang-19
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
@@ -180,8 +184,14 @@ jobs:
       - name: Compiler cache statistics
         if: needs.changes.outputs.code == 'true'
         run: ccache --show-stats
+      - name: Export again
+        if: needs.changes.outputs.code == 'true' && matrix.preset == 'ship'
+        run: |
+          sha256sum build/ship/packages/*.tar.gz | tee /tmp/first.sha256
+          cmake --build --preset ship
+          sha256sum --check /tmp/first.sha256
       - name: Test
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && matrix.preset != 'ship'
         # GPU suites skip without a device; the rest are independent processes.
         run: ctest --preset ${{ matrix.preset }} --parallel "$(nproc)"
 
@@ -195,9 +205,14 @@ jobs:
       matrix:
         include:
           - name: msvc-dev # the minimum toolset (MSVC 19.44), as the Linux jobs use theirs
+            preset: msvc-dev
             toolset: "14.44"
           - name: msvc-dev, latest # the image's default toolset
+            preset: msvc-dev
             toolset: ""
+          - name: msvc-ship # packages of games, no tests
+            preset: msvc-ship
+            toolset: "14.44"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
@@ -208,10 +223,10 @@ jobs:
           toolset: ${{ matrix.toolset }}
       - name: Configure
         if: needs.changes.outputs.code == 'true'
-        run: cmake --preset msvc-dev
+        run: cmake --preset ${{ matrix.preset }}
       - name: Build
         if: needs.changes.outputs.code == 'true'
-        run: cmake --build --preset msvc-dev
+        run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
-        if: needs.changes.outputs.code == 'true'
-        run: ctest --preset msvc-dev --parallel $env:NUMBER_OF_PROCESSORS
+        if: needs.changes.outputs.code == 'true' && matrix.preset != 'msvc-ship'
+        run: ctest --preset ${{ matrix.preset }} --parallel $env:NUMBER_OF_PROCESSORS

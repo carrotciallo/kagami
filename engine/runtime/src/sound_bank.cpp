@@ -12,7 +12,7 @@ namespace {
                                       cooked::AssetType type) {
     const auto content = [](auto&& loaded) -> SoundBank::Content {
         if (!loaded) {
-            logWarn("audio: {}", loaded.error().message);
+            logError("audio: {}", loaded.error().message);
             return {};
         }
         return *std::forward<decltype(loaded)>(loaded);

@@ -77,7 +77,7 @@ Count run(physics::World& world, int ticks, const physics::CharacterMove& move,
           std::uint64_t user) {
     Count count;
     for (int tick = 0; tick < ticks; ++tick) {
-        world.step(kDt, std::array{move});
+        REQUIRE(world.step(kDt, std::array{move}).has_value());
         for (const ContactEvent& event : world.contacts()) {
             if (event.a == user || event.b == user) {
                 count.enter += event.phase == ContactPhase::Enter ? 1 : 0;
@@ -157,7 +157,7 @@ TEST_CASE("P-character: bodies and queries meet a character") {
     float impulse = 0.0F;
     int enters = 0;
     for (int tick = 0; tick < 90; ++tick) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         for (const ContactEvent& event : world.contacts()) {
             CHECK(event.a == 3);
             CHECK(event.b == kWalker);
@@ -181,9 +181,12 @@ TEST_CASE("P-character: characters block each other") {
     int exits = 0;
     double closest = 10.0;
     for (int tick = 0; tick < 180; ++tick) {
-        world.step(kDt,
-                   std::array{physics::CharacterMove{.id = ids[0], .velocity = {3.0F, 0, 0}},
-                              physics::CharacterMove{.id = ids[1], .velocity = {-2.0F, 0, 0}}});
+        REQUIRE(
+            world
+                .step(kDt,
+                      std::array{physics::CharacterMove{.id = ids[0], .velocity = {3.0F, 0, 0}},
+                                 physics::CharacterMove{.id = ids[1], .velocity = {-2.0F, 0, 0}}})
+                .has_value());
         closest = std::min(closest, world.characterPose(ids[1]).position.x -
                                         world.characterPose(ids[0]).position.x);
         for (const ContactEvent& event : world.contacts()) {
@@ -228,7 +231,7 @@ TEST_CASE("P-character: a crouched character stands up only where there is room"
 
     move.velocity = {2.0F, 0.0F, 0.0F};
     for (int tick = 0; tick < 90; ++tick) {
-        world.step(kDt, std::array{move});
+        REQUIRE(world.step(kDt, std::array{move}).has_value());
         const double x = world.characterPose(id).position.x;
         const bool tall = world.characterState(id).halfHeight == 0.6F;
         CHECK((tall ? x > 3.0 : x < 3.36));
@@ -245,8 +248,12 @@ TEST_CASE("P-character: a character turns to its facing and keeps it") {
     for (const Vec3& facing :
          {Vec3{0.0F, 0.0F, -1.0F}, Vec3{0.0F, 5.0F, 2.0F}, Vec3{3.0F, 0.0F, 0.0F},
           Vec3{-1e-20F, 0.0F, 1e-20F}, Vec3{-1e30F, -7.0F, -1e30F}, Vec3{1e-9F, 0.0F, 1.0F}}) {
-        world.step(kDt, std::array{physics::CharacterMove{.id = id, .facing = facing}});
-        world.step(kDt, std::array{physics::CharacterMove{.id = id, .facing = {0.0F, 1.0F, 0.0F}}});
+        REQUIRE(world.step(kDt, std::array{physics::CharacterMove{.id = id, .facing = facing}})
+                    .has_value());
+        REQUIRE(world
+                    .step(kDt, std::array{physics::CharacterMove{.id = id,
+                                                                 .facing = {0.0F, 1.0F, 0.0F}}})
+                    .has_value());
         const kagami::Quat rotation = world.characterPose(id).rotation;
         CHECK(rotation.x == 0.0F);
         CHECK(rotation.z == 0.0F);
@@ -268,7 +275,7 @@ TEST_CASE("ground and wall contacts of a character last as long as it touches") 
     const physics::CharacterId id = add(world, desc);
     float speed = 0.0F;
     while (world.contacts().empty()) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         speed = -world.characterState(id).velocity.y;
     }
     const ContactEvent landing = world.contacts().front();
@@ -455,7 +462,7 @@ public:
                              .facing = {x, 0.0F, z},
                              .halfHeight = phase % 90 < 45 ? 0.2F : 0.0F});
         }
-        world.step(kDt, moves);
+        REQUIRE(world.step(kDt, moves).has_value());
     }
 
     static std::vector<std::vector<std::byte>> states(kagami::JobSystem* jobs) {

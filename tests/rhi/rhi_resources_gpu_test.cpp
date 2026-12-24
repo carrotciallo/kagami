@@ -85,6 +85,8 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
         const auto result = test::readback<std::uint32_t>(*device, output);
         CHECK(result[0] == 1U);
         CHECK(result[kCount - 1] == ((kCount - 1) * 3U) + 1U);
+        CHECK(device->pipelineCacheStats().built == 1);
+        CHECK(device->pipelineCacheStats().hits == 0);
         test::unwrap(device->savePipelineCache(), "savePipelineCache");
         device->destroyPipeline(pipeline);
         test::unwrap(device->waitIdle(), "waitIdle");
