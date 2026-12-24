@@ -212,26 +212,6 @@ bool survives(uint vertex, inout Random random, inout float3 throughput)
     return true;
 }
 
-void addLightHits<let kCompact : bool>(FrameConstants* frame, float3 origin, float3 direction,
-                                       bool found, float surfaceDistance, bool scatters, float scatter,
-                                       bool previousUnsampled, float previousPdf, float3 throughput,
-                                       inout float3 radiance)
-{
-    for (uint j = 0; j < rayLightCount<kCompact>(frame); ++j)
-    {
-        uint i = rayLightId<kCompact>(frame, j);
-        LightHit lh;
-        if (intersectLight(frame.lights[i], origin, direction, lh) &&
-            (!found || lh.distance <= surfaceDistance * 1.001 + 1e-4) && (!scatters || lh.distance <= scatter))
-        {
-            float w = previousUnsampled
-                          ? 1.0
-                          : powerHeuristic(previousPdf, lightSelectionPdf(frame, frameMix(frame), i) * lh.pdf);
-            radiance += throughput * lh.radiance * w;
-        }
-    }
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void referenceMain(uint3 id : SV_DispatchThreadID)
@@ -243,7 +223,6 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     }
     bool lightsOn = (frame.flags & kFrameDirectLighting) != 0;
     bool indirectOn = (frame.flags & kFrameIndirectLighting) != 0;
-    bool compactRayLights = hasCompactRayLights(frame);
     Random random = Random(id.xy, frame.frameIndex, 2);
     float3 origin = float3(0.0);
     float3 direction = cameraRay(frame, float2(id.xy) + random.next2());
@@ -270,15 +249,18 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         bool scatters = scatter < (found ? hit.distance : 1e30);
         if (lightsOn && vertex > 0 && !causticSegment)
         {
-            if (compactRayLights)
+            for (uint j = 0; j < frame.rayLightCount; ++j)
             {
-                addLightHits<true>(frame, origin, direction, found, hit.distance, scatters, scatter,
-                                   previousUnsampled, previousPdf, throughput, radiance);
-            }
-            else
-            {
-                addLightHits<false>(frame, origin, direction, found, hit.distance, scatters, scatter,
-                                    previousUnsampled, previousPdf, throughput, radiance);
+                uint i = frame.rayLights[j];
+                LightHit lh;
+                if (intersectLight(frame.lights[i], origin, direction, lh) &&
+                    (!found || lh.distance <= hit.distance * 1.001 + 1e-4) && (!scatters || lh.distance <= scatter))
+                {
+                    float w = previousUnsampled
+                                  ? 1.0
+                                  : powerHeuristic(previousPdf, lightSelectionPdf(frame, frameMix(frame), i) * lh.pdf);
+                    radiance += throughput * lh.radiance * w;
+                }
             }
         }
         if (scatters)

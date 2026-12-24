@@ -136,26 +136,6 @@ DiSample finishLightCandidate(FrameConstants* frame, DiTileSample t, float3 x, f
     return s;
 }
 
-DiSample nearestAnalyticLight<let kCompact : bool>(FrameConstants* frame, float3 origin,
-                                                    float3 d, float geometry)
-{
-    // Analytic emitters: a light's own proxy surface coincides with it, so allow 1 % slack.
-    DiSample s = noSample();
-    float nearest = geometry * 1.01 + 1e-3;
-    for (uint j = 0; j < rayLightCount<kCompact>(frame); ++j)
-    {
-        uint i = rayLightId<kCompact>(frame, j);
-        LightHit lh;
-        if (intersectLight(frame.lights[i], origin, d, lh) && lh.distance <= nearest)
-        {
-            nearest = lh.distance;
-            s.light = i;
-            s.point = frame.lights[i].type == kLightDirectional ? d : origin + d * lh.distance;
-        }
-    }
-    return s;
-}
-
 // The BSDF candidate: one BSDF-sampled ray from `r`, and the emitter it reaches first. The ray
 // itself is the candidate's opaque visibility test. Like a shadow ray (§9.5) it passes blended and
 // transmissive surfaces, so the light candidates' mixture pdf holds behind glass too; the final
@@ -179,14 +159,19 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     bool hit = traceClosest(frame, ray, kTlasMaskOpaque, 0.0, closest);
     float geometry = hit ? closest.distance : 1e30;
 
-    DiSample s;
-    if (hasCompactRayLights(frame))
+    // Analytic emitters: a light's own proxy surface coincides with it, so allow 1 % slack.
+    DiSample s = noSample();
+    float nearest = geometry * 1.01 + 1e-3;
+    for (uint j = 0; j < frame.rayLightCount; ++j)
     {
-        s = nearestAnalyticLight<true>(frame, r.position, d, geometry);
-    }
-    else
-    {
-        s = nearestAnalyticLight<false>(frame, r.position, d, geometry);
+        uint i = frame.rayLights[j];
+        LightHit lh;
+        if (intersectLight(frame.lights[i], r.position, d, lh) && lh.distance <= nearest)
+        {
+            nearest = lh.distance;
+            s.light = i;
+            s.point = frame.lights[i].type == kLightDirectional ? d : r.position + d * lh.distance;
+        }
     }
     if (s.light == kDiLightNone && hit)
     {

@@ -223,23 +223,6 @@ LightSample sampleLight(LightRecord light, float3 p, float2 u)
     return s;
 }
 
-// The compact list preserves light order. Select the loop specialization before testing lights
-// so an all-area frame traverses its original array without per-light index loads or branches.
-bool hasCompactRayLights(FrameConstants* frame)
-{
-    return frame.rayLightCount != frame.lightCount;
-}
-
-uint rayLightCount<let kCompact : bool>(FrameConstants* frame)
-{
-    return kCompact ? frame.rayLightCount : frame.lightCount;
-}
-
-uint rayLightId<let kCompact : bool>(FrameConstants* frame, uint index)
-{
-    return kCompact ? frame.rayLights[index] : index;
-}
-
 struct LightHit
 {
     float distance;
