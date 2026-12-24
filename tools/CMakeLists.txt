@@ -70,6 +70,20 @@ add_executable(kagami_cook cooker/main.cpp)
 target_link_libraries(kagami_cook PRIVATE kagami_cooker)
 kagami_configure_target(kagami_cook)
 
+# --- Exporter (docs/shipping.md §7) ---------------------------------------------------------------
+
+add_library(kagami_exporter STATIC export/credits.cpp export/package.cpp)
+target_include_directories(kagami_exporter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/export")
+target_link_libraries(kagami_exporter
+    PUBLIC kagami::runtime kagami::core PRIVATE kagami_cooker kagami::platform)
+kagami_configure_target(kagami_exporter)
+
+add_executable(kagami_export export/main.cpp)
+target_link_libraries(kagami_export PRIVATE kagami_exporter kagami_cooker kagami::platform)
+kagami_configure_target(kagami_export)
+
+# --- Cooked samples --------------------------------------------------------------------------------
+
 # Cooks the Mirror-0 room for kagami_mirror0 (a cold cook encodes every texture). GPU tests
 # set up their cooked fixture separately. This host-executable target is unavailable to cross builds.
 if(NOT CMAKE_CROSSCOMPILING)

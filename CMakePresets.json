@@ -49,6 +49,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "ship",
+      "displayName": "Clang Release for players: builds packages, no tests",
+      "inherits": "release",
+      "cacheVariables": { "KAGAMI_SHIPPING": "ON", "KAGAMI_BUILD_TESTS": "OFF" }
+    },
+    {
       "name": "profile",
       "displayName": "Clang RelWithDebInfo + Tracy",
       "inherits": "linux-clang",
@@ -76,6 +82,12 @@
       "inherits": "base",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
       "cacheVariables": { "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl", "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "msvc-ship",
+      "displayName": "MSVC Release for players: builds packages, no tests",
+      "inherits": "msvc-dev",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "KAGAMI_SHIPPING": "ON", "KAGAMI_BUILD_TESTS": "OFF" }
     }
   ],
   "buildPresets": [
@@ -83,10 +95,12 @@
     { "name": "asan", "configurePreset": "asan", "jobs": 8 },
     { "name": "tsan", "configurePreset": "tsan", "jobs": 8 },
     { "name": "release", "configurePreset": "release", "jobs": 8 },
+    { "name": "ship", "configurePreset": "ship", "jobs": 8, "targets": ["kagami_packages"] },
     { "name": "profile", "configurePreset": "profile", "jobs": 8 },
     { "name": "gcc-dev", "configurePreset": "gcc-dev", "jobs": 8 },
     { "name": "mingw-cross", "configurePreset": "mingw-cross", "jobs": 8 },
-    { "name": "msvc-dev", "configurePreset": "msvc-dev", "jobs": 8 }
+    { "name": "msvc-dev", "configurePreset": "msvc-dev", "jobs": 8 },
+    { "name": "msvc-ship", "configurePreset": "msvc-ship", "jobs": 8, "targets": ["kagami_packages"] }
   ],
   "testPresets": [
     { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error", "timeout": 300 }, "filter": { "exclude": { "label": "live" } } },

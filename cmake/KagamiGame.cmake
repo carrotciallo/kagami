@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+# Packages of games (docs/shipping.md §7), in shipping builds only.
+
+if(KAGAMI_SHIPPING)
+    add_custom_target(kagami_packages)
+endif()
+
+# kagami_package_game(<program> GAME <file.game.json> ASSETS <dir> ASSETS_TARGET <target>)
+# Makes the target <program>_package, a part of kagami_packages, which writes
+# build/<preset>/packages/<name>-<version>-<platform>-x86_64, an archive of it, and next to them the
+# debug symbols of the program.
+function(kagami_package_game program)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "GAME;ASSETS;ASSETS_TARGET" "")
+    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${arg_GAME}")
+    file(READ "${arg_GAME}" _game)
+    string(JSON _name GET "${_game}" program)
+    string(JSON _version GET "${_game}" version)
+
+    set(_packages "${PROJECT_BINARY_DIR}/packages")
+    set(_work "${PROJECT_BINARY_DIR}/packages/work")
+    if(WIN32)
+        set(_platform windows)
+        # The manifest makes UTF-8 the code page of the program: paths with any character work.
+        target_sources(${program} PRIVATE "${PROJECT_SOURCE_DIR}/cmake/utf8.manifest")
+        set_target_properties(${program} PROPERTIES WIN32_EXECUTABLE ON)
+        target_link_options(${program} PRIVATE /ENTRY:mainCRTStartup)
+        set(_program "$<TARGET_FILE:${program}>")
+        set(_file "${_name}.exe")
+        set(_dump "${CMAKE_LINKER};/dump;/dependents")
+        set(_libraries advapi32.dll api-ms-win-core-synch-l1-2-0.dll avrt.dll gdi32.dll imm32.dll
+            kernel32.dll ole32.dll shell32.dll user32.dll)
+        set(_split COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_PDB_FILE:${program}>"
+                   "${_packages}/${_name}-${_version}-windows-x86_64.pdb")
+        # A zip file has local times.
+        set(_archive "${CMAKE_COMMAND}" -E env TZ=UTC0
+                     "${CMAKE_COMMAND}" -E tar cf "${_name}-${_version}-windows-x86_64.zip" --format=zip
+                     "--mtime=2000-01-01 00:00:00 UTC" "${_name}-${_version}-windows-x86_64")
+    else()
+        set(_platform linux)
+        set(_program "${_work}/${_name}")
+        set(_file "${_name}")
+        set(_dump "${CMAKE_OBJDUMP};-p")
+        # As README.txt says (tools/export/package.cpp).
+        set(_libraries ld-linux-x86-64.so.2 libc.so.6 libgcc_s.so.1 libm.so.6 libstdc++.so.6
+            libudev.so.1 libwayland-client.so.0 libxkbcommon.so.0)
+        set(_debug "${_packages}/${_name}-${_version}-linux-x86_64.debug")
+        set(_split
+            COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:${program}>" "${_debug}"
+            COMMAND "${CMAKE_OBJCOPY}" --strip-all "--add-gnu-debuglink=${_debug}"
+                    "$<TARGET_FILE:${program}>" "${_program}")
+        # The same files give the same archive, whoever packs them.
+        set(_archive tar --create --gzip --sort=name --owner=0 --group=0 --numeric-owner
+                     --mtime=2000-01-01T00:00:00Z --mode=u=rwX,go=rX
+                     --file "${_name}-${_version}-linux-x86_64.tar.gz" "${_name}-${_version}-linux-x86_64")
+    endif()
+    set(_package "${_packages}/${_name}-${_version}-${_platform}-x86_64")
+    set(_notices "${_work}/THIRD_PARTY_NOTICES.txt")
+    kagami_write_notices(${_platform} "${_notices}")
+    add_custom_target(${program}_package
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_package}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_work}"
+        ${_split}
+        COMMAND kagami_export --game "${arg_GAME}" --platform ${_platform} --program "${_program}"
+            --assets "${arg_ASSETS}" --shaders "${KAGAMI_SHADER_DIR}"
+            --hrtf "${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
+            --license "${PROJECT_SOURCE_DIR}/LICENSE" --notices "${_notices}"
+            --asset-licenses "${PROJECT_SOURCE_DIR}/assets/licenses.json" --out "${_package}"
+        COMMAND "${CMAKE_COMMAND}" "-DKAGAMI_REQUIRED=${_package}/${_file}"
+            "-DKAGAMI_FORBIDDEN=imgui;tracy;mcp;slang;paths"
+            "-DKAGAMI_PATHS=${PROJECT_SOURCE_DIR};${PROJECT_BINARY_DIR}"
+            "-DKAGAMI_LIBRARIES=${_libraries}" "-DKAGAMI_DUMP=${_dump}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckStrip.cmake"
+        COMMAND "${CMAKE_COMMAND}" -E chdir "${_packages}" ${_archive}
+        DEPENDS ${program} ${arg_ASSETS_TARGET} kagami_shaders kagami_export
+        COMMENT "Packaging ${_name} ${_version}"
+        VERBATIM)
+    add_dependencies(kagami_packages ${program}_package)
+endfunction()

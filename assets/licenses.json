@@ -1,0 +1,160 @@
+{
+    "licenses": {
+        "Apache-2.0": "https://www.apache.org/licenses/LICENSE-2.0",
+        "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
+        "OFL-1.1": "https://openfontlicense.org"
+    },
+    "assets": [
+        {
+            "title": "Mirror-0 room",
+            "paths": ["mirror0/*"],
+            "author": "Kagami contributors",
+            "source": "Authored for Kagami",
+            "license": "Apache-2.0"
+        },
+        {
+            "title": "Acoustics scene",
+            "paths": ["acoustics/*"],
+            "author": "Kagami contributors",
+            "source": "Authored for Kagami: a room and synthesized notes",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "Diorama levels, scripts and UI",
+            "paths": ["diorama/*.json", "diorama/*.luau"],
+            "author": "Kagami contributors",
+            "source": "Authored for Kagami",
+            "license": "Apache-2.0"
+        },
+        {
+            "title": "Diorama models, sounds and images",
+            "paths": ["diorama/*.glb", "diorama/*.wav", "diorama/*.png"],
+            "author": "Kagami contributors",
+            "source": "Authored for Kagami: generated meshes and clips, synthesized sounds and music, drawn images",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "UI samples",
+            "paths": ["ui/*"],
+            "author": "Kagami contributors",
+            "source": "Authored for Kagami",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "FABIAN head-related transfer functions",
+            "paths": ["audio/fabian.khrtf"],
+            "author": "F. Brinkmann et al., Audio Communication Group, TU Berlin",
+            "source": "https://doi.org/10.14279/depositonce-5718.4",
+            "license": "CC-BY-4.0",
+            "changes": "Reduced to 25 x 72 directions, diffuse-field equalized, resampled to 48 kHz (docs/audio.md, section 2)"
+        },
+        {
+            "title": "Noto Sans",
+            "paths": ["fonts/NotoSans-Regular.ttf"],
+            "author": "The Noto Project Authors",
+            "source": "https://github.com/notofonts/notofonts.github.io (6970362)",
+            "license": "OFL-1.1",
+            "copyright": "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)",
+            "text": "fonts/OFL.txt"
+        },
+        {
+            "title": "Noto Sans Arabic",
+            "paths": ["fonts/NotoSansArabic-Regular.ttf"],
+            "author": "The Noto Project Authors",
+            "source": "https://github.com/notofonts/notofonts.github.io (6970362)",
+            "license": "OFL-1.1",
+            "copyright": "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)",
+            "text": "fonts/OFL.txt"
+        },
+        {
+            "title": "Noto Sans Hebrew",
+            "paths": ["fonts/NotoSansHebrew-Regular.ttf"],
+            "author": "The Noto Project Authors",
+            "source": "https://github.com/notofonts/notofonts.github.io (6970362)",
+            "license": "OFL-1.1",
+            "copyright": "Copyright 2024 The Noto Project Authors (https://github.com/notofonts/hebrew)",
+            "text": "fonts/OFL.txt"
+        },
+        {
+            "title": "Noto Sans SC",
+            "paths": ["fonts/NotoSansSC-Regular.otf"],
+            "author": "Adobe",
+            "source": "https://github.com/notofonts/noto-cjk (Sans2.004, SubsetOTF/SC)",
+            "license": "OFL-1.1",
+            "copyright": "© 2014-2021 Adobe (http://www.adobe.com/)",
+            "text": "fonts/OFL.txt",
+            "changes": "Subset with fontTools pyftsubset --layout-features='*' to printable ASCII, rows 1-9 and level 1 of GB2312: 4532 characters"
+        },
+        {
+            "title": "BoomBox",
+            "paths": ["kagami_sample_models/BoomBox.glb"],
+            "author": "Microsoft",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "Lantern",
+            "paths": ["kagami_sample_models/Lantern.glb"],
+            "author": "sbtron (Microsoft), Frank Galligan",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "WaterBottle",
+            "paths": ["kagami_sample_models/WaterBottle.glb"],
+            "author": "Microsoft",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "Avocado",
+            "paths": ["kagami_sample_models/Avocado.glb"],
+            "author": "Microsoft",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "GlassVaseFlowers",
+            "paths": ["kagami_sample_models/GlassVaseFlowers.glb"],
+            "author": "Eric Chadwick, Rico Cilliers",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "DiffuseTransmissionTeacup",
+            "paths": ["kagami_sample_models/DiffuseTransmissionTeacup.glb"],
+            "author": "Polyhaven.com, Eric Chadwick",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC0-1.0"
+        },
+        {
+            "title": "DiffuseTransmissionPlant",
+            "paths": ["kagami_sample_models/DiffuseTransmissionPlant.glb"],
+            "author": "Eric Chadwick (model, CC-BY-4.0), Rico Cilliers (textures, CC0-1.0)",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC-BY-4.0"
+        },
+        {
+            "title": "AnisotropyBarnLamp",
+            "paths": ["kagami_sample_models/AnisotropyBarnLamp.glb"],
+            "author": "Eric Chadwick",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC-BY-4.0"
+        },
+        {
+            "title": "IridescenceLamp",
+            "paths": ["kagami_sample_models/IridescenceLamp.glb"],
+            "author": "Eric Chadwick",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC-BY-4.0"
+        },
+        {
+            "title": "Fox",
+            "paths": ["kagami_sample_models/Fox.glb"],
+            "author": "PixelMannen (model, CC0-1.0), tomkranis (rig and animation), @AsoboStudio and @scurest (conversion)",
+            "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
+            "license": "CC-BY-4.0"
+        }
+    ]
+}

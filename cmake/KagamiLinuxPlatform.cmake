@@ -23,8 +23,9 @@ pkg_check_modules(KAGAMI_LIBUDEV REQUIRED IMPORTED_TARGET GLOBAL libudev)
 pkg_check_modules(KAGAMI_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
 pkg_get_variable(_kagami_wp_dir wayland-protocols pkgdatadir)
 # Version 1.41 introduced color-management v1; 1.47 adds the v2 ready/changed events.
-# Fetch XML data only on older systems, including Ubuntu 24.04's 1.34.
-if(KAGAMI_WAYLAND_PROTOCOLS_VERSION VERSION_LESS 1.47)
+# Fetch XML data only on older systems, including Ubuntu 24.04's 1.34, and for programs that ship:
+# their code is then the same everywhere, and its license comes with it.
+if(KAGAMI_SHIPPING OR KAGAMI_WAYLAND_PROTOCOLS_VERSION VERSION_LESS 1.47)
     FetchContent_MakeAvailable(kagami_wayland_protocols_source)
     set(_kagami_wp_dir "${kagami_wayland_protocols_source_SOURCE_DIR}")
 endif()

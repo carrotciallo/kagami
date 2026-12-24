@@ -157,7 +157,7 @@ void UiRuntime::loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& b
                                                        .mips = image.levels});
                 });
         if (!loaded) {
-            logWarn("UI image of '{}': {}", tree_.describe(id)->id, loaded.error().message);
+            logError("UI image of '{}': {}", tree_.describe(id)->id, loaded.error().message);
         }
     }
 }

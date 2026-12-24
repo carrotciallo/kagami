@@ -42,7 +42,8 @@ struct DeviceDesc {
     bool presentation = false;
     /// Runs asynchronous pipeline creation. Without it, async creation completes inline.
     JobSystem* jobs = nullptr;
-    /// VkPipelineCache file: loaded at creation if present, written by savePipelineCache().
+    /// VkPipelineCache file, written by savePipelineCache(). Loaded at creation, unless another
+    /// driver wrote it or it is damaged.
     std::string_view pipelineCachePath;
     std::array<std::uint64_t, kMemoryCategoryCount> memoryBudgets = kDefaultMemoryBudgets;
     /// A GPU wait without a caller timeout that makes no progress for this long is treated as a
@@ -57,6 +58,12 @@ struct AdapterInfo {
     std::uint32_t deviceId = 0;
     std::uint32_t apiVersion = 0;
     std::string driverInfo;
+};
+
+/// Pipelines of a device, and how many of them came from its pipeline cache.
+struct PipelineCacheStats {
+    std::uint32_t built = 0;
+    std::uint32_t hits = 0;
 };
 
 struct QueueInfo {
@@ -388,7 +395,10 @@ public:
     [[nodiscard]] Result<void> waitPipeline(PipelineHandle handle);
     /// Waits for a pending asynchronous build, then retires the pipeline.
     void destroyPipeline(PipelineHandle handle);
+    /// Writes DeviceDesc::pipelineCachePath if pipelines were built since that are not in the file.
+    /// Takes tens of milliseconds.
     Result<void> savePipelineCache();
+    [[nodiscard]] PipelineCacheStats pipelineCacheStats() const noexcept;
 
     // --- Acceleration structures ---
 

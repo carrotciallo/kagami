@@ -2,11 +2,14 @@
 // Process-level probes for core:
 //   determinism  prints a digest of PRNG, clock, color and photometric outputs; the
 //                determinism test runs this in several processes and requires equal digests.
-//   assert       triggers KAGAMI_ASSERT so the test can check the report and the abort.
+//   assert [LOG] triggers KAGAMI_ASSERT so the test can check the report, also in the log file
+//                LOG, and the abort.
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/clock.hpp>
 #include <kagami/core/color.hpp>
+#include <kagami/core/log.hpp>
+#include <kagami/core/log_file.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/core/random.hpp>
 
@@ -74,6 +77,7 @@ std::uint64_t determinismDigest() {
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-exception-escape): only std::bad_alloc can escape, which terminates.
 int main(int argc, char** argv) {
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
     const std::string_view mode = args.size() > 1 ? std::string_view(args[1]) : "";
@@ -83,11 +87,15 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "assert") {
+        if (args.size() > 2 && !kagami::logToFile(args[2])) {
+            return 0;
+        }
+        kagami::logError("an error before it, number {}", kagami::loggedErrors() + 1);
         const volatile int zero = 0;
         KAGAMI_ASSERT(zero == 1, "probe-triggered assertion");
         return 0;
     }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c): best-effort usage diagnostic
-    std::fprintf(stderr, "usage: kagami_core_probe determinism|assert\n");
+    std::fprintf(stderr, "usage: kagami_core_probe determinism|assert [LOG]\n");
     return 2;
 }

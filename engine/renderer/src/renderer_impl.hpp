@@ -438,7 +438,7 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> createPipelines(std::string_view shaderDirectory);
     /// Waits once for the builds queued by createPipelines(); later calls return immediately.
     [[nodiscard]] Result<void> waitPipelines();
-    [[nodiscard]] Result<bool> pollPipelines();
+    [[nodiscard]] Result<PipelineProgress> pollPipelines();
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
 

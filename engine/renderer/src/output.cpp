@@ -218,10 +218,7 @@ Result<void> Renderer::Impl::renderMenu(const FrameTarget& target) {
     if (target.readbacks != Readback::None && target.readbacks != Readback::Display) {
         return makeError(ErrorCode::InvalidArgument, "a menu-only frame reads back Display only");
     }
-    // Not waitPipelines(): a loading screen shows while the 3D pipelines still build.
-    if (auto ready = device->waitPipeline(pipelines.encode); !ready) {
-        return ready;
-    }
+    // Without waitPipelines(): a loading screen shows while the 3D pipelines still build.
     menuShown = true;
     nativeExtent = target.extent;
     nativeGroups = {(nativeExtent.width + 7) / 8, (nativeExtent.height + 7) / 8};

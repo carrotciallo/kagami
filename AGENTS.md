@@ -98,7 +98,7 @@ Each module under `engine/<module>/` MUST separate public headers from private i
 ## 3. Zero Tree Pollution & File Hygiene
 
 1. **No In-Tree Trash**: Backup files (`*.bak`, `*.orig`, `*_old.*`, `*_v2.*`), debug dumps, ad-hoc repro scripts, RenderDoc captures (`*.rdc`), raw image dumps (`*.png`, `*.exr`) outside the allowed locations below, and compiled `.spv` blobs MUST NEVER be left in the source tree.
-   - Intentionally committed images are allowed only as test goldens/fixtures under `tests/data/`, source sample content under `assets/`, and documentation figures under `docs/`. Any single committed binary file over 5 MB requires explicit user approval; each `assets/` item records its source and license in `assets/LICENSES.md`.
+   - Intentionally committed images are allowed only as test goldens/fixtures under `tests/data/`, source sample content under `assets/`, and documentation figures under `docs/`. Any single committed binary file over 5 MB requires explicit user approval; each `assets/` item records its source and license in `assets/licenses.json`, from which `assets/LICENSES.md` is generated.
 2. **Scratch Isolation**: Place all temporary test scripts, scratch data, frame captures, and intermediate inspection images exclusively under `/tmp/kagami-*`.
 3. **Safe Deletion**:
    - Never run bare `rm -rf` against source directories or unquoted/potentially empty shell variables.

@@ -124,6 +124,17 @@ Renderer::Impl::~Impl() {
 }
 
 Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
+    // The one that a loading screen needs, before the others occupy every worker.
+    auto encodePipeline =
+        rhi::loadSpirv(shaderDirectory, "output").and_then([&](const auto& spirv) {
+            return device->createComputePipeline(
+                {.compute = {.spirv = spirv, .entryPoint = "encodeMain"},
+                 .debugName = "encodeMain"});
+        });
+    if (!encodePipeline) {
+        return std::unexpected(encodePipeline.error());
+    }
+    pipelines.encode = *encodePipeline;
     auto visbuffer = rhi::loadSpirv(shaderDirectory, "visbuffer");
     if (!visbuffer) {
         return std::unexpected(visbuffer.error());
@@ -290,7 +301,6 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"motion_blur", "motionBlurMain", &pipelines.motionBlur},
         ComputeEntry{"motion_blur", "motionResolveMain", &pipelines.motionResolve},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
-        ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"exposure", "histogramMain", &pipelines.exposure},
         ComputeEntry{"acoustics", "directMain", &pipelines.acousticsDirect},
         ComputeEntry{"acoustics", "pathsMain", &pipelines.acousticsPaths},
@@ -337,25 +347,27 @@ Result<void> Renderer::Impl::waitPipelines() {
     return {};
 }
 
-Result<bool> Renderer::Impl::pollPipelines() {
+Result<PipelineProgress> Renderer::Impl::pollPipelines() {
+    const auto handles = pipelines.all();
+    PipelineProgress progress{.total = static_cast<std::uint32_t>(handles.size())};
     if (pipelinesReady) {
-        return true;
+        progress.ready = progress.total;
+        return progress;
     }
-    bool pending = false;
-    for (const rhi::PipelineHandle p : pipelines.all()) {
+    for (const rhi::PipelineHandle p : handles) {
         switch (device->pipelineStatus(p)) {
         case rhi::PipelineStatus::Pending:
-            pending = true;
             break;
         case rhi::PipelineStatus::Ready:
+            ++progress.ready;
             break;
         case rhi::PipelineStatus::Failed:
             // Finished: returns the build's error without waiting.
             return std::unexpected(device->waitPipeline(p).error());
         }
     }
-    pipelinesReady = !pending;
-    return pipelinesReady;
+    pipelinesReady = progress.done();
+    return progress;
 }
 
 Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
