@@ -240,9 +240,9 @@ void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Messag
             rig.target = {};
         }
     });
-    if (auto& view = registry.resource<CameraView>(); view.entity == entity) {
-        view.entity = {};
-    }
+    auto& view = registry.resource<CameraView>();
+    view.entity = view.entity == entity ? Entity{} : view.entity;
+    view.sequence = view.sequence == entity ? Entity{} : view.sequence;
     registry.destroy(entity);
     std::erase_if(messages, [entity](const Message& m) { return m.to == entity; });
 }
@@ -254,6 +254,27 @@ void teleportEntity(Registry& registry, EntityPhysics& physics, Entity entity,
     *registry.get<Transform>(entity) = transform;
     registry.set(entity, PreviousTransform{.value = transform, .teleports = teleports + 1});
     teleportPhysics(physics, registry, entity, transform);
+}
+
+bool placeable(const Registry& registry, Entity entity) {
+    const auto* body = registry.get<RigidBody>(entity);
+    return registry.get<Transform>(entity) != nullptr &&
+           registry.get<Character>(entity) == nullptr &&
+           (body == nullptr || body->motion == MotionType::Kinematic);
+}
+
+void pushSound(std::vector<SoundEvent>& sounds, const SoundStart& sound) {
+    if (sounds.size() == World::kMaxSoundEvents) {
+        sounds.erase(sounds.begin());
+    }
+    sounds.emplace_back(sound);
+}
+
+void pushError(std::vector<ScriptError>& errors, ScriptError error) {
+    if (errors.size() == World::kMaxScriptErrors) {
+        errors.erase(errors.begin());
+    }
+    errors.push_back(std::move(error));
 }
 
 Result<void> validateMessage(const Message& message) {

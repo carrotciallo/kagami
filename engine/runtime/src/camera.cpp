@@ -2,6 +2,7 @@
 #include "camera.hpp"
 
 #include "physics_sync.hpp"
+#include "sequence.hpp"
 #include "validation.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace kagami::runtime {
 namespace {
@@ -27,10 +29,6 @@ constexpr float kMaxPitch = 1.5F;
 
 [[nodiscard]] Vec3d add(const Vec3d& a, const Vec3& b) noexcept {
     return a + Vec3d{b.x, b.y, b.z};
-}
-
-[[nodiscard]] Vec3d mix(const Vec3d& a, const Vec3d& b, double t) noexcept {
-    return {std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t)};
 }
 
 /// False for NaN.
@@ -112,7 +110,7 @@ void stepRig(Registry& registry, const EntityPhysics& physics, Entity entity, fl
     const Shot shot = shotOf(rig, *target);
     rig.eye =
         jump ? shot.eye
-             : mix(shot.eye, rig.eye, static_cast<double>(left(rig.positionHalfLife, seconds)));
+             : lerp(shot.eye, rig.eye, static_cast<double>(left(rig.positionHalfLife, seconds)));
     const Vec3 way = toCameraRelative(rig.eye, shot.look);
     const float distance = length(way);
     if (distance < 1e-4F || !inWorld(rig.eye) || !inWorld(shot.look)) { // Looks nowhere.
@@ -203,7 +201,7 @@ Camera blend(const Camera& from, const Camera& to, double t) {
     // Blur grows with the diameter of the aperture, and 0 stands for a pinhole.
     const auto aperture = [](float fNumber) { return fNumber > 0.0F ? 1.0F / fNumber : 0.0F; };
     const float open = std::lerp(aperture(from.fNumber), aperture(to.fNumber), f);
-    return {.position = mix(from.position, to.position, t),
+    return {.position = lerp(from.position, to.position, t),
             .rotation = nlerp(from.rotation, to.rotation, f),
             .verticalFov = std::lerp(from.verticalFov, to.verticalFov, f),
             .ev100 = std::lerp(from.ev100, to.ev100, f),
@@ -226,7 +224,7 @@ void startView(Registry& registry, const EntityPhysics& physics) {
     placeCamera(registry, registry.resource<Camera>());
     registry.resource<CameraView>() = {};
     stepRigs(registry, physics, 0.0F);
-    stepView(registry, 0.0F);
+    stepView(registry, physics.library, 0.0F);
 }
 
 void stepRigs(Registry& registry, const EntityPhysics& physics, float seconds) {
@@ -237,44 +235,55 @@ void stepRigs(Registry& registry, const EntityPhysics& physics, float seconds) {
     }
 }
 
-void stepView(Registry& registry, float seconds) {
+void stepView(Registry& registry, const SimulationLibrary* library, float seconds) {
     auto& camera = registry.resource<Camera>();
     registry.resource<PreviousCamera>().value = camera;
     auto& view = registry.resource<CameraView>();
-    const Entity best = chosen(registry);
+    const std::optional<SequenceShot> shot = sequenceShot(registry, library);
+    const Entity sequence = shot ? shot->sequence : Entity{};
+    const Entity best = shot ? shot->camera : chosen(registry);
     if (!best.isValid()) {
         view.entity = {};
+        view.sequence = {};
         return;
     }
-    const VirtualCamera& lens = *registry.get<VirtualCamera>(best);
+    const auto seen = [&registry](Entity entity) {
+        return seenBy(*registry.get<VirtualCamera>(entity), *registry.get<Transform>(entity));
+    };
+    const bool changed = best != view.entity || sequence != view.sequence;
+    if (changed && (!shot || sequence != view.sequence)) {
+        view.from = camera;
+        view.elapsed = 0.0F;
+        view.duration = registry.get<VirtualCamera>(best)->blendSeconds;
+    }
+    view.elapsed += seconds;
+    if (shot) { // Functions of its time.
+        view.elapsed = shot->elapsed;
+        view.duration = shot->blend;
+    }
     const auto* previous = registry.get<PreviousTransform>(best);
     const std::uint32_t teleports = previous != nullptr ? previous->teleports : 0;
     // The first view of a world has nothing to blend from.
-    bool cut = view.cuts == 0;
-    if (best != view.entity) {
-        cut = cut || lens.blendSeconds == 0.0F;
-        view.from = camera;
-        view.elapsed = 0.0F;
-        view.duration = lens.blendSeconds;
-    } else if (teleports != view.teleports) {
-        cut = true;
+    const bool jump = std::exchange(view.jump, 0) != 0;
+    const bool cut = view.cuts == 0 || jump ||
+                     (changed ? view.elapsed >= view.duration : teleports != view.teleports);
+    if (cut && !shot) {
+        view.duration = 0.0F;
     }
     view.entity = best;
+    view.sequence = sequence;
     view.teleports = teleports;
-    view.elapsed += seconds;
-    const Camera now = seenBy(lens, *registry.get<Transform>(best));
+    Camera now = seen(best);
+    if (view.elapsed < view.duration) {
+        const Camera from = shot && shot->before.isValid() ? seen(shot->before) : view.from;
+        now = blend(from, now, smoothStep(static_cast<double>(view.elapsed / view.duration)));
+    }
     if (cut) {
         ++view.cuts;
-        view.duration = 0.0F;
         placeCamera(registry, now);
-        return;
-    }
-    if (view.elapsed >= view.duration) {
+    } else {
         camera = now;
-        return;
     }
-    const auto t = static_cast<double>(view.elapsed / view.duration);
-    camera = blend(view.from, now, t * t * (3.0 - (2.0 * t)));
 }
 
 } // namespace kagami::runtime

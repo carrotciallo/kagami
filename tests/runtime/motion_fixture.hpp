@@ -8,6 +8,7 @@
 #include <kagami/animation/animation_set.hpp>
 #include <kagami/core/assert.hpp>
 #include <kagami/runtime/motion_graph.hpp>
+#include <kagami/runtime/timeline.hpp>
 
 #include <ozz/animation/offline/animation_builder.h>
 #include <ozz/animation/offline/raw_animation.h>
@@ -36,6 +37,9 @@ inline constexpr Guid kWalker{.high = 7, .low = 1};
 /// "angry" above 0.5 leads from Move to Hit in 0.1 s, whose end leads back in 0.2 s; "angry" below
 /// -0.5 leads from anywhere to Turn in 0.3 s, and above it back in 0.3 s.
 inline constexpr Guid kLocomotion{.high = 7, .low = 2};
+/// A sequence of 2 s: the camera "still" moves by 4 m along X and zooms, and after 1 s the view
+/// blends to the camera "follower".
+inline constexpr Guid kReel{.high = 7, .low = 4};
 
 namespace detail {
 
@@ -98,6 +102,16 @@ clipOf(std::string name, float duration, const std::vector<float>& angles,
 
 } // namespace detail
 
+[[nodiscard]] inline runtime::Timeline reel() {
+    return {.duration = 2.0F,
+            .shots = {{.camera = "still"}, {.time = 1.0F, .camera = "follower", .blend = 0.5F}},
+            .tracks = {{.entity = "still",
+                        .placements = {{.position = Vec3d{-2.0, 3.0, 9.0},
+                                        .ease = runtime::Timeline::Ease::Smooth},
+                                       {.time = 2.0F, .position = Vec3d{2.0, 3.0, 9.0}}},
+                        .lenses = {{.verticalFov = 1.0F}, {.time = 2.0F, .verticalFov = 0.5F}}}}};
+}
+
 [[nodiscard]] inline runtime::MotionGraph locomotion() {
     using Test = runtime::MotionGraph::Test;
     return {
@@ -120,6 +134,7 @@ inline void addMotion(CookOutput& output) {
     output.add(kWalker, AssetType::Model, {}, std::array{kClips});
     output.add(kClips, AssetType::Animation, detail::walkerClips());
     output.add(kLocomotion, AssetType::MotionGraph, runtime::writeMotionGraph(locomotion()));
+    output.add(kReel, AssetType::Sequence, runtime::writeTimeline(reel()));
 }
 
 } // namespace kagami::test

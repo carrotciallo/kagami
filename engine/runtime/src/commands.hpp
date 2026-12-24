@@ -39,5 +39,7 @@ namespace kagami::runtime {
                                                const SetVirtualCamera& c);
 [[nodiscard]] Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics,
                                                const SetCameraRig& c);
+[[nodiscard]] Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
+                                               const SetSequence& c);
 
 } // namespace kagami::runtime

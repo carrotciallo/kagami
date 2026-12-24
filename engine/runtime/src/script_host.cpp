@@ -5,6 +5,7 @@
 #include "camera.hpp"
 #include "physics_sync.hpp"
 #include "script_values.hpp"
+#include "sequence.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -86,15 +87,13 @@ bool writable(std::uint32_t id) noexcept {
            id == kComponentId<Joint> || id == kComponentId<Animator> ||
            id == kComponentId<AudioSource> || id == kComponentId<IkTarget> ||
            id == kComponentId<FootIk> || id == kComponentId<VirtualCamera> ||
-           id == kComponentId<CameraRig>;
+           id == kComponentId<CameraRig> || id == kComponentId<Sequence>;
 }
 
 Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
                            std::byte* bytes) {
     if (id == kComponentId<Transform>) {
-        const auto* body = registry.get<RigidBody>(entity);
-        if ((body != nullptr && body->motion != MotionType::Kinematic) ||
-            registry.get<Character>(entity) != nullptr) {
+        if (!placeable(registry, entity)) {
             return makeError(ErrorCode::InvalidArgument,
                              "scripts move only kinematic bodies and entities without physics");
         }
@@ -140,6 +139,14 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
     if (id == kComponentId<CameraRig>) {
         return check<CameraRig>(
             bytes, [&](const CameraRig& rig) { return validateCameraRig(registry, entity, rig); });
+    }
+    if (id == kComponentId<Sequence>) {
+        return check<Sequence>(bytes, [&](const Sequence& sequence) {
+            return sequence.asset == registry.get<Sequence>(entity)->asset
+                       ? validateSequence(sequence)
+                       : makeError(ErrorCode::InvalidArgument,
+                                   "scripts cannot change the asset of a Sequence");
+        });
     }
     if (id == kComponentId<AudioSource>) {
         return check<AudioSource>(bytes,
@@ -329,11 +336,7 @@ void ScriptHost::run(const ScriptWorld& world, std::vector<ScriptError>& errors)
         if (auto error = call(name, [&](lua_State* thread) {
                 return callTick(thread, entity, std::span(events));
             })) {
-            if (errors.size() == World::kMaxScriptErrors) {
-                errors.erase(errors.begin());
-            }
-            errors.push_back(
-                ScriptError{.tick = world.tick, .entity = entity, .message = std::move(*error)});
+            pushError(errors, {.tick = world.tick, .entity = entity, .message = std::move(*error)});
             continue;
         }
         commitHandler();
@@ -401,10 +404,7 @@ void ScriptHost::commitHandler() {
         *world.level = std::move(level_);
     }
     for (const SoundStart& sound : sounds_) {
-        if (world.sounds->size() == World::kMaxSoundEvents) {
-            world.sounds->erase(world.sounds->begin());
-        }
-        world.sounds->emplace_back(sound);
+        pushSound(*world.sounds, sound);
     }
 }
 

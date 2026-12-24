@@ -256,6 +256,8 @@ template <typename T, typename Check, typename Make, typename Apply>
         return readCameraRig(registry, value, {}).transform([&](const runtime::CameraRig& rig) {
             command.cameraRig = rig;
         });
+    } else if (name == "Sequence") {
+        into(command.sequence.emplace(), runtime::reflection::kSequenceInfo);
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Persistent") {
@@ -368,6 +370,7 @@ ToolOutput Session::describe() const {
     yyjson_mut_obj_add_val(d, root, "sounds", cookedJson(d, manifest, AssetType::Sound));
     yyjson_mut_obj_add_val(d, root, "prefabs", cookedJson(d, manifest, AssetType::Scene));
     yyjson_mut_obj_add_val(d, root, "graphs", cookedJson(d, manifest, AssetType::MotionGraph));
+    yyjson_mut_obj_add_val(d, root, "sequences", cookedJson(d, manifest, AssetType::Sequence));
     yyjson_mut_obj_add_val(d, root, "scripts", cookedJson(d, manifest, AssetType::Script));
     yyjson_mut_val* entities = yyjson_mut_arr(d);
     for (const runtime::Entity entity : registry.entities()) {
@@ -567,6 +570,15 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
     }
     if (structName == "CameraRig") {
         return setCameraRig(registry, call.args, applyCommand);
+    }
+    if (structName == "Sequence") {
+        return setOrAddComponent<runtime::Sequence>(
+            registry, call.args, runtime::reflection::kSequenceInfo,
+            [](runtime::Entity, const runtime::Sequence&) { return Result<void>{}; },
+            [](runtime::Entity e, const runtime::Sequence& sequence) {
+                return runtime::SetSequence{.entity = e, .sequence = sequence};
+            },
+            applyCommand);
     }
     if (structName == "AudioSource") {
         return setOrAddComponent<runtime::AudioSource>(

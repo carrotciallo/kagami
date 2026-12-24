@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 23U;
+inline constexpr std::uint32_t kSchemaVersion = 24U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -1060,6 +1060,38 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CameraRig& 
     value.teleports = in.u32();
 }
 
+struct Sequence {
+    Guid asset{}; ///< Manifest GUID of a sequence.
+    double time{0.0}; ///< Seconds; while playing, every tick adds speed / 60. Writing it seeks, which fires no key.
+    double reached{-1.0}; ///< Written by the simulation: time after the latest tick.
+    float speed{1.0F}; ///< In [0, 100]; 0 holds the time and shows it.
+    std::uint32_t playing{1U}; ///< 0 or 1; the end of the sequence sets it to 0.
+};
+
+static_assert(std::is_trivially_copyable_v<Sequence> && std::is_standard_layout_v<Sequence>);
+static_assert(sizeof(Sequence) == 40 && alignof(Sequence) == 8);
+static_assert(offsetof(Sequence, asset) == 0);
+static_assert(offsetof(Sequence, time) == 16);
+static_assert(offsetof(Sequence, reached) == 24);
+static_assert(offsetof(Sequence, speed) == 32);
+static_assert(offsetof(Sequence, playing) == 36);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Sequence& value) {
+    out.u64(value.asset.high); out.u64(value.asset.low);
+    out.f64(value.time);
+    out.f64(value.reached);
+    out.f32(value.speed);
+    out.u32(value.playing);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Sequence& value) {
+    value.asset.high = in.u64(); value.asset.low = in.u64();
+    value.time = in.f64();
+    value.reached = in.f64();
+    value.speed = in.f32();
+    value.playing = in.u32();
+}
+
 /// The viewer. The active VirtualCamera writes it every tick, if there is one.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -1185,26 +1217,34 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PreviousCam
 /// Which VirtualCamera is the view, and the blend to it. Set by loading; the value in a scene file does not count.
 struct CameraView {
     Entity entity;
+    Entity sequence; ///< The Sequence that chose it, or 0.
     std::uint32_t teleports{0U}; ///< PreviousTransform.teleports of the entity.
     std::uint32_t cuts{0U}; ///< How often the view changed without a blend; the renderer then drops its history.
+    std::uint32_t jump{0U}; ///< 1: the next tick cuts, because the sequence went to another time.
     float elapsed{0.0F}; ///< Seconds since the entity became the view.
     float duration{0.0F}; ///< Seconds that the blend takes.
+    std::uint32_t padding{};
     Camera from{}; ///< What was shown when it began.
 };
 
 static_assert(std::is_trivially_copyable_v<CameraView> && std::is_standard_layout_v<CameraView>);
-static_assert(sizeof(CameraView) == 104 && alignof(CameraView) == 8);
+static_assert(sizeof(CameraView) == 120 && alignof(CameraView) == 8);
 static_assert(offsetof(CameraView, entity) == 0);
-static_assert(offsetof(CameraView, teleports) == 8);
-static_assert(offsetof(CameraView, cuts) == 12);
-static_assert(offsetof(CameraView, elapsed) == 16);
-static_assert(offsetof(CameraView, duration) == 20);
-static_assert(offsetof(CameraView, from) == 24);
+static_assert(offsetof(CameraView, sequence) == 8);
+static_assert(offsetof(CameraView, teleports) == 16);
+static_assert(offsetof(CameraView, cuts) == 20);
+static_assert(offsetof(CameraView, jump) == 24);
+static_assert(offsetof(CameraView, elapsed) == 28);
+static_assert(offsetof(CameraView, duration) == 32);
+static_assert(offsetof(CameraView, padding) == 36);
+static_assert(offsetof(CameraView, from) == 40);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const CameraView& value) {
     out.u64(value.entity.packed());
+    out.u64(value.sequence.packed());
     out.u32(value.teleports);
     out.u32(value.cuts);
+    out.u32(value.jump);
     out.f32(value.elapsed);
     out.f32(value.duration);
     write(out, value.from);
@@ -1212,8 +1252,10 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Cam
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CameraView& value) {
     value.entity = entityFromPacked(in.u64());
+    value.sequence = entityFromPacked(in.u64());
     value.teleports = in.u32();
     value.cuts = in.u32();
+    value.jump = in.u32();
     value.elapsed = in.f32();
     value.duration = in.f32();
     read(in, value.from);
@@ -1567,6 +1609,15 @@ inline constexpr std::array<reflect::FieldInfo, 18> kCameraRigFields{{
 }};
 inline constexpr reflect::TypeInfo kCameraRigInfo{.name = "CameraRig", .size = 152, .alignment = 8, .fields = kCameraRigFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kSequenceFields{{
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0},
+    {.name = "reached", .kind = reflect::FieldKind::Double, .offset = 24, .size = 8, .count = 0},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSequenceInfo{.name = "Sequence", .size = 40, .alignment = 8, .fields = kSequenceFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -1601,15 +1652,18 @@ inline constexpr std::array<reflect::FieldInfo, 1> kPreviousCameraFields{{
 }};
 inline constexpr reflect::TypeInfo kPreviousCameraInfo{.name = "PreviousCamera", .size = 80, .alignment = 8, .fields = kPreviousCameraFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kCameraViewFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kCameraViewFields{{
     {.name = "entity", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
-    {.name = "teleports", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
-    {.name = "cuts", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
-    {.name = "elapsed", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
-    {.name = "duration", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "from", .kind = reflect::FieldKind::Struct, .offset = 24, .size = 80, .count = 0, .type = &kCameraInfo},
+    {.name = "sequence", .kind = reflect::FieldKind::Entity, .offset = 8, .size = 8, .count = 0},
+    {.name = "teleports", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "cuts", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "jump", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "elapsed", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "duration", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "from", .kind = reflect::FieldKind::Struct, .offset = 40, .size = 80, .count = 0, .type = &kCameraInfo},
 }};
-inline constexpr reflect::TypeInfo kCameraViewInfo{.name = "CameraView", .size = 104, .alignment = 8, .fields = kCameraViewFields};
+inline constexpr reflect::TypeInfo kCameraViewInfo{.name = "CameraView", .size = 120, .alignment = 8, .fields = kCameraViewFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
     {.name = "scene", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
@@ -1617,7 +1671,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 28> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 29> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1640,6 +1694,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 28> kComponentsTypes{{
     &kFootIkInfo,
     &kVirtualCameraInfo,
     &kCameraRigInfo,
+    &kSequenceInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
@@ -1650,7 +1705,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 28> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 22> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 23> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1739,6 +1794,10 @@ inline constexpr std::array<reflect::TypeOps, 22> kComponents{{
      .construct = [](void* target) { new (target) CameraRig{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const CameraRig*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<CameraRig*>(value)); }},
+    {.info = &reflection::kSequenceInfo,
+     .construct = [](void* target) { new (target) Sequence{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Sequence*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Sequence*>(value)); }},
 }};
 
 template <>
@@ -1785,6 +1844,8 @@ template <>
 inline constexpr std::uint32_t kComponentId<VirtualCamera> = 20;
 template <>
 inline constexpr std::uint32_t kComponentId<CameraRig> = 21;
+template <>
+inline constexpr std::uint32_t kComponentId<Sequence> = 22;
 
 inline constexpr std::array<reflect::TypeOps, 6> kResources{{
     {.info = &reflection::kCameraInfo,

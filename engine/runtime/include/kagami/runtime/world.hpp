@@ -56,6 +56,7 @@ struct SpawnEntity {
     std::optional<FootIk> footIk;
     std::optional<VirtualCamera> virtualCamera;
     std::optional<CameraRig> cameraRig; ///< Without a RigidBody or Character.
+    std::optional<Sequence> sequence;
     std::optional<AudioSource> audioSource;
     std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
@@ -124,6 +125,11 @@ struct SetVirtualCamera {
 struct SetCameraRig {
     Entity entity;
     CameraRig rig;
+};
+/// Replaces or adds a Sequence.
+struct SetSequence {
+    Entity entity;
+    Sequence sequence;
 };
 /// Replaces or adds an AudioSource.
 struct SetAudioSource {
@@ -197,8 +203,8 @@ struct RestoreState {
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
                              SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
                              CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
-                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetAudioSource,
-                             SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetSequence,
+                             SetAudioSource, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -217,7 +223,8 @@ inline constexpr std::size_t kMaxScriptBytes = std::size_t{64} * 1024;
 [[nodiscard]] Result<void> checkScript(std::string_view source);
 
 /// A script tick that failed (Luau error or instruction/memory budget overrun); only that
-/// entity's handler was aborted, and none of its writes of that tick were applied.
+/// entity's handler was aborted, and none of its writes of that tick were applied. Or what a
+/// Sequence cannot play in this world.
 struct ScriptError {
     std::uint64_t tick = 0;
     Entity entity;
@@ -235,7 +242,7 @@ struct Message {
 inline constexpr std::size_t kMaxMessages = 4096;
 inline constexpr std::size_t kMaxMessageName = 31;
 
-/// A sound that a script started with kagami.play_sound.
+/// A sound that a script started with kagami.play_sound, or a Sequence.
 struct SoundStart {
     std::uint64_t tick = 0; ///< That started it.
     Guid sound;

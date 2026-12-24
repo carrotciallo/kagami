@@ -5,6 +5,7 @@
 #include "level.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
+#include "sequence.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -96,10 +97,17 @@ Schedule simulation() {
     return schedule;
 }
 
-/// loadMotion() for every entity.
-[[nodiscard]] Result<void> loadMotions(SimulationLibrary* library, const Registry& registry) {
+/// What ticks need for the clips, graphs and sequences of every entity.
+[[nodiscard]] Result<void> loadPlayed(SimulationLibrary* library, const Registry& registry) {
     for (const Entity entity : registry.entities()) {
         if (auto loaded = loadMotion(library, MotionParts::of(registry, entity)); !loaded) {
+            return loaded;
+        }
+        const auto* sequence = registry.get<Sequence>(entity);
+        if (sequence == nullptr) {
+            continue;
+        }
+        if (auto loaded = loadSequence(library, *sequence); !loaded) {
             return loaded;
         }
     }
@@ -161,7 +169,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         *transform = *validated(*transform); // Normalizes the rotation.
         initial.set(entity, PreviousTransform{.value = *transform});
     }
-    if (auto loaded = loadMotions(library, initial); !loaded) {
+    if (auto loaded = loadPlayed(library, initial); !loaded) {
         return std::unexpected(loaded.error());
     }
     auto physics = createPhysics(jobs, library);
@@ -225,7 +233,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs, Simulatio
             return std::unexpected(same.error());
         }
     }
-    if (auto loaded = loadMotions(library, snapshot.registry); !loaded) {
+    if (auto loaded = loadPlayed(library, snapshot.registry); !loaded) {
         return std::unexpected(loaded.error());
     }
     if (auto restored = restorePhysics(*physics, snapshot.registry, snapshot.physics); !restored) {
@@ -492,12 +500,13 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
+    stepSequences(scriptWorld(), scriptErrors_);
     advanceGraphs(registry_, physics_.library);
     host_->run(scriptWorld(), scriptErrors_);
     moveByRoot(registry_, physics_.library);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     stepRigs(registry_, physics_, kTickSeconds);
-    stepView(registry_, kTickSeconds);
+    stepView(registry_, physics_.library, kTickSeconds);
     ++tickIndex_;
 }
 

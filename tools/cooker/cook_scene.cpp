@@ -30,6 +30,8 @@ Result<std::vector<Guid>> sceneDependencies(const runtime::Registry& scene, yyjs
         [&add](runtime::Entity, const runtime::AudioSource& audio) { add(audio.sound); });
     scene.each<const runtime::AnimationGraph>(
         [&add](runtime::Entity, const runtime::AnimationGraph& motion) { add(motion.graph); });
+    scene.each<const runtime::Sequence>(
+        [&add](runtime::Entity, const runtime::Sequence& sequence) { add(sequence.asset); });
     scene.each<const runtime::Decal>([&add](runtime::Entity, const runtime::Decal& decal) {
         add(decal.texture);
         add(decal.normalTexture);

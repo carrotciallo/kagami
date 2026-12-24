@@ -5,6 +5,7 @@
 #include "camera.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
+#include "sequence.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -179,6 +180,12 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         !loaded) {
         return std::unexpected(loaded.error());
     }
+    if (auto loaded = validateOptional(
+            c.sequence,
+            [&](const Sequence& sequence) { return loadSequence(physics.library, sequence); });
+        !loaded) {
+        return std::unexpected(loaded.error());
+    }
     const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
     std::memcpy(registry.get<Name>(entity)->value.data(), c.name.data(), c.name.size());
     *registry.get<Transform>(entity) = *transform;
@@ -209,6 +216,7 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
         rig.settled = 0;
         registry.set(entity, rig);
     }
+    setOptional(registry, entity, c.sequence);
     setOptional(registry, entity, c.audioSource);
     setOptional(registry, entity, c.decal);
     setOptional(registry, entity, c.persistent);
@@ -387,6 +395,11 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
 Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
                                  const SetCameraRig& c) {
     return setComponent(registry, c.entity, c.rig, validateCameraRig(registry, c.entity, c.rig));
+}
+
+Result<CommandResult> runCommand(Registry& registry, const EntityPhysics& physics,
+                                 const SetSequence& c) {
+    return setComponent(registry, c.entity, c.sequence, loadSequence(physics.library, c.sequence));
 }
 
 } // namespace kagami::runtime

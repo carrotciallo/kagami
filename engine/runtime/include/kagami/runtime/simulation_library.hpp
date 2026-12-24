@@ -2,11 +2,11 @@
 #pragma once
 
 // The cooked assets that ticks read, by GUID: colliders and physics materials (docs/physics.md
-// §3.3), prefabs, scripts, clips and motion graphs (docs/gameplay.md §2). Needs no renderer. Each
-// asset is loaded once, when a command, scene or script first names it, and shared by every World
-// opened with this library. Nothing is hot-reloaded: replacing an asset between two ticks would be
-// an edit outside the journal. Not thread-safe: use it, and the worlds that hold it, from one
-// thread at a time.
+// §3.3), prefabs, scripts, clips, motion graphs and sequences (docs/gameplay.md §2). Needs no
+// renderer. Each asset is loaded once, when a command, scene or script first names it, and shared
+// by every World opened with this library. Nothing is hot-reloaded: replacing an asset between two
+// ticks would be an edit outside the journal. Not thread-safe: use it, and the worlds that hold it,
+// from one thread at a time.
 
 #include <kagami/animation/animation_set.hpp>
 #include <kagami/core/error.hpp>
@@ -17,6 +17,7 @@
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
 #include <kagami/runtime/motion_graph.hpp>
+#include <kagami/runtime/timeline.hpp>
 
 #include <cstddef>
 #include <filesystem>
@@ -50,8 +51,8 @@ public:
     /// The scene `guid` as a prefab: it has an entity, its components are valid, and the assets
     /// that ticks need for them are resident.
     [[nodiscard]] Result<const Registry*> prefab(const Guid& guid);
-    /// Loads the scenes and scripts that the scene `guid` depends on: those of its entities and
-    /// those that its meta preloads. prefab() does so too.
+    /// Loads the scenes, scripts and sequences that the scene `guid` depends on: those of its
+    /// entities and those that its meta preloads. prefab() does so too.
     [[nodiscard]] Result<void> preload(const Guid& guid);
     [[nodiscard]] bool isScene(const Guid& guid) const;
     /// The GUIDs of the resident prefabs, ascending.
@@ -63,9 +64,11 @@ public:
     /// The skeleton and clips of the model `guid`, or null for a rigid one.
     [[nodiscard]] Result<const animation::AnimationSet*> animation(const Guid& model);
     [[nodiscard]] Result<const MotionGraph*> motionGraph(const Guid& guid);
+    [[nodiscard]] Result<const Timeline*> timeline(const Guid& guid);
     /// Those that are resident, or null.
     [[nodiscard]] const animation::AnimationSet* findAnimation(const Guid& model) const noexcept;
     [[nodiscard]] const MotionGraph* findMotionGraph(const Guid& guid) const noexcept;
+    [[nodiscard]] const Timeline* findTimeline(const Guid& guid) const noexcept;
 
     /// The surface name of the resident material `guid`, or an empty view.
     [[nodiscard]] std::string_view surfaceName(const Guid& guid) const noexcept;
@@ -81,7 +84,7 @@ public:
 private:
     /// Makes the scenes and those they depend on resident, all or none.
     [[nodiscard]] Result<void> loadPrefabs(std::vector<Guid> guids);
-    /// Loads the scripts that `scene` depends on and adds the scenes to `scenes`.
+    /// Loads the scripts and sequences that `scene` depends on and adds the scenes to `scenes`.
     [[nodiscard]] Result<void> preload(const cooked::ManifestEntry& scene,
                                        std::vector<Guid>& scenes);
     [[nodiscard]] Result<Registry> readPrefab(const cooked::ManifestEntry& entry);
@@ -100,6 +103,7 @@ private:
     std::map<Guid, std::string> scripts_;
     std::map<Guid, animation::AnimationSet> animations_; ///< By .kanim.
     std::map<Guid, MotionGraph> graphs_;
+    std::map<Guid, Timeline> timelines_;
 };
 
 } // namespace kagami::runtime

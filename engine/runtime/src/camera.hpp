@@ -29,7 +29,8 @@ void placeCamera(Registry& registry, const Camera& camera);
 void startView(Registry& registry, const EntityPhysics& physics);
 /// Moves every rig to its target, for one tick of `seconds`.
 void stepRigs(Registry& registry, const EntityPhysics& physics, float seconds);
-/// Writes what the active VirtualCamera of the highest priority sees into the Camera resource.
-void stepView(Registry& registry, float seconds);
+/// Writes what the camera of a playing Sequence, else the active VirtualCamera of the highest
+/// priority sees into the Camera resource.
+void stepView(Registry& registry, const SimulationLibrary* library, float seconds);
 
 } // namespace kagami::runtime

@@ -50,8 +50,8 @@ struct Members {
     }
 
     /// N > 1 reads an array of N numbers; N == 1 a single number.
-    template <std::size_t N>
-    [[nodiscard]] std::array<float, N> numbers(const char* key, std::array<float, N> fallback) {
+    template <std::size_t N, typename T = float>
+    [[nodiscard]] std::array<T, N> numbers(const char* key, std::array<T, N> fallback) {
         const yyjson_val* value = yyjson_obj_get(object, key);
         if (value == nullptr) {
             return fallback;
@@ -61,9 +61,9 @@ struct Members {
                 expected(key, "a number");
                 return fallback;
             }
-            return {static_cast<float>(yyjson_get_num(value))};
+            return {static_cast<T>(yyjson_get_num(value))};
         } else {
-            std::array<float, N> out{};
+            std::array<T, N> out{};
             for (std::size_t i = 0; i < N; ++i) {
                 const yyjson_val* element = yyjson_arr_get(value, i);
                 if (!yyjson_is_arr(value) || yyjson_arr_size(value) != N ||
@@ -71,10 +71,18 @@ struct Members {
                     expected(key, std::format("an array of {} numbers", N));
                     return fallback;
                 }
-                out.at(i) = static_cast<float>(yyjson_get_num(element));
+                out.at(i) = static_cast<T>(yyjson_get_num(element));
             }
             return out;
         }
+    }
+
+    [[nodiscard]] bool flag(const char* key, bool fallback) {
+        const yyjson_val* value = yyjson_obj_get(object, key);
+        if (value != nullptr && !yyjson_is_bool(value)) {
+            expected(key, "true or false");
+        }
+        return yyjson_is_bool(value) ? yyjson_get_bool(value) : fallback;
     }
 
     [[nodiscard]] Vec3 vec3(const char* key, const Vec3& fallback) {
@@ -97,5 +105,29 @@ private:
         }
     }
 };
+
+/// An error in a hand-written file, at `path` in it.
+[[nodiscard]] inline std::unexpected<Error> invalid(const std::string& path,
+                                                    std::string_view message) {
+    return makeError(ErrorCode::InvalidArgument, std::format("{}: {}", path, message));
+}
+
+/// Calls `item(value, path)` for every element of the array `key` of `object`; no such member is
+/// an empty array.
+[[nodiscard]] inline Result<void> eachOf(const yyjson_val* object, const char* key,
+                                         const std::string& where, auto&& item) {
+    const yyjson_val* array = yyjson_obj_get(object, key);
+    const std::string path = where.empty() ? key : std::format("{}.{}", where, key);
+    if (array != nullptr && !yyjson_is_arr(array)) {
+        return invalid(path, "expected a list");
+    }
+    for (std::size_t i = 0; i < yyjson_arr_size(array); ++i) {
+        if (Result<void> done = item(yyjson_arr_get(array, i), std::format("{}[{}]", path, i));
+            !done) {
+            return done;
+        }
+    }
+    return {};
+}
 
 } // namespace kagami::cooker

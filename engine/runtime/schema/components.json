@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 23,
+  "version": 24,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -345,6 +345,16 @@
       {"name": "settled", "type": "uint32", "default": 0, "doc": "0 places the camera at once in the next tick."},
       {"name": "teleports", "type": "uint32", "default": 0, "doc": "PreviousTransform.teleports of the target."}
     ]},
+    {"name": "Sequence", "component": true,
+     "doc": ["Plays a sequence of placements, camera shots, clips, sounds and messages",
+             "(docs/gameplay.md §7.2)."],
+     "fields": [
+      {"name": "asset", "type": "guid", "doc": "Manifest GUID of a sequence."},
+      {"name": "time", "type": "double", "default": 0, "doc": "Seconds; while playing, every tick adds speed / 60. Writing it seeks, which fires no key."},
+      {"name": "reached", "type": "double", "default": -1, "doc": "Written by the simulation: time after the latest tick."},
+      {"name": "speed", "type": "float", "default": 1, "doc": "In [0, 100]; 0 holds the time and shows it."},
+      {"name": "playing", "type": "uint32", "default": 1, "doc": "0 or 1; the end of the sequence sets it to 0."}
+    ]},
     {"name": "Camera", "resource": true, "doc": "The viewer. The active VirtualCamera writes it every tick, if there is one.",
      "fields": [
       {"name": "position", "type": "double3", "default": [0, 0, 0]},
@@ -377,8 +387,10 @@
     {"name": "CameraView", "resource": true, "doc": "Which VirtualCamera is the view, and the blend to it. Set by loading; the value in a scene file does not count.",
      "fields": [
       {"name": "entity", "type": "entity"},
+      {"name": "sequence", "type": "entity", "doc": "The Sequence that chose it, or 0."},
       {"name": "teleports", "type": "uint32", "default": 0, "doc": "PreviousTransform.teleports of the entity."},
       {"name": "cuts", "type": "uint32", "default": 0, "doc": "How often the view changed without a blend; the renderer then drops its history."},
+      {"name": "jump", "type": "uint32", "default": 0, "doc": "1: the next tick cuts, because the sequence went to another time."},
       {"name": "elapsed", "type": "float", "default": 0, "doc": "Seconds since the entity became the view."},
       {"name": "duration", "type": "float", "default": 0, "doc": "Seconds that the blend takes."},
       {"name": "from", "type": "Camera", "doc": "What was shown when it began."}

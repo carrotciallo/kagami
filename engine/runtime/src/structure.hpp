@@ -42,13 +42,21 @@ Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& p
                    const SpawnPrefab& spawn);
 
 /// Removes a live entity, its body, character and joint, the messages to it, and the references of
-/// Joint and IkTarget components to it.
+/// Joint, IkTarget, CameraRig and CameraView to it.
 void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Message>& messages,
                   Entity entity);
 
 /// Places an entity that has a Transform at a validated one, at rest and without interpolation.
 void teleportEntity(Registry& registry, EntityPhysics& physics, Entity entity,
                     const Transform& transform);
+
+/// Whether scripts and sequences may write the Transform of `entity`: it has one, and no physics or
+/// a kinematic body.
+[[nodiscard]] bool placeable(const Registry& registry, Entity entity);
+
+/// Append to a list of World, whose oldest entry goes when it is full.
+void pushSound(std::vector<SoundEvent>& sounds, const SoundStart& sound);
+void pushError(std::vector<ScriptError>& errors, ScriptError error);
 
 /// Fails when a message has a bad name or value, or cannot be delivered.
 [[nodiscard]] Result<void> validateMessage(const Message& message);

@@ -207,6 +207,30 @@ end
                                        .scriptState = runtime::ScriptState{},
                                        .animationGraph = runtime::AnimationGraph{
                                            .graph = kagami::test::kLocomotion, .rootMotion = 1}});
+        film();
+    }
+
+    /// A rig that follows the dancer and a sequence that starts again 3 s after it ended.
+    void film() {
+        apply(*world_, runtime::SetScript{.name = "projector", .source = R"(
+            function event(self, event)
+                if event.name == "ended" then
+                    kagami.send(self, "again", {delay = 3})
+                else
+                    kagami.set(self, "Sequence", {time = 0, playing = 1})
+                end
+            end)"});
+        apply(*world_, runtime::SpawnEntity{.name = "follower",
+                                            .virtualCamera = runtime::VirtualCamera{},
+                                            .cameraRig = runtime::CameraRig{.target = dancer_}});
+        apply(*world_, runtime::SpawnEntity{.name = "still",
+                                            .virtualCamera = runtime::VirtualCamera{.active = 0}});
+        runtime::Script script;
+        std::ranges::copy(std::string_view("projector"), script.name.begin());
+        apply(*world_,
+              runtime::SpawnEntity{.name = "projector",
+                                   .script = script,
+                                   .sequence = runtime::Sequence{.asset = kagami::test::kReel}});
     }
 
     /// A random drop point over the ground (one draw per statement: a fixed sequence).
