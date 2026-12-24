@@ -315,7 +315,7 @@ UAX #14 line breaking.
 - The VLM gate reviewed a settings screen and text specimens in English, Chinese, Arabic and Hebrew, in SDR and as false color of the HDR10 output. The first captures showed that boxes ignored the size of their content; after the fix no visible artifacts remain.
 - The external audit found four serious defects, all fixed with regression tests: an endless commit loop with some Wayland input methods, typed keys that also reached gameplay, list rows that kept an old content scale, and password fields that used the Windows input method. Its smaller findings are fixed as well.
 
-**Deferred to Phase 9c**, where the first application UI needs them: fonts as cooked assets with per-locale fallback chains as data (callers load `assets/fonts` themselves today), and ellipsis truncation.
+**Deferred to Phase 9c**, where the first application UI needs them: fonts as cooked assets with per-locale fallback chains as data, and ellipsis truncation. Both landed there with stage G5.
 
 **Unverified**: live input methods on Hyprland (the mock compositor drives the real window and text field), native Windows IME (IMM32 runs under Wine with injected messages; Phase 10a), and the UI on a physical HDR display (Phase 11).
 
@@ -407,7 +407,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Design**: [gameplay.md](./gameplay.md) (stages G0–G7).
 
-**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP. G1 is done: scripts and MCP change the level, the viewer loads it behind a progress bar, and a saved game survives new versions of its level. G2 is done: models have clip events, root motion, animation graphs, and IK for limbs and feet. G3 is done: cameras blend, cut and follow through rigs that walls do not block, and sequences play shots, placements, clips, sounds and messages. G4 is done: buses with ducking, sound cues with variants and limits, and music whose states fade at bar lines.
+**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP. G1 is done: scripts and MCP change the level, the viewer loads it behind a progress bar, and a saved game survives new versions of its level. G2 is done: models have clip events, root motion, animation graphs, and IK for limbs and feet. G3 is done: cameras blend, cut and follow through rigs that walls do not block, and sequences play shots, placements, clips, sounds and messages. G4 is done: buses with ducking, sound cues with variants and limits, and music whose states fade at bar lines. G5 is done: UI documents take fonts from cooked sets with a fallback chain per locale, show cooked textures as nine-slice images, and end text that does not fit in an ellipsis.
 
 - Navigation: cooked navmeshes (Recast/Detour candidate), deterministic path queries and steering in the tick, rebuild on committed edits.
 - Animation gameplay layer on 9a: state machine with blending, root motion, animation events, two-bone/foot IK.

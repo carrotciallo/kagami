@@ -6,12 +6,9 @@
 #include <kagami/platform/input.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
 #include <kagami/render_2d/ui_text_field.hpp>
-#include <kagami/rhi/types.hpp>
 
 #include <array>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -52,8 +49,14 @@ struct UiPaint {
     std::optional<float> borderWidth;
 };
 
-/// Textures of the image nodes by UiNodeDesc::image, as QuadBatcher::image() takes them.
-using UiImages = std::map<std::string, rhi::TextureHandle, std::less<>>;
+/// The parts of an image that keep their size, in pixels of the image. They draw as many logical
+/// pixels wide; the rest stretches between them (nine-slice).
+struct UiSlice {
+    float left = 0.0F;
+    float top = 0.0F;
+    float right = 0.0F;
+    float bottom = 0.0F;
+};
 
 struct UiNodeDesc {
     UiKind kind = UiKind::Box;
@@ -64,9 +67,12 @@ struct UiNodeDesc {
     std::string text;    ///< Of text nodes, text fields and buttons.
     TextStyle textStyle; ///< Outside textRuns, which text fields ignore.
     std::vector<UiTextRun> textRuns;
+    std::optional<FontId> font; ///< Tried before the chain of the tree.
+    std::uint32_t maxLines = 0; ///< More text ends in an ellipsis; 0 for any number of lines.
     TextAlign textAlign = TextAlign::Start; ///< Button labels are always centered.
     UiPaint paint;
-    std::string image; ///< Key in UiImages.
+    std::string image; ///< Name in the ImageStore of the batcher.
+    UiSlice slice;
     platform::TextInputPurpose purpose = platform::TextInputPurpose::Normal;
     float value = 0.0F;      ///< Toggle 0/1, slider normalized to [0,1].
     float rowHeight = 24.0F; ///< Logical height of fixed list rows.
@@ -101,6 +107,8 @@ public:
     [[nodiscard]] UiNodeId parent(UiNodeId id) const;
     bool setStyle(UiNodeId id, const UiStyle& style);
     bool setText(UiNodeId id, std::string text);
+    /// Lays every text out again with another font chain, which is copied.
+    void setFallback(std::span<const FontId> fallback);
     bool setValue(UiNodeId id, float value);
     bool setScroll(UiNodeId id, float logicalOffset);
     bool setNeighbor(UiNodeId id, UiNav direction, UiNodeId neighbor);
@@ -119,9 +127,9 @@ public:
     [[nodiscard]] UiNodeId captured() const;
     [[nodiscard]] std::size_t lastLayoutVisits() const;
 
-    /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image missing
-    /// from `images` shows as magenta.
-    void draw(QuadBatcher& batcher, const UiImages& images = {}) const;
+    /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image the
+    /// batcher does not have shows as magenta.
+    void draw(QuadBatcher& batcher) const;
 
     /// True if gameplay must not receive this event. Gamepad commands are press edges.
     bool route(const platform::WindowEventPayload& event);

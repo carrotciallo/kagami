@@ -76,8 +76,8 @@ runtime::ActionMapper makeMapper() {
 struct Menu {
     runtime::World world = makeWorld();
     runtime::ActionMapper mapper = makeMapper();
-    render_2d::FontLibrary fonts;
-    runtime::UiRuntime ui = must(runtime::UiRuntime::load(kMenu, fonts, {}, mapper.map()));
+    runtime::UiFonts fonts;
+    runtime::UiRuntime ui = must(runtime::UiRuntime::load(kMenu, fonts, mapper.map()));
     Session session;
 
     explicit Menu(Policy policy = {})

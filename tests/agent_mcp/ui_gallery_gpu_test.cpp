@@ -3,8 +3,8 @@
 // Mirror-0 room, in every locale of tests/data/ui_gallery.ui.json. Opt-in:
 //   KAGAMI_UI_GALLERY_DIR=<dir> kagami_agent_mcp_gpu_tests --no-skip -tc="VLM gate*"
 
-#include "bundled_fonts.hpp"
 #include "mcp_fixtures.hpp"
+#include "ui_font_fixture.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/jobs.hpp>
@@ -68,9 +68,9 @@ TEST_CASE("VLM gate: UI captures in every locale" * doctest::skip()) {
     const std::filesystem::path out = environmentValue("KAGAMI_UI_GALLERY_DIR");
     REQUIRE_MESSAGE(!out.empty(), "set KAGAMI_UI_GALLERY_DIR");
     McpRoom room;
-    const BundledFonts fonts;
+    const runtime::UiFonts fonts = cookedFonts();
     const auto jobs = value(JobSystem::create({}), "JobSystem::create");
-    render_2d::GlyphAtlas atlas(fonts.fonts, *jobs);
+    render_2d::GlyphAtlas atlas(fonts.library(), *jobs);
     const auto batcher =
         value(render_2d::QuadBatcher::create(*room.device, KAGAMI_SHADER_DIR, &atlas),
               "QuadBatcher::create");
@@ -79,8 +79,7 @@ TEST_CASE("VLM gate: UI captures in every locale" * doctest::skip()) {
     std::string json;
     std::ranges::transform(document, std::back_inserter(json),
                            [](std::byte b) { return static_cast<char>(b); });
-    auto ui =
-        value(runtime::UiRuntime::load(json, fonts.fonts, fonts.chain, actions), "UiRuntime::load");
+    auto ui = value(runtime::UiRuntime::load(json, fonts, actions), "UiRuntime::load");
     room.world.advance(kTickNs);
     const renderer::FrameDesc frame =
         value(room.builder.build(room.world, room.assets, *room.renderer), "build");

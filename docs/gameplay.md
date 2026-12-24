@@ -319,7 +319,7 @@ bend from the pose.
   lose while something is heard on `Voice`. They fall within 0.2 s and rise within 0.6 s.
 - The audio player multiplies the gain of the bus into that of the voice, and the mixer smooths it. So it
   counts when the player ranks voices, and a bus at 0 takes none. The volume settings of the
-  player will be another factor there, set by the application (§9) and not part of the state.
+  player will be another factor there, set by the application and not part of the state.
 - Luau: `kagami.mix({music = 0.5, duck = 0.8})` sets the fields it names. Command: `SetAudioMix`. MCP:
   `audio_mix_set`.
 
@@ -372,14 +372,26 @@ bend from the pose.
 
 ## 9. Application UI and navigation (G5, G6)
 
-- **Fonts**: `<name>.ttf|.otf` with a meta is an asset, and `<name>.fontset.json` lists the faces of a UI by
-  role and, per locale, the fallback chain. `UiRuntime` takes the GUID of a font set instead of files, and a
-  change of the locale lays the text out again with its chain.
-- **Images**: `image` in a UI document names a texture asset by GUID, with an optional nine-slice border.
-  `UiRuntime` uploads it for `render_2d`, which does not share the textures of the renderer.
-- **Ellipsis**: `"overflow": "ellipsis"` on a text, with `"maxLines"` (1 by default), cuts it at the last
-  cluster that fits and appends `…` in the font of the cut, or `...` when it has none; in bidirectional
-  text, at the logical end.
+- **Fonts**: a `.ttf` or `.otf` with a meta is an asset. `<name>.fontset.json` cooks to a `.kfontset`:
+
+  ```json
+  {"faces": {"text": "<GUID>", "title": "<GUID>", "chinese": "<GUID>"},
+   "fallback": ["text", "chinese"],
+   "locales": {"zh": ["chinese", "text"]}}
+  ```
+
+  `faces` names up to 64 fonts, `fallback` is the chain for every locale without one of its own in
+  `locales`. `UiFonts` loads a set by GUID. All the documents of an application and their glyph atlas share
+  it, so `UiRuntime::load()` takes the loaded set and not the GUID. `setLocale()` changes the strings and
+  the chain and lays the text out again. `"font": "title"` on a node puts that face before the chain.
+- **Images**: `"image"` in a UI document is the GUID of a texture, and `"slice": [left, top, right, bottom]`
+  makes it a nine-slice: these borders, in pixels of the image, keep their size, and the rest stretches.
+  `UiRuntime::loadImages()` uploads the images for `render_2d`, which does not share the textures of the
+  renderer. They stay resident, and a texture that is cooked again needs a new `QuadBatcher`.
+- **Ellipsis**: `"overflow": "ellipsis"` on a text or button, with `"maxLines"` (1 by default), cuts it at the
+  last cluster that fits and appends `…` in the font of the cut, or `...` when it has none; in
+  bidirectional text, at the logical end. A text that should take what a row leaves has a `width` of 1 and
+  `grow`, since children do not shrink.
 - **Navigation** gets its section when the dependency is approved.
 
 ## 10. Gates

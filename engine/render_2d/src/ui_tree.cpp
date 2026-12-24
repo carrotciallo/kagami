@@ -152,6 +152,15 @@ bool UiTree::setText(UiNodeId id, std::string text) {
     return true;
 }
 
+void UiTree::setFallback(std::span<const FontId> fallback) {
+    impl_->fallback.assign(fallback.begin(), fallback.end());
+    for (const UiNodeId id : nodes()) {
+        if (uiShowsText(impl_->nodes.get(id)->desc)) {
+            impl_->dirty(id);
+        }
+    }
+}
+
 bool UiTree::setValue(UiNodeId id, float value) {
     auto* node = impl_->nodes.get(id);
     if (node == nullptr ||

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shaping.hpp"
 
-#include <kagami/core/assert.hpp>
-
 #include <graphemebreak.h>
 #include <linebreak.h>
 
@@ -10,6 +8,7 @@
 #include <cmath>
 #include <iterator>
 #include <ranges>
+#include <string>
 #include <utility>
 
 namespace kagami::render_2d {
@@ -361,11 +360,121 @@ void wrapHardLines(TextLayout& layout, const Context& ctx, SBParagraphRef paragr
     }
 }
 
+std::vector<CachedItem> shapeItems(const Context& ctx, std::span<const FontId> fallback,
+                                   std::span<const TextStyleRun> styles,
+                                   std::span<const detail::Codepoint> codepoints,
+                                   const SBCodepointSequence& sequence, SBParagraphRef paragraph) {
+    const auto begin = static_cast<std::uint32_t>(SBParagraphGetOffset(paragraph));
+    const auto end = begin + static_cast<std::uint32_t>(SBParagraphGetLength(paragraph));
+    std::vector<CachedItem> items;
+    for (const auto& item :
+         detail::itemize(*ctx.fonts, fallback, styles, {}, codepoints, sequence, paragraph)) {
+        items.push_back(CachedItem{
+            .item = item,
+            .glyphs = detail::shapeItem(*ctx.fonts, item, ctx.text, begin, end, ctx.buffer)});
+    }
+    return items;
+}
+
+SBCodepointSequence sequenceOf(std::string_view text) {
+    return {.stringEncoding = SBStringEncodingUTF8,
+            .stringBuffer = text.data(),
+            .stringLength = text.size()};
+}
+
+/// A paragraph whose last allowed line is cut.
+struct CutParagraph {
+    const Context* ctx = nullptr;
+    std::span<const FontId> fallback;
+    std::span<const TextStyleRun> styles;
+    std::span<const CachedItem> items;
+    std::uint32_t begin = 0;
+    SBLevel level = 0; ///< Of the paragraph; the text left of a cut may not show it.
+};
+
+/// The text from `begin` to `cut`, followed by an ellipsis in the font and style before the cut.
+TextLayoutLine cutLine(const CutParagraph& source, std::uint32_t begin, std::uint32_t cut) {
+    const auto next = std::ranges::lower_bound(
+        source.items, cut, {}, [](const CachedItem& cached) { return cached.item.begin; });
+    const detail::TextItem& last = (next == source.items.begin() ? next : std::prev(next))->item;
+    const FontLibrary& fonts = *source.ctx->fonts;
+    std::vector chain{last.font};
+    std::string text(source.ctx->text.substr(0, cut));
+    if (fonts.hasGlyph(last.font, U'\u2026')) {
+        text += "\xE2\x80\xA6"; // U+2026
+    } else {
+        text += "...";
+        chain.insert(chain.end(), source.fallback.begin(), source.fallback.end());
+    }
+    const auto size = static_cast<std::uint32_t>(text.size());
+    std::vector<TextStyleRun> styles;
+    for (TextStyleRun run : source.styles) {
+        if (run.beginByte < cut) {
+            run.endByte = std::min(run.endByte, cut);
+            styles.push_back(run);
+        }
+    }
+    styles.push_back(
+        TextStyleRun{.beginByte = cut, .endByte = size, .style = last.style, .fallback = chain});
+
+    const auto codepoints = detail::decodeUtf8(text).value_or({}); // A prefix of valid text.
+    const Breaks breaks = findBreaks(codepoints, text.size());
+    Context ctx = *source.ctx;
+    ctx.text = text;
+    ctx.breaks = &breaks;
+    const SBCodepointSequence sequence = sequenceOf(text);
+    const detail::BidiAlgorithm algorithm(SBAlgorithmCreate(&sequence));
+    const detail::BidiParagraph paragraph(SBAlgorithmCreateParagraph(
+        algorithm.get(), source.begin, size - source.begin, source.level));
+    const auto items =
+        shapeItems(ctx, source.fallback, styles, codepoints, sequence, paragraph.get());
+    TextLayoutLine line = makeLine(ctx, paragraph.get(), items, {begin, size}, size);
+    // The ellipsis stands for the byte at the cut.
+    line.endByte = cut;
+    for (LayoutGlyph& glyph : line.glyphs) {
+        glyph.glyph.cluster = std::min(glyph.glyph.cluster, cut);
+    }
+    std::erase_if(line.carets, [cut](const CaretStop& stop) { return stop.byteOffset > cut; });
+    return line;
+}
+
+/// Replaces the lines from number `last` on by one: the longest cut of its text that leaves room
+/// for the ellipsis, without spaces before it.
+void cutLines(TextLayout& layout, std::size_t last, const CutParagraph& source,
+              const WidthEstimate& width, std::span<const detail::Codepoint> codepoints,
+              float maxWidth, TextAlign align) {
+    const std::uint32_t begin = layout.lines[last].beginByte;
+    layout.lines.resize(last);
+    const auto first = static_cast<std::size_t>(std::ranges::lower_bound(width.stops, begin) -
+                                                width.stops.begin());
+    const auto endsLine = [&](std::uint32_t offset) {
+        const auto at =
+            std::ranges::lower_bound(codepoints, offset, {}, &detail::Codepoint::offset);
+        return at == codepoints.end() || hardSeparator(at->value);
+    };
+    auto end = first;
+    while (end + 1 < width.stops.size() && !endsLine(width.stops[end]) &&
+           width.prefix[end + 1] - width.prefix[first] <= maxWidth) {
+        ++end;
+    }
+    while (true) {
+        while (end > first && source.ctx->text[width.stops[end] - 1] == ' ') {
+            --end;
+        }
+        TextLayoutLine line = cutLine(source, begin, width.stops[end]);
+        if (line.width <= maxWidth || end == first) {
+            placeLine(layout, std::move(line), (source.level & 1U) != 0, maxWidth, align);
+            return;
+        }
+        --end;
+    }
+}
+
 } // namespace
 
 Result<TextLayout> layoutParagraph(const FontLibrary& fonts, std::span<const FontId> fallback,
                                    std::span<const TextStyleRun> styleRuns, std::string_view text,
-                                   float maxWidth, TextAlign align) {
+                                   float maxWidth, TextAlign align, std::size_t maxLines) {
     const auto codepoints = detail::decodeUtf8(text);
     if (!codepoints || fallback.empty() || !validStyles(text, styleRuns) ||
         !std::isfinite(maxWidth) || maxWidth <= 0.0F) {
@@ -379,9 +488,7 @@ Result<TextLayout> layoutParagraph(const FontLibrary& fonts, std::span<const Fon
                       .breaks = &breaks,
                       .defaultMetrics = fonts.metrics(fallback.front(), TextStyle{}.pixelSize),
                       .buffer = buffer.get()};
-    const SBCodepointSequence sequence{.stringEncoding = SBStringEncodingUTF8,
-                                       .stringBuffer = text.data(),
-                                       .stringLength = text.size()};
+    const SBCodepointSequence sequence = sequenceOf(text);
     TextLayout layout;
     const auto size = static_cast<std::uint32_t>(text.size());
     if (size != 0) {
@@ -391,57 +498,30 @@ Result<TextLayout> layoutParagraph(const FontLibrary& fonts, std::span<const Fon
                 algorithm.get(), start, size - start, SBLevelDefaultLTR));
             const auto end =
                 start + static_cast<std::uint32_t>(SBParagraphGetLength(paragraph.get()));
-            std::vector<CachedItem> items;
-            for (const auto& item : detail::itemize(fonts, fallback, styleRuns, {}, *codepoints,
-                                                    sequence, paragraph.get())) {
-                items.push_back(CachedItem{
-                    .item = item,
-                    .glyphs = detail::shapeItem(fonts, item, text, start, end, buffer.get())});
-            }
+            const auto items =
+                shapeItems(ctx, fallback, styleRuns, *codepoints, sequence, paragraph.get());
             const WidthEstimate width = measure(breaks, items, {start, end});
             wrapHardLines(layout, ctx, paragraph.get(), items, width, *codepoints, {start, end},
                           maxWidth, align);
+            const std::size_t lines = layout.lines.size();
+            if (maxLines != 0 && (lines > maxLines || (lines == maxLines && end < size))) {
+                const CutParagraph source{.ctx = &ctx,
+                                          .fallback = fallback,
+                                          .styles = styleRuns,
+                                          .items = items,
+                                          .begin = start,
+                                          .level = SBParagraphGetBaseLevel(paragraph.get())};
+                cutLines(layout, maxLines - 1, source, width, *codepoints, maxWidth, align);
+                return layout;
+            }
             start = end;
         }
     }
-    if (codepoints->empty() || hardSeparator(codepoints->back().value)) {
+    const bool full = maxLines != 0 && layout.lines.size() == maxLines;
+    if (!full && (codepoints->empty() || hardSeparator(codepoints->back().value))) {
         placeLine(layout, makeLine(ctx, nullptr, {}, {size, size}, size), false, maxWidth, align);
     }
     return layout;
-}
-
-std::optional<TextCaret> TextLayout::caretAt(std::uint32_t byteOffset,
-                                             CaretAffinity affinity) const {
-    std::optional<TextCaret> other;
-    for (std::size_t line = 0; line < lines.size(); ++line) {
-        if (byteOffset < lines[line].beginByte || byteOffset > lines[line].endByte) {
-            continue;
-        }
-        for (const auto& stop : lines[line].carets) {
-            if (stop.byteOffset == byteOffset) {
-                const TextCaret caret{.line = line, .stop = stop};
-                if (stop.affinity == affinity) {
-                    return caret;
-                }
-                other = caret;
-            }
-        }
-    }
-    return other;
-}
-
-TextCaret TextLayout::hitTest(float x, float y) const {
-    KAGAMI_ASSERT(!lines.empty(), "hit testing requires a paragraph layout");
-    std::size_t line = 0;
-    while (line + 1 < lines.size() &&
-           y >= lines[line + 1].baselineY - lines[line + 1].metrics.ascent) {
-        ++line;
-    }
-    const auto& stops = lines[line].carets;
-    const auto best = std::ranges::min_element(
-        stops, {}, [x](const CaretStop& stop) { return std::abs(stop.x - x); });
-    KAGAMI_ASSERT(best != stops.end(), "each layout line has a caret");
-    return TextCaret{.line = line, .stop = *best};
 }
 
 } // namespace kagami::render_2d

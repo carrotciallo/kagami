@@ -44,7 +44,9 @@
        {"name": "MotionGraph", "doc": ".kgraph (runtime::MotionGraph)"},
        {"name": "Sequence", "doc": ".kseq (runtime::Timeline)"},
        {"name": "SoundCue", "doc": ".kcue (runtime::SoundCue)"},
-       {"name": "Music", "doc": ".kmusic (runtime::MusicPiece)"}
+       {"name": "Music", "doc": ".kmusic (runtime::MusicPiece)"},
+       {"name": "Font", "doc": ".font (an OpenType or TrueType file)"},
+       {"name": "FontSet", "doc": ".kfontset (runtime::FontSet)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},

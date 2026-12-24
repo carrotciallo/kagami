@@ -65,6 +65,8 @@ enum class AssetType : std::uint32_t {
     Sequence = 11, ///< .kseq (runtime::Timeline)
     SoundCue = 12, ///< .kcue (runtime::SoundCue)
     Music = 13, ///< .kmusic (runtime::MusicPiece)
+    Font = 14, ///< .font (an OpenType or TrueType file)
+    FontSet = 15, ///< .kfontset (runtime::FontSet)
 };
 
 /// glTF alphaMode.
@@ -144,7 +146,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 14U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 16U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -805,7 +807,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PhysicsMate
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 14> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 16> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
@@ -820,6 +822,8 @@ inline constexpr std::array<reflect::EnumValue, 14> kAssetTypeValues{{
     {.name = "Sequence", .value = 11},
     {.name = "SoundCue", .value = 12},
     {.name = "Music", .value = 13},
+    {.name = "Font", .value = 14},
+    {.name = "FontSet", .value = 15},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 

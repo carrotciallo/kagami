@@ -59,15 +59,21 @@ std::optional<TextLayout> UiTree::Impl::shape(const UiNodeRecord& node, float wi
     }
     const auto size = static_cast<std::uint32_t>(text.size());
     add(begin, size, base, {});
+    std::vector<FontId> chain;
+    if (node.desc.font) {
+        chain.push_back(*node.desc.font);
+    }
+    chain.insert(chain.end(), fallback.begin(), fallback.end());
     auto result =
-        layoutParagraph(*fonts, fallback, runs, text, std::max(1.0F, widthPx),
-                        node.desc.kind == UiKind::Button ? TextAlign::Center : node.desc.textAlign);
+        layoutParagraph(*fonts, chain, runs, text, std::max(1.0F, widthPx),
+                        node.desc.kind == UiKind::Button ? TextAlign::Center : node.desc.textAlign,
+                        node.field ? 0 : node.desc.maxLines);
     if (!result) {
         return std::nullopt;
     }
     if (size == 0 && !result->lines.empty()) {
         auto& line = result->lines.front();
-        line.metrics = fonts->metrics(fallback.front(), base.pixelSize * scale);
+        line.metrics = fonts->metrics(chain.front(), base.pixelSize * scale);
         line.baselineY = line.metrics.ascent;
     }
     return std::move(*result);

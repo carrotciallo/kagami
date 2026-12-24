@@ -46,6 +46,10 @@ using runtime::cooked::AssetType;
         return "kcue";
     case AssetType::Music:
         return "kmusic";
+    case AssetType::Font:
+        return "font";
+    case AssetType::FontSet:
+        return "kfontset";
     }
     return "bin";
 }

@@ -6,10 +6,10 @@
 #include <kagami/render_2d/quad_batcher.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -81,6 +81,38 @@ UiRect grown(const UiRect& rect, float by) {
     return {rect.x - by, rect.y - by, rect.width + (2.0F * by), rect.height + (2.0F * by)};
 }
 
+/// One of the three parts of a nine-slice image along one axis.
+struct SlicePart {
+    float at = 0.0F; ///< In framebuffer pixels, like `length`.
+    float length = 0.0F;
+    float uv = 0.0F;
+    float uvLength = 0.0F;
+};
+
+/// `before` and `after` are pixels of the image, which has `texels` along this axis. Without room
+/// for both borders, they share the length.
+std::array<SlicePart, 3> sliceParts(float start, float length, float before, float after,
+                                    float texels, float scale) {
+    // Whole pixels, as the coverage of two quads that share a pixel leaves a seam.
+    float low = std::round(before * scale);
+    float high = std::round(after * scale);
+    if (low + high > length) {
+        low = std::round(length * low / (low + high));
+        high = length - low;
+    }
+    const float uvLow = std::min(before / texels, 1.0F);
+    const float uvHigh = std::max(1.0F - (after / texels), uvLow);
+    // The stretched part samples from texel center to texel center: filtering would smear the
+    // border over half a stretched texel.
+    const float inset = std::min(0.5F / texels, (uvHigh - uvLow) / 2.0F);
+    const float from = before > 0.0F ? uvLow + inset : uvLow;
+    const float to = after > 0.0F ? uvHigh - inset : uvHigh;
+    return {
+        {{.at = start, .length = low, .uv = 0.0F, .uvLength = uvLow},
+         {.at = start + low, .length = length - low - high, .uv = from, .uvLength = to - from},
+         {.at = start + length - high, .length = high, .uv = uvHigh, .uvLength = 1.0F - uvHigh}}};
+}
+
 class Painter {
 public:
     Painter(QuadBatcher& batcher, float scale) : batcher_(&batcher), scale_(scale) {}
@@ -126,15 +158,25 @@ public:
         const float x = std::clamp((rect.width * value) - (size / 2.0F), 0.0F, rect.width - size);
         box({rect.x + x, rect.y + ((rect.height - size) / 2.0F), size, size}, kPill, kKnob);
     }
-    void image(const UiRect& rect, const std::string& name, const UiImages& images) {
-        if (const auto found = images.find(name); found != images.end()) {
-            batcher_->image(rect, found->second);
-        } else {
+    void image(const UiRect& rect, const UiNodeDesc& desc) {
+        const UiImage* image = batcher_->images().find(desc.image);
+        if (image == nullptr) {
             box(rect, 0.0F, kMissingImage);
+            return;
+        }
+        const UiSlice& slice = desc.slice;
+        const auto columns = sliceParts(rect.x, rect.width, slice.left, slice.right,
+                                        static_cast<float>(image->width), scale_);
+        const auto rows = sliceParts(rect.y, rect.height, slice.top, slice.bottom,
+                                     static_cast<float>(image->height), scale_);
+        for (const SlicePart& row : rows) {
+            for (const SlicePart& column : columns) {
+                batcher_->image({column.at, row.at, column.length, row.length}, image->texture,
+                                {column.uv, row.uv, column.uvLength, row.uvLength});
+            }
         }
     }
-    void body(const UiRect& rect, const UiNodeDesc& desc, const Look& look, std::uint32_t fill,
-              const UiImages& images) {
+    void body(const UiRect& rect, const UiNodeDesc& desc, const Look& look, std::uint32_t fill) {
         switch (desc.kind) {
         case UiKind::Toggle:
             toggle(rect, look, fill, desc.value != 0.0F);
@@ -144,7 +186,7 @@ public:
             return;
         case UiKind::Image:
             box(rect, look.radius, fill);
-            image(rect, desc.image, images);
+            image(rect, desc);
             return;
         case UiKind::Box:
         case UiKind::Text:
@@ -188,7 +230,7 @@ private:
 
 } // namespace
 
-void UiTree::draw(QuadBatcher& batcher, const UiImages& images) const {
+void UiTree::draw(QuadBatcher& batcher) const {
     Painter painter(batcher, static_cast<float>(impl_->viewport.scale));
     const UiNodeId hovered = impl_->interactive(impl_->hover);
     // Preorder, siblings in order: the reverse of the hit-test order.
@@ -213,7 +255,7 @@ void UiTree::draw(QuadBatcher& batcher, const UiImages& images) const {
         } else if (id == hovered && !impl_->capture.isValid()) {
             fill = mix(fill, kWhite, 0.12F);
         }
-        painter.body(rect, node->desc, look, fill, images);
+        painter.body(rect, node->desc, look, fill);
         painter.border(rect, look.radius, look.border, look.borderWidth);
         if (id == impl_->focus) {
             painter.border(grown(rect, painter.pixels(2.0F)), look.radius + 2.0F, look.accent,

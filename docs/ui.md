@@ -151,7 +151,9 @@ ImGui's triangle lists (§7) use a second mesh shader in a pass of their own.
 
 UI images are `render_2d` textures created through `rhi` and registered in the global bindless
 set. Color images are sRGB formats, data images UNORM (Charter §11.1). They are loaded through the
-existing KTX2 path and kept fully resident; Phase 7b streaming does not apply to them.
+existing KTX2 path and kept fully resident; Phase 7b streaming does not apply to them. The
+`ImageStore` of a `QuadBatcher` holds them by name; a `ui_image_upload` pass copies new ones before
+`ui_quads`.
 
 ### 3.4 RHI prerequisites
 
@@ -182,7 +184,7 @@ Nothing else: UI and ImGui draw with mesh shaders, which the RHI already support
 
 ### 4.2 Paragraph layout
 
-`layoutParagraph(fonts, styleRuns, text, maxWidth, align) -> TextLayout` follows UAX #9 and
+`layoutParagraph(fonts, styleRuns, text, maxWidth, align, maxLines) -> TextLayout` follows UAX #9 and
 UAX #14 in this order:
 1. SheenBidi resolves the paragraph's embedding levels in logical order.
 2. Itemize by level, script, font fallback and style run, then shape each item with HarfBuzz. This
@@ -193,8 +195,10 @@ UAX #14 in this order:
    shaped again as separate runs, so Arabic joining and ligatures are correct at line ends.
 4. Reorder each line visually (UAX #9 rules L1–L2) and position it with start, end or center
    alignment. Start and end follow the paragraph direction.
-5. Not built: truncating the last line with an ellipsis glyph in the line's direction. No UI needs it
-   yet; it comes with the first application UI (Phase 9c).
+5. With more lines than `maxLines`, cut the last one at the longest grapheme boundary that leaves
+   room for an ellipsis, without spaces before it. The cut text is shaped again in the direction of
+   its paragraph, so the ellipsis lands at its logical end. It is `…` in the font before the cut, or
+   `...` when that font has none.
 
 `TextLayout` keeps, per glyph, the source byte cluster and the caret positions. Hit testing,
 selection and the IME cursor rectangle (§5) read them. The style runs are color, font chain, size
@@ -210,14 +214,11 @@ breaking, which libunibreak does not provide, so those scripts stay out of scope
 
 ### 4.4 Fonts and fallback
 
-A fallback chain is an ordered list of `FontId`s that the caller passes to layout and to `UiTree`. The
-caller loads the font files from `assets/fonts` itself, in the order Noto Sans → Arabic → Hebrew → SC;
-no system font lookup happens (no `fontconfig`). Adding a locale means adding a font file (OFL-1.1,
-recorded in `assets/LICENSES.md`) and one chain entry.
-
-Not built: fonts as cooked assets addressed by GUID, and chains per locale as JSON data. No
-application loads a UI document yet, so nothing would use them; they come with the first one (Phase
-9c).
+A fallback chain is an ordered list of `FontId`s that the caller passes to layout and to `UiTree`; no
+system font lookup happens (no `fontconfig`). `UiRuntime` takes the chains from a font set, a cooked
+asset that names the fonts and has a chain per locale ([gameplay.md §9](./gameplay.md#9-application-ui-and-navigation-g5-g6)).
+Adding a locale means adding a font file (OFL-1.1, recorded in `assets/LICENSES.md`) and one chain. The
+tests use the fonts of `assets/fonts` in the order Noto Sans → Arabic → Hebrew → SC.
 
 ## 5. IME (`platform`)
 
@@ -328,8 +329,10 @@ rectangle draw nothing; lists only visit visible rows.
   `accent` as `#RRGGBB[AA]`, `radius`, `borderWidth`) overrides parts of it, and `textColor` and
   `textSize` set the text. Hover lightens the fill, press darkens it, and the focused node gets a ring
   in its accent color. There is no theme object until a second theme needs one.
-- **Images**: a node names its image; the application passes a table from names to textures. A name
-  missing from the table shows as magenta. Loading KTX2 files into that table (§3.3) is still open.
+- **Images**: a node names an image of the batcher's `ImageStore` (§3.3); an unknown name shows as
+  magenta. With a `slice`, the borders keep their size, as many logical pixels wide as they have
+  pixels, and the rest stretches between them. The nine quads meet at whole pixels, and the stretched
+  ones sample from texel center to texel center, so that filtering does not smear the border.
 - **Text fields** lay out the committed text with the preedit at the caret, underlined. The caret and
   the IME rectangle follow the preedit's cursor. A text taller than the field scrolls to its caret.
   Passwords show one U+2022 per character; the text itself is never shaped or drawn.

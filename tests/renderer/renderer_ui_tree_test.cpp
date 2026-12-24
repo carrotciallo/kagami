@@ -32,11 +32,11 @@ struct UiFixture {
         desc.style.absolute = rect;
         return value(tree.add(root, std::move(desc)), "UiTree::add");
     }
-    [[nodiscard]] renderer::FrameReadback render(const UiImages& images = {}, double scale = 1.0) {
+    [[nodiscard]] renderer::FrameReadback render(double scale = 1.0) {
         tree.layout({kExtent.width, kExtent.height, scale});
         for (int i = 0; i < 2; ++i) { // The second pass has the glyphs the first one asked for.
             t.batcher->clear();
-            tree.draw(*t.batcher, images);
+            tree.draw(*t.batcher);
             t.atlas->waitForGlyphs();
         }
         return t.renderOverlay(kExtent, rhi::DisplayEncoding::Sdr);
@@ -89,7 +89,7 @@ TEST_CASE("UI tree: fill, border and siblings paint in hit-test order at any sca
     ui.add(UiKind::Box, "over", {30, 20, 40, 30}, {.paint = {.fill = kBlue}});
     for (const double scale : {1.0, 1.5}) {
         CAPTURE(scale);
-        const auto frame = ui.render({}, scale);
+        const auto frame = ui.render(scale);
         const auto at = [&](double x, double y) {
             return displayCode(frame, static_cast<std::uint32_t>(x * scale),
                                static_cast<std::uint32_t>(y * scale));
@@ -142,7 +142,7 @@ TEST_CASE("UI tree: buttons, toggles and sliders show their state") {
     CHECK(near(displayCode(ui.render(), 150, 60), rgb(kGreen)));
 }
 
-TEST_CASE("UI tree: lists clip their rows and images come from the table") {
+TEST_CASE("UI tree: lists clip their rows and an unknown image is magenta") {
     UiFixture ui;
     const auto list = ui.add(UiKind::List, "list", {20, 20, 60, 50}, {.rowHeight = 20.0F});
     for (int i = 0; i < 40; ++i) {

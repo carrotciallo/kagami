@@ -3,6 +3,7 @@
 
 #include "cook_audio.hpp"
 #include "cook_collision.hpp"
+#include "cook_font_set.hpp"
 #include "cook_ies.hpp"
 #include "cook_model.hpp"
 #include "cook_motion_graph.hpp"
@@ -16,6 +17,7 @@
 #include <kagami/core/log.hpp>
 #include <kagami/physics/collider.hpp>
 #include <kagami/platform/system.hpp>
+#include <kagami/render_2d/text.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/motion_graph.hpp>
@@ -48,7 +50,9 @@ enum class SourceKind : std::uint8_t {
     MotionGraph,
     Sequence,
     SoundCue,
-    Music
+    Music,
+    Font,
+    FontSet
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -88,6 +92,12 @@ enum class SourceKind : std::uint8_t {
     }
     if (name.ends_with(".music.json")) {
         return SourceKind::Music;
+    }
+    if (name.ends_with(".ttf") || name.ends_with(".otf")) {
+        return SourceKind::Font;
+    }
+    if (name.ends_with(".fontset.json")) {
+        return SourceKind::FontSet;
     }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
@@ -346,6 +356,15 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
     case SourceKind::Music:
         cooked = cookJson(out, source, AssetType::Music, parseMusicPiece, runtime::writeMusicPiece,
                           [](const runtime::MusicPiece& piece) { return dependenciesOf(piece); });
+        break;
+    case SourceKind::Font: // Only a file that the UI can load.
+        cooked = render_2d::FontLibrary().addFont(source.bytes).and_then([&](render_2d::FontId) {
+            return out.add(source.guid, {}, AssetType::Font, source.bytes);
+        });
+        break;
+    case SourceKind::FontSet:
+        cooked = cookJson(out, source, AssetType::FontSet, parseFontSet, runtime::writeFontSet,
+                          [](const runtime::FontSet& set) { return dependenciesOf(set); });
         break;
     }
     if (!cooked) {
