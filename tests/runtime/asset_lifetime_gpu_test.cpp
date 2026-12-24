@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // GPU resource lifetime through the cooked asset library.
+#include "cooker_fixtures.hpp"
 #include "renderer_fixtures.hpp"
 #include "renderer_test_access.hpp"
 #include "scratch_dir.hpp"
@@ -19,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace kagami::test {
 namespace {
@@ -102,6 +104,84 @@ TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geome
         CHECK(f.renderer->triangleCount(mesh) == 0);
         previousMesh = mesh;
     }
+}
+
+TEST_CASE("a streamed texture has a whole image for loadImage and no file held open") {
+    const ScratchDir scratch("streamed-texture");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    const Guid model = deriveGuid(Guid{}, "streamed-texture-model");
+    std::filesystem::create_directories(source);
+    unwrap(platform::writeFileAtomic(
+               source / "leaf.glb",
+               triangleGlb(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", {},
+                           std::array<std::uint32_t, 3>{0, 1, 2}, pngOf(512))),
+           "write");
+    writeText(source / "leaf.glb.meta.json", std::format(R"({{"guid": "{}"}})", toString(model)));
+    REQUIRE(cook(source, out).failed == 0);
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    unwrap(assets.enableStreaming(), "enableStreaming");
+    const auto& entries = assets.manifest().entries;
+    const auto texture = std::ranges::find(entries, runtime::cooked::AssetType::Texture,
+                                           [](const auto& entry) { return entry.type; });
+    REQUIRE(texture != entries.end());
+    const auto artifact = out / runtime::Manifest::pathOf(*texture);
+    const auto& leaf = assets.at(value(assets.load(*f.renderer, model), "load model"));
+
+    // The reference mode wants every level, wherever the camera looks.
+    const auto camera = cameraAt({0.0, 0.0, 3.0});
+    const auto at = placeAt({});
+    const std::array instances{renderer::InstanceDesc{.mesh = leaf.parts.front().mesh,
+                                                      .material = leaf.parts.front().material,
+                                                      .current = at,
+                                                      .previous = at}};
+    const auto frame = [&] {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        unwrap(f.renderer->renderFrame({.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .accumulation = renderer::Accumulation::Converge},
+                                       {.extent = kExtent}),
+               "renderFrame");
+    };
+    frame();
+    const auto requests = f.renderer->residencyRequests();
+    REQUIRE_FALSE(requests.empty());
+    const auto* wanted = std::get_if<renderer::ImageMip>(&requests.front());
+    REQUIRE(wanted != nullptr);
+    const renderer::ImageId streamed = wanted->image;
+    const auto topLevel = [&](renderer::ImageId id) {
+        return renderer::RendererTestAccess::topLevel(*f.renderer, id);
+    };
+    CHECK(topLevel(streamed) == 2); // 128 x 128
+
+    const auto whole = value(assets.loadImage(*f.renderer, texture->guid), "loadImage");
+    CHECK(whole != streamed);
+    CHECK(topLevel(whole) == 0);
+
+    // Between reads the file can go away, and streaming goes on once it is back.
+    const auto away = scratch.path() / "away";
+    std::filesystem::rename(artifact, away);
+    for (int i = 0; i < 2; ++i) {
+        unwrap(assets.stream(*f.renderer), "stream without the file");
+        CHECK(assets.streamingReads() == 0);
+        frame();
+    }
+    CHECK(topLevel(streamed) == 2);
+    std::filesystem::rename(away, artifact);
+    for (int i = 0; i < 1000 && topLevel(streamed) != 0; ++i) {
+        unwrap(assets.stream(*f.renderer), "stream");
+        frame();
+    }
+    CHECK(topLevel(streamed) == 0);
+
+    // Both images belong to the library.
+    assets.unload(*f.renderer, {});
+    CHECK_FALSE(f.renderer->removeImage(streamed).has_value());
+    CHECK_FALSE(f.renderer->removeImage(whole).has_value());
+    unwrap(f.device->waitIdle(), "waitIdle");
 }
 
 TEST_CASE("cooked models hot-reload at a frame boundary") {

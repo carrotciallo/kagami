@@ -124,15 +124,22 @@ Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "texture not in the manifest: " + toString(guid));
     }
-    if (const auto it = images_.find(Manifest::hashOf(*entry)); it != images_.end()) {
+    const Hash128 content = Manifest::hashOf(*entry);
+    if (const auto it = images_.find({.content = content, .streamed = false});
+        it != images_.end()) {
         return it->second;
     }
     if (stream && reader_) {
+        if (const auto it = images_.find({.content = content, .streamed = true});
+            it != images_.end()) {
+            return it->second;
+        }
         auto id = streamImage(renderer, *reader_, *entry);
         if (!id) {
             return std::unexpected(id.error());
         }
-        images_.emplace(Manifest::hashOf(*entry), *id);
+        // A small texture is only tail, so it is whole.
+        images_.emplace(ImageKey{.content = content, .streamed = streamed_.contains(*id)}, *id);
         return *id;
     }
     auto bytes = readArtifact(directory_, *entry, cooked::AssetType::Texture);
@@ -151,7 +158,7 @@ Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer
     if (!id) {
         return std::unexpected(id.error());
     }
-    images_.emplace(Manifest::hashOf(*entry), *id);
+    images_.emplace(ImageKey{.content = content, .streamed = false}, *id);
     return *id;
 }
 
@@ -326,7 +333,7 @@ Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
         return std::unexpected(mesh.error());
     }
     if (reader_ && mesh->streamable()) {
-        return streamMesh(renderer, *reader_, entry, *mesh);
+        return streamMesh(renderer, entry, *mesh);
     }
     // Every cluster level; the VisBuffer selects the cut (docs/geometry.md §4.3).
     const std::vector<gpu::ClusterLod> lods = clusterLods(*mesh);
