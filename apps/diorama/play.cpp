@@ -265,13 +265,14 @@ void idleMinimized(Game& game, std::uint64_t sinceLastFrame) {
     const renderer::DrtPreset preset = info.encoding == rhi::DisplayEncoding::Sdr
                                            ? renderer::DrtPreset::Sdr
                                            : renderer::DrtPreset::Matched;
+    const renderer::DisplayTransform transform =
+        renderer::drtPreset(preset, renderer::DrtLook::Aces, display.peakNits, display.primaries);
+    game.device->setHdrMetadata(game.swapchain, renderer::hdrMetadata(transform));
     renderer::FrameTarget target{.swapchain = game.swapchain,
                                  .swapchainImage = (*acquired)->texture,
                                  .extent = info.extent,
                                  .encoding = info.encoding,
-                                 .displayTransform =
-                                     renderer::drtPreset(preset, renderer::DrtLook::Aces,
-                                                         display.peakNits, display.primaries)};
+                                 .displayTransform = transform};
     Result<void> rendered;
     if (game.progress) {
         target.scene3d = false;

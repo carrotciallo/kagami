@@ -241,9 +241,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
             "wheel adjusts EV100, R returns to the scene camera");
     if (v.device->swapchainInfo(v.swapchain).encoding == rhi::DisplayEncoding::Hdr10) {
-        return v.device->setHdrMetadata(v.swapchain, rhi::HdrMetadata{});
-    }
-    if (options.hdr) {
+        if (!v.device->optionalFeatures().hdrMetadata) {
+            logWarn("no VK_EXT_hdr_metadata: the display is not told the peak of the content");
+        }
+    } else if (options.hdr) {
         logWarn("HDR10 unavailable on this surface; presenting SDR");
     }
     return {};
@@ -321,12 +322,14 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
     const platform::DisplayColorInfo display = v.window->displayColorInfo();
     const renderer::DrtPreset preset =
         info.encoding == rhi::DisplayEncoding::Sdr ? renderer::DrtPreset::Sdr : options.drt;
+    const renderer::DisplayTransform transform =
+        renderer::drtPreset(preset, options.look, display.peakNits, display.primaries);
+    v.device->setHdrMetadata(v.swapchain, renderer::hdrMetadata(transform));
     renderer::FrameTarget target{.swapchain = v.swapchain,
                                  .swapchainImage = (*acquired)->texture,
                                  .extent = info.extent,
                                  .encoding = info.encoding,
-                                 .displayTransform = renderer::drtPreset(
-                                     preset, options.look, display.peakNits, display.primaries)};
+                                 .displayTransform = transform};
     // The panel must be recorded once built, so a loading screen builds none. Neither does it build
     // the old level, whose assets are gone.
     Result<renderer::FrameDesc> frame;

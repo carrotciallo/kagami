@@ -4,6 +4,7 @@
 // RHI value types (Charter §7): generational handles, enums and POD descriptors. Nothing here
 // names a Vulkan type; the Vulkan backend translates these in engine/rhi/src/.
 
+#include <kagami/core/color.hpp>
 #include <kagami/core/handle.hpp>
 #include <kagami/shader_lib/types.hpp>
 
@@ -558,10 +559,12 @@ enum class DisplayEncoding : std::uint8_t { Sdr, Hdr10, Scrgb };
 
 /// Mastering metadata (VK_EXT_hdr_metadata, optional). Luminance in cd/m².
 struct HdrMetadata {
+    color::RgbColorSpace primaries = color::kRec2020;
     float maxLuminance = 1000.0F;
     float minLuminance = 0.001F;
     float maxContentLightLevel = 1000.0F;
     float maxFrameAverageLightLevel = 400.0F;
+    bool operator==(const HdrMetadata&) const = default;
 };
 
 } // namespace kagami::rhi

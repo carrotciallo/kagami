@@ -288,6 +288,9 @@ TEST_CASE("DRT presets: Matched clamps the display peak; SDR rejects an HDR tran
     const auto dim = renderer::drtPreset(DrtPreset::Matched, DrtLook::Aces, 250.0, color::kRec2020);
     CHECK(dim.peakNits == 400.0F);
     CHECK(dim.limiting == color::kRec2020);
+    CHECK(renderer::hdrMetadata(bright) == rhi::HdrMetadata{.primaries = color::kP3D65,
+                                                            .maxLuminance = 4000.0F,
+                                                            .maxContentLightLevel = 4000.0F});
 
     const RendererFixture f;
     const renderer::CameraDesc camera = cameraAt({});
