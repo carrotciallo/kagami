@@ -122,6 +122,13 @@ VKAPI_ATTR VkBool32 VKAPI_CALL validationCallback(VkDebugUtilsMessageSeverityFla
 } // namespace vk
 
 Result<void> Device::Impl::createBreadcrumbs() {
+#ifdef KAGAMI_SHIPPING
+    // Shipping keeps native markers and device-fault reports; avoid recording a pair of
+    // fill commands for every pass when the weaker fallback is all this driver offers.
+    if (!optional.bufferMarkers && desc.validation == ValidationMode::Off) {
+        return {};
+    }
+#endif
     auto handle = createBufferInternal(BufferDesc{.size = kMarkerCount * sizeof(std::uint32_t),
                                                   .usage = BufferUsage::TransferDst,
                                                   .location = MemoryLocation::Readback,
@@ -139,6 +146,9 @@ Result<void> Device::Impl::createBreadcrumbs() {
 }
 
 void Device::Impl::resetBreadcrumbs(std::uint32_t frameSlot) const {
+    if (breadcrumbs.empty()) {
+        return;
+    }
     // The slot's previous submissions have completed (beginFrame waited for them).
     std::ranges::fill(
         breadcrumbs.subspan(std::size_t{frameSlot} * kMarkersPerFrame, kMarkersPerFrame),
@@ -164,6 +174,9 @@ void Device::Impl::writeBreadcrumb(VkCommandBuffer commandBuffer, QueueType queu
 }
 
 void Device::Impl::collectBreadcrumbs(DeviceLostReport& report) const {
+    if (breadcrumbs.empty()) {
+        return;
+    }
     // Both frame slots, oldest frame first.
     std::array<std::size_t, kFramesInFlight> order{};
     for (std::size_t i = 0; i < kFramesInFlight; ++i) {
