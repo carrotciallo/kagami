@@ -521,6 +521,48 @@ TEST_CASE("an upload published to every shader stage reaches mesh and fragment c
     CHECK(barriersFor(plan.barriersBefore(plannedPass(plan, 0)), next.index).empty());
 }
 
+TEST_CASE("a large pass may reuse resources from earlier passes and frames") {
+    constexpr std::uint32_t kCount = 16'384;
+    rg::RenderGraph graph;
+    const auto importStructure = [&graph](std::uint32_t i) {
+        return graph.importAccelerationStructure(
+            rhi::AccelerationStructureHandle::fromParts(i, 1),
+            rg::ImportDesc{.state = {.access = rg::Access::AccelerationStructureRead,
+                                     .stages = rg::ShaderStages::Compute}});
+    };
+
+    std::vector<rg::AccelerationStructureId> structures;
+    structures.reserve(kCount);
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        structures.push_back(importStructure(i));
+    }
+
+    auto build = graph.addPass("build", QueueType::Graphics, kNoop);
+    structures.front() = build.write(structures.front(), rg::Access::AccelerationStructureWrite);
+
+    auto trace = graph.addPass("trace", QueueType::Graphics, kNoop);
+    trace.sideEffect();
+    for (const auto structure : structures) {
+        trace.read(structure, rg::Access::AccelerationStructureRead, rg::ShaderStages::Compute);
+    }
+
+    compile(graph);
+    const auto& plan = graph.plan();
+    REQUIRE(plan.passes.size() == 2);
+    CHECK(barriersFor(plan.barriersBefore(plannedPass(plan, 1)), structures.front().index).size() ==
+          1);
+
+    // Pass and resource indices restart at zero; the declaration marker must not survive reset.
+    graph.reset();
+    const auto next = importStructure(0);
+    graph.addPass("setup", QueueType::Graphics, kNoop).sideEffect();
+    auto nextTrace = graph.addPass("trace", QueueType::Graphics, kNoop);
+    nextTrace.sideEffect();
+    nextTrace.read(next, rg::Access::AccelerationStructureRead, rg::ShaderStages::Compute);
+    compile(graph);
+    CHECK(graph.plan().passes.size() == 2);
+}
+
 TEST_CASE("pass callbacks are stored inline") {
     int calls = 0;
     int* counter = &calls;
