@@ -381,6 +381,7 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
     record.outOfDate = false;
     record.acquired = false;
     record.submitted = false;
+    applyHdrMetadata(record);
     return true;
 }
 
@@ -549,31 +550,41 @@ Result<void> Device::present(SwapchainHandle handle) {
     return {};
 }
 
-Result<void> Device::setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata) {
-    Impl& d = *impl_;
-    if (auto lost = d.lostError()) {
-        return std::unexpected(*lost);
+void Device::Impl::applyHdrMetadata(const SwapchainRecord& record) const {
+    if (!record.hdrMetadata || !optional.hdrMetadata ||
+        record.info.encoding != DisplayEncoding::Hdr10) {
+        return;
     }
-    const SwapchainRecord* record = d.swapchains.get(handle);
-    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
-    if (!d.optional.hdrMetadata || record->info.encoding != DisplayEncoding::Hdr10) {
-        return makeError(ErrorCode::Unsupported,
-                         "HDR metadata needs VK_EXT_hdr_metadata and HDR10");
-    }
-    // Rec.2020 primaries and D65 white (Charter §11.1).
+    const HdrMetadata& metadata = *record.hdrMetadata;
+    const auto xy = [](const color::Chromaticity& c) {
+        return VkXYColorEXT{static_cast<float>(c.x), static_cast<float>(c.y)};
+    };
     const VkHdrMetadataEXT info{
         .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
-        .displayPrimaryRed = {0.708F, 0.292F},
-        .displayPrimaryGreen = {0.170F, 0.797F},
-        .displayPrimaryBlue = {0.131F, 0.046F},
-        .whitePoint = {0.3127F, 0.3290F},
+        .displayPrimaryRed = xy(metadata.primaries.red),
+        .displayPrimaryGreen = xy(metadata.primaries.green),
+        .displayPrimaryBlue = xy(metadata.primaries.blue),
+        .whitePoint = xy(metadata.primaries.white),
         .maxLuminance = metadata.maxLuminance,
         .minLuminance = metadata.minLuminance,
         .maxContentLightLevel = metadata.maxContentLightLevel,
         .maxFrameAverageLightLevel = metadata.maxFrameAverageLightLevel,
     };
-    vkSetHdrMetadataEXT(d.device, 1, &record->swapchain, &info);
-    return {};
+    vkSetHdrMetadataEXT(device, 1, &record.swapchain, &info);
+}
+
+void Device::setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata) {
+    Impl& d = *impl_;
+    SwapchainRecord* record = d.swapchains.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    if (record->hdrMetadata == metadata) {
+        return;
+    }
+    record->hdrMetadata = metadata;
+    // Without a chain, after a failed rebuild, the next one takes it.
+    if (record->swapchain != VK_NULL_HANDLE) {
+        d.applyHdrMetadata(*record);
+    }
 }
 
 } // namespace kagami::rhi

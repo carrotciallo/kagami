@@ -185,6 +185,7 @@ struct SwapchainRecord {
     platform::Extent requestedExtent;
     std::string debugName;
     SwapchainFault fault = SwapchainFault::None; ///< injectSwapchainFault(), consumed by a build.
+    std::optional<HdrMetadata> hdrMetadata;      ///< setHdrMetadata(), applied to every chain.
 };
 
 // --- Frames and queues --------------------------------------------------------------------------
@@ -398,6 +399,7 @@ struct Device::Impl {
     // swapchain.cpp
     /// Returns false, building nothing, while the surface has a zero extent (minimized).
     Result<bool> buildSwapchain(SwapchainRecord& record, platform::Extent extent);
+    void applyHdrMetadata(const SwapchainRecord& record) const;
     void destroySwapchainRecord(SwapchainRecord& record);
     void releaseSwapchainImages(SwapchainRecord& record);
     Result<void> createSwapchainImages(SwapchainRecord& record, VkSurfaceFormatKHR format,

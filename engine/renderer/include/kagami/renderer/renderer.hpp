@@ -596,6 +596,9 @@ enum class DrtPreset : std::uint8_t {
 drtPreset(DrtPreset preset, DrtLook look, double displayPeakNits,
           const std::optional<color::RgbColorSpace>& displayPrimaries);
 
+/// What an HDR10 display is told about the output of `transform`.
+[[nodiscard]] rhi::HdrMetadata hdrMetadata(const DisplayTransform& transform);
+
 /// Charter §13 stage 7 (docs/ui.md §2.1): records the UI into the frame graph. The renderer and
 /// render_2d are siblings, so the application connects them.
 struct OverlayRecorder {

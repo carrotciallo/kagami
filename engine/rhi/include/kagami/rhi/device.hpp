@@ -445,8 +445,10 @@ public:
                                                           platform::Extent extent);
     /// Presents the acquired image on the graphics queue after the submission that named it.
     Result<void> present(SwapchainHandle handle);
-    /// No-op returning Unsupported when VK_EXT_hdr_metadata is absent or the swapchain is Sdr.
-    Result<void> setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata);
+    /// Describes the content to the display, a hint: it reaches the display while the swapchain is
+    /// HDR10 and OptionalFeatures::hdrMetadata is set, also after rebuilds. Cheap when unchanged,
+    /// so it can follow the display transform every frame.
+    void setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata);
 
     // --- Diagnostics ---
 

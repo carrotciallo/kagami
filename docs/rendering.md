@@ -2383,8 +2383,9 @@ color space, Mesa's Vulkan WSI owns the surface's description, and a second `get
 **Windows**: `IDXGIOutput6::GetDesc1` for the output that contains the window. `MaxLuminance` is
 used only when `ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`.
 
-The renderer feeds `peakNits` into the DRT parameters and into `VK_EXT_hdr_metadata`, which is
-outbound only.
+The renderer feeds `peakNits` into the DRT parameters. The applications pass the active transform's
+peak and limiting primaries on to `VK_EXT_hdr_metadata`, which is outbound only
+(`renderer::hdrMetadata`, `Device::setHdrMetadata`). The swapchain keeps them across rebuilds.
 
 ### 10.3 DRT presets and looks
 

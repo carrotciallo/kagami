@@ -42,6 +42,17 @@ DisplayTransform drtPreset(DrtPreset preset, DrtLook look, double displayPeakNit
     return {};
 }
 
+rhi::HdrMetadata hdrMetadata(const DisplayTransform& transform) {
+    // The content's average is not measured, so it keeps the default as far as the peak allows.
+    const rhi::HdrMetadata defaults;
+    return {.primaries = transform.limiting,
+            .maxLuminance = transform.peakNits,
+            .minLuminance = defaults.minLuminance,
+            .maxContentLightLevel = transform.peakNits,
+            .maxFrameAverageLightLevel =
+                std::min(defaults.maxFrameAverageLightLevel, transform.peakNits)};
+}
+
 Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transform, bool hdr) {
     const auto found = std::ranges::find_if(aces, [&](const AcesBuffer& entry) {
         return entry.peakNits == transform.peakNits && entry.limiting == transform.limiting &&

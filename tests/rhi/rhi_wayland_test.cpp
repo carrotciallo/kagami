@@ -185,9 +185,6 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
     const rhi::SwapchainInfo info = device->swapchainInfo(*swapchain);
     if (info.encoding == rhi::DisplayEncoding::Hdr10) {
         CHECK((info.format == rhi::Format::A2b10g10r10Unorm));
-        if (device->optionalFeatures().hdrMetadata) {
-            test::unwrap(device->setHdrMetadata(*swapchain, rhi::HdrMetadata{}), "setHdrMetadata");
-        }
     } else if (info.encoding == rhi::DisplayEncoding::Scrgb) {
         CHECK((info.format == rhi::Format::Rgba16Float));
     } else {
@@ -198,9 +195,11 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
     const std::string resolved =
         std::string("HDR10 request resolved to ") + std::string(rhi::toString(info.encoding));
     MESSAGE(resolved);
-    for (int frame = 0; frame < 3; ++frame) {
-        CHECK(
-            presentFrame(*device, graph, *window, *swapchain, {.width = 256, .height = 256}, 0.5F));
+    // Allowed with every encoding and without the extension; a rebuilt chain takes it over.
+    device->setHdrMetadata(*swapchain, {.maxLuminance = 600.0F, .maxContentLightLevel = 600.0F});
+    for (const std::uint32_t width : {256U, 256U, 320U}) {
+        CHECK(presentFrame(*device, graph, *window, *swapchain, {.width = width, .height = 256},
+                           0.5F));
     }
     cleanup.reset();
     window.reset();
