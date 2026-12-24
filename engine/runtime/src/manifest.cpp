@@ -2,6 +2,7 @@
 #include <kagami/core/binary_io.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/manifest.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -24,13 +25,11 @@ const cooked::ManifestEntry* Manifest::findByName(std::string_view name) const n
 }
 
 std::string_view Manifest::pathOf(const cooked::ManifestEntry& entry) noexcept {
-    const std::string_view path(entry.path.data(), entry.path.size());
-    return path.substr(0, path.find('\0'));
+    return textOf(entry.path);
 }
 
 std::string_view Manifest::nameOf(const cooked::ManifestEntry& entry) noexcept {
-    const std::string_view name(entry.name.data(), entry.name.size());
-    return name.substr(0, name.find('\0'));
+    return textOf(entry.name);
 }
 
 Hash128 Manifest::hashOf(const cooked::ManifestEntry& entry) noexcept {

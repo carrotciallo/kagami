@@ -30,6 +30,8 @@ struct MotionParts {
 
 /// The latest tick becomes the previous one too: nothing to interpolate.
 void settle(AnimationGraph& component) noexcept;
+/// Starts the playback of a new `entity` with no history: its animator, graph and camera rig.
+void settlePlayback(Registry& registry, Entity entity) noexcept;
 /// Transitions, fades and phases of every AnimationGraph, for one tick.
 void advanceGraphs(Registry& registry, const SimulationLibrary* library);
 

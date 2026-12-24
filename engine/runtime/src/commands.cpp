@@ -11,7 +11,6 @@
 #include "validation.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -52,23 +51,18 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return validateRoom(physics, 1, c.character ? 1 : 0);
 }
 
-[[nodiscard]] Result<void> validateScripting(const SpawnEntity& c) {
-    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
-                                                      strnlen(c.script->name.data(), 64)))) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
-    }
-    if (c.scriptState &&
-        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
-        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
-    }
-    return {};
-}
-
 /// `validate(*component)` when there is one.
 template <typename T, typename F>
 [[nodiscard]] Result<void> validateOptional(const std::optional<T>& component, F&& validate) {
     return component ? std::forward<F>(validate)(*component) : Result<void>{};
+}
+
+[[nodiscard]] Result<void> validateScripting(const SpawnEntity& c) {
+    if (c.script && !validScriptName(textOf(c.script->name))) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
+    }
+    return validateOptional(c.scriptState, validateScriptState);
 }
 
 /// The optional components of a spawn, before the registry changes.
@@ -201,24 +195,13 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     setOptional(registry, entity, c.script);
     setOptional(registry, entity, c.scriptState);
     setOptional(registry, entity, c.particleEmitter);
-    if (c.animator) {
-        Animator animator = *c.animator;
-        animator.previousTime = animator.time;
-        registry.set(entity, animator);
-    }
-    if (c.animationGraph) {
-        AnimationGraph graph = *c.animationGraph;
-        settle(graph);
-        registry.set(entity, graph);
-    }
+    setOptional(registry, entity, c.animator);
+    setOptional(registry, entity, c.animationGraph);
     setOptional(registry, entity, c.ikTarget);
     setOptional(registry, entity, c.footIk);
     setOptional(registry, entity, c.virtualCamera);
-    if (c.cameraRig) {
-        CameraRig rig = *c.cameraRig;
-        rig.settled = 0;
-        registry.set(entity, rig);
-    }
+    setOptional(registry, entity, c.cameraRig);
+    settlePlayback(registry, entity);
     setOptional(registry, entity, c.sequence);
     setOptional(registry, entity, c.navBlocker);
     setOptional(registry, entity, c.navAgent);

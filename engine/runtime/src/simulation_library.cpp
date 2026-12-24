@@ -10,10 +10,10 @@
 #include <kagami/runtime/cooked_collision.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/simulation_library.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -362,8 +362,7 @@ std::string_view SimulationLibrary::surfaceName(const Guid& guid) const noexcept
     if (it == materials_.end()) {
         return {};
     }
-    const std::array<char, 64>& name = it->second.surface;
-    return {name.data(), strnlen(name.data(), name.size())};
+    return textOf(it->second.surface);
 }
 
 std::vector<AssetVersion>

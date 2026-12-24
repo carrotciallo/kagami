@@ -70,19 +70,13 @@ void placeEntity(Registry& registry, Entity entity, const SpawnPrefab& spawn) {
         joint->axisB = rotate(spawn.rotation, joint->axisB);
         joint->normalB = rotate(spawn.rotation, joint->normalB);
     }
-    if (auto* animator = registry.get<Animator>(entity); animator != nullptr) {
-        animator->previousTime = animator->time;
-    }
-    if (auto* graph = registry.get<AnimationGraph>(entity); graph != nullptr) {
-        settle(*graph);
-    }
+    settlePlayback(registry, entity);
     if (auto* rig = registry.get<CameraRig>(entity); rig != nullptr) {
         // Exact for quarter turns about the axes.
         const Vec3d a = place(spawn, rig->boundsMin);
         const Vec3d b = place(spawn, rig->boundsMax);
         rig->boundsMin = {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
         rig->boundsMax = {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
-        rig->settled = 0;
     }
     if (auto* agent = registry.get<NavAgent>(entity); agent != nullptr) {
         agent->goal = place(spawn, agent->goal);
@@ -140,9 +134,10 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
         return makeError(ErrorCode::InvalidArgument,
                          "entity names hold at most 63 bytes, none of them NUL");
     }
-    if (spawn.state &&
-        !std::ranges::all_of(spawn.state->values, [](double v) { return std::isfinite(v); })) {
-        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+    if (spawn.state) {
+        if (auto valid = validateScriptState(*spawn.state); !valid) {
+            return valid;
+        }
     }
     bool persistent = false;
     prefab.each<const Persistent>([&persistent](Entity, const Persistent&) { persistent = true; });
