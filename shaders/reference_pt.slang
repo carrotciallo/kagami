@@ -249,8 +249,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         bool scatters = scatter < (found ? hit.distance : 1e30);
         if (lightsOn && vertex > 0 && !causticSegment)
         {
-            for (uint i = 0; i < frame.lightCount; ++i)
+            for (uint j = 0; j < frame.rayLightCount; ++j)
             {
+                uint i = frame.rayLights[j];
                 LightHit lh;
                 if (intersectLight(frame.lights[i], origin, direction, lh) &&
                     (!found || lh.distance <= hit.distance * 1.001 + 1e-4) && (!scatters || lh.distance <= scatter))

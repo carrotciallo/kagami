@@ -558,6 +558,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_exposure_test.cpp
         renderer/renderer_acoustics_test.cpp
         renderer/renderer_reference_test.cpp
+        renderer/renderer_analytic_lights_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp

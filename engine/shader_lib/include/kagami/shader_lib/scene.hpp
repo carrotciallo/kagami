@@ -708,10 +708,13 @@ struct FrameConstants {
     std::uint32_t fogSampler; ///< With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes.
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
     std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5).
+    std::uint32_t rayLightCount; ///< Number of non-delta analytic lights that BSDF rays can hit.
+    std::uint32_t padding;
+    DeviceAddress rayLights; ///< Original lights[] indices of the ray-hittable analytic lights, in order.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 592 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 608 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -768,6 +771,9 @@ static_assert(offsetof(FrameConstants, fogSource) == 576);
 static_assert(offsetof(FrameConstants, fogSampler) == 580);
 static_assert(offsetof(FrameConstants, fogSourceDirection) == 584);
 static_assert(offsetof(FrameConstants, fogSourceIndirect) == 588);
+static_assert(offsetof(FrameConstants, rayLightCount) == 592);
+static_assert(offsetof(FrameConstants, padding) == 596);
+static_assert(offsetof(FrameConstants, rayLights) == 600);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1069,7 +1075,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 56> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 59> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1126,8 +1132,11 @@ inline constexpr std::array<reflect::FieldInfo, 56> kFrameConstantsFields{{
     {.name = "fogSampler", .kind = reflect::FieldKind::UInt32, .offset = 580, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 584, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 588, .size = 4, .count = 0},
+    {.name = "rayLightCount", .kind = reflect::FieldKind::UInt32, .offset = 592, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
+    {.name = "rayLights", .kind = reflect::FieldKind::Address, .offset = 600, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 592, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 608, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

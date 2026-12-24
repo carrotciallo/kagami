@@ -399,7 +399,9 @@
       {"name": "fogSource", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, albedo times the in-scattered radiance towards the camera (rgb, exposed) per froxel."},
       {"name": "fogSampler", "type": "uint32", "doc": "With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes."},
       {"name": "fogSourceDirection", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5)."},
-      {"name": "fogSourceIndirect", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5)."}
+      {"name": "fogSourceIndirect", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5)."},
+      {"name": "rayLightCount", "type": "uint32", "doc": "Number of non-delta analytic lights that BSDF rays can hit."},
+      {"name": "rayLights", "type": "address", "pointee": "uint", "doc": "Original lights[] indices of the ray-hittable analytic lights, in order."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

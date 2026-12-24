@@ -162,8 +162,9 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     // Analytic emitters: a light's own proxy surface coincides with it, so allow 1 % slack.
     DiSample s = noSample();
     float nearest = geometry * 1.01 + 1e-3;
-    for (uint i = 0; i < frame.lightCount; ++i)
+    for (uint j = 0; j < frame.rayLightCount; ++j)
     {
+        uint i = frame.rayLights[j];
         LightHit lh;
         if (intersectLight(frame.lights[i], r.position, d, lh) && lh.distance <= nearest)
         {

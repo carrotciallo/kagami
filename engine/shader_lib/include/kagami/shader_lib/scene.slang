@@ -391,6 +391,9 @@ struct FrameConstants
     uint fogSampler;
     uint fogSourceDirection;
     uint fogSourceIndirect;
+    uint rayLightCount;
+    uint padding;
+    uint* rayLights;
 };
 
 struct PickResult

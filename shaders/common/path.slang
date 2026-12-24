@@ -111,8 +111,9 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
         return found ? float3(0.0) : environmentRadiance(frame, direction); // vertexDirect has the emission.
     }
     float3 radiance = float3(0.0);
-    for (uint i = 0; i < frame.lightCount; ++i)
+    for (uint j = 0; j < frame.rayLightCount; ++j)
     {
+        uint i = frame.rayLights[j];
         LightHit hit;
         if (intersectLight(frame.lights[i], origin, direction, hit) &&
             (!found || hit.distance <= x.distance * 1.001 + 1e-4))
