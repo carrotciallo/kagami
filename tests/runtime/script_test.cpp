@@ -582,5 +582,64 @@ TEST_CASE("rollback restores scripts and script-driven state; replay reproduces 
     }
 }
 
+TEST_CASE("cloned chunks isolate top-level tables and retry after collection on OOM") {
+    World world = makeWorld();
+    // Top-level local tables and globals must be freshly created for every entity and tick.
+    load(world, "isolated", R"(
+local state = { n = 0 }
+shared_global = (shared_global or 0) + 1
+function tick(self)
+    state.n = state.n + 1
+    kagami.set(self, "ScriptState", { values = { state.n, shared_global, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    const Entity first = spawnScripted(world, "isolated");
+    const Entity second = spawnScripted(world, "isolated");
+    world.tick();
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, first).values[0] == 1.0);
+    CHECK(stateOf(world, first).values[1] == 1.0);
+    CHECK(stateOf(world, second).values[0] == 1.0);
+    CHECK(stateOf(world, second).values[1] == 1.0);
+
+    // Uncollected garbage below the GC threshold must not cause the next handler to OOM, even
+    // when the second handler probes allocation inside pcall.
+    World memWorld = makeWorld();
+    load(memWorld, "litter", R"(
+function tick(self)
+    local t = {}
+    for i = 1, 12 do t[i] = buffer.create(1048576) end
+    kagami.set(self, "ScriptState", { values = { #t, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    load(memWorld, "big_direct", R"(
+function tick(self)
+    local t = {}
+    for i = 1, 54 do t[i] = buffer.create(1048576) end
+    kagami.set(self, "ScriptState", { values = { #t, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    load(memWorld, "big_pcall", R"(
+function tick(self)
+    local ok = pcall(function()
+        local t = {}
+        for i = 1, 54 do t[i] = buffer.create(1048576) end
+    end)
+    kagami.set(self, "ScriptState", { values = { ok and 1 or 0, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    const Entity litter1 = spawnScripted(memWorld, "litter");
+    const Entity direct = spawnScripted(memWorld, "big_direct");
+    const Entity litter2 = spawnScripted(memWorld, "litter");
+    const Entity guarded = spawnScripted(memWorld, "big_pcall");
+    memWorld.tick();
+    CHECK(memWorld.scriptErrors().empty());
+    CHECK(stateOf(memWorld, litter1).values[0] == 12.0);
+    CHECK(stateOf(memWorld, direct).values[0] == 54.0);
+    CHECK(stateOf(memWorld, litter2).values[0] == 12.0);
+    CHECK(stateOf(memWorld, guarded).values[0] == 1.0);
+}
+
 } // namespace
 } // namespace kagami::runtime

@@ -5,11 +5,13 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <Luau/Common.h>
 #include <lua.h>
 #include <lualib.h>
 
 #include <array>
 #include <cstdlib>
+#include <mutex>
 #include <string_view>
 #include <utility>
 
@@ -74,9 +76,24 @@ void wrap(lua_State* state, const char* table, const char* name, lua_CFunction w
     lua_setglobal(state, name);
 }
 
+void enableLuauFixes() noexcept {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // Luau 0.748 leaves LuauGcHeapShrinkFix off by default; without it, lgc.cpp subtracts
+        // unsigned heap sizes when the heap shrinks across a cycle and overflows int64_t.
+        for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag != nullptr;
+             flag = flag->next) {
+            if (std::string_view(flag->name) == "LuauGcHeapShrinkFix") {
+                flag->value = true;
+                break;
+            }
+        }
+    });
+}
+
 } // namespace
 
-ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
+ScriptHost::ScriptHost() : state_((enableLuauFixes(), lua_newstate(&ScriptHost::allocate, this))) {
     KAGAMI_ASSERT(state_ != nullptr, "Luau state allocation failed");
     lua_Callbacks* callbacks = lua_callbacks(state_);
     callbacks->userdata = this;
@@ -164,7 +181,8 @@ void ScriptHostDeleter::operator()(ScriptHost* host) const noexcept {
 // The Luau allocator contract (lua_Alloc) is realloc/free on raw blocks.
 // NOLINTBEGIN(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
 void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::size_t newSize) {
-    std::size_t& memory = static_cast<ScriptHost*>(host)->memory_;
+    auto* self = static_cast<ScriptHost*>(host);
+    std::size_t& memory = self->memory_;
     const std::size_t old = block != nullptr ? oldSize : 0;
     if (newSize == 0) {
         std::free(block);
@@ -172,6 +190,7 @@ void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::si
         return nullptr;
     }
     if (newSize > old && memory - old + newSize > kMemoryBudget) {
+        self->oomHit_ = true;
         return nullptr; // Luau raises LUA_ERRMEM in the running handler.
     }
     void* resized = std::realloc(block, newSize);
