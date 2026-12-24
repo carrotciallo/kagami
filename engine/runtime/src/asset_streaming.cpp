@@ -20,6 +20,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -32,6 +33,11 @@ namespace {
     }
     const auto& level = std::get<renderer::ImageMip>(request);
     return std::format("level {} of image {}", level.mip, level.image.index());
+}
+
+void closeFile(platform::AsyncReader& reader, platform::AsyncReader::File file) {
+    const Result<void> closed = reader.close(file);
+    KAGAMI_ASSERT(closed.has_value(), "a file open() returned closes");
 }
 
 } // namespace
@@ -108,12 +114,8 @@ Result<renderer::ImageId> AssetLibrary::streamImage(renderer::Renderer& renderer
         const Ktx2Level& range = layout->levels[level];
         read = readNow(reader, *file, range.offset, mips.emplace_back(range.length));
     }
-    const auto close = [&reader, &file] {
-        const Result<void> closed = reader.close(*file);
-        KAGAMI_ASSERT(closed.has_value(), "a file open() returned closes");
-    };
+    closeFile(reader, *file);
     if (!read) {
-        close();
         return std::unexpected(read.error());
     }
     auto id = renderer.addImage(renderer::ImageData{.width = layout->width,
@@ -123,11 +125,10 @@ Result<renderer::ImageId> AssetLibrary::streamImage(renderer::Renderer& renderer
                                                     .name = name,
                                                     .mipLevels = levels});
     if (!id || tail == 0) {
-        close();
         return id;
     }
     StreamedImage& streamed = streamed_[*id];
-    streamed.file = *file;
+    streamed.file.path = path;
     for (const Ktx2Level& range : layout->levels) {
         streamed.offsets.push_back(range.offset);
     }
@@ -135,13 +136,8 @@ Result<renderer::ImageId> AssetLibrary::streamImage(renderer::Renderer& renderer
 }
 
 Result<renderer::MeshId> AssetLibrary::streamMesh(renderer::Renderer& renderer,
-                                                  platform::AsyncReader& reader,
                                                   const cooked::ManifestEntry& entry,
                                                   const CookedMesh& mesh) {
-    auto file = reader.open(directory_ / Manifest::pathOf(entry));
-    if (!file) {
-        return std::unexpected(file.error());
-    }
     const auto fine = [](const auto& all, std::uint32_t coarse) {
         return static_cast<std::uint32_t>(all.size()) - coarse;
     };
@@ -168,26 +164,26 @@ Result<renderer::MeshId> AssetLibrary::streamMesh(renderer::Renderer& renderer,
             .boundsMin = mesh.boundsMin,
             .boundsMax = mesh.boundsMax}});
     if (!id) {
-        const Result<void> closed = reader.close(*file);
-        KAGAMI_ASSERT(closed.has_value(), "a file open() returned closes");
         return id;
     }
-    streamedMeshes_.emplace(*id, StreamedMesh{.file = *file, .offset = mesh.finePageOffset});
+    streamedMeshes_.emplace(*id,
+                            StreamedMesh{.file = {.path = directory_ / Manifest::pathOf(entry)},
+                                         .offset = mesh.finePageOffset});
     return id;
 }
 
 std::optional<AssetLibrary::FileRange>
-AssetLibrary::rangeOf(const renderer::ResidencyRequest& request) const {
+AssetLibrary::rangeOf(const renderer::ResidencyRequest& request) {
     if (const auto* page = std::get_if<renderer::MeshPage>(&request)) {
         const auto mesh = streamedMeshes_.find(page->mesh);
         return mesh != streamedMeshes_.end()
-                   ? std::optional(FileRange{mesh->second.file, mesh->second.offset})
+                   ? std::optional(FileRange{&mesh->second.file, mesh->second.offset})
                    : std::nullopt;
     }
     const auto& level = std::get<renderer::ImageMip>(request);
     const auto image = streamed_.find(level.image);
     return image != streamed_.end()
-               ? std::optional(FileRange{image->second.file, image->second.offsets.at(level.mip)})
+               ? std::optional(FileRange{&image->second.file, image->second.offsets.at(level.mip)})
                : std::nullopt;
 }
 
@@ -219,14 +215,28 @@ Result<void> AssetLibrary::stream(renderer::Renderer& renderer) {
         if (!range) {
             continue;
         }
+        StreamedFile& source = *range->file;
+        const auto file = reader.open(source.path);
+        if (!file) {
+            // The renderer keeps asking for it. A new cook deletes the artifacts it replaced, so
+            // this lasts until the hot reload, or for good if that failed.
+            if (!std::exchange(source.failed, true)) {
+                logWarn("asset streaming: opening {} failed: {}", describe(request),
+                        file.error().message);
+            }
+            continue;
+        }
+        source.failed = false;
         auto staging = renderer.stagingFor(request);
         if (!staging) {
+            closeFile(reader, *file);
             if (staging.error().code == ErrorCode::OutOfMemory) {
                 break; // throttled until the next frame
             }
             return std::unexpected(staging.error());
         }
-        auto read = reader.read(range->file, range->offset, *staging);
+        auto read = reader.read(*file, range->offset, *staging);
+        closeFile(reader, *file); // An accepted read keeps the file alive.
         if (!read) {
             renderer.commitResidency(request, false);
             return std::unexpected(read.error());
