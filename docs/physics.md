@@ -295,6 +295,10 @@ A joint to the world holds a static body of its own at `anchorB`, outside the br
 slots. Jolt keeps local anchors as floats, so anchors relative to its shared world body at the origin
 would be 8 mm apart at 100 km.
 
+A sweep of a character (stairs, sticking to the floor) starts inside other bodies now and then, for
+example under a falling crate. Jolt reports each of them at fraction 0 and `CharacterVirtual` kept the
+first, in the order of the broad-phase tree. `cmake/KagamiPatchJolt.cmake` breaks such ties by body id.
+
 ## 7. Queries and Bindings
 
 ### 7.1 Engine

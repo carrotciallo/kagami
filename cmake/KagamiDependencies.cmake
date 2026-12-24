@@ -418,6 +418,7 @@ set(OBJECT_LAYER_BITS 32 CACHE STRING "" FORCE)
 FetchContent_Declare(kagami_jolt
     URL "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz"
     URL_HASH SHA256=9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/KagamiPatchJolt.cmake"
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR Build
     SYSTEM)
