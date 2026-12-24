@@ -9,13 +9,19 @@
 // a shared injection queue. Completion is tracked with JobCounter; wait() executes pending
 // jobs while it waits, so waiting inside a job cannot deadlock the pool.
 //
+// Background jobs (pipeline compiles, impulse responses, glyphs) have a queue of their own. Workers
+// take from it when nothing else is queued, and a thread that waits runs only those it waits for: a
+// frame never ends up behind a long job that it does not need.
+//
 // Queues are bounded and preallocated at creation, so submission never allocates. When a
 // queue is full the job runs inline on the submitting thread.
 
 #include <kagami/core/error.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -51,7 +57,7 @@ private:
 struct JobSystemDesc {
     /// 0 selects hardware_concurrency() - 1 (at least 1).
     std::uint32_t workerCount = 0;
-    /// Capacity of each worker deque and of the injection queue (rounded up to a power of 2).
+    /// Capacity of each worker deque and of the two shared queues (rounded up to a power of 2).
     std::uint32_t queueCapacity = 4096;
 };
 
@@ -68,7 +74,11 @@ public:
     /// Queues `jobs`; `counter` reaches zero when all of them have finished.
     void submit(std::span<const Job> jobs, JobCounter& counter);
 
-    /// Returns once `counter` is zero, executing queued jobs meanwhile.
+    /// Queues a job that may take longer than a frame can wait.
+    void submitBackground(const Job& job, JobCounter& counter);
+
+    /// Returns once `counter` is zero, executing queued jobs meanwhile; of the background jobs only
+    /// those of `counter`.
     void wait(JobCounter& counter);
 
     /// Calls `body(begin, end)` over [0, count) split into chunks of at most `grain` items,
@@ -82,6 +92,8 @@ public:
     struct Impl;
 
 private:
+    /// Wakes the workers for `count` new jobs.
+    void wakeWorkers(std::size_t count);
     explicit JobSystem(std::unique_ptr<Impl> impl) noexcept;
 
     std::unique_ptr<Impl> impl_;
@@ -93,31 +105,27 @@ void JobSystem::parallelFor(std::uint32_t count, std::uint32_t grain, const Body
         return;
     }
     grain = grain == 0 ? 1 : grain;
-    struct Range {
-        const Body* body;
-        std::uint32_t begin;
-        std::uint32_t end;
-    };
-    constexpr std::uint32_t kBatch = 64;
-    std::array<Range, kBatch> ranges{};
-    std::array<Job, kBatch> jobs{};
-    JobCounter counter;
-    std::uint32_t begin = 0;
-    while (begin < count) {
-        std::uint32_t batch = 0;
-        for (; batch < kBatch && begin < count; ++batch) {
-            const std::uint32_t end = count - begin > grain ? begin + grain : count;
-            ranges[batch] = Range{&body, begin, end};
-            jobs[batch] = Job{[](void* data) {
-                                  const auto* range = static_cast<const Range*>(data);
-                                  (*range->body)(range->begin, range->end);
-                              },
-                              &ranges[batch]};
-            begin = end;
+    std::atomic<std::uint64_t> next{0}; // 64 bits: every thread counts past the end once.
+    auto run = [&next, &body, count, grain] {
+        const auto take = [&] { return next.fetch_add(grain, std::memory_order_relaxed); };
+        for (std::uint64_t begin = take(); begin < count; begin = take()) {
+            body(static_cast<std::uint32_t>(begin),
+                 static_cast<std::uint32_t>(std::min<std::uint64_t>(begin + grain, count)));
         }
-        submit(std::span<const Job>(jobs.data(), batch), counter);
-        wait(counter);
+    };
+    std::array<Job, 64> jobs{};
+    jobs.fill(
+        {.function = [](void* data) { (*static_cast<decltype(run)*>(data))(); }, .userData = &run});
+    JobCounter counter;
+    // This thread takes chunks too.
+    std::uint32_t helpers = std::min((count - 1) / grain, workerCount());
+    while (helpers > 0) {
+        const std::uint32_t batch = std::min(helpers, static_cast<std::uint32_t>(jobs.size()));
+        submit(std::span<const Job>(jobs).first(batch), counter);
+        helpers -= batch;
     }
+    run();
+    wait(counter);
 }
 
 } // namespace kagami

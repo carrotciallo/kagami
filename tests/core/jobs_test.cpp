@@ -93,6 +93,73 @@ TEST_CASE("parallelFor covers the range exactly once") {
     CHECK(wrong == 0);
 }
 
+TEST_CASE("A wait runs no background job but its own") {
+    auto system = makeSystem(1, 64);
+    // Keeps the only worker busy, so that every other job runs on the thread that waits.
+    struct Gate {
+        std::atomic<bool> started{false};
+        std::atomic<bool> release{false};
+    } gate;
+    kagami::JobCounter busy;
+    const kagami::Job block{.function =
+                                [](void* data) {
+                                    auto& g = *static_cast<Gate*>(data);
+                                    g.started.store(true);
+                                    g.release.wait(false);
+                                },
+                            .userData = &gate};
+    system->submitBackground(block, busy);
+    while (!gate.started.load()) {
+        std::this_thread::yield();
+    }
+
+    std::atomic<std::uint32_t> other{0};
+    std::atomic<std::uint32_t> awaited{0};
+    std::atomic<std::uint32_t> frame{0};
+    std::array<kagami::JobCounter, 3> counters;
+    system->submitBackground({&increment, &other}, counters[0]);
+    system->submitBackground({&increment, &awaited}, counters[1]);
+    const kagami::Job tick{&increment, &frame};
+    system->submit({&tick, 1}, counters[2]);
+    system->wait(counters[2]);
+    system->parallelFor(100, 1, [&frame](std::uint32_t, std::uint32_t) { ++frame; });
+    CHECK(frame.load() == 101);
+    CHECK(awaited.load() == 0);
+    system->wait(counters[1]);
+    CHECK(awaited.load() == 1);
+    CHECK(other.load() == 0);
+
+    gate.release.store(true);
+    gate.release.notify_all();
+    system->wait(busy);
+    system->wait(counters[0]);
+    CHECK(other.load() == 1);
+}
+
+TEST_CASE("A single worker finishes the background jobs that its own job waits for") {
+    auto system = makeSystem(1, 64);
+    struct Context {
+        kagami::JobSystem* system;
+        std::atomic<std::uint32_t> total{0};
+    } context{system.get()};
+    kagami::JobCounter counter;
+    const kagami::Job outer{.function =
+                                [](void* data) {
+                                    auto& c = *static_cast<Context*>(data);
+                                    kagami::JobCounter inner;
+                                    for (int i = 0; i < 3; ++i) {
+                                        c.system->submitBackground({&increment, &c.total}, inner);
+                                    }
+                                    c.system->wait(inner);
+                                },
+                            .userData = &context};
+    system->submitBackground(outer, counter);
+    while (!counter.isDone()) {
+        std::this_thread::yield();
+    }
+    CHECK(context.total.load() == 3);
+}
+
 TEST_CASE("Stress: concurrent submitters, nested waits and repeated pool lifetimes") {
     for (int round = 0; round < 20; ++round) {
         auto system = makeSystem(4, 64);
