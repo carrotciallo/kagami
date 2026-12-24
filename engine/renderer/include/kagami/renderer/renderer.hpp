@@ -95,6 +95,9 @@ struct MeshData {
     /// meshlet bounds and the cones are those of the bind pose, and every instance names a pose.
     /// Such a mesh has level-0 clusters only, no BLAS LODs and no fine page.
     std::span<const gpu::SkinInfluence> influences;
+    /// Retain CPU geometry until the first emissive use; false promises no emissive instances
+    /// until enableMeshEmission() supplies the original geometry. Streamed meshes cannot emit.
+    bool mayEmit = true;
 };
 
 /// A prebuilt mip chain, largest level first, each level tightly packed (4x4 blocks for
@@ -721,6 +724,13 @@ public:
 
     /// Builds meshlets and GPU buffers; the BLAS is built on the next frame.
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh);
+    /// Enable emission on an opted-out mesh using its original, unchanged object-space geometry.
+    /// The caller owns that geometry (e.g. a cooked asset) and must supply the same mesh data.
+    [[nodiscard]] Result<void> enableMeshEmission(MeshId id,
+                                                  std::span<const gpu::MeshVertex> vertices,
+                                                  std::span<const std::uint32_t> indices);
+    /// Host geometry bytes retained solely for a potential first emissive use.
+    [[nodiscard]] std::uint64_t emitterGeometryBytes(MeshId id) const;
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
     /// Releases the mesh's GPU memory once the frames in flight are done with it. Instances

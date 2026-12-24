@@ -316,7 +316,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
 }
 
 Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
-                                                const cooked::ManifestEntry& entry) {
+                                                const cooked::ManifestEntry& entry, bool mayEmit) {
     auto bytes = readArtifact(directory_, entry, cooked::AssetType::Mesh);
     if (!bytes) {
         return std::unexpected(bytes.error());
@@ -342,28 +342,48 @@ Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
                                                .blasLods = blas,
                                                .name = Manifest::nameOf(entry),
                                                .finePage = std::nullopt,
-                                               .influences = mesh->influences});
+                                               .influences = mesh->influences,
+                                               .mayEmit = mayEmit});
 }
 
 Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const cooked::Part& part,
                                            std::span<const renderer::MaterialId> materials,
-                                           std::string_view modelName) {
+                                           std::string_view modelName,
+                                           std::span<const cooked::Material> sourceMaterials) {
     const cooked::ManifestEntry* entry = manifest_.find(part.mesh);
     if (entry == nullptr || part.material >= materials.size()) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("model {} references a missing mesh or material", modelName));
     }
+    const auto& material = sourceMaterials[part.material];
+    const bool mayEmit =
+        material.emissive.x > 0.0F || material.emissive.y > 0.0F || material.emissive.z > 0.0F;
     const Hash128 meshHash = Manifest::hashOf(*entry);
     auto meshId = meshes_.find(meshHash);
     if (meshId == meshes_.end()) {
-        auto added = loadMesh(renderer, *entry);
+        auto added = loadMesh(renderer, *entry, mayEmit);
         if (!added) {
             return std::unexpected(added.error());
         }
-        meshId = meshes_.emplace(meshHash, *added).first;
+        meshId = meshes_.emplace(meshHash, ResidentMesh{.id = *added, .mayEmit = mayEmit}).first;
+    } else if (mayEmit && !meshId->second.mayEmit) {
+        auto bytes = readArtifact(directory_, *entry, cooked::AssetType::Mesh);
+        if (!bytes) {
+            return std::unexpected(bytes.error());
+        }
+        auto mesh = readCookedMesh(*bytes);
+        if (!mesh) {
+            return std::unexpected(mesh.error());
+        }
+        if (auto enabled =
+                renderer.enableMeshEmission(meshId->second.id, mesh->vertices, mesh->indices);
+            !enabled) {
+            return std::unexpected(enabled.error());
+        }
+        meshId->second.mayEmit = true;
     }
     return AssetPart{
-        .mesh = meshId->second, .material = materials[part.material], .skin = skinOf(part.skin)};
+        .mesh = meshId->second.id, .material = materials[part.material], .skin = skinOf(part.skin)};
 }
 
 Result<std::shared_ptr<const animation::AnimationSet>>
@@ -446,7 +466,7 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
     }
     asset.parts.reserve(cooked->parts.size());
     for (const cooked::Part& part : cooked->parts) {
-        auto uploaded = uploadPart(renderer, part, *materials, asset.name);
+        auto uploaded = uploadPart(renderer, part, *materials, asset.name, cooked->materials);
         if (!uploaded) {
             return std::unexpected(uploaded.error());
         }

@@ -689,8 +689,10 @@ TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite(
                                                     .specular = 0.0F});
     const renderer::MaterialId dark = f.addMaterial(
         {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
-    const renderer::MeshId plane = f.addMesh(makeQuad(6.0F));
+    const renderer::MeshId plane = f.addMesh(makeQuad(6.0F), {}, false);
+    CHECK(f.renderer->emitterGeometryBytes(plane) == 0);
     const renderer::MeshId quad = f.addMesh(makeQuad());
+    CHECK(f.renderer->emitterGeometryBytes(quad) > 0);
     const renderer::Placement floor = placeAt({});
     const auto panel = [&](double x, renderer::MaterialId material) {
         const renderer::Placement at =
@@ -721,9 +723,12 @@ TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite(
         }
         return sum;
     };
+    static_cast<void>(halves(dark, dark));
+    CHECK(f.renderer->emitterGeometryBytes(quad) > 0);
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
         const auto before = halves(lit, dark);
         CHECK(before[0] > 4.0 * before[1]);
+        CHECK(f.renderer->emitterGeometryBytes(quad) == 0);
     }
     std::array<std::array<double, 2>, rhi::kFramesInFlight> after{};
     for (auto& slot : after) {

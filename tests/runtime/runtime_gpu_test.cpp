@@ -94,6 +94,72 @@ TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks" *
     CHECK(room.world.registry().entityAt(hit.entity).isValid());
 }
 
+TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geometry on demand") {
+    const ScratchDir scratch("shared-emitter-mesh");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    std::filesystem::create_directories(source);
+    const Guid lit = deriveGuid(Guid{}, "lit");
+    const Guid dark = deriveGuid(Guid{}, "dark");
+    const auto write = [](const std::filesystem::path& path, std::string_view text) {
+        unwrap(platform::writeFileAtomic(path, std::as_bytes(std::span(text))), "write");
+    };
+    // Cook one single-page emitter mesh, then author another model using precisely that mesh.
+    write(source / "panel.procmesh.json",
+          R"({"shape":"panel","material":{"emissive":[10,10,10]}})");
+    write(source / "panel.procmesh.json.meta.json",
+          std::format(R"({{"guid":"{}"}})", toString(lit)));
+    auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+    static_cast<void>(value(cooker.cookAll(), "cook"));
+    runtime::Manifest manifest = value(
+        runtime::readManifest(value(platform::readFile(out / "manifest.bin"), "read manifest")),
+        "manifest");
+    const auto litEntry = *manifest.find(lit);
+    auto model = value(
+        runtime::readCookedModel(value(
+            runtime::readArtifact(out, litEntry, runtime::cooked::AssetType::Model), "read model")),
+        "model");
+    REQUIRE(model.materials.size() == 1);
+    model.materials.front().emissive = {};
+    const auto data = runtime::writeCookedModel(model);
+    const Hash128 hash = hash128(data);
+    auto darkEntry = litEntry;
+    darkEntry.guid = dark;
+    darkEntry.contentHash = {hash.high, hash.low};
+    darkEntry.size = data.size();
+    darkEntry.path.fill(0);
+    constexpr std::string_view kPath = "dark.kmodel";
+    std::ranges::copy(kPath, darkEntry.path.begin());
+    unwrap(platform::writeFileAtomic(out / kPath, data), "write dark model");
+    manifest.entries.push_back(darkEntry);
+    std::ranges::sort(manifest.entries, {}, &runtime::cooked::ManifestEntry::guid);
+    unwrap(platform::writeFileAtomic(out / "manifest.bin", runtime::writeManifest(manifest)),
+           "write manifest");
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    const auto d = value(assets.load(*f.renderer, dark), "load dark");
+    const auto mesh = assets.at(d).parts.front().mesh;
+    CHECK(f.renderer->emitterGeometryBytes(mesh) == 0);
+    const auto l = value(assets.load(*f.renderer, lit), "load lit");
+    const auto& part = assets.at(l).parts.front();
+    REQUIRE(part.mesh == mesh);
+    const auto retained = f.renderer->emitterGeometryBytes(mesh);
+    CHECK(retained > 0);
+    MESSAGE("same cooked mesh emitter geometry bytes: dark 0, promoted "
+            << retained << ", first emissive frame releases it");
+    const auto camera = cameraAt({0.0, 0.0, 3.0});
+    const auto at = placeAt({});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = mesh, .material = part.material, .current = at, .previous = at}};
+    static_cast<void>(f.render({.camera = camera,
+                                .previousCamera = camera,
+                                .instances = instances,
+                                .accumulation = renderer::Accumulation::Mean},
+                               {.extent = kExtent, .readbacks = renderer::Readback::Radiance}));
+    CHECK(f.renderer->emitterGeometryBytes(mesh) == 0);
+}
+
 TEST_CASE("cooked models hot-reload at a frame boundary") {
     const kagami::test::ScratchDir scratch("hot-reload-test");
     const std::filesystem::path& root = scratch.path();

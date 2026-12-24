@@ -173,6 +173,8 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         const float radiance = emitterLuminance(material) * sides * kPi;
         if (!mesh.emitterWeights) {
             mesh.emitterWeights = makeMeshWeights(mesh);
+            std::vector<Vec3>{}.swap(mesh.positions);
+            std::vector<std::uint32_t>{}.swap(mesh.indices);
         }
         // Not by the record's mesh: skinned instances have one each.
         const auto [it, inserted] = shared.try_emplace(instanceDescs[i].mesh.index(), meshEntries);
