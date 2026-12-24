@@ -154,6 +154,66 @@ TEST_CASE("Auto-exposure: resetHistory snaps to the histogram target after the r
           doctest::Approx(expectedEv(ExposureScene::kDark)).epsilon(1e-5));
 }
 
+TEST_CASE("A frame rejected by the overlay publishes neither exposure nor acoustic readbacks" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const ExposureScene scene(f);
+    const renderer::Placement place = placeAt({}, {20.0F, 20.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = scene.quad, .material = scene.bright, .current = place, .previous = place}};
+    const std::array heard{renderer::AcousticSourceDesc{.key = 1, .position = {0.0, 0.0, 2.0}}};
+    const std::array unheard{renderer::AcousticSourceDesc{.key = 2, .position = {0.0, 0.0, 2.0}}};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    camera.exposure = renderer::ExposureMode::Auto;
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .directLighting = false,
+                              .indirectLighting = false};
+    constexpr renderer::FrameTarget kTarget{.extent = kExtent};
+    const auto draw = [&](const renderer::FrameTarget& target) {
+        unwrap(f.device->beginFrame(), "begin frame");
+        return f.renderer->renderFrame(frame, target);
+    };
+
+    // Give the first slot real data, so its untouched bytes after a failed draw are not zeros.
+    frame.acousticSources = heard;
+    unwrap(draw(kTarget), "warm the readbacks");
+    // After submit, the current slot has not been waited on yet.
+    CHECK(f.renderer->acoustics().sources.empty());
+    const auto slot = f.device->frameIndex() % rhi::kFramesInFlight;
+    frame.acousticSources = {};
+    for (std::uint32_t i = 1; i < rhi::kFramesInFlight; ++i) {
+        unwrap(draw(kTarget), "warm the other slots");
+    }
+    frame.acousticSources = unheard;
+    frame.resetHistory = true;
+    renderer::FrameTarget rejected = kTarget;
+    rejected.overlay =
+        renderer::OverlayRecorder{.record = [](void*, rg::RenderGraph&, rg::TextureId,
+                                               platform::Extent) -> Result<rg::TextureId> {
+            return makeError(ErrorCode::InvalidArgument, "test rejects scheduling the overlay");
+        }};
+    const auto failed = draw(rejected);
+    REQUIRE_FALSE(failed.has_value());
+    CHECK((failed.error().code == ErrorCode::InvalidArgument));
+    REQUIRE(f.device->frameIndex() % rhi::kFramesInFlight == slot);
+
+    frame.resetHistory = false;
+    frame.acousticSources = {};
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        unwrap(draw(kTarget), "render after the rejected frame");
+    }
+    CHECK(f.renderer->stats().ev100 == camera.ev100);
+    CHECK(f.renderer->acoustics().sources.empty());
+    CHECK_FALSE(f.renderer->acoustics().reflections.has_value());
+
+    // The next successfully submitted histogram is accepted at the usual latency.
+    unwrap(draw(kTarget), "consume the next valid readback");
+    CHECK(f.renderer->stats().ev100 ==
+          doctest::Approx(expectedEv(ExposureScene::kBright)).epsilon(1e-5));
+}
+
 TEST_CASE("Auto-exposure: brightening and darkening steps converge within 0.25 EV in 3 time "
           "constants" *
           doctest::test_suite("gpu-smoke")) {

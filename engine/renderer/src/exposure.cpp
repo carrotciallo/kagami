@@ -127,7 +127,7 @@ void Renderer::Impl::declareExposure(const FrameDesc& frame, std::uint32_t slotI
         histogram = pass.write(histogram, rg::Access::TransferDst);
     }
     graph.exportBuffer(histogram, rg::ResourceState{.access = rg::Access::HostRead});
-    e.written[slotIndex] = e.generation;
+    ids.exposureHistogram = histogram;
 }
 
 } // namespace kagami::renderer

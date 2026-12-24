@@ -102,6 +102,8 @@ struct FrameIds {
     rg::TextureId ui; ///< UIColorAndAlpha; invalid without an overlay.
     rg::TextureId target;
     rg::BufferId readback;
+    rg::BufferId exposureHistogram; ///< This frame exports a histogram to the host.
+    rg::BufferId acousticSamples;   ///< This frame exports acoustics samples to the host.
     rg::BufferId tlasScratch;
     rg::BufferId blasScratch;
     rg::BufferId posedScratch;
