@@ -53,7 +53,6 @@ struct Captured {
     };
     const float ev100 = world.camera().ev100;
     Result<renderer::FrameReadback> frame;
-    std::uint32_t reconstructed = 0;
     for (std::uint32_t i = 0; i < frames; ++i) {
         if (motion.animate) {
             world.tick();
@@ -74,7 +73,6 @@ struct Captured {
         if (!frame) {
             return std::unexpected(frame.error());
         }
-        reconstructed += static_cast<std::uint32_t>(session.rayReconstructionActive());
         if (dumped) {
             if (auto written = dump->write(i + 1, *frame); !written) {
                 return std::unexpected(written.error());
@@ -98,9 +96,6 @@ struct Captured {
         return std::unexpected(written.error());
     }
     const agent_mcp::LuminanceStats stats = agent_mcp::luminanceStats(frame->radiance, ev100);
-    if (mode == renderer::Accumulation::Temporal) {
-        logInfo("RR active: {}/{} temporal frames", reconstructed, frames);
-    }
     return Captured{.telemetry = std::format(
                         R"({{"frames": {}, "p50_nits": {}, "p95_nits": {}, "p99_nits": {}, )"
                         R"("max_nits": {}, "p99_relative": {}, "overdriven": {}, )"

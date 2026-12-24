@@ -111,10 +111,6 @@ public:
     /// Gives a frame the sampling rates, transport paths and upscaling of the session, as
     /// render_settings may have changed them.
     void applyGraphics(renderer::FrameDesc& frame) const noexcept;
-    void setRayReconstruction(bool enabled) noexcept { rayReconstruction_ = enabled; }
-    [[nodiscard]] bool rayReconstructionActive() const noexcept {
-        return targets_.renderer->rayReconstructionActive();
-    }
     /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
     void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
     /// Bloom, lens-flare, glare and vignette intensities of the frames renderView() draws
@@ -211,7 +207,6 @@ private:
     float flare_ = 0.0F;
     float glare_ = 0.0F;
     float vignette_ = 0.0F;
-    bool rayReconstruction_ = false;
     bool subsurface_ = true;
     bool ultraTransmission_ = false;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;

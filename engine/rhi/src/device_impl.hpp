@@ -12,7 +12,7 @@
 //   acceleration.cpp      BLAS/TLAS objects and builds
 //   swapchain.cpp         surfaces and swapchains
 //   commands.cpp          CommandList recording
-//   ngx.cpp, dlss.cpp, ray_reconstruction.cpp  NVIDIA NGX features (optional)
+//   ngx.cpp, dlss.cpp     NVIDIA NGX features (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
 

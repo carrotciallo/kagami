@@ -7,11 +7,11 @@
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
-//                  [--upscaler taau|fsr3|dlss]
+//                  [--upscaler taau|fsr3|dlss|dlss-rr]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
-//                  [--rr] [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
+//                  [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
 //                  [--sequence TRACK.json (--out DIR | --benchmark)]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
@@ -418,10 +418,7 @@ void updateLevel(Viewer& v, double budgetSeconds) {
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
-    // Native RR replaces the gallery's 1x TAAU; denoiser dumps need the original path.
-    if (!options.rr || dumpSeed || v.device->adapter().vendorId != 0x10deU) {
-        session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = options.upscaler});
-    }
+    session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = options.upscaler});
     auto captured = mirror0::captureGallery(
         session, v.world, options.capture, options.scene, static_cast<std::uint32_t>(frames),
         {.animate = options.animate, .panRate = options.pan}, dumpSeed);
@@ -564,7 +561,6 @@ void hotReload(Viewer& v) {
                                 .builder = &v.builder,
                                 .audio = v.sound ? &v.sound->player : nullptr},
                                policy);
-    session.setRayReconstruction(options.rr);
     if (!options.capture.empty()) {
         return capture(v, session, options);
     }

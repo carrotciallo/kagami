@@ -404,11 +404,8 @@ Result<FrameReadback> Renderer::readback() {
 }
 
 bool Renderer::upscalerAvailable(Upscaler upscaler) const {
-    return upscaler != Upscaler::Dlss || impl_->device->dlssAvailable();
-}
-
-bool Renderer::rayReconstructionActive() const noexcept {
-    return impl_->rrActive;
+    const auto feature = dlssFeature(upscaler);
+    return !feature || impl_->device->dlssAvailable(*feature);
 }
 
 GpuStats Renderer::stats() const {

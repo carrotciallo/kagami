@@ -15,6 +15,7 @@
 #include <kagami/runtime/world.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -59,7 +60,7 @@ public:
         runtime::Settings settings;
         std::optional<runtime::SaveSlots> slots; ///< Without them, nothing is saved.
         std::string systemLocale;
-        bool dlss = false; ///< Offers DLSS, last of the upscalers.
+        std::size_t upscalers = 2; ///< Offers the first so many of renderer::Upscaler.
     };
     /// `fonts` and `mapper` outlive the menu. The mapper has the default bindings, and gets those
     /// of the settings.
@@ -120,7 +121,7 @@ private:
     runtime::Settings settings_;
     std::optional<runtime::SaveSlots> slots_;
     std::string systemLocale_;
-    bool dlss_;
+    std::size_t upscalers_;
     runtime::UiRuntime ui_;
     runtime::ActionMapper* mapper_;
     runtime::ActionMap defaults_;

@@ -54,7 +54,7 @@ constexpr Readback kInternalReadbacks = Readback::Motion | Readback::Visibility 
 /// Whether FitMemory picks the scale of this frame: only of frames that TAAU can render.
 [[nodiscard]] bool fitsMemory(const FrameDesc& frame, const FrameTarget& target) {
     return std::holds_alternative<FitMemory>(frame.upscaling) &&
-           frame.accumulation == Accumulation::Temporal && !frame.rayReconstruction &&
+           frame.accumulation == Accumulation::Temporal &&
            !has(target.readbacks, kInternalReadbacks | Readback::Denoiser);
 }
 
@@ -160,12 +160,8 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     return scale;
 }
 
-void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
-                                  std::uint32_t phases) {
-    rrRequested = frame.rayReconstruction && frame.accumulation == Accumulation::Temporal &&
-                  !upscaled && device->adapter().vendorId == 0x10deU &&
-                  !has(readbacks, Readback::Denoiser);
-    if (upscaled || rrRequested) {
+void Renderer::Impl::updateJitter(std::uint32_t phases) {
+    if (upscaled) {
         jitterIndex = (jitterIndex + 1) % phases;
         jitter = {halton(jitterIndex + 1, 2) - 0.5F, halton(jitterIndex + 1, 3) - 0.5F};
     }
@@ -266,14 +262,14 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
     if (upscaler != historyUpscaler) {
         taauValid = false; // Another meaning of the same colour textures.
         retireFsr3History();
-        if (historyUpscaler == Upscaler::Dlss) {
-            if (auto released = device->releaseDlss(); !released) {
+        if (const auto feature = dlssFeature(historyUpscaler)) {
+            if (auto released = device->releaseDlss(*feature); !released) {
                 return released;
             }
         }
         historyUpscaler = upscaler;
     }
-    if (upscaler == Upscaler::Dlss) { // Keeps its own.
+    if (dlssFeature(upscaler)) { // Keeps its own.
         retireHistoryTextures(*device, taauHistory);
         return {};
     }
@@ -287,6 +283,23 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
         taauHistory = *next;
     }
     return upscaler == Upscaler::Fsr3 ? ensureFsr3History() : Result<void>{};
+}
+
+Result<void> Renderer::Impl::prepareUpscaler(Readback readbacks) {
+    if (upscaler == Upscaler::DlssRr && has(readbacks, Readback::Denoiser)) {
+        upscaler = Upscaler::Taau;
+    }
+    if (const auto feature = dlssFeature(upscaler)) {
+        const auto prepared = device->prepareDlss(*feature, allocExtent, nativeExtent);
+        if (!prepared) {
+            return std::unexpected(prepared.error());
+        }
+        if (!*prepared) {
+            upscaler = Upscaler::Taau;
+        }
+    }
+    reconstructs = upscaler == Upscaler::DlssRr;
+    return {};
 }
 
 Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
@@ -318,14 +331,8 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         }
         allocExtent = {internalSize(target.width, taau.renderScale),
                        internalSize(target.height, taau.renderScale)};
-        if (upscaler == Upscaler::Dlss) {
-            const auto prepared = device->prepareDlss(allocExtent, nativeExtent);
-            if (!prepared) {
-                return std::unexpected(prepared.error());
-            }
-            if (!*prepared) {
-                upscaler = Upscaler::Taau;
-            }
+        if (auto r = prepareUpscaler(frameTarget.readbacks); !r) {
+            return r;
         }
         const float scale = controlScale(taau);
         frameExtent = {internalSize(target.width, scale), internalSize(target.height, scale)};
@@ -342,6 +349,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
     }
     if (!upscaled) {
+        reconstructs = false;
         dynamicResolution = {};
         allocExtent = frameExtent;
     }
@@ -350,11 +358,11 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     }
     groups = {(frameExtent.width + 7) / 8, (frameExtent.height + 7) / 8};
     nativeGroups = {(nativeExtent.width + 7) / 8, (nativeExtent.height + 7) / 8};
-    updateJitter(frame, frameTarget.readbacks, phases);
+    updateJitter(phases);
     return {};
 }
 
-void Renderer::Impl::declareUpscaler(bool reset) {
+void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset) {
     if (!upscaled) {
         ids.output = ids.radiance;
         return;
@@ -363,8 +371,8 @@ void Renderer::Impl::declareUpscaler(bool reset) {
     ids.output = createNativeTarget(rhi::Format::Rgba32Float,
                                     rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                     "radiance_native");
-    if (upscaler == Upscaler::Dlss) {
-        declareVendorUpscale(valid);
+    if (dlssFeature(upscaler)) {
+        declareVendorUpscale(camera, valid);
         return;
     }
     const HistoryTexture& in = taauHistory.at(historyParity);

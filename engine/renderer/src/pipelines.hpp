@@ -64,12 +64,11 @@ struct Pipelines {
     rhi::PipelineHandle toonTemporal;
     rhi::PipelineHandle toonShade;
     rhi::PipelineHandle dnDynamic;
+    rhi::PipelineHandle dnGuide;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnAtrousWide;
     rhi::PipelineHandle dnCompose;
-    rhi::PipelineHandle rrPack;
-    rhi::PipelineHandle rrCompose;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle taau;
@@ -107,7 +106,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 86> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 85> all() const {
         return {visbuffer,
                 visbufferMasked,
                 skin,
@@ -147,12 +146,11 @@ struct Pipelines {
                 giTraceGlass,
                 giTraceSparseGlass,
                 dnDynamic,
+                dnGuide,
                 dnTemporal,
                 dnAtrous,
                 dnAtrousWide,
                 dnCompose,
-                rrPack,
-                rrCompose,
                 accumulate,
                 spatial,
                 drt,

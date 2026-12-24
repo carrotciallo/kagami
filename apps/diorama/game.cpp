@@ -96,6 +96,14 @@ template <typename T, typename Out>
                      },
                      .write = {},
                      .call = {}});
+    // The menu offers a prefix of the enum: ray reconstruction only along with DLSS.
+    std::size_t upscalers = 2;
+    for (const auto upscaler : {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr}) {
+        if (!game.renderer->upscalerAvailable(upscaler)) {
+            break;
+        }
+        ++upscalers;
+    }
     auto menu = document("menu").and_then([&](const std::string& json) {
         std::optional<runtime::SaveSlots> slots;
         if (setup.window && setup.user && setup.input.empty()) {
@@ -105,7 +113,7 @@ template <typename T, typename Out>
                              .settings = setup.settings,
                              .slots = std::move(slots),
                              .systemLocale = platform::userLocale(),
-                             .dlss = game.renderer->upscalerAvailable(renderer::Upscaler::Dlss)},
+                             .upscalers = upscalers},
                             *game.fonts, *game.mapper);
     });
     if (!menu) {

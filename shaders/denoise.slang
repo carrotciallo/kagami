@@ -430,6 +430,18 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.filtered.specular][id.xy] = s.filtered;
 }
 
+// dn_guide: the instance ids that dn_temporal writes, for frames that a vendor denoises.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void dnGuideMain(uint3 id : SV_DispatchThreadID)
+{
+    if (all(id.xy < gTemporal.frame.extent))
+    {
+        gStorageTexturesUint[gTemporal.guideOut][id.xy] =
+            uint4(gStorageTexturesUint[gTemporal.gbuffer.visibility][id.xy].x, 0, 0, 0);
+    }
+}
+
 // dn_dynamic (§6.2): the dynamic-lighting age, 1 where a ray of this frame met a moving instance
 // or a changed emitter in the 3×3 neighborhood (GI rays find them sparsely), otherwise the previous age at the
 // reprojected pixel minus 1 / kDynamicFrames.

@@ -8,6 +8,9 @@
 
 #include <nvsdk_ngx_helpers_vk.h>
 
+#include <array>
+#include <cstddef>
+
 namespace kagami::rhi {
 
 struct Device::Impl::NgxState {
@@ -20,8 +23,11 @@ struct Device::Impl::NgxState {
         bool failed = false; ///< Creating or evaluating it, until it is released.
     };
     bool initialized = false;
-    Feature rayReconstruction;
-    Feature superResolution;
+    std::array<Feature, 2> features;
+
+    [[nodiscard]] Feature& feature(DlssFeature kind) {
+        return features.at(static_cast<std::size_t>(kind));
+    }
 
     /// Whether the GPU, driver and feature library run the feature that `availableKey` names. Null
     /// on a device without NGX. The first call for a device starts NGX.
