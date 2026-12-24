@@ -429,9 +429,9 @@ Both stay private to it. `runtime` feeds it, queries it and steers.
 - Detour numbers polygons by the history of its mesh, and ties between equal paths follow the numbers. So the
   Detour mesh is assembled anew, in tile order, whenever a tile changes. That copies and links all tiles, but
   builds none.
-- Recast runs without its sort of equal keys by `qsort`, whose order depends on the C library, and without one read of
-  uninitialized memory (`cmake/KagamiPatchRecast.cmake`). Together with floating point without contraction,
-  tiles and paths are bit-identical on every platform.
+- `cmake/KagamiPatchRecast.cmake` removes a `qsort` of equal keys, whose order depends on the C library, and a read of
+  uninitialized memory from Recast, and lets Detour align the parts of a tile to 8 bytes. Together with
+  floating point without contraction, tiles and paths are bit-identical on every platform.
 - Queries see the bodies as the commands and handlers before them left them. The edits of a script apply when its
   handler returns, so it can ask for the path through a wall that it removes in its next handler.
 - Tiles without ground are kept like others. When the built tiles pass 64 MiB, those that the world does not use now

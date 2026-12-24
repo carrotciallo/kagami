@@ -48,12 +48,13 @@ struct QueryDeleter {
         {header.detailVertCount, 3 * sizeof(float)},
         {header.detailTriCount, std::size_t{4}},
     }};
-    std::size_t size = sizeof(header);
+    const auto aligned = [](std::size_t bytes) { return (bytes + 7) & ~std::size_t{7}; };
+    std::size_t size = aligned(sizeof(header));
     for (const auto& [count, each] : sections) {
         if (count < 0) {
             return false;
         }
-        size += static_cast<std::size_t>(count) * each;
+        size += aligned(static_cast<std::size_t>(count) * each);
     }
     return size == tile.data.size() && header.polyCount > 0 && header.maxLinkCount > 0 &&
            header.bvNodeCount == 0 && header.offMeshConCount == 0 &&

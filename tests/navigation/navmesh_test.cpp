@@ -238,7 +238,7 @@ TEST_CASE("Tiles and paths are the same on every machine") {
     for (const auto& tile : scene.tiles()) {
         hash = hash64(tile, hash);
     }
-    CHECK(hash == 17351494057830904502ULL); // Another value needs another kTileVersion.
+    CHECK(hash == 9638131439967797163ULL); // Another value needs another kTileVersion.
     const Path path = walk(scene.mesh(), at(2.0, 5.0), at(21.0, 6.0));
     CHECK(path.reached);
     CHECK(hash64(std::as_bytes(std::span(path.points))) == 2549835455669406650ULL);

@@ -19,3 +19,7 @@ kagami_patch(Recast/Source/RecastContour.cpp
 kagami_patch(Recast/Source/RecastContour.cpp
     "intersectSegContour(pt, corner, diags[i].vert,"
     "intersectSegContour(pt, corner, diags[j].vert,")
+# The parts of a tile start at multiples of 4 bytes, but links hold 64-bit references.
+kagami_patch(Detour/Include/DetourCommon.h
+    "inline int dtAlign4(int x) { return (x+3) & ~3; }"
+    "inline int dtAlign4(int x) { return (x+7) & ~7; }")
