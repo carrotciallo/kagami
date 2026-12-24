@@ -132,6 +132,12 @@ constexpr std::string_view kRotation =
          "Start music in a state or, when it plays already, change to another state at its next "
          "bar line. Without music: end it.",
          ""},
+        {"render_settings", Capability::SceneEdit, Handler::RenderSettings,
+         "Read the graphics settings of this session, and set those given: quality (what lighting "
+         "costs), render_scale (0: whatever holds frame_rate) and frame_rate (Hz, only for a "
+         "render_scale of 0). They are no part of the scene, and a file keeps none of them. "
+         "Captures with accumulate_frames above 1 ignore them.",
+         ""},
         {"view_capture", Capability::Perception, Handler::Capture,
          "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
          "the camera exposure) and scene luminance percentiles in nits. The default "
@@ -304,6 +310,11 @@ constexpr std::string_view kRotation =
     }
     if (name == "query_path") {
         return object(R"("from","to")", std::format(R"("from":{0},"to":{0})", point));
+    }
+    if (name == "render_settings") {
+        return object(
+            "",
+            R"("quality":{"type":"string","enum":["Low","Medium","High","Ultra"]},"render_scale":{"type":"number","minimum":0,"maximum":1,"description":"0, or 0.5 to 1"},"frame_rate":{"type":"number","minimum":30,"maximum":240})");
     }
     if (name == "view_capture") {
         return object(
