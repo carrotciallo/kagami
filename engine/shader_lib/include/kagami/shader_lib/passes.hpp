@@ -887,6 +887,72 @@ static_assert(offsetof(TaauParams, maxHistory) == 40);
 static_assert(offsetof(TaauParams, padding) == 44);
 static_assert(sizeof(TaauParams) <= kPushConstantSize);
 
+/// FSR 3.1 upscaler passes (docs/rendering.md §7.4; shaders/fsr3_upscale.slang). A pass sets only the slots it uses.
+struct Fsr3Params {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress reconstructedDepth; ///< fsr3_clear, fsr3_inputs, fsr3_reactivity: a float's bits per internal pixel, the nearest depth reprojected into the previous frame.
+    UInt2 allocatedExtent; ///< Extent of the internal textures, at least FrameConstants::extent.
+    std::uint32_t radiance; ///< Internal Rgba32Float scene radiance (storage slot).
+    std::uint32_t motion; ///< Internal unjittered motion, pixels (storage slot).
+    std::uint32_t reactive; ///< Internal R8Unorm reactive mask (storage slot).
+    std::uint32_t position; ///< G-buffer position (storage slot): w > 0 marks geometry.
+    std::uint32_t dilatedMotion; ///< Rg16Float motion of the nearest neighbour, uv (storage slot).
+    std::uint32_t dilatedDepth; ///< R32Float 1 / view z of the nearest neighbour (storage slot).
+    std::uint32_t farthestDepth; ///< R16Float farthest neighbour, meters (storage slot).
+    std::uint32_t farthestDepthHalf; ///< The same at half resolution: a storage slot in fsr3_luma_pyramid, a sampled slot after it.
+    std::uint32_t luma; ///< R16Float pre-exposed luminance (sampled slot).
+    std::uint32_t lumaOut; ///< The same texture in fsr3_inputs (storage slot).
+    std::uint32_t previousLuma; ///< The previous frame's luma (sampled slot).
+    std::array<std::uint32_t, 3> shadingPyramid; ///< Rg16Float levels of the luminance change: storage slots in fsr3_shading_pyramid, sampled slots after it.
+    std::uint32_t shadingChange; ///< R8Unorm, half resolution: a storage slot in fsr3_shading, a sampled slot after it.
+    std::uint32_t dilatedReactive; ///< Rgba8Unorm reactiveness, disocclusion, shading change, accumulation: a storage slot in fsr3_reactivity, a sampled slot after it.
+    std::uint32_t accumulationIn; ///< R8Unorm accumulation of the previous frame (sampled slot).
+    std::uint32_t accumulationOut; ///< This frame's (storage slot).
+    std::uint32_t newLocks; ///< R8Unorm thin features at the native extent (storage slot).
+    std::uint32_t lumaHistoryIn; ///< Rgba16Float luminance of the last four frames (sampled slot).
+    std::uint32_t lumaHistoryOut; ///< This frame's (storage slot).
+    std::uint32_t lumaInstability; ///< R16Float: a storage slot in fsr3_instability, a sampled slot after it.
+    std::uint32_t historyIn; ///< Native Rgba16Float previous output: pre-exposed rgb, lock in a (sampled slot).
+    std::uint32_t historyOut; ///< This frame's (storage slot).
+    std::uint32_t output; ///< Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot).
+    std::uint32_t historyValid; ///< 0 restarts every pixel.
+    float jitterPhases; ///< Length of the jitter sequence.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<Fsr3Params>);
+static_assert(sizeof(Fsr3Params) == 136 && alignof(Fsr3Params) == 8);
+static_assert(offsetof(Fsr3Params, frame) == 0);
+static_assert(offsetof(Fsr3Params, reconstructedDepth) == 8);
+static_assert(offsetof(Fsr3Params, allocatedExtent) == 16);
+static_assert(offsetof(Fsr3Params, radiance) == 24);
+static_assert(offsetof(Fsr3Params, motion) == 28);
+static_assert(offsetof(Fsr3Params, reactive) == 32);
+static_assert(offsetof(Fsr3Params, position) == 36);
+static_assert(offsetof(Fsr3Params, dilatedMotion) == 40);
+static_assert(offsetof(Fsr3Params, dilatedDepth) == 44);
+static_assert(offsetof(Fsr3Params, farthestDepth) == 48);
+static_assert(offsetof(Fsr3Params, farthestDepthHalf) == 52);
+static_assert(offsetof(Fsr3Params, luma) == 56);
+static_assert(offsetof(Fsr3Params, lumaOut) == 60);
+static_assert(offsetof(Fsr3Params, previousLuma) == 64);
+static_assert(offsetof(Fsr3Params, shadingPyramid) == 68);
+static_assert(offsetof(Fsr3Params, shadingChange) == 80);
+static_assert(offsetof(Fsr3Params, dilatedReactive) == 84);
+static_assert(offsetof(Fsr3Params, accumulationIn) == 88);
+static_assert(offsetof(Fsr3Params, accumulationOut) == 92);
+static_assert(offsetof(Fsr3Params, newLocks) == 96);
+static_assert(offsetof(Fsr3Params, lumaHistoryIn) == 100);
+static_assert(offsetof(Fsr3Params, lumaHistoryOut) == 104);
+static_assert(offsetof(Fsr3Params, lumaInstability) == 108);
+static_assert(offsetof(Fsr3Params, historyIn) == 112);
+static_assert(offsetof(Fsr3Params, historyOut) == 116);
+static_assert(offsetof(Fsr3Params, output) == 120);
+static_assert(offsetof(Fsr3Params, historyValid) == 124);
+static_assert(offsetof(Fsr3Params, jitterPhases) == 128);
+static_assert(offsetof(Fsr3Params, padding) == 132);
+static_assert(sizeof(Fsr3Params) <= kPushConstantSize);
+
 /// Froxel fog passes (shaders/froxel_fog.slang, docs/rendering.md §4.5).
 struct FogParams {
     DeviceAddress frame; ///< FrameConstants
@@ -1591,6 +1657,39 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 48, .alignment = 8, .fields = kTaauParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 29> kFsr3ParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "reconstructedDepth", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "allocatedExtent", .kind = reflect::FieldKind::UInt2, .offset = 16, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "dilatedMotion", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "dilatedDepth", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "farthestDepth", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "farthestDepthHalf", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "luma", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "lumaOut", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "previousLuma", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "shadingPyramid", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 12, .count = 3},
+    {.name = "shadingChange", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "dilatedReactive", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
+    {.name = "accumulationIn", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
+    {.name = "accumulationOut", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0},
+    {.name = "newLocks", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
+    {.name = "lumaHistoryIn", .kind = reflect::FieldKind::UInt32, .offset = 100, .size = 4, .count = 0},
+    {.name = "lumaHistoryOut", .kind = reflect::FieldKind::UInt32, .offset = 104, .size = 4, .count = 0},
+    {.name = "lumaInstability", .kind = reflect::FieldKind::UInt32, .offset = 108, .size = 4, .count = 0},
+    {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 112, .size = 4, .count = 0},
+    {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 116, .size = 4, .count = 0},
+    {.name = "output", .kind = reflect::FieldKind::UInt32, .offset = 120, .size = 4, .count = 0},
+    {.name = "historyValid", .kind = reflect::FieldKind::UInt32, .offset = 124, .size = 4, .count = 0},
+    {.name = "jitterPhases", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 132, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kFsr3ParamsInfo{.name = "Fsr3Params", .size = 136, .alignment = 8, .fields = kFsr3ParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 12> kFogParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -1735,7 +1834,7 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
 inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 54> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 55> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kSkinParamsInfo,
@@ -1776,6 +1875,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 54> kPassesTypes{{
     &kMotionBlurParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
+    &kFsr3ParamsInfo,
     &kFogParamsInfo,
     &kSkyParamsInfo,
     &kEncodeParamsInfo,

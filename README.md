@@ -38,7 +38,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **9a — Animation & GPU Skinning** | glTF skins & clips, deterministic pose evaluation, GPU skinning with per-instance BLAS refits, `Animator` for Luau, MCP & replay ([docs/animation.md](./docs/animation.md)) | Done |
 | **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb & limiter, PipeWire/ALSA/WASAPI outputs, PCM & Opus sounds, `AudioSource` for Luau, MCP & replay, ray-traced occlusion & reflections ([docs/audio.md](./docs/audio.md)) | Done |
 | **9c — Gameplay Foundations** | Prefabs, script events, timers, levels, saved state, animation graphs, root motion, IK, cameras, sequences, gameplay audio, application UI, navigation & a playable gray-box sample ([docs/gameplay.md](./docs/gameplay.md)) | Done |
-| **10a–10b — Export** | Windows parity & standalone export ([docs/shipping.md](./docs/shipping.md)) | In progress: settings, save files, the pipeline cache and packages with notices, menus and unloading are done; Windows runs and Phase 10a are not |
+| **10a–10b — Export** | Windows parity & standalone export ([docs/shipping.md](./docs/shipping.md)) | In progress: settings, save files, the pipeline cache and packages with notices, menus and unloading are done; Phase 10a has FSR 3.1 super-resolution so far; Windows runs are not done |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 
@@ -106,7 +106,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 <details>
 <summary><strong>Pinned third-party dependencies</strong> (fetched automatically by CMake with SHA-256 verification; no manual <code>slangc</code> install needed)</summary>
 
-- **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
+- **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, AMD FidelityFX SDK `v1.1.4` (FSR 3.1 shader headers only), wayland-protocols `1.47` (fallback)
 - **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, ozz-animation `0.17.0`, Recast/Detour `1.6.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
 - **Audio**: Steam Audio `4.8.1` (DSP sources only), PFFFT (pinned commit), libopus `1.6.1`, dr_wav `0.14.6` (cooker)

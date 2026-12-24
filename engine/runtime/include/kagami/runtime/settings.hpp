@@ -29,6 +29,7 @@ struct Settings {
     renderer::QualityTier quality = renderer::QualityTier::High;
     float renderScale = 0.0F; ///< In [0.5, 1], or 0: what holds `frameRate`.
     float frameRate = 60.0F;  ///< In [30, 240].
+    renderer::Upscaler upscaler = renderer::Upscaler::Taau;
 
     Volumes volumes; ///< In [0, 1].
 
@@ -40,8 +41,9 @@ struct Settings {
     friend bool operator==(const Settings&, const Settings&) = default;
 };
 
-/// How frames reach their size with `Settings::renderScale` and `Settings::frameRate`.
-[[nodiscard]] renderer::Upscaling upscalingOf(float renderScale, float frameRate) noexcept;
+/// How frames reach their size with these fields of `Settings`.
+[[nodiscard]] renderer::Upscaling upscalingOf(float renderScale, float frameRate,
+                                              renderer::Upscaler upscaler) noexcept;
 
 [[nodiscard]] std::string settingsJson(const Settings& settings);
 /// A field that is missing or wrong keeps its default, with a warning in the log if it is wrong.

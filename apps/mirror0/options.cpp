@@ -133,6 +133,11 @@ constexpr float kMaxPanRate = 6.2831853F;
         options.memory12Gb = tier12Gb.value_or(false);
         return tier12Gb.has_value();
     }
+    if (arg == "--upscaler") {
+        const auto upscaler = app::parseUpscaler(value);
+        options.upscaler = upscaler.value_or(renderer::Upscaler::Taau);
+        return upscaler.has_value();
+    }
     using renderer::DrtLook;
     using renderer::DrtPreset;
     if (arg == "--look") {

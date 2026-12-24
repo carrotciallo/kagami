@@ -18,7 +18,7 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers.
+- Phase 10a: vendor upscalers. FSR 3.1 has landed since (§7.4).
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -76,7 +76,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | :--- | :--- | :--- |
 | `visibility`, `depth`, `motion` | Rg32Uint, D32F, Rg16F | Unchanged from Mirror-0, except that `motion` is stored unjittered (§7.1) |
 | `history_reset` | R8Uint | `HistoryResetMask`. Written only by `visbuffer`. Resets denoiser and TAAU history |
-| `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by `taau` |
+| `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by the upscaler |
 | `position` | Rgba32F | Camera-relative. Kept (Charter §6.3); depth reconstruction is a 7b memory item |
 | `normal_roughness` | Rgba16F | Octahedral shading normal, roughness, and the octahedral geometric normal packed as 2× snorm8 in the last channel's bits via `asfloat16`. The roughness is the specular guide of the denoiser and of ray reconstruction. For a coated material it is the smoother of base and coat, kept at or above `kMirrorRoughness` unless the base is a mirror. The guide follows the coat's sharp reflection in the specular signal: with the base roughness, the À-Trous blurred those reflections into crosses and darkened the coated spheres of gallery_clearcoat by 12–19 %. Lighting evaluates coated (extended) materials again from the VisBuffer, so it keeps the base roughness. The stored normal is up to 5e-4 too long or short, and lighting normalizes it (`loadGBuffer`): the peak of a GGX lobe depends on `1 − (n·h)²` at the scale of `α²`, so at roughness 0.2 single pixels of a highlight were off by up to 57 % of its peak. |
 | `surface_flags` | R16Uint | Mirror, emissive, sky, SSS and decal flags. Never packed into a float channel |
@@ -88,6 +88,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | — |
 | Toon key visibility (§4.6) | Rg16F history ping-pong (mean, length); transient R16F sample and Rg16F filtered value (mean, error) | Allocated by the first frame with a toon surface in view; 14 B/px internal |
 | TAAU | Native Rgba16F history ping-pong, R8 length | — |
+| FSR 3.1 (§7.4) | Shares the native history of TAAU. Internal ping-pong: luma R16F, accumulation R8, luma history Rgba16F | Allocated by the first frame that uses it |
 | Radiance cache | 48 MiB table + 32 MiB accumulation staging (§5.1) | — |
 
 **Memory estimate** at High (1440p native, 1080p internal) *(calibrate)*:
@@ -1805,6 +1806,15 @@ static bound + 0.03.
 | 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
 | 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
+FSR 3.1 (§7.4) has the same bounds. Both upscalers on an NVIDIA L4, 2026-12-24 (static, dolly p95):
+
+| Scale | TAAU | FSR 3.1 |
+| ---: | ---: | ---: |
+| 1.0 | 0.024, 0.052 | 0.031, 0.043 |
+| 0.75 | 0.031, 0.060 | 0.037, 0.055 |
+| 0.67 | 0.033, 0.065 | 0.043, 0.062 |
+| 0.5 | 0.049, 0.082 | 0.060, 0.076 |
+
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
 
@@ -1816,6 +1826,51 @@ at 1440p, on every GPU: its budget, 70 % of the frame time at the nominal scale,
 GPU. It must make ≤ 6 scale changes per 60 frames. The p95 frame time must be ≤ 1.10 × budget,
 excluding frames pinned at 0.5. Phase 7b B6 measured at most 1 change per 60 frames and a p95 of
 5.61 ms against a 5.65 ms budget on the RX 7900 XT.
+
+### 7.4 FSR 3.1 (`Upscaler::Fsr3`, `fsr3.cpp`)
+
+`Taau` and `FitMemory` name the upscaler. TAAU is the default; the other is the super-resolution of
+the FidelityFX SDK 1.1.4 (MIT).
+
+**Integration.** The passes are AMD's own HLSL headers, fetched unmodified, pinned by SHA-256, and
+compiled by the pinned Slang (Charter §10.4 has the same rule for denoisers). They run as passes of
+the render graph on every GPU and both systems. The SDK's Vulkan backend, its GLSL shaders and its
+libraries are not used. What the engine supplies instead is `shaders/common/fsr3_callbacks.slang`,
+the access to constants and textures, and the two pyramids.
+
+**Why not a newer SDK.** Releases 2.x ship the upscaler as signed Windows libraries without source.
+They can become an optional adapter that is loaded at run time.
+
+**What it shares with TAAU**: the jitter sequence, the native color history, the dynamic resolution
+and the memory fit of §7.3, and the resets. A switch between the two restarts the history. FSR's
+own histories are released when a frame uses TAAU.
+
+| Pass | Extent | Work |
+| :--- | :--- | :--- |
+| `fsr3_clear` | native | Clears the locks and the reconstructed depth |
+| `fsr3_inputs` | internal | Luma; dilated motion and depth; scatters the depth to the previous frame |
+| `fsr3_luma_pyramid`, `fsr3_shading_pyramid` | internal | Half-size farthest depth; three levels of luma change |
+| `fsr3_shading` | ½ internal | Shading change |
+| `fsr3_reactivity` | internal | Disocclusion, `reactive`, accumulation, new locks |
+| `fsr3_instability` | internal | Luma flicker over four frames |
+| `fsr3_accumulate` | native | Lanczos upsampling, rectified history, output |
+
+**Conventions**:
+- Colors enter pre-exposed, and `exposureRatio` rescales the history. Unexposed values would
+  overflow half floats.
+- Depth is `1 / view z` of the G-buffer position, 0 for the sky, whose motion is reprojected from
+  the view direction.
+- The SDK's jitter is the negated `jitter` of §7.1. With the other sign, the static FLIP of gate T
+  at scale 0.5 rises from 0.060 to 0.070.
+- The transparency-and-composition mask is empty: `reactive` covers translucent surfaces.
+- The sharpening pass (RCAS) is left out.
+
+**Choice.** TAAU stays the default. Gate T puts FSR ahead in motion and behind on static views, and
+FSR costs more. On the A4 scene, 1080p → 1440p on an NVIDIA L4: 1.9 ms for the FSR passes against
+0.84 ms for `taau`, and 62 MiB more targets. Its cost on the RX 7900 XT is not measured yet.
+
+A player picks it in `runtime::Settings::upscaler`, an agent with `render_settings`, and the
+samples take `--upscaler taau|fsr3`.
 
 ## 8. Geometry Features
 

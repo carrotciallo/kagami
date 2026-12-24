@@ -28,6 +28,7 @@ struct Options {
     std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
+    renderer::Upscaler upscaler = renderer::Upscaler::Taau;
     renderer::GiRate giRate = renderer::GiRate::Full;
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
     bool subsurface = true;         ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).

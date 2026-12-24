@@ -607,7 +607,7 @@ TEST_CASE("Ray reconstruction: native temporal frames opt in and resume native o
         });
 }
 
-TEST_CASE("T: TAAU against the native reference, static and in a dolly") {
+TEST_CASE("T: the upscalers against the native reference, static and in a dolly") {
     // docs/rendering.md §7.3: the D-a view at each render scale, static at frame 32 and per
     // sampled frame of a 60-frame dolly, against native Converge references.
     RendererFixture f;
@@ -641,13 +641,18 @@ TEST_CASE("T: TAAU against the native reference, static and in a dolly") {
     // Calibrated (docs/rendering.md §7.3): measured 0.039, 0.045, 0.047 and 0.060. The LLD's 0.03
     // and 0.04 at scales 1.0 and 0.75 sit below the denoiser's own residual (D-a: 0.051 without
     // TAAU), so those bounds are the measurements plus margin.
+    using enum renderer::Upscaler;
     struct Scale {
+        renderer::Upscaler upscaler;
         float scale;
         double bound;
     };
     for (const Scale s :
-         {Scale{1.0F, 0.045}, Scale{0.75F, 0.05}, Scale{0.67F, 0.055}, Scale{0.5F, 0.07}}) {
-        const renderer::Upscaling upscaling = renderer::Taau{.renderScale = s.scale};
+         {Scale{Taau, 1.0F, 0.045}, Scale{Taau, 0.75F, 0.05}, Scale{Taau, 0.67F, 0.055},
+          Scale{Taau, 0.5F, 0.07}, Scale{Fsr3, 1.0F, 0.045}, Scale{Fsr3, 0.75F, 0.05},
+          Scale{Fsr3, 0.67F, 0.055}, Scale{Fsr3, 0.5F, 0.07}}) {
+        const renderer::Upscaling upscaling =
+            renderer::Taau{.renderScale = s.scale, .upscaler = s.upscaler};
         double staticFlip = 0.0;
         runTemporal(
             *f.device, *f.renderer, target, kStatic + 1,
@@ -681,8 +686,8 @@ TEST_CASE("T: TAAU against the native reference, static and in a dolly") {
                                                         kDollySamples.begin());
                 worstDolly = std::max(worstDolly, flipOf(dolly[k], r));
             });
-        MESSAGE("T scale " << s.scale << ": static FLIP " << staticFlip << ", dolly p95 FLIP "
-                           << worstDolly);
+        MESSAGE("T " << std::string(s.upscaler == Fsr3 ? "FSR 3.1" : "TAAU") << " scale " << s.scale
+                     << ": static FLIP " << staticFlip << ", dolly p95 FLIP " << worstDolly);
         CHECK(staticFlip <= s.bound);
         CHECK(worstDolly <= s.bound + 0.03);
     }

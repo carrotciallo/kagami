@@ -246,7 +246,8 @@ Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
     frame->bloom = 0.04F;
     frame->vignette = 0.2F;
     const renderer::QualityTier quality = game.applied.quality;
-    frame->upscaling = runtime::upscalingOf(game.applied.renderScale, game.applied.frameRate);
+    frame->upscaling = runtime::upscalingOf(game.applied.renderScale, game.applied.frameRate,
+                                            game.applied.upscaler);
     frame->giRate = renderer::qualityGiRate(quality);
     frame->subsurface = quality >= renderer::QualityTier::High;
     frame->ultraTransmission = quality == renderer::QualityTier::Ultra;

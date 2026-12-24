@@ -78,6 +78,21 @@ struct FrameIds {
     rg::TextureId output;
     rg::TextureId taauHistoryIn;
     rg::TextureId taauHistoryOut;
+    /// FSR 3.1 (fsr3.cpp); slots of gpu::Fsr3Params.
+    struct Fsr3 {
+        std::array<rg::TextureId, kFsr3TextureCount> previous;
+        std::array<rg::TextureId, kFsr3TextureCount> next;
+        rg::BufferId reconstructedDepth;
+        rg::TextureId dilatedMotion;
+        rg::TextureId dilatedDepth;
+        rg::TextureId farthestDepth;
+        rg::TextureId farthestDepthHalf;
+        std::array<rg::TextureId, 3> shadingPyramid;
+        rg::TextureId shadingChange;
+        rg::TextureId dilatedReactive;
+        rg::TextureId lumaInstability;
+        rg::TextureId newLocks;
+    } fsr3;
     /// Depth of field (post.cpp): half-resolution source, tiles, far and near fields, native CoC.
     std::array<rg::TextureId, 5> dof;
     /// Motion blur (post.cpp): blurred result, native blur vectors, tiles.
@@ -305,12 +320,16 @@ struct Renderer::Impl {
     /// Of the denoiser, up to kDenoiserWarmFrames.
     std::uint32_t framesSinceReset = kDenoiserWarmFrames;
     /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
-    /// taauValid when the previous frame wrote taauHistory[historyParity].
+    /// taauValid when the previous frame wrote taauHistory[historyParity]. FSR 3.1 keeps its
+    /// colour there as well, and its other histories at the internal extent in fsr3History.
     bool taauValid = false;
     bool denoiserValid = false; ///< The previous frame wrote the denoiser's histories.
-    bool upscaled = false;      ///< This frame runs TAAU.
-    bool fitSearching = false;  ///< FitMemory: no frame has fit at fitExtent yet.
+    bool upscaled = false;      ///< This frame runs `upscaler`.
+    Upscaler upscaler = Upscaler::Taau;
+    Upscaler historyUpscaler = Upscaler::Taau; ///< The one that wrote the histories.
+    bool fitSearching = false;                 ///< FitMemory: no frame has fit at fitExtent yet.
     std::array<HistoryTexture, 2> taauHistory{};
+    std::array<std::array<HistoryTexture, kFsr3TextureCount>, 2> fsr3History{};
     /// FitMemory: the render scale in sixteenths, 16 for native (without TAAU unless the frame has
     /// a frame budget), and the target extent
     /// it was found for.
@@ -341,6 +360,7 @@ struct Renderer::Impl {
     bool toonValid = false;
     bool toonPass = false;        ///< This frame shades toon surfaces: toonInView().
     float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
+    float jitterPhases = 8.0F;    ///< Length of the jitter sequence.
     gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
     /// The previous frame's jitter and internal extent (commitHistories).
     gpu::Float2 prevJitter{};
@@ -706,7 +726,7 @@ private:
     void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
-    [[nodiscard]] Result<void> ensureTaauHistory();
+    [[nodiscard]] Result<void> ensureUpscalerHistory();
     /// The highest FitMemory scale whose targets at `native`, judged by fitUse, take at most
     /// `tolerance` times the budget left for them. `nativeTaau`: native resolution runs TAAU too.
     [[nodiscard]] std::uint32_t estimateFitSteps(platform::Extent native, bool nativeTaau,
@@ -727,8 +747,13 @@ private:
                                               const FrameTarget& frameTarget);
     /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.
     [[nodiscard]] float controlScale(const Taau& taau);
-    /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
-    void declareTaau(bool reset);
+    /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its native upscale.
+    void declareUpscaler(bool reset);
+    void declareTaau(bool valid);
+    /// FSR 3.1 (fsr3.cpp): `ids.radiance` to `ids.output`, with TAAU's colour histories.
+    void declareFsr3(bool valid);
+    [[nodiscard]] Result<void> ensureFsr3History();
+    void retireFsr3History();
     /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.
     void declareDof(const CameraDesc& camera);
     /// Camera motion blur (post.cpp, §11) on `ids.output`; shutterAngle 0 declares nothing.

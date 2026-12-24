@@ -59,5 +59,10 @@ foreach(_entry IN ITEMS taskMain meshMain meshMaskedMain meshTranslucentMain)
     list(APPEND _stage_targets kagami_visbuffer_${_entry})
 endforeach()
 
-add_dependencies(kagami_shaders kagami_base_lighting ${_stage_targets})
+# FSR 3.1 (docs/rendering.md §7.4): the SDK's headers behind the engine's resource access.
+kagami_add_slang_spirv(kagami_fsr3
+    SOURCES fsr3_upscale.slang fsr3_luma_pyramid.slang fsr3_shading_pyramid.slang
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}" "${KAGAMI_FIDELITYFX_SHADER_DIR}")
+
+add_dependencies(kagami_shaders kagami_base_lighting kagami_fsr3 ${_stage_targets})
 set(KAGAMI_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/spirv" CACHE INTERNAL "Compiled renderer shaders")

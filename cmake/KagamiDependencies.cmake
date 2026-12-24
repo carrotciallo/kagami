@@ -611,6 +611,43 @@ if(MINGW)
     endforeach()
 endif()
 
+# --- FidelityFX SDK v1.1.4 (MIT): FSR 3.1 upscaler shaders (docs/rendering.md §7.4, Phase 10a) ----
+# The last release with the shader sources under the MIT license; later ones are signed binaries.
+# Only the headers of the upscaling passes, compiled as Slang by shaders/, are fetched, one by one:
+# the archive is 190 MB. Approved 2026-12-24.
+set(_kagami_fsr3_dir "${CMAKE_BINARY_DIR}/_deps/kagami_fidelityfx")
+set(_kagami_fsr3_commit c6efa6bf7f2027b3ec94f28578bb5965eabb9e55)
+foreach(_entry IN ITEMS
+        "sdk/LICENSE.txt:82cf74fc23885107c7f69249ac3f1dac55898ff68320eb2c753984cae6b2d78a"
+        "sdk/include/FidelityFX/gpu/ffx_common_types.h:a19560f837c09f0c990e98b5925b731135d908e372af41c5895cbfa70cc9e5c8"
+        "sdk/include/FidelityFX/gpu/ffx_core.h:e439aa5f516b2d2ebf070ff1d24561f04fa5f00262a2e4f760764a7d07de7997"
+        "sdk/include/FidelityFX/gpu/ffx_core_gpu_common.h:0e3c50cb0b4592c051d87e028a1dfa54fbd097942ebb3146964db801dec095d0"
+        "sdk/include/FidelityFX/gpu/ffx_core_gpu_common_half.h:d10466cbf027c8c23858a25f8e8cbbbf521d29f373db663c9354221651e9a498"
+        "sdk/include/FidelityFX/gpu/ffx_core_hlsl.h:98722d4b1331c437f5aee645e6f12ed722b721f2ffcb0ec523ee817857f394c7"
+        "sdk/include/FidelityFX/gpu/ffx_core_portability.h:a7c3a1c213ec083bec401181036cffe7a222af2c430c0bab6bd8c14e83e8a567"
+        "sdk/include/FidelityFX/gpu/spd/ffx_spd.h:d276f32ee18948cb053c991f3c8821f9664c93f12cb2483dd2978f333bca67b2"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h:7212a028c6ff3ca4a76f9d62b7f64f5f5adce0f108067d8995c7bc795234afbc"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h:4898aa014fef875d3644b9b3bed03f31a963349e17ad553198f87ae8af82cb3f"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_instability.h:82d13d21e161732e48b267d28906f067a8df306ead5aeeed65a1ef66b3e06003"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h:fa6eeaf8197b214ee1853d73da3c66cd0c8fc24444a65237b0023bd68f10d887"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_inputs.h:acae0499b8805c363c105895afc28fc90e549b38c8bffdcbec1cf9e2f842abb0"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h:ddf7a6d9cd6e357328e972e0b654da977edcb2e337c992b06d6256eeae339e03"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_reproject.h:d2d01ea2f59658e5494414448f11435879bdac871c3ad7c84b951248bc223702"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_sample.h:e8de656c71b15537ddd891b7485492b7829e6aec1dea96256fbc246c9a7c7366"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change.h:13e772ff9bd32244fb990704055040f8dbb945c014cc6f0fdbf553188b300e7e"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h:b1e94d7cbb1b7d6e4556e4a080577a62fde07efbc8379b52223d322ed4b75912"
+        "sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h:c51f3af61b43fd779a6685202886dbb5dab3bfea989f8b5060c8c9ab4a93207b")
+    string(REPLACE ":" ";" _entry "${_entry}")
+    list(GET _entry 0 _path)
+    list(GET _entry 1 _sha256)
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/${_kagami_fsr3_commit}/${_path}"
+        "${_kagami_fsr3_dir}/${_path}"
+        EXPECTED_HASH SHA256=${_sha256})
+endforeach()
+set(KAGAMI_FIDELITYFX_SHADER_DIR "${_kagami_fsr3_dir}/sdk/include/FidelityFX/gpu"
+    CACHE INTERNAL "FidelityFX shader headers")
+
 # --- SDL_GameControllerDB f95fbc0 (Zlib), gamepad mapping table (Charter §18, Phase 6) -----------
 # Data only: the mapping text file is downloaded and parsed by engine/platform. Approved 2026-12-09.
 set(KAGAMI_GAMECONTROLLERDB "${CMAKE_BINARY_DIR}/_deps/kagami_gamecontrollerdb/gamecontrollerdb.txt"

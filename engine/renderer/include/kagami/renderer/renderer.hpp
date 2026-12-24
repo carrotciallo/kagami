@@ -444,23 +444,30 @@ enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
 
 /// Internal resolution equals the target extent, without jitter or upscaler.
 struct NoUpscale {};
-/// TAAU (docs/rendering.md §7.2): jittered internal frames at `renderScale` per axis, in
-/// [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
+/// The temporal upscaler of Taau and FitMemory frames.
+enum class Upscaler : std::uint8_t {
+    Taau, ///< The engine's own (docs/rendering.md §7.2).
+    Fsr3, ///< AMD FSR 3.1 (§7.4), on every GPU. No sharpening.
+};
+/// Temporal upscaling (docs/rendering.md §7): jittered internal frames at `renderScale` per axis,
+/// in [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
 /// only; internal-resolution readbacks (Motion, Visibility, Depth) are unavailable.
 /// With `frameBudgetMs`, dynamic resolution (§7.3) lowers the scale from `renderScale` (the
 /// nominal, allocated scale) down to 0.5 to hold the frame's GPU time to the budget.
 struct Taau {
     float renderScale = 1.0F;
     std::optional<float> frameBudgetMs;
+    Upscaler upscaler = Upscaler::Taau;
 };
-/// NoUpscale while its targets fit the TransientTargets budget, else TAAU at the highest scale that
+/// NoUpscale while its targets fit the TransientTargets budget, else Taau at the highest scale that
 /// does, in steps of 1/16 down to 0.5 (docs/rendering.md §7.3). A frame that runs out of memory
 /// retries at the next scale before it submits anything; a new target extent starts at the scale
 /// that the last extent's targets predict. Only Temporal frames without internal-resolution
 /// readbacks scale. `frameBudgetMs` holds the frame time as in Taau, from the scale that fits
-/// downwards; these frames always run TAAU.
+/// downwards; these frames always run the upscaler.
 struct FitMemory {
     std::optional<float> frameBudgetMs;
+    Upscaler upscaler = Upscaler::Taau;
 };
 using Upscaling = std::variant<NoUpscale, Taau, FitMemory>;
 

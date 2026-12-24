@@ -102,6 +102,7 @@ Renderer::Impl::~Impl() {
                       &translucentAnchors}) {
         retireHistoryTextures(*device, *set);
     }
+    retireFsr3History();
     device->destroyBuffer(translucentGain.buffer);
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
@@ -289,6 +290,15 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
+        ComputeEntry{"fsr3_upscale", "fsr3ClearMain", &pipelines.fsr3.clear},
+        ComputeEntry{"fsr3_upscale", "fsr3InputsMain", &pipelines.fsr3.inputs},
+        ComputeEntry{"fsr3_luma_pyramid", "fsr3LumaPyramidMain", &pipelines.fsr3.lumaPyramid},
+        ComputeEntry{"fsr3_shading_pyramid", "fsr3ShadingPyramidMain",
+                     &pipelines.fsr3.shadingPyramid},
+        ComputeEntry{"fsr3_upscale", "fsr3ShadingMain", &pipelines.fsr3.shading},
+        ComputeEntry{"fsr3_upscale", "fsr3ReactivityMain", &pipelines.fsr3.reactivity},
+        ComputeEntry{"fsr3_upscale", "fsr3InstabilityMain", &pipelines.fsr3.instability},
+        ComputeEntry{"fsr3_upscale", "fsr3AccumulateMain", &pipelines.fsr3.accumulate},
         ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
         ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
         ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
@@ -481,6 +491,7 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
                       &translucentAnchors}) {
         retireHistoryTextures(*device, *set);
     }
+    retireFsr3History();
     diHistoryValid = false;
     denoiserValid = false;
     taauValid = false;

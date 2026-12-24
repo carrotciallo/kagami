@@ -294,7 +294,7 @@ Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
         }
     }
     if (upscaled) {
-        if (auto r = ensureTaauHistory(); !r) {
+        if (auto r = ensureUpscalerHistory(); !r) {
             return r;
         }
     }
