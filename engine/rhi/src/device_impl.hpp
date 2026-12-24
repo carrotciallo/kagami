@@ -206,6 +206,8 @@ struct CommandListScratch {
     std::vector<VkImageMemoryBarrier2> imageBarriers;
     std::vector<VkAccelerationStructureGeometryKHR> geometries;
     std::vector<VkAccelerationStructureBuildRangeInfoKHR> buildRanges;
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds;
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> buildRangePointers;
 };
 
 struct CommandListState {

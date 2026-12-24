@@ -7,8 +7,9 @@
 //   over the triangles, weighted by area;
 // - sky (atmosphere mode): the importance map of common/atmosphere.slang;
 // - emissive triangles: spherical-triangle sampling (Arvo 1995), falling back to uniform area
-//   sampling when area / d^2 < 1e-4, where the angle sum loses precision. A triangle emits from
-//   its front face, or both faces when its material is double-sided.
+//   sampling when area / d^2 < kSphericalTriangleMinSolidAngle, where the angle sum loses
+//   precision. A triangle emits from its front face, or both faces when its material is
+//   double-sided.
 // Every pdf returned here is a solid-angle pdf that includes the selection probability, so the
 // emitterHitPdf of a BSDF-sampled hit matches what sampleEmitters would have produced.
 

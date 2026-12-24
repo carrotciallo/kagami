@@ -135,7 +135,6 @@ struct DeviceLostReport {
     [[nodiscard]] std::string format() const;
 };
 
-/// Fault description used by injectDeviceLost() in place of driver fault info.
 /// A device timestamp and the host monotonic clock sampled together
 /// (VK_KHR_calibrated_timestamps).
 struct CalibratedTimestamp {
@@ -144,6 +143,7 @@ struct CalibratedTimestamp {
     std::uint64_t maxDeviationNanoseconds = 0;
 };
 
+/// Fault description used by injectDeviceLost() in place of driver fault info.
 struct InjectedFault {
     std::string description;
     std::vector<std::string> details;
@@ -265,6 +265,9 @@ public:
 
     void buildBlas(AccelerationStructureHandle blas, std::span<const BlasTriangles> geometries,
                    BuildMode mode, BufferHandle scratch, std::uint64_t scratchOffset);
+    /// Records one unordered batch. Each build needs its own BLAS storage and aligned,
+    /// non-overlapping range of the shared scratch buffer. Synchronize dependent work separately.
+    void buildBlas(std::span<const BlasBuild> builds, BufferHandle scratch);
     void buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,
                    std::uint64_t instancesOffset, std::uint32_t instanceCount, BuildMode mode,
                    BufferHandle scratch, std::uint64_t scratchOffset);

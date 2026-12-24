@@ -451,17 +451,25 @@ Result<void> Renderer::Impl::declareRefits(std::uint32_t slotIndex) {
 
 void Renderer::Impl::recordRefits(rg::PassContext& c, std::size_t begin, std::size_t end,
                                   std::uint32_t slotIndex) {
+    scratchBlasBuilds.clear();
+    scratchBlasBuilds.reserve(end - begin);
+    scratchRefitTriangles.clear();
+    scratchRefitTriangles.reserve(end - begin);
+    const rhi::BufferHandle positions = c.buffer(ids.posedPositions);
     std::uint64_t offset = 0;
     for (const PosedInstance& p : std::span(posing.instances).subspan(begin, end - begin)) {
         const SkinResource& skin = skinOf(p.mesh);
         const rhi::AccelerationStructureHandle blas = skin.blas.at(slotIndex)[p.blas].handle;
-        const rhi::BlasTriangles triangles = posedTriangles(
-            skin, meshes.get(p.mesh)->triangleCount, c.buffer(ids.posedPositions), p.firstVertex);
-        c.commands().buildBlas(blas, std::span(&triangles, 1),
-                               p.rebuild ? rhi::BuildMode::Build : rhi::BuildMode::Update,
-                               c.buffer(ids.posedScratch), offset);
+        scratchRefitTriangles.push_back(
+            posedTriangles(skin, meshes.get(p.mesh)->triangleCount, positions, p.firstVertex));
+        scratchBlasBuilds.push_back(
+            rhi::BlasBuild{.blas = blas,
+                           .geometries = std::span(&scratchRefitTriangles.back(), 1),
+                           .mode = p.rebuild ? rhi::BuildMode::Build : rhi::BuildMode::Update,
+                           .scratchOffset = offset});
         offset += scratchBytes(*device, p, blas);
     }
+    c.commands().buildBlas(scratchBlasBuilds, c.buffer(ids.posedScratch));
 }
 
 void Renderer::Impl::commitPoses(std::uint32_t slotIndex) {

@@ -84,33 +84,28 @@ CaretStop horizontalCaret(const TextLayout& layout, TextCaret caret, bool left) 
                                                 : caret.stop;
 }
 
+/// `key`: an arrow, Home or End.
 CaretStop moveCaret(const TextLayout& layout, TextCaret caret, platform::KeyCode key) {
     using platform::KeyCode;
-    switch (key) {
-    case KeyCode::Home:
+    if (key == KeyCode::Home) {
         return layout.lines[caret.line].carets.front();
-    case KeyCode::End:
-        return layout.lines[caret.line].carets.back();
-    case KeyCode::Left:
-    case KeyCode::Right:
-        return horizontalCaret(layout, caret, key == KeyCode::Left);
-    case KeyCode::Up:
-    case KeyCode::Down: {
-        if (key == KeyCode::Up && caret.line == 0) {
-            return caret.stop;
-        }
-        const auto line = key == KeyCode::Up ? caret.line - 1 : caret.line + 1;
-        if (line >= layout.lines.size()) {
-            return caret.stop;
-        }
-        const auto& target = layout.lines[line];
-        const float middle =
-            target.baselineY + ((target.metrics.descent - target.metrics.ascent) / 2);
-        return layout.hitTest(caret.stop.x, middle).stop;
     }
-    default:
+    if (key == KeyCode::End) {
+        return layout.lines[caret.line].carets.back();
+    }
+    if (key == KeyCode::Left || key == KeyCode::Right) {
+        return horizontalCaret(layout, caret, key == KeyCode::Left);
+    }
+    if (key == KeyCode::Up && caret.line == 0) {
         return caret.stop;
     }
+    const auto line = key == KeyCode::Up ? caret.line - 1 : caret.line + 1;
+    if (line >= layout.lines.size()) {
+        return caret.stop;
+    }
+    const auto& target = layout.lines[line];
+    const float middle = target.baselineY + ((target.metrics.descent - target.metrics.ascent) / 2);
+    return layout.hitTest(caret.stop.x, middle).stop;
 }
 
 } // namespace
