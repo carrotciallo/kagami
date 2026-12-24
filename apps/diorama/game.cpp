@@ -145,6 +145,7 @@ template <typename T, typename Out>
 
 /// Routes the pending events; false when the window asked to close.
 [[nodiscard]] Result<bool> pollInput(Game& game) {
+    const bool loading = game.progress.has_value();
     std::vector<platform::WindowEvent> events;
     if (auto polled = game.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -153,8 +154,16 @@ template <typename T, typename Out>
         if (std::holds_alternative<platform::CloseRequestedEvent>(event.payload)) {
             return false;
         }
-        // Behind the loading screen, the old level has nothing left to click or to restore.
-        if (!game.progress && !handleKey(game, event)) {
+        // Behind the loading screen, drop presses and pointer/text events so the old level has
+        // nothing to click or restore, but keep releases, focus changes and resizes so held keys
+        // clear.
+        if (loading) {
+            if (keepWhileLoading(event)) {
+                game.ui->push(*game.mapper, event);
+            }
+            continue;
+        }
+        if (!handleKey(game, event)) {
             game.ui->push(*game.mapper, event);
         }
     }
@@ -162,7 +171,9 @@ template <typename T, typename Out>
         std::vector<platform::GamepadEvent> pads;
         game.gamepads->poll(pads);
         for (const platform::GamepadEvent& event : pads) {
-            game.ui->push(*game.mapper, event);
+            if (!loading || keepWhileLoading(event)) {
+                game.ui->push(*game.mapper, event);
+            }
         }
     }
     return true;
