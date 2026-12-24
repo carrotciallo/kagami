@@ -163,7 +163,7 @@ struct Renderer::Impl {
         bool hdr = false;
         rhi::BufferHandle buffer;
     };
-    std::array<AcesBuffer, 8> aces{}; ///< Most recent first; fits SDR and the standard HDR presets.
+    std::vector<AcesBuffer> aces;       ///< Bounded, last used last (display.cpp).
     detail::ExposureState autoExposure; ///< exposure.cpp
     detail::AcousticState acoustics;    ///< acoustics.cpp
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts

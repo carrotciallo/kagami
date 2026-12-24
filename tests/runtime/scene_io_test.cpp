@@ -292,11 +292,14 @@ TEST_CASE("v8 Camera lens fields default off, round-trip, and reject out-of-rang
     const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*lens));
     REQUIRE(again.has_value());
     CHECK(again->stateHash() == lens->stateHash());
+    // A pinhole has no focus to be in reach of the lens.
+    CHECK(runtime::parseSceneJson(R"({"schema_version": 8, "resources": {"Camera":
+        {"focalLength": 0.1, "focusDistance": 0.05}}, "entities": []})")
+              .has_value());
 
     for (const std::string_view bad :
          {R"({"focalLength": 0})", R"({"fNumber": 0.2})", R"({"focusDistance": -1})",
-          R"({"focalLength": 0.05, "focusDistance": 0.05})",
-          R"({"focalLength": 0.05, "focusDistance": 0.04})", R"({"shutterAngle": 7})",
+          R"({"focalLength": 0.1, "focusDistance": 0.1, "fNumber": 2})", R"({"shutterAngle": 7})",
           R"({"bladeCount": 2})", R"({"tiltShift": [1.6, 0]})", R"({"verticalFov": 0})",
           R"({"rotation": [0, 0, 0, 0]})"}) {
         CAPTURE(bad);

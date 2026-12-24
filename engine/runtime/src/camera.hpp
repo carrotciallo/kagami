@@ -18,6 +18,10 @@ inline constexpr std::string_view kRigOrBody =
 [[nodiscard]] Result<void> validateCameraRig(const Registry& registry, Entity self,
                                              const CameraRig& rig);
 
+/// `distance`, or the nearest one that a lens with an aperture can focus on
+/// (renderer::kMinFocusRatio). A pinhole (`fNumber` 0) has no focus.
+[[nodiscard]] float focusInReach(float distance, float focalLength, float fNumber);
+
 /// `from` moved `t` of the way to `to`, placement and lens.
 [[nodiscard]] Camera blend(const Camera& from, const Camera& to, double t);
 

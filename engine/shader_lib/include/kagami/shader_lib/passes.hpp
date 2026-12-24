@@ -73,7 +73,7 @@ inline constexpr std::uint32_t kExposureBins = 128U;
 inline constexpr float kExposureMinEv = -8.0F;
 inline constexpr float kExposureMaxEv = 20.0F;
 
-/// Independent shader PRNG domains. Reserved IDs preserve the seeds of existing passes. Only low eight bits identify the stream; GI uses higher bits for the ray within the pixel.
+/// Independent shader PRNG domains, one per use. The low eight bits identify the stream; GI uses the higher ones for the ray within the pixel.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
 enum class RandomStream : std::uint32_t {
     Acoustics = 0,
@@ -93,33 +93,9 @@ enum class RandomStream : std::uint32_t {
     CacheResolve = 14,
     ToonVisibility = 15,
     TranslucentBlend = 16,
-    Reserved17 = 17,
-    Reserved18 = 18,
-    Reserved19 = 19,
-    Reserved20 = 20,
-    Reserved21 = 21,
-    Reserved22 = 22,
-    Reserved23 = 23,
-    Reserved24 = 24,
-    Reserved25 = 25,
-    Reserved26 = 26,
-    Reserved27 = 27,
-    Reserved28 = 28,
-    Reserved29 = 29,
-    Reserved30 = 30,
-    Reserved31 = 31,
-    Reserved32 = 32,
-    Reserved33 = 33,
-    Reserved34 = 34,
-    Reserved35 = 35,
-    Reserved36 = 36,
-    DenoisePreBlur = 37,
-    Reserved38 = 38,
-    Reserved39 = 39,
-    Reserved40 = 40,
-    GiUpsample = 41,
-    Reserved42 = 42,
-    ToonTemporal = 43,
+    DenoisePreBlur = 17,
+    GiUpsample = 18,
+    ToonTemporal = 19,
 };
 
 /// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.
@@ -1212,7 +1188,7 @@ static_assert(sizeof(AcousticsParams) <= kPushConstantSize);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 44> kRandomStreamValues{{
+inline constexpr std::array<reflect::EnumValue, 20> kRandomStreamValues{{
     {.name = "Acoustics", .value = 0},
     {.name = "DiCandidates", .value = 1},
     {.name = "Reference", .value = 2},
@@ -1230,33 +1206,9 @@ inline constexpr std::array<reflect::EnumValue, 44> kRandomStreamValues{{
     {.name = "CacheResolve", .value = 14},
     {.name = "ToonVisibility", .value = 15},
     {.name = "TranslucentBlend", .value = 16},
-    {.name = "Reserved17", .value = 17},
-    {.name = "Reserved18", .value = 18},
-    {.name = "Reserved19", .value = 19},
-    {.name = "Reserved20", .value = 20},
-    {.name = "Reserved21", .value = 21},
-    {.name = "Reserved22", .value = 22},
-    {.name = "Reserved23", .value = 23},
-    {.name = "Reserved24", .value = 24},
-    {.name = "Reserved25", .value = 25},
-    {.name = "Reserved26", .value = 26},
-    {.name = "Reserved27", .value = 27},
-    {.name = "Reserved28", .value = 28},
-    {.name = "Reserved29", .value = 29},
-    {.name = "Reserved30", .value = 30},
-    {.name = "Reserved31", .value = 31},
-    {.name = "Reserved32", .value = 32},
-    {.name = "Reserved33", .value = 33},
-    {.name = "Reserved34", .value = 34},
-    {.name = "Reserved35", .value = 35},
-    {.name = "Reserved36", .value = 36},
-    {.name = "DenoisePreBlur", .value = 37},
-    {.name = "Reserved38", .value = 38},
-    {.name = "Reserved39", .value = 39},
-    {.name = "Reserved40", .value = 40},
-    {.name = "GiUpsample", .value = 41},
-    {.name = "Reserved42", .value = 42},
-    {.name = "ToonTemporal", .value = 43},
+    {.name = "DenoisePreBlur", .value = 17},
+    {.name = "GiUpsample", .value = 18},
+    {.name = "ToonTemporal", .value = 19},
 }};
 inline constexpr reflect::EnumInfo kRandomStreamEnum{.name = "RandomStream", .values = kRandomStreamValues};
 

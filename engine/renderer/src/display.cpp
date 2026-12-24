@@ -5,10 +5,16 @@
 #include "renderer_impl.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
-#include <iterator>
 
 namespace kagami::renderer {
+namespace {
+
+/// SDR and the HDR presets; one more display transform costs a new fit when it is back.
+constexpr std::size_t kMaxAcesBuffers = 8;
+
+} // namespace
 
 DisplayTransform drtPreset(DrtPreset preset, DrtLook look, double displayPeakNits,
                            const std::optional<color::RgbColorSpace>& displayPrimaries) {
@@ -37,14 +43,13 @@ DisplayTransform drtPreset(DrtPreset preset, DrtLook look, double displayPeakNit
 }
 
 Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transform, bool hdr) {
-    auto* const found = std::ranges::find_if(aces, [&](const AcesBuffer& entry) {
-        return entry.buffer.isValid() && entry.peakNits == transform.peakNits &&
-               entry.limiting == transform.limiting && entry.hdr == hdr;
+    const auto found = std::ranges::find_if(aces, [&](const AcesBuffer& entry) {
+        return entry.peakNits == transform.peakNits && entry.limiting == transform.limiting &&
+               entry.hdr == hdr;
     });
     if (found != aces.end()) {
-        const auto address = device->bufferAddress(found->buffer);
-        std::rotate(aces.begin(), found, std::next(found));
-        return address;
+        std::rotate(found, found + 1, aces.end());
+        return device->bufferAddress(aces.back().buffer);
     }
     auto buffer = device->createBuffer(rhi::BufferDesc{.size = sizeof(gpu::AcesParams),
                                                        .usage = rhi::BufferUsage::Storage,
@@ -58,10 +63,11 @@ Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transfo
     const gpu::AcesParams params = detail::makeAcesParams(transform.peakNits, transform.limiting,
                                                           hdr ? color::kRec2020 : color::kRec709);
     std::memcpy(device->mappedBytes(*buffer).data(), &params, sizeof(params));
-    // Eviction must respect in-flight frames that still read the old device address.
-    device->destroyBuffer(aces.back().buffer);
-    std::move_backward(aces.begin(), std::prev(aces.end()), aces.end());
-    aces.front() = {transform.peakNits, transform.limiting, hdr, *buffer};
+    if (aces.size() == kMaxAcesBuffers) {
+        device->destroyBuffer(aces.front().buffer); // Waits for the frames that read it.
+        aces.erase(aces.begin());
+    }
+    aces.push_back({transform.peakNits, transform.limiting, hdr, *buffer});
     return device->bufferAddress(*buffer);
 }
 

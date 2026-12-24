@@ -135,6 +135,27 @@ TEST_CASE("the active camera of the highest priority is the view; changes blend 
     CHECK_FALSE(viewOf(world).entity.isValid());
 }
 
+TEST_CASE("a blend between two close focuses stays in reach of the lens") {
+    World world = makeWorld();
+    const VirtualCamera macro{
+        .blendSeconds = 0.0F, .focalLength = 0.05F, .fNumber = 2.0F, .focusDistance = 0.051F};
+    const VirtualCamera tele{.priority = 1,
+                             .blendSeconds = 0.5F,
+                             .focalLength = 5.0F,
+                             .fNumber = 2.0F,
+                             .focusDistance = 5.1F};
+    spawn(world, {.virtualCamera = macro});
+    world.tick();
+    spawn(world, {.virtualCamera = tele});
+    run(world, 15);
+    CHECK(world.camera().focalLength > 1.0F);
+    CHECK(world.camera().focusDistance > world.camera().focalLength);
+    CHECK(world.renderCamera().focusDistance > world.renderCamera().focalLength);
+    CHECK(World::create(world.snapshot()).has_value()); // The camera of the blend is valid.
+    run(world, 30);
+    CHECK(world.camera().focusDistance == 5.1F);
+}
+
 TEST_CASE("the frame interpolates the view between ticks") {
     World world = makeWorld();
     const Entity target = spawn(world, {});

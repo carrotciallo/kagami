@@ -53,33 +53,9 @@ static const uint kRandomSubsurface = 13u;
 static const uint kRandomCacheResolve = 14u;
 static const uint kRandomToonVisibility = 15u;
 static const uint kRandomTranslucentBlend = 16u;
-static const uint kRandomReserved17 = 17u;
-static const uint kRandomReserved18 = 18u;
-static const uint kRandomReserved19 = 19u;
-static const uint kRandomReserved20 = 20u;
-static const uint kRandomReserved21 = 21u;
-static const uint kRandomReserved22 = 22u;
-static const uint kRandomReserved23 = 23u;
-static const uint kRandomReserved24 = 24u;
-static const uint kRandomReserved25 = 25u;
-static const uint kRandomReserved26 = 26u;
-static const uint kRandomReserved27 = 27u;
-static const uint kRandomReserved28 = 28u;
-static const uint kRandomReserved29 = 29u;
-static const uint kRandomReserved30 = 30u;
-static const uint kRandomReserved31 = 31u;
-static const uint kRandomReserved32 = 32u;
-static const uint kRandomReserved33 = 33u;
-static const uint kRandomReserved34 = 34u;
-static const uint kRandomReserved35 = 35u;
-static const uint kRandomReserved36 = 36u;
-static const uint kRandomDenoisePreBlur = 37u;
-static const uint kRandomReserved38 = 38u;
-static const uint kRandomReserved39 = 39u;
-static const uint kRandomReserved40 = 40u;
-static const uint kRandomGiUpsample = 41u;
-static const uint kRandomReserved42 = 42u;
-static const uint kRandomToonTemporal = 43u;
+static const uint kRandomDenoisePreBlur = 17u;
+static const uint kRandomGiUpsample = 18u;
+static const uint kRandomToonTemporal = 19u;
 
 struct OcclusionParams
 {
