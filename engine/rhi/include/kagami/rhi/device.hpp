@@ -135,7 +135,6 @@ struct DeviceLostReport {
     [[nodiscard]] std::string format() const;
 };
 
-/// Fault description used by injectDeviceLost() in place of driver fault info.
 /// A device timestamp and the host monotonic clock sampled together
 /// (VK_KHR_calibrated_timestamps).
 struct CalibratedTimestamp {
@@ -144,6 +143,7 @@ struct CalibratedTimestamp {
     std::uint64_t maxDeviationNanoseconds = 0;
 };
 
+/// Fault description used by injectDeviceLost() in place of driver fault info.
 struct InjectedFault {
     std::string description;
     std::vector<std::string> details;

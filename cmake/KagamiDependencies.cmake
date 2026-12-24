@@ -155,7 +155,7 @@ target_link_libraries(kagami_vma PUBLIC kagami_volk)
 # Each archive is unpacked only (SOURCE_SUBDIR without CMakeLists.txt); the targets below compile
 # the sources with the dependency's defaults, outside the first-party warning policy.
 
-# cgltf v1.15 (MIT): runtime glTF parsing, a tracked Mirror-0 shortcut until the Phase 5a cooker.
+# cgltf v1.15 (MIT): glTF parsing in the asset cooker.
 FetchContent_Declare(kagami_cgltf
     URL "https://github.com/jkuhlmann/cgltf/archive/refs/tags/v1.15.tar.gz"
     URL_HASH SHA256=84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a
@@ -702,18 +702,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         SOURCE_SUBDIR _kagami_sources_only)
     FetchContent_MakeAvailable(kagami_liburing)
     set(_kagami_uring_dir "${kagami_liburing_BINARY_DIR}/configured")
-    file(MAKE_DIRECTORY "${_kagami_uring_dir}")
-    file(COPY "${kagami_liburing_SOURCE_DIR}/src" "${kagami_liburing_SOURCE_DIR}/configure"
-         "${kagami_liburing_SOURCE_DIR}/Makefile.common"
-         "${kagami_liburing_SOURCE_DIR}/liburing.spec" DESTINATION "${_kagami_uring_dir}")
-    execute_process(
-        COMMAND sh ./configure --use-libc "--cc=${CMAKE_C_COMPILER}" "--cxx=${CMAKE_CXX_COMPILER}"
-        WORKING_DIRECTORY "${_kagami_uring_dir}"
-        OUTPUT_VARIABLE _kagami_uring_config
-        ERROR_VARIABLE _kagami_uring_config_error
-        RESULT_VARIABLE _kagami_uring_result)
-    if(NOT _kagami_uring_result EQUAL 0)
-        message(FATAL_ERROR "liburing configure failed:\n${_kagami_uring_config}\n${_kagami_uring_config_error}")
+    # Again only when the compilers or the archive change, not at every reconfigure.
+    set(_kagami_uring_key "${CMAKE_C_COMPILER};${CMAKE_C_COMPILER_VERSION};${CMAKE_CXX_COMPILER};${CMAKE_CXX_COMPILER_VERSION};${kagami_liburing_SOURCE_DIR};2.15")
+    set(_kagami_uring_stamp "${_kagami_uring_dir}/kagami_configured.txt")
+    set(_kagami_uring_done "")
+    if(EXISTS "${_kagami_uring_stamp}")
+        file(READ "${_kagami_uring_stamp}" _kagami_uring_done)
+    endif()
+    if(NOT _kagami_uring_done STREQUAL _kagami_uring_key)
+        file(MAKE_DIRECTORY "${_kagami_uring_dir}")
+        file(COPY "${kagami_liburing_SOURCE_DIR}/src" "${kagami_liburing_SOURCE_DIR}/configure"
+             "${kagami_liburing_SOURCE_DIR}/Makefile.common"
+             "${kagami_liburing_SOURCE_DIR}/liburing.spec" DESTINATION "${_kagami_uring_dir}")
+        execute_process(
+            COMMAND sh ./configure --use-libc "--cc=${CMAKE_C_COMPILER}" "--cxx=${CMAKE_CXX_COMPILER}"
+            WORKING_DIRECTORY "${_kagami_uring_dir}"
+            OUTPUT_VARIABLE _kagami_uring_config
+            ERROR_VARIABLE _kagami_uring_config_error
+            RESULT_VARIABLE _kagami_uring_result)
+        if(NOT _kagami_uring_result EQUAL 0)
+            message(FATAL_ERROR "liburing configure failed:\n${_kagami_uring_config}\n${_kagami_uring_config_error}")
+        endif()
+        file(WRITE "${_kagami_uring_stamp}" "${_kagami_uring_key}")
     endif()
     add_library(kagami_liburing STATIC
         "${_kagami_uring_dir}/src/setup.c"

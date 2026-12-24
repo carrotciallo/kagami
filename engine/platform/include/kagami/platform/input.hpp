@@ -130,7 +130,6 @@ struct TextEvent {
     std::array<char, 8> utf8{};
 };
 
-/// Absolute pointer position in framebuffer pixels.
 /// Text input changes use UTF-8 byte offsets. A preedit cursor of -1 is hidden.
 struct Preedit {
     std::string utf8;
@@ -151,6 +150,7 @@ struct TextInputEvent {
     std::variant<Preedit, Commit, DeleteSurrounding> change;
 };
 
+/// Absolute pointer position in framebuffer pixels.
 struct MouseMoveEvent {
     double x = 0.0;
     double y = 0.0;
