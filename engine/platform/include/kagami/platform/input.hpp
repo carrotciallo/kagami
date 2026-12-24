@@ -125,6 +125,12 @@ struct KeyEvent {
     bool pressed = false;
 };
 
+/// A key that is held down acts once more, at the rate the user set up. For text and navigation:
+/// a KeyEvent comes only when a key goes down or up. The TextEvent of the key repeats with it.
+struct KeyRepeatEvent {
+    KeyCode key = KeyCode::Unknown;
+};
+
 /// Text produced by the active layout and input method, UTF-8, at most 4 bytes per event.
 struct TextEvent {
     std::array<char, 8> utf8{};
@@ -181,9 +187,9 @@ struct PointerLockEvent {
 struct DisplayColorChanged {};
 
 using WindowEventPayload =
-    std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, TextEvent, TextInputEvent,
-                 MouseMoveEvent, MouseDeltaEvent, MouseButtonEvent, ScrollEvent, PointerLockEvent,
-                 DisplayColorChanged>;
+    std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, KeyRepeatEvent, TextEvent,
+                 TextInputEvent, MouseMoveEvent, MouseDeltaEvent, MouseButtonEvent, ScrollEvent,
+                 PointerLockEvent, DisplayColorChanged>;
 
 struct WindowEvent {
     std::uint64_t timestampNs = 0;

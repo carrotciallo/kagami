@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "linux/wayland_window.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/render_2d/ui.hpp>
 
 #include <color-management-v1-server-protocol.h>
 #include <doctest/doctest.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <text-input-unstable-v3-server-protocol.h>
 #include <unistd.h>
@@ -13,19 +15,25 @@
 #include <wayland-server.h>
 #include <xdg-decoration-unstable-v1-server-protocol.h>
 #include <xdg-shell-server-protocol.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -107,6 +115,50 @@ public:
     Compositor& operator=(Compositor&&) = delete;
 
     void changePreferred() { signal(); }
+    /// Runs `task` on the server's thread and returns when it is done.
+    void run(const std::function<void()>& task) {
+        task_.store(&task);
+        signal();
+        task_.wait(&task);
+    }
+    /// A keyboard with the layout "us(intl)" that repeats after 20 ms, 50 times a second.
+    void focusKeyboard() {
+        run([this] {
+            const std::unique_ptr<xkb_context, decltype(&xkb_context_unref)> context(
+                xkb_context_new(XKB_CONTEXT_NO_FLAGS), xkb_context_unref);
+            const xkb_rule_names names{.rules = nullptr,
+                                       .model = nullptr,
+                                       .layout = "us",
+                                       .variant = "intl",
+                                       .options = nullptr};
+            const std::unique_ptr<xkb_keymap, decltype(&xkb_keymap_unref)> keymap(
+                xkb_keymap_new_from_names(context.get(), &names, XKB_KEYMAP_COMPILE_NO_FLAGS),
+                xkb_keymap_unref);
+            REQUIRE(keymap != nullptr);
+            const std::unique_ptr<char, decltype(&std::free)> text(
+                xkb_keymap_get_as_string(keymap.get(), XKB_KEYMAP_FORMAT_TEXT_V1), std::free);
+            const std::size_t size = std::string_view(text.get()).size() + 1;
+            const int fd = memfd_create("keymap", MFD_CLOEXEC);
+            REQUIRE(fd >= 0);
+            REQUIRE(write(fd, text.get(), size) == static_cast<ssize_t>(size));
+            wl_keyboard_send_keymap(keyboard_, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd,
+                                    static_cast<std::uint32_t>(size));
+            close(fd);
+            wl_keyboard_send_repeat_info(keyboard_, 50, 20);
+            wl_array keys{};
+            wl_keyboard_send_enter(keyboard_, 1, surface_, &keys);
+        });
+    }
+    void sendKey(std::uint32_t key, bool pressed) {
+        run([&] {
+            wl_keyboard_send_key(keyboard_, 1, 0, key,
+                                 pressed ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                         : WL_KEYBOARD_KEY_STATE_RELEASED);
+        });
+    }
+    void leaveKeyboard() {
+        run([this] { wl_keyboard_send_leave(keyboard_, 1, surface_); });
+    }
     void sendIme(ImeAction action) {
         imeAction_.store(action);
         signal();
@@ -139,6 +191,11 @@ private:
             server.handleImeAction(action);
             server.imeAction_.store(ImeAction::None);
             server.imeAction_.notify_one();
+        } else if (const auto* task = server.task_.load(); task != nullptr) {
+            (*task)();
+            wl_display_flush_clients(server.display_);
+            server.task_.store(nullptr);
+            server.task_.notify_one();
         } else {
             server.changed_ = true;
             if (server.version_ >= 2) {
@@ -178,6 +235,8 @@ private:
                                     result, WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC);
                             }
                             wp_color_manager_v1_send_done(result);
+                        } else if (global.type == &wl_seat_interface) {
+                            wl_seat_send_capabilities(result, WL_SEAT_CAPABILITY_KEYBOARD);
                         }
                     }) != nullptr);
     }
@@ -233,6 +292,12 @@ private:
         static const auto interface = [] {
             struct wl_seat_interface seat{};
             seat.release = destroy;
+            seat.get_keyboard = [](wl_client* client, wl_resource* parent, std::uint32_t id) {
+                static const struct wl_keyboard_interface kKeyboard{.release = destroy};
+                auto& server = owner(parent);
+                server.keyboard_ = server.resource(client, &wl_keyboard_interface, id, &kKeyboard,
+                                                   wl_resource_get_version(parent));
+            };
             return seat;
         }();
         return interface;
@@ -457,6 +522,8 @@ private:
     wl_event_source* wakeSource_ = nullptr;
     wl_resource* surface_ = nullptr;
     wl_resource* ime_ = nullptr;
+    wl_resource* keyboard_ = nullptr;
+    std::atomic<const std::function<void()>*> task_ = nullptr;
     std::atomic<ImeAction> imeAction_ = ImeAction::None;
     mutable std::mutex imeMutex_;
     ImeState imeState_;
@@ -677,6 +744,85 @@ TEST_CASE("Wayland text input batches events and resumes output only at the matc
     drain(**window);
     CHECK(compositor.imeState().disables == 2);
     CHECK(compositor.imeState().commits == 6);
+}
+
+TEST_CASE("Wayland keyboard repeats held keys and composes dead keys") {
+    using namespace kagami::platform;
+    constexpr std::uint32_t kKeyE = 18;
+    constexpr std::uint32_t kKeyApostrophe = 40; // dead_acute in us(intl)
+    constexpr std::uint32_t kKeyLeftShift = 42;
+    const kagami::test::ScratchDir scratch("wayland-compose");
+    const auto compose = scratch.path() / "Compose";
+    std::ofstream(compose) << "<dead_acute> <e> : \"\u00e9\" eacute\n";
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): no server thread exists yet
+    REQUIRE(setenv("XCOMPOSEFILE", compose.c_str(), 1) == 0);
+    Compositor compositor(1, Description::Parametric, true);
+    auto window = WaylandWindow::create({});
+    REQUIRE(window.has_value());
+    drain(**window);
+    compositor.focusKeyboard();
+
+    int presses = 0;
+    int repeats = 0;
+    std::string text;
+    const auto poll = [&] {
+        std::vector<WindowEvent> events;
+        drain(**window);
+        REQUIRE((*window)->pollEvents(events).has_value());
+        for (const WindowEvent& event : events) {
+            if (const auto* key = std::get_if<KeyEvent>(&event.payload)) {
+                presses += key->pressed ? 1 : 0;
+            } else if (const auto* repeat = std::get_if<KeyRepeatEvent>(&event.payload)) {
+                CHECK(repeat->key == KeyCode::E);
+                ++repeats;
+            } else if (const auto* typed = std::get_if<TextEvent>(&event.payload)) {
+                text += typed->utf8.data();
+            }
+        }
+    };
+    const auto pollFor = [&](std::chrono::milliseconds time) {
+        const auto end = std::chrono::steady_clock::now() + time;
+        while (std::chrono::steady_clock::now() < end) {
+            poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+
+    compositor.sendKey(kKeyE, true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (repeats < 3 && std::chrono::steady_clock::now() < deadline) {
+        poll();
+    }
+    CHECK(presses == 1);
+    REQUIRE(repeats >= 3);
+    CHECK(text == std::string(static_cast<std::size_t>(repeats) + 1, 'e'));
+
+    // The release ends it, and a modifier never repeats.
+    compositor.sendKey(kKeyE, false);
+    compositor.sendKey(kKeyLeftShift, true);
+    compositor.sendKey(kKeyLeftShift, false);
+    poll();
+    const int before = repeats;
+    pollFor(std::chrono::milliseconds(80));
+    CHECK(repeats == before);
+
+    // So does the loss of focus.
+    compositor.sendKey(kKeyE, true);
+    compositor.leaveKeyboard();
+    poll();
+    pollFor(std::chrono::milliseconds(80));
+    CHECK(repeats == before);
+
+    compositor.focusKeyboard();
+    text.clear();
+    for (const std::uint32_t key : {kKeyApostrophe, kKeyE}) {
+        compositor.sendKey(key, true);
+        compositor.sendKey(key, false);
+    }
+    poll();
+    CHECK(text == "\u00e9");
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the server thread never reads the environment
+    unsetenv("XCOMPOSEFILE");
 }
 
 TEST_CASE("Wayland input method edits a UI text field and settles") {

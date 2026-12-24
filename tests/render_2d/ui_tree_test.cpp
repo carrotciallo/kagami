@@ -314,6 +314,31 @@ TEST_CASE("UI text fields scroll to keep the caret inside their box") {
     CHECK(caret().y == 10);
 }
 
+TEST_CASE("UI key repeats edit text and move sliders but press no button again") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 4);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto toggle = tree.add(root, box("toggle", 40, 12, ui::UiKind::Toggle)).value();
+    const auto slider = tree.add(root, box("slider", 40, 12, ui::UiKind::Slider)).value();
+    const auto field = tree.add(root, box("field", 40, 12, ui::UiKind::TextField)).value();
+    tree.layout({200, 200, 1});
+    const auto tab = [&] { tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}); };
+    CHECK_FALSE(tree.route(p::KeyRepeatEvent{p::KeyCode::Space}));
+    tab();
+    CHECK_FALSE(tree.route(p::KeyRepeatEvent{p::KeyCode::Space}));
+    CHECK(tree.describe(toggle)->value == 0.0F);
+    tab();
+    CHECK(tree.route(p::KeyRepeatEvent{p::KeyCode::Right}));
+    CHECK(tree.route(p::KeyRepeatEvent{p::KeyCode::Right}));
+    CHECK(tree.describe(slider)->value == doctest::Approx(0.1F));
+    tab();
+    CHECK(tree.route(p::TextInputEvent{p::Commit{"abc"}}));
+    CHECK(tree.route(p::KeyRepeatEvent{p::KeyCode::Backspace}));
+    CHECK(tree.route(p::KeyRepeatEvent{p::KeyCode::Backspace}));
+    CHECK(tree.describe(field)->text == "a");
+    CHECK_FALSE(tree.route(p::KeyRepeatEvent{p::KeyCode::Enter}));
+}
+
 TEST_CASE("UI activation presses only visible nodes and walks in document order") {
     const ui::FontLibrary fonts;
     ui::UiTree tree(fonts, {}, 12);

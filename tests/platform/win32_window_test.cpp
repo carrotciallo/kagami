@@ -104,6 +104,35 @@ TEST_CASE("Win32 window covers its monitor and returns to its place") {
     CHECK(EqualRect(&before, &after) != FALSE);
 }
 
+TEST_CASE("Win32 window holds the mouse until its last button is up and reports key repeats") {
+    auto window = makeWindow("kagami win32 capture test");
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+    CHECK(GetCapture() == hwnd);
+    SendMessageW(hwnd, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, 0);
+    SendMessageW(hwnd, WM_LBUTTONUP, MK_RBUTTON, 0);
+    CHECK(GetCapture() == hwnd);
+    SendMessageW(hwnd, WM_RBUTTONUP, 0, 0);
+    CHECK(GetCapture() == nullptr);
+
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    events.clear();
+    constexpr LPARAM kBackspace = LPARAM{0x0E} << 16;
+    constexpr LPARAM kWasDown = LPARAM{1} << 30;
+    SendMessageW(hwnd, WM_KEYDOWN, VK_BACK, kBackspace);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_BACK, kBackspace | kWasDown);
+    REQUIRE(window->pollEvents(events).has_value());
+    const auto count = [&events]<typename E>(E /*tag*/) {
+        return std::ranges::count_if(events, [](const WindowEvent& event) {
+            const auto* key = std::get_if<E>(&event.payload);
+            return key != nullptr && key->key == kagami::platform::KeyCode::Backspace;
+        });
+    };
+    CHECK(count(kagami::platform::KeyEvent{}) == 1);
+    CHECK(count(kagami::platform::KeyRepeatEvent{}) == 1);
+}
+
 TEST_CASE("Win32 pointer lock request and release leave the cursor free") {
     auto window = makeWindow("kagami win32 lock test");
     REQUIRE(window->setPointerLocked(true).has_value());

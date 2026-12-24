@@ -148,6 +148,8 @@ bool DebugOverlay::push(const platform::WindowEventPayload& event) {
             } else if constexpr (std::is_same_v<T, platform::KeyEvent>) {
                 impl_->key(data);
                 return data.pressed && io.WantCaptureKeyboard;
+            } else if constexpr (std::is_same_v<T, platform::KeyRepeatEvent>) {
+                return io.WantCaptureKeyboard; // ImGui repeats held keys itself.
             } else if constexpr (std::is_same_v<T, platform::TextEvent>) {
                 io.AddInputCharactersUTF8(data.utf8.data());
                 return io.WantTextInput;

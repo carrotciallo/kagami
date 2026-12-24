@@ -363,12 +363,12 @@ void ActionMapper::apply(const platform::WindowEventPayload& payload) {
                     mouseButtons_.reset();
                 }
             } else {
-                static_assert(std::is_same_v<E, CloseRequestedEvent> ||
-                                  std::is_same_v<E, ResizeEvent> || std::is_same_v<E, TextEvent> ||
-                                  std::is_same_v<E, TextInputEvent> ||
-                                  std::is_same_v<E, PointerLockEvent> ||
-                                  std::is_same_v<E, DisplayColorChanged>,
-                              "handle the new window event");
+                static_assert(
+                    std::is_same_v<E, CloseRequestedEvent> || std::is_same_v<E, ResizeEvent> ||
+                        std::is_same_v<E, TextEvent> || std::is_same_v<E, KeyRepeatEvent> ||
+                        std::is_same_v<E, TextInputEvent> || std::is_same_v<E, PointerLockEvent> ||
+                        std::is_same_v<E, DisplayColorChanged>,
+                    "handle the new window event");
             }
         },
         payload);
