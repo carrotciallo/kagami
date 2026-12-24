@@ -62,6 +62,14 @@ bounded where they enter: positions, world anchors and query origins and lengths
 (`physics::kMaxCoordinate`), offsets and local anchors by 10 km, friction by 1,000, character speeds by
 1,000 m/s, joint limits and motor targets by 1e6, motor limits by 1e15.
 
+**Capacities and overflow.** Jolt's preallocated solver buffers derive from `WorldDesc::maxBodies`
+(16,384 in `runtime`): `maxBodyPairs = max(4 * maxBodies, 1024)` (65,536 by default),
+`maxContactConstraints = max(2 * maxBodies, 512)` (32,768 by default) and a per-step temp allocator
+of `clamp(1 KiB * maxBodies, 1 MiB, 128 MiB)` with malloc fallback on transient spikes. If a step
+overflows the body-pair, contact-constraint or manifold cache, `physics::World::step` returns an
+error instead of aborting; `runtime::World` pauses simulation (`paused_ = true`) and records
+`World::physicsError()` so dropped contacts cannot break multi-threaded determinism (Charter §4).
+
 ### 2.2 Collision groups
 
 Two bodies collide iff `(a.groups & b.collidesWith) != 0 && (b.groups & a.collidesWith) != 0`. There are 15

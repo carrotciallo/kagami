@@ -101,7 +101,7 @@ physics::BodyDesc still(const physics::Collider& collider) {
 
 void run(physics::World& world, int ticks) {
     for (int i = 0; i < ticks; ++i) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
     }
 }
 
@@ -273,7 +273,7 @@ TEST_CASE("P-edge: bodies cross the interior edges of a flat mesh as if it were 
         run(world, 30); // Settles on the contact margin.
         float worst = 0.0F;
         for (int i = 0; i < 210; ++i) {
-            world.step(kDt, {});
+            REQUIRE(world.step(kDt, {}).has_value());
             for (const physics::BodyId id : moving) {
                 worst = std::max(worst, std::abs(world.bodyState(id).linearVelocity.y));
             }
