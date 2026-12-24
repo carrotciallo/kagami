@@ -120,6 +120,9 @@ MCP work.
   entities of the scene in file order and takes its resources. New entities get the lowest free
   indices, in the order of the scene, since scripts run in index order. The resource `Level {scene}`
   records what is loaded. `revision()` increments, as for every scene edit.
+- **An entity of the scene gives way to a kept one with the same `Persistent` key.** It is not created, and what
+  refers to it in the scene refers to the kept one. So a scene can have its own hero, and starts alone or from a saved
+  game as well as from the level before.
 - `kagami.load_level(guid, {keep = {ids}})`, with at most 64 ids, does not change the world. It adds a
   request that the application takes with `takeLevelRequest()`, like the sound events. The latest one
   counts, an error of the handler drops it, and so does a rollback. `advance()` runs no further tick

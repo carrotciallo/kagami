@@ -24,10 +24,12 @@
 namespace kagami::runtime {
 namespace {
 
-constexpr Guid kHall{.high = 5, .low = 1};    ///< Boxes on a floor, a door and two saved coins.
-constexpr Guid kYard{.high = 5, .low = 2};    ///< Preloads kHall and kCoin.
-constexpr Guid kCoin{.high = 5, .low = 3};    ///< A prefab without a key.
-constexpr Guid kSunny{.high = 5, .low = 4};   ///< A Sun and the key 1.
+constexpr Guid kHall{.high = 5, .low = 1};  ///< Boxes on a floor, a door and two saved coins.
+constexpr Guid kYard{.high = 5, .low = 2};  ///< Preloads kHall and kCoin.
+constexpr Guid kCoin{.high = 5, .low = 3};  ///< A prefab without a key.
+constexpr Guid kSunny{.high = 5, .low = 4}; ///< A Sun without a key.
+constexpr Guid kVault{.high = 5,
+                      .low = 5}; ///< A coin of its own with the key 1, that a rig follows.
 constexpr Guid kCounter{.high = 6, .low = 1}; ///< Counts its ticks.
 
 void writeScenes(const std::filesystem::path& directory) {
@@ -65,8 +67,13 @@ void writeScenes(const std::filesystem::path& directory) {
           R"({"id": 1, "components": {"Name": {"value": "gate"}, "Transform": {}}})",
           {kHall, kCoin});
     scene(kCoin, "", R"({"id": 1, "components": {"Name": {"value": "coin"}, "Transform": {}}})");
-    scene(kSunny, "", R"({"id": 1, "components": {"Transform": {}, "Light": {"kind": "Sun"},
-        "Persistent": {"key": 1}}})");
+    scene(kSunny, "", R"({"id": 1, "components": {"Transform": {}, "Light": {"kind": "Sun"}}})");
+    scene(kVault, "",
+          R"({"id": 1, "components": {"Name": {"value": "rig"}, "Transform": {},
+                  "VirtualCamera": {}, "CameraRig": {"target": 2}}},
+              {"id": 2, "components": {"Name": {"value": "its coin"},
+                  "Transform": {"position": [1, 1, 1]}, "Persistent": {"key": 1}}},
+              {"id": 3, "components": {"Name": {"value": "wall"}, "Transform": {}}})");
     constexpr std::string_view kSource = R"(
 function tick(self)
     local values = kagami.get(self, "ScriptState").values
@@ -196,7 +203,6 @@ TEST_CASE_FIXTURE(Levels,
     CHECK(errorOf(LoadLevel{.scene = kCounter}).contains("type"));
     CHECK(errorOf(LoadLevel{.scene = {.high = 9, .low = 9}}).contains("manifest"));
     CHECK(errorOf(LoadLevel{.scene = kYard, .keep = {Entity{}}}).contains("keep"));
-    CHECK(errorOf(LoadLevel{.scene = kSunny, .keep = {find("coin1")}}).contains("key 1"));
 
     apply(LoadLevel{.scene = kYard, .keep = {box, box}});
     CHECK(world.registry().size() == 2);
@@ -205,12 +211,27 @@ TEST_CASE_FIXTURE(Levels,
     CHECK(world.messages().empty());
     world.tick(); // It goes on falling: the floor is gone.
     CHECK(world.registry().get<Transform>(box)->position.y < placed.position.y);
-    // The yard preloaded the hall and the coin; the sunny scene was read for the load that failed.
-    CHECK(library->prefabCount() == 4);
+    // The yard preloaded the hall and the coin.
+    CHECK(library->prefabCount() == 3);
     // A second Sun does not fit, two loads one after the other do.
     apply(LoadLevel{.scene = kSunny});
     CHECK(errorOf(LoadLevel{.scene = kSunny, .keep = {find("")}}).contains("Sun"));
     apply(LoadLevel{.scene = kSunny});
+}
+
+TEST_CASE_FIXTURE(Levels, "a kept entity takes the place of the one with its key") {
+    apply(LoadLevel{.scene = kVault}); // On its own it has all that it needs.
+    CHECK(world.registry().size() == 3);
+    CHECK(world.registry().get<CameraRig>(find("rig"))->target == find("its coin"));
+
+    apply(LoadLevel{.scene = kHall});
+    const Entity coin = find("coin1");
+    apply(LoadLevel{.scene = kVault, .keep = {coin, find("coin2")}});
+    CHECK(world.registry().size() == 4);
+    CHECK_FALSE(find("its coin").isValid());
+    CHECK(world.registry().get<Transform>(coin)->position == Vec3d{5.0, 1.0, 0.0});
+    CHECK(world.registry().get<CameraRig>(find("rig"))->target == coin);
+    CHECK(find("wall").isValid());
 }
 
 TEST_CASE_FIXTURE(Levels, "a script asks for a level, which the application loads") {
@@ -270,7 +291,7 @@ TEST_CASE_FIXTURE(Levels, "a saved game restores places, states and what was gon
     CHECK(saved->entities[1].key == 7);
     CHECK_FALSE(saved->entities[1].transform.has_value());
 
-    CHECK(errorOf(LoadLevel{.scene = kSunny, .keep = {find("")}}).contains("keep"));
+    CHECK(errorOf(LoadLevel{.scene = kSunny, .keep = {find("coin1")}}).contains("keep"));
     apply(LoadLevel{.scene = kYard});
     CHECK(errorOf(RestoreState{*saved}).contains("level"));
     apply(LoadLevel{.scene = kHall});
@@ -288,7 +309,7 @@ TEST_CASE_FIXTURE(Levels, "keys are unique, and a prefab has none") {
     CHECK(errorOf(SpawnEntity{.persistent = Persistent{.key = 7}}).contains("key 7"));
     CHECK(errorOf(SpawnEntity{.persistent = Persistent{}}).contains("not 0"));
     apply(SpawnEntity{.persistent = Persistent{.key = 8}});
-    CHECK(errorOf(SpawnPrefab{.prefab = kSunny}).contains("Persistent"));
+    CHECK(errorOf(SpawnPrefab{.prefab = kVault}).contains("Persistent"));
     // A script that does not load leaves no entity behind.
     Script script;
     const std::string missing = toString(Guid{.high = 6, .low = 9});

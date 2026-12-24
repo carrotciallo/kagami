@@ -185,12 +185,16 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
 }
 
 Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& prefab,
-                   const SpawnPrefab& spawn) {
+                   const SpawnPrefab& spawn, std::span<const Entity> standIns) {
     SpawnPrefab placement = spawn;
     placement.rotation = normalize(spawn.rotation);
-    std::vector<Entity> created(prefab.slotCount()); // By index in the prefab.
+    // By index in the prefab.
+    std::vector<Entity> created(standIns.begin(), standIns.end());
+    created.resize(prefab.slotCount());
+    std::vector<Entity> sources = std::ranges::to<std::vector>(prefab.entities());
+    std::erase_if(sources, [&](Entity source) { return created[source.index()].isValid(); });
     Entity first;
-    for (const Entity source : prefab.entities()) {
+    for (const Entity source : sources) {
         const ComponentMask mask = prefab.mask(source);
         const Entity entity = registry.create(mask);
         created[source.index()] = entity;
@@ -202,7 +206,7 @@ Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& p
             }
         }
     }
-    for (const Entity source : prefab.entities()) {
+    for (const Entity source : sources) {
         const Entity entity = created[source.index()];
         for (std::uint32_t id = 0; id < kComponentCount; ++id) {
             if (void* storage = registry.component(entity, id); storage != nullptr) {
@@ -216,7 +220,7 @@ Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& p
             addCharacter(physics, entity, *character, *registry.get<Transform>(entity));
         }
     }
-    for (const Entity source : prefab.entities()) {
+    for (const Entity source : sources) {
         const Entity entity = created[source.index()];
         if (registry.get<Joint>(entity) != nullptr) {
             syncJoint(physics, registry, entity); // All bodies exist now.

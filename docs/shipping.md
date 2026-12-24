@@ -93,23 +93,24 @@ of display modes: the size of the image is set by the render scale, and the UI s
  "about": {"level": "The Garden", "seconds": 312, "saved_at": "2026-12-24T14:00:00Z"},
  "level": "<guid>", "removed": [7],
  "scene": {"schema_version": 26, "resources": {},
-           "entities": [{"id": 3, "components": {"Transform": {}, "ScriptState": {}}}]}}
+           "entities": [{"id": 1, "components": {"Transform": {}, "ScriptState": {}, "Persistent": {"key": 3}}}]}}
 ```
 
-- `scene` is a scene document, with the persistent key as `id`. The scene writer writes it, and the scene reader reads it through
+- `scene` is a scene document. The scene writer writes it, and the scene reader reads it through
   the same migrations by `schema_version` (data_model.md §3). So a save follows a change to `Transform` or `ScriptState` without code of its own.
   Doubles survive the round trip bit by bit, as they do in scenes.
-- `save_version` counts changes to the wrapper. A file of a newer version of either, or of another `game`, is refused and left alone.
+- `save_version` counts changes to the wrapper. A file of a newer version of either, or of another `game`, is refused. It
+  is not damaged, so the previous one does not take its place.
 - **Slots**: `saves/<slot>.json`, where a slot is `[a-z0-9_-]{1,32}` and no device name of Windows. The slot `auto` is written by
-  the game, the others by the player. Writing a slot first copies the present file to `<slot>.previous.json` if it can be read,
-  then replaces it. So there is a good file at every moment, and a damaged one never takes the place of the previous.
+  the game, the others by the player. Writing a slot first copies the present file to `<slot>.previous.json` if it is not
+  damaged, then replaces it. So there is a good file at every moment, and a damaged one never takes the place of the previous.
   Reading a slot whose file is damaged or missing takes the previous one and says so.
 - `listSaves()` reads the `about` of every slot for the menu, with the same way back. A slot without a good file is listed as damaged.
 - **Loading** is the way that exists: `LoadLevel` of the level, then `RestoreState`, both journaled.
 - **What was carried**: `LoadLevel.keep` brings entities into a level whose scene does not have them, such as the hero, and
   loading that level alone would lose them. So a scene has everything that it needs to start on its own, and an entity of the
-  scene gives way to a kept one with the same `Persistent` key, together with its children. The study of the diorama gets
-  its own hero and companion by this rule, and can also be opened alone in the viewer.
+  scene gives way to a kept one with the same `Persistent` key (gameplay.md §5). The study of the diorama gets its own hero and
+  companion by this rule, and can also be opened alone in the viewer.
 - `saved_at` comes from the clock of the application. The simulation never sees it.
 - What the file says is checked like a scene from outside: finite numbers, places in the world, sizes, at most 16 MiB.
 
@@ -220,7 +221,7 @@ kagami-diorama-1.0.0-linux-x86_64/
 | Gate | Check |
 | :--- | :--- |
 | G-settings | Round trip; each damaged field falls back alone; a damaged or newer file is put aside; rebinding keeps slots, and a recorded input replays with equal hashes under other bindings |
-| G-save | Save → new process → load gives equal `saveState()`; a file with the schema of an older version migrates; damaged files fall back to the previous one; writing that stops at any step leaves a readable slot. In both levels of the diorama, and with a migration that changes a field |
+| G-save | Save → new process → load gives equal `saveState()`; a file with the schema of an older version migrates; damaged files fall back to the previous one; writing that stops at any step leaves a readable slot. In both levels of the diorama |
 | G-pipelines | With the cache of the driver off, `VkPipelineCreationFeedback` reports a cache hit for every pipeline of the second start; a changed driver version, UUID, size or byte gives an empty cache and a good start |
 | G-package | The packaged program runs `--selftest` with the recorded minute through both levels, and opens its window on a headless compositor, in a mount namespace where the source and build trees are empty, the package is read-only and the home is empty; the state hash equals that of the development build |
 | G-strip | No ImGui, Tracy, MCP, Slang or build path in any packaged program |
