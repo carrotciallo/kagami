@@ -737,6 +737,10 @@ public:
     /// still name it fail the next frame.
     [[nodiscard]] Result<void> removeImage(ImageId id);
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
+    /// Instances and decals that still name it fail the next frame. NotFound for unknown ids.
+    [[nodiscard]] Result<void> removeMaterial(MaterialId id);
+    /// Between frames: the next one makes fog volumes of this size and starts their history anew.
+    void setFogGrid(FogGrid grid);
     /// Fine pages, then image levels, wanted but not yet loaded, each highest priority first;
     /// renderFrame refreshes the list. Requests taken by stagingFor() leave it until they are
     /// committed.

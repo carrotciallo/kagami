@@ -196,7 +196,7 @@ struct Renderer::Impl {
     HandlePool<MaterialGpu, MaterialTag> materials{4096};
     /// Live meshes in insertion order; uploaded mesh and material arrays use Handle::index().
     std::vector<MeshId> meshOrder;
-    std::uint32_t materialCount = 0;
+    std::uint32_t materialCount = 0; ///< Of the uploaded arrays: past the highest index so far.
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
@@ -530,6 +530,7 @@ struct Renderer::Impl {
     /// Activates the froxel fog for this frame when `enabled`, creating its volumes on first use,
     /// and fills its FrameConstants fields and flag; `reset` drops the history.
     [[nodiscard]] Result<void> prepareFog(bool enabled, bool reset, gpu::FrameConstants& constants);
+    void setFogGrid(FogGrid grid);
     void destroyFog() const;
     /// Imports the fog volumes into the graph, before the radiance cache reads the history.
     void importFog();

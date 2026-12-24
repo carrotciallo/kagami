@@ -247,7 +247,7 @@ Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
     }
     auto id = impl_->materials.emplace(*material);
     if (id) {
-        ++impl_->materialCount;
+        impl_->materialCount = std::max(impl_->materialCount, id->index() + 1);
     }
     return id;
 }
@@ -263,6 +263,18 @@ Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
     }
     *existing = *material;
     return {};
+}
+
+Result<void> Renderer::removeMaterial(MaterialId id) {
+    // Each frame copies the material tables, so the frames in flight keep theirs.
+    if (!impl_->materials.remove(id)) {
+        return makeError(ErrorCode::NotFound, "unknown material");
+    }
+    return {};
+}
+
+void Renderer::setFogGrid(FogGrid grid) {
+    impl_->setFogGrid(grid);
 }
 
 Result<void> Renderer::removeMesh(MeshId id) {
