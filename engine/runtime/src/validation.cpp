@@ -2,6 +2,7 @@
 #include "validation.hpp"
 
 #include "camera.hpp"
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "sequence.hpp"
@@ -165,6 +166,8 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
             registry, entity, "CameraRig",
             [&](const CameraRig& rig) { return validateCameraRig(registry, entity, rig); }),
         checkComponent<Sequence>(registry, entity, "Sequence", validateSequence),
+        checkComponent<NavBlocker>(registry, entity, "NavBlocker", validateNavBlocker),
+        checkComponent<NavAgent>(registry, entity, "NavAgent", validateNavAgent),
         checkComponent<AudioSource>(registry, entity, "AudioSource", validateAudioSource),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
@@ -214,6 +217,9 @@ Result<void> validateLoaded(const Registry& registry) {
     }
     if (auto mix = validateAudioMix(registry.resource<AudioMix>()); !mix) {
         return mix;
+    }
+    if (auto navigation = validateNavigation(registry.resource<Navigation>()); !navigation) {
+        return navigation;
     }
     bool sun = false;
     for (const Entity e : registry.entities()) {

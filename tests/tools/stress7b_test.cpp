@@ -172,7 +172,7 @@ TEST_CASE("Stress-7b small recipe cooks deterministically") {
             ++files;
         }
     }
-    CHECK(files == 205); // 40 meshes, 120 textures, 41 models, scene and three sidecars.
+    CHECK(files == 206); // 40 meshes, 120 textures, 41 models, scene and four sidecars.
     auto manifest = runtime::readManifest(read(first / "manifest.bin"));
     REQUIRE(manifest.has_value());
     checkAssets(first, *manifest);

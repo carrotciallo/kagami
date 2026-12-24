@@ -110,6 +110,11 @@ constexpr std::string_view kRotation =
          ""},
         {"query_overlap", Capability::Perception, Handler::Overlap,
          "Entities whose physics bodies an oriented box penetrates deeper than 1 cm.", ""},
+        {"query_path", Capability::Perception, Handler::FindPath,
+         "Shortest walkable way between two places over the navigation mesh, which "
+         "navigation_set turns on: the points to walk to, its length in meters and whether it "
+         "reaches the goal; else it ends at the nearest place that a way leads to.",
+         ""},
         {"physics_contacts", Capability::Perception, Handler::Contacts,
          "Contact events of the last simulation tick: entities a and b, phase (Enter, Stay, Exit), "
          "sensor, position, normal from a to b, impulse (N s, on Enter) and surface names. Only "
@@ -148,7 +153,8 @@ constexpr std::string_view kRotation =
          "tool can replace. API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
          "Transform (no dynamic/static body), Light, Spin, Animator, IkTarget, FootIk, "
-         "VirtualCamera, CameraRig, Sequence (not its asset), AudioSource, CharacterInput, "
+         "VirtualCamera, CameraRig, Sequence (not its asset), NavBlocker, NavAgent, "
+         "AudioSource, CharacterInput, "
          "ScriptState and the motor, motorTarget, motorLimit, frequency and damping of a Joint; "
          "kagami.raycast(origin, direction, distance, filter?) and kagami.sweep(shape, origin, "
          "displacement, filter?) -> {id, position, normal, distance, surface}|nil; "
@@ -157,6 +163,8 @@ constexpr std::string_view kRotation =
          "sensors, characters, ignore=id|{ids}}; kagami.contacts(id) -> list of {id, phase, "
          "sensor, position, normal, impulse, surface}; kagami.character(id) -> {ground, groundId, "
          "groundNormal, velocity, halfHeight, surface}|nil; kagami.impulse(id, impulse, point?); "
+         "kagami.find_path(from, to) -> list of points, whether they reach to|nil; a NavAgent "
+         "walks such a way by itself; "
          "kagami.play_sound(guid, {gain, pitch, position, minDistance, bus}?) for a sound or a "
          "sound cue, without a position at the listener's ears; bus is Music, Ambience, Effects, "
          "Voice or Ui; kagami.mix({music, ambience, effects, voice, ui, duck}) sets fields of the "
@@ -210,7 +218,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","IkTarget":"@IkTarget","FootIk":"@FootIk","VirtualCamera":"@VirtualCamera","CameraRig":"@CameraRig","Sequence":"@Sequence","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","IkTarget":"@IkTarget","FootIk":"@FootIk","VirtualCamera":"@VirtualCamera","CameraRig":"@CameraRig","Sequence":"@Sequence","NavBlocker":"@NavBlocker","NavAgent":"@NavAgent","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "prefab_spawn") {
@@ -294,6 +302,9 @@ constexpr std::string_view kRotation =
             R"("center","half_extents")",
             std::format(R"("center":{0},"half_extents":{0},{1},{2})", point, kRotation, kFilter));
     }
+    if (name == "query_path") {
+        return object(R"("from","to")", std::format(R"("from":{0},"to":{0})", point));
+    }
     if (name == "view_capture") {
         return object(
             "",
@@ -327,10 +338,10 @@ constexpr std::string_view kRotation =
 }
 
 /// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 15> kSettable{
-    "AudioMix",  "Sequence",       "VirtualCamera", "CameraRig", "IkTarget",
-    "FootIk",    "AudioSource",    "Transform",     "Light",     "RigidBody",
-    "Character", "CharacterInput", "Joint",         "Animator",  "Camera"};
+constexpr std::array<std::string_view, 18> kSettable{
+    "Navigation", "NavBlocker", "NavAgent",       "AudioMix",    "Sequence",  "VirtualCamera",
+    "CameraRig",  "IkTarget",   "FootIk",         "AudioSource", "Transform", "Light",
+    "RigidBody",  "Character",  "CharacterInput", "Joint",       "Animator",  "Camera"};
 
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;

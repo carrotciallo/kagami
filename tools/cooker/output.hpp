@@ -8,6 +8,7 @@
 #include <kagami/runtime/cooked_assets.hpp>
 
 #include <cstddef>
+#include <filesystem>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -28,5 +29,9 @@ struct Output {
                                    std::span<const std::byte> bytes,
                                    std::vector<Guid> dependencies = {});
 };
+
+/// Leaves a file with these contents untouched.
+[[nodiscard]] Result<void> writeIfChanged(const std::filesystem::path& path,
+                                          std::span<const std::byte> bytes);
 
 } // namespace kagami::cooker

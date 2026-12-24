@@ -3,6 +3,7 @@
 
 #include "animate.hpp"
 #include "camera.hpp"
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 #include "script_values.hpp"
 #include "sequence.hpp"
@@ -88,7 +89,8 @@ bool writable(std::uint32_t id) noexcept {
            id == kComponentId<Joint> || id == kComponentId<Animator> ||
            id == kComponentId<AudioSource> || id == kComponentId<IkTarget> ||
            id == kComponentId<FootIk> || id == kComponentId<VirtualCamera> ||
-           id == kComponentId<CameraRig> || id == kComponentId<Sequence>;
+           id == kComponentId<CameraRig> || id == kComponentId<Sequence> ||
+           id == kComponentId<NavBlocker> || id == kComponentId<NavAgent>;
 }
 
 Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
@@ -148,6 +150,12 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
                        : makeError(ErrorCode::InvalidArgument,
                                    "scripts cannot change the asset of a Sequence");
         });
+    }
+    if (id == kComponentId<NavBlocker>) {
+        return check<NavBlocker>(bytes, [](const NavBlocker& b) { return validateNavBlocker(b); });
+    }
+    if (id == kComponentId<NavAgent>) {
+        return check<NavAgent>(bytes, [](const NavAgent& a) { return validateNavAgent(a); });
     }
     if (id == kComponentId<AudioSource>) {
         return check<AudioSource>(bytes,

@@ -118,6 +118,38 @@ TEST_CASE("physics_contacts lists the events of the last tick") {
     CHECK(room.ok("physics_contacts").contains("Exit"));
 }
 
+TEST_CASE("the navigation tools make a mesh, ask it for a path and send an agent along it") {
+    Room room;
+    constexpr std::string_view kQuery = R"({"from":[-3,0,0],"to":[3,0,0]})";
+    CHECK(room.error("query_path", kQuery).contains("navigation_set"));
+    room.ok("navigation_set", R"({"value":{"active":1}})");
+    CHECK(room.error("query_path", kQuery).contains("walkable ground"));
+    floorOf(room);
+    const std::string straight = room.ok("query_path", kQuery);
+    CHECK(straight.contains(R"("reached":true)"));
+    CHECK(straight.contains(R"("length":6.0)"));
+
+    const std::uint64_t gate =
+        spawned(room, R"({"name":"gate","components":{"Transform":{"position":[0,1,0]},)"
+                      R"("NavBlocker":{"halfExtents":[0.2,1,1000]}}})");
+    CHECK(room.ok("query_path", kQuery).contains(R"("reached":false)"));
+    room.ok("nav_blocker_set", std::format(R"({{"id":{},"value":{{"active":0}}}})", gate));
+    CHECK(room.ok("query_path", kQuery) == straight);
+
+    const std::uint64_t walker =
+        spawned(room, R"({"name":"walker","components":{"Transform":{"position":[-3,0,0]},)"
+                      R"("Character":{}}})");
+    room.ok("nav_agent_set",
+            std::format(R"({{"id":{},"value":{{"active":1,"goal":[3,0,0],"speed":4}}}})", walker));
+    room.ok("sim_step", R"({"ticks":120})");
+    CHECK(room.world.registry().get<runtime::NavAgent>(runtime::entityFromPacked(walker))->status ==
+          runtime::NavStatus::Arrived);
+
+    CHECK(room.error("query_path", R"({"from":[0,0,0]})").contains("needs from"));
+    CHECK(room.error("query_path", R"({"from":[0,0,0],"to":[1e10,0,0]})").contains("needs from"));
+    CHECK(room.error("navigation_set", R"({"value":{"cellSize":0}})").contains("cellSize"));
+}
+
 TEST_CASE("character_set replaces a capsule where it stands") {
     Room room;
     floorOf(room);

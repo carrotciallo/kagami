@@ -17,6 +17,7 @@
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
 #include <kagami/runtime/motion_graph.hpp>
+#include <kagami/runtime/nav_tiles.hpp>
 #include <kagami/runtime/timeline.hpp>
 
 #include <cstddef>
@@ -38,7 +39,7 @@ struct AssetVersion {
 
 class SimulationLibrary {
 public:
-    /// Reads `<directory>/manifest.bin`.
+    /// Reads `<directory>/manifest.bin`, and `navmesh.bin` if there is a good one.
     [[nodiscard]] static Result<SimulationLibrary> open(std::filesystem::path directory);
 
     /// The collider or material `guid`, loaded now if it is not resident. The pointers stay valid
@@ -69,6 +70,11 @@ public:
     [[nodiscard]] const animation::AnimationSet* findAnimation(const Guid& model) const noexcept;
     [[nodiscard]] const MotionGraph* findMotionGraph(const Guid& guid) const noexcept;
     [[nodiscard]] const Timeline* findTimeline(const Guid& guid) const noexcept;
+
+    /// The cooked navigation tile `key`, or null.
+    [[nodiscard]] const std::vector<std::byte>* findNavTile(const Hash128& key) const noexcept;
+    /// Of the asset `guid` in the manifest; zero when it is not there.
+    [[nodiscard]] Hash128 contentHash(const Guid& guid) const noexcept;
 
     /// The surface name of the resident material `guid`, or an empty view.
     [[nodiscard]] std::string_view surfaceName(const Guid& guid) const noexcept;
@@ -104,6 +110,7 @@ private:
     std::map<Guid, animation::AnimationSet> animations_; ///< By .kanim.
     std::map<Guid, MotionGraph> graphs_;
     std::map<Guid, Timeline> timelines_;
+    NavTiles navTiles_;
 };
 
 } // namespace kagami::runtime

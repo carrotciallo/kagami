@@ -16,7 +16,7 @@ from [RFC 0004 §7](./rfc/0004-showcase-game.md).
 | G6 | Navigation: cooked navmeshes, path queries, steering, rebuilds | CPU tests |
 | G7 | Gray-box diorama that uses all of it (§11), docs, phase close | All gates of §10 |
 
-G6 needs Recast/Detour (Zlib), which the owner has to approve. No other stage adds a dependency.
+G6 uses Recast and Detour (Zlib), approved on 2026-12-24. No other stage adds a dependency.
 
 **Rules that every stage keeps**
 - What a tick reads or writes is a component, a world resource or a part of `Snapshot`, and so part of
@@ -31,7 +31,7 @@ G6 needs Recast/Detour (Zlib), which the owner has to approve. No other stage ad
 1. Schedule: last placements, `Spin`, clips (§6), playback times of sounds. Then sequences (§7.2), then
    animation graphs.
 2. Scripts, per entity in index order: contacts of the last step, clip events of step 1, messages that are
-   due, then `tick`.
+   due, then `tick`. Then navigation agents (§9.1).
 3. Root motion (§6.1) of what is no character.
 4. Physics: characters with their input and root motion, then bodies.
 5. Camera rigs, which follow what physics moved, then the view (§7.1).
@@ -393,7 +393,82 @@ bend from the pose.
   last cluster that fits and appends `…` in the font of the cut, or `...` when it has none; in
   bidirectional text, at the logical end. A text that should take what a row leaves has a `width` of 1 and
   `grow`, since children do not shrink.
-- **Navigation** gets its section when the dependency is approved.
+
+### 9.1 Navigation (G6)
+
+The module `navigation` (L1, depends on `core`) wraps Recast, which builds tiles, and Detour, which finds paths.
+Both stay private to it. `runtime` feeds it, queries it and steers.
+
+**What is walkable.** The resource `Navigation` turns navigation on in a world and says for whom:
+
+| Field | Default | Meaning |
+| :--- | :--- | :--- |
+| `active` | 0 | 1: the world has a navmesh |
+| `boundsMin`, `boundsMax` | ±32 m, −8 to 24 m high | The box that is covered, at most 128 × 128 tiles |
+| `agentRadius`, `agentHeight` | 0.3 m, 1.5 m | Of every agent of the world |
+| `maxClimb`, `maxSlope` | 0.3 m, 45° | Steps and slopes that it takes; no more than its `Character` does |
+| `cellSize` | 0.15 m | Horizontal voxel size; half of it vertically |
+| `collidesWith` | all | The collision groups that the mesh is made of |
+
+- The mesh is made of the solid `Static` bodies of the world, whatever their shape. Bodies that move are no
+  part of it. The inside of boxes, hulls and round shapes is filled, so nobody walks in a wall. A triangle mesh is
+  a surface.
+- `NavBlocker {halfExtents, active}` on an entity with a `Transform` cuts a box that turns with the yaw of the
+  entity out of the mesh, with the clearance of the agents: a closed door, a hazard. It pushes nothing, and
+  `Transform.scale` does not change it. A door that moves keeps its blocker on an entity that stays, since each
+  place of a blocker is a new tile.
+
+**The mesh is a function of the world.** It is no state of its own:
+
+- A tile has 64 × 64 cells, 9.6 m by default. Its key is the hash of the settings, its place, and the
+  shapes, content hashes and placements of the bodies and blockers that reach into it, in an order that does not depend
+  on entity ids. Equal keys mean equal tiles.
+- The world keeps tiles by key. The first query after an edit computes the keys again and builds the missing
+  tiles, on the job system. Rebuilds after commands, scripts and rollbacks are all this one case, and what was
+  undone comes back from the cache.
+- Detour numbers polygons by the history of its mesh, and ties between equal paths follow the numbers. So the
+  Detour mesh is assembled anew, in tile order, whenever a tile changes. That copies and links all tiles, but
+  builds none.
+- `cmake/KagamiPatchRecast.cmake` removes a `qsort` of equal keys, whose order depends on the C library, and a read of
+  uninitialized memory from Recast, and lets Detour align the parts of a tile to 8 bytes. Together with
+  floating point without contraction, tiles and paths are bit-identical on every platform.
+- Queries see the bodies as the commands and handlers before them left them. The edits of a script apply when its
+  handler returns, so it can ask for the path through a wall that it removes in its next handler.
+- Tiles without ground are kept like others. When the built tiles pass 64 MiB, those that the world does not use now
+  are dropped.
+
+**Costs** (release, one thread of a 2.2 GHz server CPU, 2026-12-24): a tile takes 2 to 3 ms to build, and a query in a
+room 3 µs. In a level of 300 × 300 m with 2000 bodies and 1024 tiles, a query across it takes 1.9 ms, and the first
+one after a door opened 13 ms, of which 10 ms copy and link the tiles. A larger level should be split, or
+the mesh be updated in place, before doors open in it often.
+
+**Cooked tiles.** After it cooked the assets, `kagami_cook` opens every scene with an active `Navigation`,
+and writes the tiles to `navmesh.bin` next to the manifest, by key. The world looks there before it builds a tile.
+The file only saves time: a world without it, or whose level changed, gives the same paths. A file whose hash
+is wrong is ignored. Cooking again builds only tiles with new keys.
+
+**Agents.** `NavAgent` on an entity with a `Character` walks it to a place:
+
+| Field | Meaning |
+| :--- | :--- |
+| `active` | 1: the agent writes `CharacterInput` every tick, and adds it if need be; 0: it stops once and leaves it alone |
+| `goal`, `speed`, `stopDistance` | Where to, how fast, and how near is there |
+| `status` | `Idle`, `Moving`, `Arrived`, or `Blocked`: no path leads to the goal, and it walks to the nearest place that one does. There the velocity of its `CharacterInput` is zero |
+| `corner`, `last` | The point it walks to now, and whether the path ends there |
+| `planned`, `replan` | The goal of that path, and the ticks until it asks for a new one |
+
+- The step comes after the scripts and before the physics. It writes `velocity`, which a character with root motion
+  replaces by that of its clip, and `facing`.
+- An agent asks for a new path about 4 times a second, when its goal moved by more than 0.5 m, at each corner, at the
+  end of a path whose goal moved at all, and after a teleport. The interval differs between agents, so that those that started together ask in
+  different ticks. All that it remembers is in the component.
+- Agents do not avoid each other or moving bodies: the characters collide. Areas with costs, links for jumps
+  and agents of several sizes are left out until a game needs them.
+
+**Queries.** `kagami.find_path(from, to)` returns a list of points and whether it reaches `to`, or nil when `from`
+or `to` is more than 1 m from the mesh. It costs a script 50,000 safepoints. `World::findPath()` and the MCP
+tool `query_path` do the same. Scripts write both components with `kagami.set`; MCP has `navigation_set`,
+`nav_blocker_set` and `nav_agent_set`.
 
 ## 10. Gates
 
@@ -410,6 +485,7 @@ bend from the pose.
 | P-camera | The rig never ends up behind a wall that separates it from its target, and settles to the same place at any render rate |
 | P-sequence | Playing to a time and seeking to it give the same transforms, lens and view |
 | P-music | A change of state starts to fade at a bar line, within one update of the player |
+| P-nav | Paths lead around walls, over stairs and ramps and through a door that opens; the mesh after edits, a rollback, or from cooked tiles equals one built from nothing; agents arrive, with equal hashes for 1 and 4 workers and on every platform |
 | P-diorama | The sample plays 60 s of recorded input twice with equal hashes, and its captures pass a VLM review |
 
 ## 11. The gray-box diorama (G7)
@@ -424,6 +500,7 @@ game: it turns devices into actions, loads levels, and draws the UI. Everything 
 | Levels | The garden leads to the study, which keeps the hero; loading screen; F5 saves and F9 restores the level |
 | Animation | A graph that blends idle, walk and run, with root motion; steps from clip events; feet on a ramp and stairs; a hand that reaches for the bell |
 | Cameras | A diorama rig, a camera behind the hero to blend to, and a sequence for the door and for the bell |
+| Navigation | A small companion that follows the hero over the ramp and stairs, waits at the door until its blocker is gone, and comes along to the study |
 | Audio | Step cue with variants, music with two states, `AudioMix` |
 | UI | Font set with a chain per locale, nine-slice panels, an icon, an ellipsis, English and Chinese |
 
@@ -450,6 +527,4 @@ game: it turns devices into actions, loads levels, and draws the UI. Everything 
 
 - **P-diorama**: `apps.diorama` plays the recording twice, with and without workers, compares every state hash,
   replays the second half from a snapshot and the journal, and expects both levels, the end and no
-  script error.
-- **Missing**: navigation, until its dependency is approved. A companion that follows the hero is planned
-  for it.
+  script error. The companion has to be with the hero at the end.

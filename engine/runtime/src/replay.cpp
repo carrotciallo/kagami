@@ -15,7 +15,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 22;        // 22: AudioMix and Music; 21: sequences
+constexpr std::uint32_t kSessionVersion = 23;        // 23: navigation; 22: AudioMix and Music
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -74,6 +74,8 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.virtualCamera);
     write(out, c.cameraRig);
     write(out, c.sequence);
+    write(out, c.navBlocker);
+    write(out, c.navAgent);
     write(out, c.audioSource);
     write(out, c.persistent);
     write(out, c.transform);
@@ -97,6 +99,8 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.virtualCamera);
     read(in, c.cameraRig);
     read(in, c.sequence);
+    read(in, c.navBlocker);
+    read(in, c.navAgent);
     read(in, c.audioSource);
     read(in, c.persistent);
     read(in, c.transform);
@@ -297,6 +301,31 @@ void writeFields(BinaryWriter& out, const SetSequence& c) {
 void readFields(BinaryReader& in, SetSequence& c) {
     read(in, c.entity);
     read(in, c.sequence);
+}
+
+void writeFields(BinaryWriter& out, const SetNavBlocker& c) {
+    write(out, c.entity);
+    write(out, c.blocker);
+}
+void readFields(BinaryReader& in, SetNavBlocker& c) {
+    read(in, c.entity);
+    read(in, c.blocker);
+}
+
+void writeFields(BinaryWriter& out, const SetNavAgent& c) {
+    write(out, c.entity);
+    write(out, c.agent);
+}
+void readFields(BinaryReader& in, SetNavAgent& c) {
+    read(in, c.entity);
+    read(in, c.agent);
+}
+
+void writeFields(BinaryWriter& out, const SetNavigation& c) {
+    write(out, c.navigation);
+}
+void readFields(BinaryReader& in, SetNavigation& c) {
+    read(in, c.navigation);
 }
 
 void writeFields(BinaryWriter& out, const SetAudioSource& c) {

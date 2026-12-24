@@ -325,6 +325,36 @@ ToolOutput Session::sweep(const ToolCall& call) const {
                                 toVec3(*displacement), filter->get()));
 }
 
+ToolOutput Session::findPath(const ToolCall& call) const {
+    const auto from = json::numbers<3>(call.args, "from");
+    const auto to = json::numbers<3>(call.args, "to");
+    if (!from || !to || !inRange(*from) || !inRange(*to)) {
+        return toolError("query_path needs from [x, y, z] and to [x, y, z] up to 1e9 m");
+    }
+    const runtime::World& world = *targets_.world;
+    if (world.registry().resource<runtime::Navigation>().active == 0) {
+        return toolError("the world has no navigation mesh: navigation_set {active: 1} makes one");
+    }
+    const auto path = world.findPath(toVec3d(*from), toVec3d(*to));
+    if (!path) {
+        return toolError("from or to is not near walkable ground");
+    }
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_doc* d = doc.get();
+    yyjson_mut_val* root = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_bool(d, root, "reached", path->reached);
+    yyjson_mut_val* points = yyjson_mut_obj_add_arr(d, root, "points");
+    double length = 0.0;
+    Vec3d last = toVec3d(*from);
+    for (const Vec3d& point : path->points) {
+        yyjson_mut_arr_append(points, json::vec3(d, point));
+        length += std::hypot(point.x - last.x, point.y - last.y, point.z - last.z);
+        last = point;
+    }
+    yyjson_mut_obj_add_real(d, root, "length", length);
+    return toolResult(d, root);
+}
+
 ToolOutput Session::overlap(const ToolCall& call) const {
     const auto center = json::numbers<3>(call.args, "center");
     const auto half = json::numbers<3>(call.args, "half_extents");

@@ -2,6 +2,7 @@
 #include "structure.hpp"
 
 #include "animate.hpp"
+#include "navigate.hpp"
 #include "physics_sync.hpp"
 #include "validation.hpp"
 
@@ -82,6 +83,10 @@ void placeEntity(Registry& registry, Entity entity, const SpawnPrefab& spawn) {
         rig->boundsMin = {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
         rig->boundsMax = {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
         rig->settled = 0;
+    }
+    if (auto* agent = registry.get<NavAgent>(entity); agent != nullptr) {
+        agent->goal = place(spawn, agent->goal);
+        agent->replan = 0;
     }
 }
 
@@ -168,7 +173,9 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
     for (const Entity entity : prefab.entities()) {
         const auto* transform = prefab.get<Transform>(entity);
         const auto* joint = prefab.get<Joint>(entity);
+        const auto* agent = prefab.get<NavAgent>(entity);
         if ((transform != nullptr && !inWorld(place(spawn, transform->position))) ||
+            (agent != nullptr && !inWorld(place(spawn, agent->goal))) ||
             (joint != nullptr && !joint->b.isValid() && !inWorld(place(spawn, joint->anchorB)))) {
             return makeError(ErrorCode::InvalidArgument,
                              "the prefab would reach outside of the world");
@@ -254,6 +261,9 @@ void teleportEntity(Registry& registry, EntityPhysics& physics, Entity entity,
     *registry.get<Transform>(entity) = transform;
     registry.set(entity, PreviousTransform{.value = transform, .teleports = teleports + 1});
     teleportPhysics(physics, registry, entity, transform);
+    if (auto* agent = registry.get<NavAgent>(entity); agent != nullptr) {
+        agent->replan = 0;
+    }
 }
 
 bool placeable(const Registry& registry, Entity entity) {

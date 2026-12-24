@@ -88,7 +88,7 @@ flowchart TD
     L4["Layer 4: kagami::runtime (Data-Oriented Scene/ECS, Deterministic 3D/2D Simulation, Scripting, Action Input, Asset Streaming)"]
     L3["Layer 3: kagami::renderer & kagami::render_2d (VisBuffer, RT Lighting, Denoise/Upscale/FG, HDR DRT, HD-2D, GPU Simulation Passes, Quad Batcher)"]
     L2["Layer 2: kagami::render_graph (Multi-Queue Pass Graph, Barrier Derivation, Transient Aliasing)"]
-    L1["Layer 1: kagami::rhi (Vulkan 1.4 Backend) | kagami::physics (Tier 1 Jolt/Box2D) | kagami::animation (ozz Pose Evaluation) | kagami::audio (Audio Thread, Steam Audio DSP)"]
+    L1["Layer 1: kagami::rhi (Vulkan 1.4 Backend) | kagami::physics (Tier 1 Jolt/Box2D) | kagami::animation (ozz Pose Evaluation) | kagami::audio (Audio Thread, Steam Audio DSP) | kagami::navigation (Recast/Detour Navmeshes)"]
     L0["Layer 0: kagami::core, kagami::platform & kagami::shader_lib (Arenas, Handles, Job System, Math/Color, Win32/Wayland/HID, Header-Only Slang ABI Structs)"]
 
     L5 --> L4
@@ -101,8 +101,8 @@ flowchart TD
 
 - **Hard RHI Encapsulation Boundary**: `<vulkan/vulkan.h>` and vendor SDK headers (Streamline, FidelityFX, XeSS) are strictly confined to private implementation units inside `kagami::rhi` and dedicated backend adapters. Public headers expose only strongly typed `Handle<T>` values and plain-old-data (`POD`) descriptors.
 - **Same-Layer Dependencies**: Forbidden by default. The only permitted same-layer edges are `platform -> core` and `shader_lib -> core`.
-  - Layer 1 siblings (`rhi`, `physics`, `animation`, `audio`) never depend on each other; `runtime` (L4) wires them together.
-  - `renderer` depends on `rhi` but not on `physics` / `animation` / `audio`. GPU-side work of those domains (Tier 2 simulation, skinning, acoustic rays) is implemented as Render Graph passes in `renderer`; data crosses between them only as POD types defined in `shader_lib`, moved by `runtime`.
+  - Layer 1 siblings (`rhi`, `physics`, `animation`, `audio`, `navigation`) never depend on each other; `runtime` (L4) wires them together.
+  - `renderer` depends on `rhi` but not on `physics` / `animation` / `audio` / `navigation`. GPU-side work of those domains (Tier 2 simulation, skinning, acoustic rays) is implemented as Render Graph passes in `renderer`; data crosses between them only as POD types defined in `shader_lib`, moved by `runtime`.
   - `shader_lib` sits in Layer 0 (header-only, no Vulkan, no platform) so that `rhi` can `static_assert` GPU-written layouts (e.g., TLAS instance records, indirect commands) against the Vulkan structs inside its private translation units.
   - `renderer` and `render_2d` are siblings and must not include each other; types they share move down to `shader_lib` or `render_graph`. Frame assembly that wires both into one graph lives in `runtime` or `apps/`.
 - **Enforcement**: Each module is a separate CMake target whose `target_link_libraries` lists only permitted lower-layer targets; include-boundary violations are caught by a CI check, not by review alone.

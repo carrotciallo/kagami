@@ -99,8 +99,9 @@ void World::Impl::refreshStaleCharacters() {
         const JPH::CharacterVirtual* controller = character.controller;
         if (controller != nullptr &&
             (stale(controller->GetGroundBodyID()) ||
+             // Contacts without a collision are not part of the saved state.
              std::ranges::any_of(controller->GetActiveContacts(), [&stale](const auto& contact) {
-                 return stale(contact.mBodyB);
+                 return contact.mHadCollision && stale(contact.mBodyB);
              }))) {
             refreshContacts(character);
         }

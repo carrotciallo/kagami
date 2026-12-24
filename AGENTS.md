@@ -22,6 +22,7 @@ This file defines mandatory architectural, directory, build, verification, and G
        engine/physics        (Tier 1 gameplay physics: Jolt 3D; Box2D v3 2D in engine v2; CPU only)
        engine/animation      (CPU pose evaluation: ozz-animation)
        engine/audio          (Real-time audio thread, mixing, Steam Audio DSP)
+       engine/navigation     (Navmesh tiles and path queries: Recast/Detour; CPU only)
     ↓
    L0: engine/core           (Arenas, generational handles, job system, math/color, deterministic PRNG/clock)
        engine/platform       (Win32, Wayland, HID/gamepad backends, filesystem)
@@ -66,6 +67,7 @@ kagami/
 │   ├── physics/
 │   ├── animation/
 │   ├── audio/
+│   ├── navigation/
 │   ├── shader_lib/
 │   ├── render_graph/
 │   ├── renderer/

@@ -30,9 +30,10 @@ function tick(self)
     local values = kagami.get(self, "ScriptState").values
     if values[2] == 0 then
         kagami.set(self, "ScriptState", { values = { 3, 3, 1, 0, 0, 0, 0, 1 } })
-        -- The hero came along from the garden, so the scene could not name it.
+        -- They came along from the garden, so the scene could not name the hero.
         local hero = kagami.find("hero")
         kagami.teleport(hero, { position = ENTRANCE })
+        kagami.teleport(kagami.find("companion"), { position = { -2.4, 0, 3.8 } })
         kagami.set(kagami.find("camera"), "CameraRig", { target = hero })
         kagami.set(kagami.find("chase"), "CameraRig", { target = hero })
     end

@@ -166,6 +166,7 @@ end
                                             .script = spawner,
                                             .scriptState = runtime::ScriptState{}});
         buildDancer();
+        buildAgents();
         for (int i = 0; i < 24; ++i) {
             debris_.push_back(apply(*world_, body(above())));
         }
@@ -233,6 +234,51 @@ end
               runtime::SpawnEntity{.name = "projector",
                                    .script = script,
                                    .sequence = runtime::Sequence{.asset = kagami::test::kReel}});
+    }
+
+    /// Agents that walk to a new place when they are at the last one, around a gate that turns.
+    void buildAgents() {
+        apply(*world_, runtime::SetNavigation{{.boundsMin = {-30.0, -1.0, -30.0},
+                                               .boundsMax = {30.0, 5.0, 30.0},
+                                               .active = 1}});
+        apply(*world_, runtime::SetScript{.name = "wanderer", .source = R"(
+            function tick(self)
+                local agent = kagami.get(self, "NavAgent")
+                local walking = agent.active == 1 and agent.status == "Moving"
+                if walking and kagami.tick() % 400 ~= 0 then return end
+                local goal = { kagami.random() * 40 - 20, 0, kagami.random() * 40 - 20 }
+                local from = kagami.get(self, "Transform").position
+                local points, reached = kagami.find_path(from, goal)
+                if not points then
+                    kagami.teleport(self, { position = { 0, 0.5, 15 } })
+                elseif reached then
+                    kagami.set(self, "NavAgent", { active = 1, goal = goal, speed = 1 + #points })
+                end
+            end)"});
+        apply(*world_, runtime::SetScript{.name = "gate", .source = R"(
+            function tick(self)
+                if kagami.tick() % 150 ~= 0 then return end
+                local half = kagami.random() * 3
+                kagami.set(self, "Transform", { rotation = { 0, math.sin(half), 0, math.cos(half) } })
+                kagami.set(self, "NavBlocker", { active = kagami.random() < 0.8 and 1 or 0 })
+            end)"});
+        runtime::Script wanderer;
+        std::ranges::copy(std::string_view("wanderer"), wanderer.name.begin());
+        runtime::Script gate;
+        std::ranges::copy(std::string_view("gate"), gate.name.begin());
+        for (int i = 0; i < 3; ++i) {
+            apply(*world_,
+                  runtime::SpawnEntity{.name = "wanderer",
+                                       .character = runtime::Character{},
+                                       .script = wanderer,
+                                       .navAgent = runtime::NavAgent{},
+                                       .transform = {.position = {-4.0 + (4.0 * i), 0.0, 15.0}}});
+        }
+        apply(*world_, runtime::SpawnEntity{
+                           .name = "gate",
+                           .script = gate,
+                           .navBlocker = runtime::NavBlocker{.halfExtents = {8.0F, 1.0F, 0.2F}},
+                           .transform = {.position = {0.0, 1.0, 8.0}}});
     }
 
     /// A random drop point over the ground (one draw per statement: a fixed sequence).

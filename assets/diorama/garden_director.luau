@@ -20,6 +20,7 @@ function event(self, event)
             values[3], values[4], values[6] = 0, 1, 0
         end
     elseif event.name == "ended" then
+        kagami.set(kagami.find("doorway"), "NavBlocker", { active = 0 })
         values[3], values[4], values[7] = 1, 0, 1
     elseif event.name == "fell" then
         kagami.teleport(kagami.find("hero"), { position = START })

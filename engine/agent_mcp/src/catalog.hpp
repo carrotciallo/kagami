@@ -34,6 +34,7 @@ enum class Handler : std::uint8_t {
     Raycast,
     Sweep,
     Overlap,
+    FindPath,
     Contacts,
     AudioVoices,
     Capture,

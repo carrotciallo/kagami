@@ -12,6 +12,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -91,6 +92,23 @@ struct Game {
         }
     }
 
+    [[nodiscard]] Entity named(std::string_view name) const {
+        Entity found;
+        world.registry().each<const Name>([&](Entity entity, const Name& other) {
+            if (std::string_view(other.value.data()) == name) {
+                found = entity;
+            }
+        });
+        return found;
+    }
+
+    /// Horizontal meters from the companion to the hero.
+    [[nodiscard]] double lag() const {
+        const Vec3d hero = world.registry().get<Transform>(named("hero"))->position;
+        const Vec3d companion = world.registry().get<Transform>(named("companion"))->position;
+        return std::hypot(hero.x - companion.x, hero.z - companion.z);
+    }
+
     [[nodiscard]] double value(std::size_t slot) const {
         const auto read =
             world.readUiValue(UiBindingSource::Luau, "director", std::to_string(slot));
@@ -118,7 +136,10 @@ TEST_CASE("P-diorama: a minute of recorded input plays the game to its end") {
         while (game.world.tickIndex() < tick) {
             game.step();
             doorOpened = doorOpened || game.value(1) == game.value(2);
-            finished = finished || game.value(5) == 1.0;
+            if (!finished && game.value(5) == 1.0) {
+                finished = true;
+                CHECK(game.lag() < 2.0); // Through the door and to the bell.
+            }
         }
     };
     playTo(game.track.ticks() / 2);
