@@ -1,5 +1,5 @@
 {
-  "schema_version": 25,
+  "schema_version": 26,
   "resources": {
     "Camera": {
       "position": [9, 13, 18],
@@ -8,7 +8,15 @@
       "ev100": 13.2
     },
     "Environment": {"mode": "Atmosphere"},
-    "AudioMix": {"music": 0.7}
+    "AudioMix": {"music": 0.7},
+    "Navigation": {
+      "active": 1,
+      "boundsMin": [-8, -1, -8.2],
+      "boundsMax": [8, 5, 6],
+      "agentRadius": 0.2,
+      "agentHeight": 1.0,
+      "cellSize": 0.1
+    }
   },
   "entities": [
     {
@@ -17,7 +25,7 @@
         "Name": {"value": "hero"},
         "Transform": {"position": [-1.5, 0.0, 4.2]},
         "Model": {"asset": "a769e9cc-979d-5184-b0c0-5b1a27ad0674"},
-        "Character": {"radius": 0.26, "halfHeight": 0.5, "reportContacts": 1},
+        "Character": {"radius": 0.26, "halfHeight": 0.5, "reportContacts": 1, "collidesWith": 1},
         "CharacterInput": {},
         "AnimationGraph": {"graph": "236db9ba-d0c2-55e2-a1b3-50bd2a101313", "rootMotion": 1},
         "FootIk": {},
@@ -293,6 +301,29 @@
         "Transform": {"position": [0.0, 2.0, -7.2]},
         "RigidBody": {"motion": "Static", "halfExtents": [1.4, 1, 0.8], "role": "Sensor"},
         "Script": {"name": "94faf31d-3c36-5b22-b615-cc725e79571c"}
+      }
+    },
+    {
+      "id": 28,
+      "components": {
+        "Name": {"value": "companion"},
+        "Transform": {"position": [-2.6, 0.0, 4.8], "scale": [0.6, 0.6, 0.6]},
+        "Model": {"asset": "a769e9cc-979d-5184-b0c0-5b1a27ad0674"},
+        "Character": {"radius": 0.16, "halfHeight": 0.29, "groups": 2, "collidesWith": 1},
+        "CharacterInput": {},
+        "NavAgent": {},
+        "AnimationGraph": {"graph": "236db9ba-d0c2-55e2-a1b3-50bd2a101313"},
+        "Script": {"name": "d9ca24d1-73a7-5894-8704-f4ca7ebe7406"},
+        "ScriptState": {"values": [0, 0, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 3}
+      }
+    },
+    {
+      "id": 29,
+      "components": {
+        "Name": {"value": "doorway"},
+        "Transform": {"position": [0.0, 2.2, -5.7]},
+        "NavBlocker": {"halfExtents": [0.8, 1.2, 0.2]}
       }
     }
   ]

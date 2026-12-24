@@ -1,5 +1,5 @@
 {
-  "schema_version": 25,
+  "schema_version": 26,
   "resources": {
     "Camera": {
       "position": [4, 9, 14],
@@ -8,7 +8,15 @@
       "ev100": 6.5
     },
     "Environment": {"radiance": [9, 11, 15]},
-    "AudioMix": {"music": 0.7}
+    "AudioMix": {"music": 0.7},
+    "Navigation": {
+      "active": 1,
+      "boundsMin": [-6, -1, -4.7],
+      "boundsMax": [6, 4, 4.7],
+      "agentRadius": 0.2,
+      "agentHeight": 1.0,
+      "cellSize": 0.1
+    }
   },
   "entities": [
     {
