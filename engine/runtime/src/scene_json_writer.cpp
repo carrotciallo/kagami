@@ -6,6 +6,7 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/core/json.hpp>
 #include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <array>
@@ -81,8 +82,7 @@ yyjson_mut_val* writeElement(yyjson_mut_doc* doc, const FieldInfo& field,
     }
     case FieldKind::String64: {
         const auto text = load<std::array<char, 64>>(src);
-        const std::string_view view(text.data(), text.size());
-        return yyjson_mut_strncpy(doc, text.data(), std::min(view.find('\0'), view.size()));
+        return yyjson_mut_strncpy(doc, text.data(), textOf(text).size());
     }
     case FieldKind::Enum: {
         const auto value = load<std::uint32_t>(src);

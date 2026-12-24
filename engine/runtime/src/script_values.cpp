@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "script_values.hpp"
 
+#include <kagami/runtime/world.hpp>
+
 #include <lua.h>
 
 #include <array>
@@ -154,7 +156,7 @@ void pushElement(lua_State* state, const FieldInfo& field, std::span<const std::
     if (field.kind == FieldKind::String64) {
         std::array<char, 64> text{};
         std::memcpy(text.data(), p.data(), text.size());
-        lua_pushlstring(state, text.data(), strnlen(text.data(), text.size()));
+        lua_pushlstring(state, text.data(), textOf(text).size());
         return;
     }
     if (field.kind == FieldKind::Enum) {

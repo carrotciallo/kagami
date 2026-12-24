@@ -162,12 +162,7 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
                                   [](const AudioSource& s) { return validateAudioSource(s); });
     }
     KAGAMI_ASSERT(id == kComponentId<ScriptState>, "validateWrite of a non-writable component");
-    return check<ScriptState>(bytes, [](const ScriptState& s) -> Result<void> {
-        if (!std::ranges::all_of(s.values, [](double v) { return std::isfinite(v); })) {
-            return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
-        }
-        return {};
-    });
+    return check<ScriptState>(bytes, [](const ScriptState& s) { return validateScriptState(s); });
 }
 
 ScriptHost& hostOf(lua_State* state) {
@@ -215,7 +210,7 @@ void readMembers(lua_State* state, int index, const char* what,
 }
 
 std::string_view nameOf(const Script& script) noexcept {
-    return {script.name.data(), strnlen(script.name.data(), script.name.size())};
+    return textOf(script.name);
 }
 
 std::optional<Guid> scriptAsset(const Script& script) noexcept {

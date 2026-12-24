@@ -26,6 +26,8 @@ namespace kagami::runtime {
 /// The view, lens and shutter ranges, at the scene boundary and SetCamera.
 [[nodiscard]] Result<void> validateCamera(const Camera& camera);
 [[nodiscard]] Result<void> validateSpin(const Spin& spin);
+/// Every value is finite.
+[[nodiscard]] Result<void> validateScriptState(const ScriptState& state);
 /// Spin rotates the Transform but never the physics pose, so it needs an entity without physics
 /// or a kinematic body (synced to Jolt every tick).
 [[nodiscard]] Result<void> validateSpinBody(const RigidBody* body, const Character* character);

@@ -9,12 +9,12 @@
 
 #include <kagami/audio/mixer.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <string>
 #include <string_view>
@@ -181,24 +181,15 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
                 }
                 return validateJoint(joint);
             }),
-        checkComponent<Script>(
-            registry, entity, "Script",
-            [](const Script& script) -> Result<void> {
-                if (validScriptName(std::string_view(
-                        script.name.data(), strnlen(script.name.data(), script.name.size())))) {
-                    return {};
-                }
-                return makeError(ErrorCode::InvalidArgument,
-                                 "names are 1-63 bytes of [A-Za-z0-9_.-]");
-            }),
-        checkComponent<ScriptState>(
-            registry, entity, "ScriptState",
-            [](const ScriptState& state) -> Result<void> {
-                if (std::ranges::all_of(state.values, [](double v) { return std::isfinite(v); })) {
-                    return {};
-                }
-                return makeError(ErrorCode::InvalidArgument, "values must be finite");
-            }),
+        checkComponent<Script>(registry, entity, "Script",
+                               [](const Script& script) -> Result<void> {
+                                   if (validScriptName(textOf(script.name))) {
+                                       return {};
+                                   }
+                                   return makeError(ErrorCode::InvalidArgument,
+                                                    "names are 1-63 bytes of [A-Za-z0-9_.-]");
+                               }),
+        checkComponent<ScriptState>(registry, entity, "ScriptState", validateScriptState),
     };
     for (const Result<void>& check : checks) {
         if (!check) {
@@ -445,6 +436,13 @@ Result<void> validateSpin(const Spin& spin) {
     if (!std::isfinite(axisLength) || std::abs(axisLength - 1.0F) > 1e-3F ||
         !std::isfinite(spin.radiansPerSecond)) {
         return makeError(ErrorCode::InvalidArgument, "spin needs a unit axis and a finite rate");
+    }
+    return {};
+}
+
+Result<void> validateScriptState(const ScriptState& state) {
+    if (!std::ranges::all_of(state.values, [](double v) { return std::isfinite(v); })) {
+        return makeError(ErrorCode::InvalidArgument, "script state values must be finite");
     }
     return {};
 }

@@ -255,6 +255,18 @@ void settle(AnimationGraph& component) noexcept {
     component.previousWeights = component.weights;
 }
 
+void settlePlayback(Registry& registry, Entity entity) noexcept {
+    if (auto* animator = registry.get<Animator>(entity); animator != nullptr) {
+        animator->previousTime = animator->time;
+    }
+    if (auto* graph = registry.get<AnimationGraph>(entity); graph != nullptr) {
+        settle(*graph);
+    }
+    if (auto* rig = registry.get<CameraRig>(entity); rig != nullptr) {
+        rig->settled = 0;
+    }
+}
+
 void advanceGraphs(Registry& registry, const SimulationLibrary* library) {
     registry.each<AnimationGraph>([&](Entity entity, AnimationGraph& component) {
         const MotionGraph* graph = library->findMotionGraph(component.graph);

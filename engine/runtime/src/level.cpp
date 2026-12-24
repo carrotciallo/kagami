@@ -8,7 +8,6 @@
 #include "validation.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -59,9 +58,10 @@ template <typename T>
                 return std::unexpected(valid.error());
             }
         }
-        if (entity.state &&
-            !std::ranges::all_of(entity.state->values, [](double v) { return std::isfinite(v); })) {
-            return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+        if (entity.state) {
+            if (auto valid = validateScriptState(*entity.state); !valid) {
+                return valid;
+            }
         }
     }
     std::vector<std::uint32_t> keys = state.removed;

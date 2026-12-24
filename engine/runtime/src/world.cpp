@@ -161,15 +161,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         return std::unexpected(loaded.error());
     }
     for (const Entity entity : initial.entities()) {
-        if (auto* animator = initial.get<Animator>(entity); animator != nullptr) {
-            animator->previousTime = animator->time;
-        }
-        if (auto* graph = initial.get<AnimationGraph>(entity); graph != nullptr) {
-            settle(*graph);
-        }
-        if (auto* rig = initial.get<CameraRig>(entity); rig != nullptr) {
-            rig->settled = 0;
-        }
+        settlePlayback(initial, entity);
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
             continue;
