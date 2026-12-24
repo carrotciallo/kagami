@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 namespace kagami::renderer {
 
@@ -36,12 +37,14 @@ DisplayTransform drtPreset(DrtPreset preset, DrtLook look, double displayPeakNit
 }
 
 Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transform, bool hdr) {
-    const auto found = std::ranges::find_if(aces, [&](const AcesBuffer& entry) {
-        return entry.peakNits == transform.peakNits && entry.limiting == transform.limiting &&
-               entry.hdr == hdr;
+    auto* const found = std::ranges::find_if(aces, [&](const AcesBuffer& entry) {
+        return entry.buffer.isValid() && entry.peakNits == transform.peakNits &&
+               entry.limiting == transform.limiting && entry.hdr == hdr;
     });
     if (found != aces.end()) {
-        return device->bufferAddress(found->buffer);
+        const auto address = device->bufferAddress(found->buffer);
+        std::rotate(aces.begin(), found, std::next(found));
+        return address;
     }
     auto buffer = device->createBuffer(rhi::BufferDesc{.size = sizeof(gpu::AcesParams),
                                                        .usage = rhi::BufferUsage::Storage,
@@ -55,7 +58,10 @@ Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transfo
     const gpu::AcesParams params = detail::makeAcesParams(transform.peakNits, transform.limiting,
                                                           hdr ? color::kRec2020 : color::kRec709);
     std::memcpy(device->mappedBytes(*buffer).data(), &params, sizeof(params));
-    aces.push_back({transform.peakNits, transform.limiting, hdr, *buffer});
+    // Eviction must respect in-flight frames that still read the old device address.
+    device->destroyBuffer(aces.back().buffer);
+    std::move_backward(aces.begin(), std::prev(aces.end()), aces.end());
+    aces.front() = {transform.peakNits, transform.limiting, hdr, *buffer};
     return device->bufferAddress(*buffer);
 }
 
