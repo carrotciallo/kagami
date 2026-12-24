@@ -115,6 +115,9 @@ public:
     /// their model). findImage keeps returning it until reload publishes a changed artifact.
     [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
                                                       const Guid& guid);
+    /// The bytes of a cooked asset, for who decodes them (fonts and images of the UI).
+    [[nodiscard]] Result<std::vector<std::byte>> read(const Guid& guid,
+                                                      cooked::AssetType type) const;
     /// Reads a cooked sound. The library does not keep it.
     [[nodiscard]] Result<std::shared_ptr<const audio::Sound>> loadSound(const Guid& guid) const;
     [[nodiscard]] Result<SoundCue> loadSoundCue(const Guid& guid) const;

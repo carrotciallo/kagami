@@ -134,8 +134,10 @@ struct TextLayout {
 
 /// Lay out UTF-8 into lines in a box of maxWidth pixels. A single oversized grapheme is
 /// allowed to overflow. Explicit separators are honored; trailing separators yield an empty line.
+/// Text of more than `maxLines` lines (0: any number) ends in an ellipsis on the last of them, in
+/// the font before the cut.
 Result<TextLayout> layoutParagraph(const FontLibrary& fonts, std::span<const FontId> fallback,
                                    std::span<const TextStyleRun> styleRuns, std::string_view text,
-                                   float maxWidth, TextAlign align);
+                                   float maxWidth, TextAlign align, std::size_t maxLines = 0);
 
 } // namespace kagami::render_2d

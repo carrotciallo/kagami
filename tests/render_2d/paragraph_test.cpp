@@ -171,3 +171,72 @@ TEST_CASE("Paragraph rejects invalid UTF-8 and a style split inside a codepoint"
                                      r2d::TextAlign::Start)
                     .has_value());
 }
+
+TEST_CASE("A cut paragraph ends in an ellipsis that fits") {
+    const auto cut = [](std::string_view text, float width, std::size_t lines = 1) {
+        auto result = r2d::layoutParagraph(fonts().library, fonts().chain, {}, text, width,
+                                           r2d::TextAlign::Start, lines);
+        REQUIRE(result.has_value());
+        REQUIRE(result->lines.size() <= lines);
+        CHECK(result->lines.back().width <= width);
+        return *result;
+    };
+    const auto ellipsis = [](r2d::FontId font) {
+        const std::array chain{font};
+        const auto shaped = r2d::shapeLine(fonts().library, chain, "\u2026", 16.0F);
+        REQUIRE(shaped.has_value());
+        return shaped->glyphs[0].glyph;
+    };
+
+    SUBCASE("only when the text does not fit") {
+        CHECK(cut("cat dog", 200.0F).lines[0].endByte == 7);
+        CHECK(cut("cat dog", 200.0F).lines[0].glyphs.size() == 7);
+        CHECK(cut("cat\n", 200.0F).lines[0].glyphs.size() == 3);
+    }
+    SUBCASE("inside a word, at the last cluster that leaves room") {
+        const auto line = cut("cat wonderful", 80.0F).lines[0];
+        CHECK(line.endByte > 5);
+        CHECK(line.endByte < 13);
+        CHECK(line.glyphs.back().glyph.glyph == ellipsis(fonts().latin));
+        CHECK(line.glyphs.back().glyph.cluster == line.endByte);
+        const auto longer = fonts().layout(
+            std::string("cat wonderful").substr(0, line.endByte + 1) + "\u2026", 1000.0F);
+        CHECK(longer.lines[0].width > 80.0F);
+        CHECK(line.carets.back().byteOffset == line.endByte);
+    }
+    SUBCASE("without the space before the cut") {
+        const float width = fonts().layout("cat \u2026", 1000.0F).lines[0].width;
+        CHECK(cut("cat wonderful", width).lines[0].endByte == 3);
+    }
+    SUBCASE("on the last line, and before a hard break") {
+        const auto two = cut("cat dog cat dog cat dog", 75.0F, 2);
+        REQUIRE(two.lines.size() == 2);
+        CHECK(two.lines[0].endByte == 8);
+        CHECK(two.lines[1].beginByte == 8);
+        CHECK(two.lines[1].glyphs.back().glyph.glyph == ellipsis(fonts().latin));
+        const auto hard = cut("cat\ndog", 200.0F).lines[0];
+        CHECK(hard.endByte == 3);
+        CHECK(hard.glyphs.size() == 4);
+    }
+    SUBCASE("in the font of the cut") {
+        const auto line = cut("训练室训练室训练室", 80.0F).lines[0];
+        CHECK(line.glyphs.back().glyph.font == fonts().chinese);
+        CHECK(line.glyphs.back().glyph.glyph == ellipsis(fonts().chinese));
+    }
+    SUBCASE("at the logical end of bidirectional text") {
+        constexpr std::string_view kHebrew = "שלום עולם שלום עולם";
+        const auto rtl = cut(kHebrew, 80.0F).lines[0];
+        CHECK(rtl.glyphs.front().glyph.cluster == rtl.endByte); // Leftmost.
+        CHECK((static_cast<unsigned char>(kHebrew[rtl.endByte]) & 0xC0U) != 0x80U);
+        const auto ltr = cut("a שלום עולם שלום", 80.0F).lines[0];
+        CHECK(ltr.glyphs.back().glyph.cluster == ltr.endByte); // Rightmost, as the text is LTR.
+    }
+    SUBCASE("alone when nothing else fits") {
+        auto result = r2d::layoutParagraph(fonts().library, fonts().chain, {}, "cat dog", 1.0F,
+                                           r2d::TextAlign::Start, 1);
+        REQUIRE(result.has_value());
+        REQUIRE(result->lines.size() == 1);
+        CHECK(result->lines[0].endByte == 0);
+        CHECK(result->lines[0].glyphs.size() == 1);
+    }
+}

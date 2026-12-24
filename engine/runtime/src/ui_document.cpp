@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/guid.hpp>
 #include <kagami/core/json.hpp>
 #include <kagami/runtime/ui_document.hpp>
 
 #include <cmath>
 #include <format>
 #include <limits>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -159,6 +161,63 @@ Result<void> paint(Value val, const std::string& path, UiPaint& out) {
     return {};
 }
 
+Result<void> readImage(Value val, const std::string& path, UiNodeDesc& desc) {
+    if (auto r = optional(val, path, "image",
+                          [&desc](Value field, const std::string& at) -> Result<void> {
+                              const auto guid = yyjson_is_str(field) ? parseGuid(stringView(field))
+                                                                     : std::optional<Guid>{};
+                              if (!guid || guid->isNull()) {
+                                  return invalid(at, "expected the GUID of a texture");
+                              }
+                              desc.image = toString(*guid);
+                              return {};
+                          });
+        !r) {
+        return r;
+    }
+    return optional(val, path, "slice", [&desc](Value field, const std::string& at) {
+        std::array<float, 4> edges{};
+        if (yyjson_arr_size(field) != edges.size()) {
+            return Result<void>(invalid(at, "expected [left, top, right, bottom]"));
+        }
+        return array(field, at,
+                     [&edges, i = std::size_t{0}](Value edge, const std::string& edgePath) mutable {
+                         return number(edge, edgePath, edges.at(i++), 0.0F, 16384.0F);
+                     })
+            .transform([&] { desc.slice = {edges[0], edges[1], edges[2], edges[3]}; });
+    });
+}
+
+/// "overflow" and "maxLines".
+Result<void> readCut(Value val, const std::string& path, UiNodeDesc& desc) {
+    bool ellipsis = false;
+    if (auto r = optional(val, path, "overflow",
+                          [&ellipsis](Value field, const std::string& at) {
+                              return choice(field, at, ellipsis,
+                                            {{"wrap", false}, {"ellipsis", true}});
+                          });
+        !r) {
+        return r;
+    }
+    if (ellipsis && desc.kind != UiKind::Text && desc.kind != UiKind::Button) {
+        return invalid(path + ".overflow", "an ellipsis requires a text or button");
+    }
+    desc.maxLines = ellipsis ? 1 : 0;
+    return optional(val, path, "maxLines",
+                    [&desc, ellipsis](Value field, const std::string& at) -> Result<void> {
+                        constexpr std::uint64_t kMost = 1000;
+                        if (!ellipsis) {
+                            return invalid(at, R"(requires "overflow": "ellipsis")");
+                        }
+                        if (!yyjson_is_uint(field) || yyjson_get_uint(field) == 0 ||
+                            yyjson_get_uint(field) > kMost) {
+                            return invalid(at, "expected a whole number from 1 to 1000");
+                        }
+                        desc.maxLines = static_cast<std::uint32_t>(yyjson_get_uint(field));
+                        return {};
+                    });
+}
+
 /// The parts of a node that only change how it looks, and the text size.
 Result<void> readLook(Value val, const std::string& path, UiNodeDesc& desc) {
     if (auto r = optional(
@@ -181,9 +240,10 @@ Result<void> readLook(Value val, const std::string& path, UiNodeDesc& desc) {
         !r) {
         return r;
     }
-    return optional(val, path, "image", [&desc](Value field, const std::string& at) {
-        return readString(field, at, desc.image);
-    });
+    if (auto r = readImage(val, path, desc); !r) {
+        return r;
+    }
+    return readCut(val, path, desc);
 }
 
 Result<void> absoluteStyle(Value item, const std::string& path, UiStyle& out) {
@@ -268,9 +328,10 @@ using Nodes = std::map<std::string, NodeMeta, std::less<>>;
 
 Result<void> readNode(Value val, const std::string& path, UiDocumentNode& out, Nodes& ids) {
     if (auto r = object(val, path,
-                        {"kind", "id", "style", "width", "height", "text", "textKey", "textAlign",
-                         "purpose", "value", "rowHeight", "neighbors", "children", "paint",
-                         "textColor", "textSize", "image"});
+                        {"kind",     "id",        "style",     "width",    "height",    "text",
+                         "textKey",  "textAlign", "purpose",   "value",    "rowHeight", "neighbors",
+                         "children", "paint",     "textColor", "textSize", "image",     "slice",
+                         "font",     "overflow",  "maxLines"});
         !r) {
         return r;
     }
@@ -295,6 +356,12 @@ Result<void> readNode(Value val, const std::string& path, UiDocumentNode& out, N
                           [&out](Value field, const std::string& at) {
                               return readString(field, at, out.textKey);
                           });
+        !r) {
+        return r;
+    }
+    if (auto r = optional(
+            val, path, "font",
+            [&out](Value field, const std::string& at) { return readString(field, at, out.font); });
         !r) {
         return r;
     }

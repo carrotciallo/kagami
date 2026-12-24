@@ -3,23 +3,32 @@
 
 #include <kagami/runtime/actions.hpp>
 #include <kagami/runtime/ui_document.hpp>
+#include <kagami/runtime/ui_fonts.hpp>
 
 #include <set>
 
+namespace kagami::render_2d {
+class QuadBatcher;
+} // namespace kagami::render_2d
+
 namespace kagami::runtime {
 
+class AssetLibrary;
 class World;
 
 /// A live UI document. The UI tree is not simulation state and is not needed during replay.
 class UiRuntime {
 public:
-    [[nodiscard]] static Result<UiRuntime> load(std::string_view json,
-                                                const render_2d::FontLibrary& fonts,
-                                                std::span<const render_2d::FontId> fallback,
+    /// The fonts outlive the UI and stay where they are.
+    [[nodiscard]] static Result<UiRuntime> load(std::string_view json, const UiFonts& fonts,
                                                 const ActionMap& actions);
 
     [[nodiscard]] const render_2d::UiTree& tree() const noexcept { return tree_; }
+    /// Changes the strings and the font chain.
     void setLocale(std::string_view locale);
+    /// Gives `batcher` the images of the document that it does not have yet, before the first
+    /// draw. One that cannot be read is logged and shows as magenta.
+    void loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& batcher) const;
     /// Call before exposing geometry; resize events also update the viewport.
     void layout(platform::ResizeEvent viewport) { tree_.layout(viewport); }
     [[nodiscard]] Result<void> syncBindings(const World& world);
@@ -44,13 +53,14 @@ private:
         std::uint64_t timestampNs = 0;
         render_2d::UiEvent event;
     };
-    UiRuntime(UiDocument document, render_2d::UiTree tree);
+    UiRuntime(UiDocument document, const UiFonts& fonts, render_2d::UiTree tree);
     void collect(std::uint64_t timestampNs);
     [[nodiscard]] Result<void> writeBinding(World& world, const render_2d::UiEvent& event) const;
     [[nodiscard]] Result<void> dispatchEvent(World& world, const ActionMap& map,
                                              const render_2d::UiEvent& event,
                                              ActionState& actions) const;
 
+    const UiFonts* fonts_;
     std::string defaultLocale_;
     std::map<std::string, UiStringTable, std::less<>> locales_;
     std::vector<UiBinding> bindings_;

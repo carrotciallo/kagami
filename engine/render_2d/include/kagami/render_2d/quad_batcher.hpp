@@ -9,6 +9,7 @@
 #include <kagami/platform/window.hpp>
 #include <kagami/render_2d/frame_uploads.hpp>
 #include <kagami/render_2d/glyph_atlas.hpp>
+#include <kagami/render_2d/image_store.hpp>
 #include <kagami/render_2d/text.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
 #include <kagami/render_graph/render_graph.hpp>
@@ -34,6 +35,9 @@ public:
     QuadBatcher& operator=(const QuadBatcher&) = delete;
     QuadBatcher(QuadBatcher&&) = delete;
     QuadBatcher& operator=(QuadBatcher&&) = delete;
+
+    /// The images that UiTree::draw() finds by name.
+    [[nodiscard]] ImageStore& images() noexcept { return images_; }
 
     /// Starts a new UI frame: drops every quad and the clip rectangle, and packs finished glyphs.
     void clear();
@@ -63,7 +67,7 @@ public:
 
 private:
     QuadBatcher(rhi::Device& device, GlyphAtlas* glyphs)
-        : device_(&device), glyphs_(glyphs), uploads_(device, "ui_quads") {}
+        : device_(&device), glyphs_(glyphs), uploads_(device, "ui_quads"), images_(device) {}
     void add(const UiRect& rect, gpu::UiQuad quad, std::uint32_t kind);
     void addGlyph(const LayoutGlyph& glyph, float x, float baseline, gpu::UiQuad quad,
                   std::uint32_t kind);
@@ -89,6 +93,7 @@ private:
     rhi::PipelineHandle pipeline_;
     rhi::SamplerHandle sampler_;
     FrameUploads uploads_; ///< The clip rectangles, the quads, then new glyph images.
+    ImageStore images_;
     std::vector<gpu::UiClip> clips_;
     std::vector<gpu::UiQuad> quads_; ///< Glyph quads hold their page in `texture`.
     std::vector<Page> pages_;        ///< Parallel to the atlas pages.

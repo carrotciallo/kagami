@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "texture_format.hpp"
+
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
+#include <kagami/render_2d/quad_batcher.hpp>
+#include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/ui_runtime.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -32,6 +37,20 @@ std::vector<NodeRef> flatten(const UiDocumentNode& root) {
     return nodes;
 }
 
+/// The description of a node with its font.
+Result<UiNodeDesc> describe(const NodeRef& ref, const UiFonts& fonts) {
+    UiNodeDesc desc = ref.node->desc;
+    if (!ref.node->font.empty()) {
+        desc.font = fonts.face(ref.node->font);
+        if (!desc.font) {
+            return makeError(
+                ErrorCode::InvalidArgument,
+                std::format("{}.font: the font set has no face '{}'", ref.path, ref.node->font));
+        }
+    }
+    return desc;
+}
+
 const std::string* lookup(const std::map<std::string, UiStringTable, std::less<>>& locales,
                           std::string_view locale, const std::string& key) {
     const auto table = locales.find(locale);
@@ -50,13 +69,12 @@ void pulse(ActionState& state, ActionSlot slot) {
 
 } // namespace
 
-UiRuntime::UiRuntime(UiDocument document, render_2d::UiTree tree)
-    : defaultLocale_(std::move(document.defaultLocale)), locales_(std::move(document.locales)),
-      bindings_(std::move(document.bindings)), dispatch_(std::move(document.dispatch)),
-      tree_(std::move(tree)) {}
+UiRuntime::UiRuntime(UiDocument document, const UiFonts& fonts, render_2d::UiTree tree)
+    : fonts_(&fonts), defaultLocale_(std::move(document.defaultLocale)),
+      locales_(std::move(document.locales)), bindings_(std::move(document.bindings)),
+      dispatch_(std::move(document.dispatch)), tree_(std::move(tree)) {}
 
-Result<UiRuntime> UiRuntime::load(std::string_view json, const render_2d::FontLibrary& fonts,
-                                  std::span<const render_2d::FontId> fallback,
+Result<UiRuntime> UiRuntime::load(std::string_view json, const UiFonts& fonts,
                                   const ActionMap& actions) {
     auto document = parseUiDocument(json);
     if (!document) {
@@ -74,12 +92,16 @@ Result<UiRuntime> UiRuntime::load(std::string_view json, const render_2d::FontLi
         }
     }
     const auto nodes = flatten(document->root);
-    render_2d::UiTree tree(fonts, fallback, static_cast<std::uint32_t>(nodes.size()));
+    render_2d::UiTree tree(fonts.library(), {}, static_cast<std::uint32_t>(nodes.size()));
     std::vector<render_2d::UiNodeId> ids;
     ids.reserve(nodes.size());
     for (const auto& ref : nodes) {
+        auto desc = describe(ref, fonts);
+        if (!desc) {
+            return std::unexpected(desc.error());
+        }
         const auto id =
-            tree.add(ids.empty() ? render_2d::UiNodeId{} : ids[ref.parent], ref.node->desc);
+            tree.add(ids.empty() ? render_2d::UiNodeId{} : ids[ref.parent], std::move(*desc));
         if (!id) {
             return makeError(id.error().code, std::format("{}: {}", ref.path, id.error().message));
         }
@@ -99,13 +121,14 @@ Result<UiRuntime> UiRuntime::load(std::string_view json, const render_2d::FontLi
             }
         }
     }
-    UiRuntime ui(std::move(*document), std::move(tree));
+    UiRuntime ui(std::move(*document), fonts, std::move(tree));
     ui.localized_ = std::move(localized);
     ui.setLocale(ui.defaultLocale_);
     return ui;
 }
 
 void UiRuntime::setLocale(std::string_view locale) {
+    tree_.setFallback(fonts_->chain(locale));
     for (const auto& [id, key] : localized_) {
         const auto* text = lookup(locales_, locale, key);
         if (text == nullptr) {
@@ -115,6 +138,27 @@ void UiRuntime::setLocale(std::string_view locale) {
             }
         }
         tree_.setText(id, text == nullptr ? key : *text);
+    }
+}
+
+void UiRuntime::loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& batcher) const {
+    for (const render_2d::UiNodeId id : tree_.nodes()) {
+        const std::string& name = tree_.describe(id)->image;
+        if (name.empty() || batcher.images().find(name) != nullptr) {
+            continue;
+        }
+        const auto loaded =
+            assets.read(parseGuid(name).value_or(Guid{}), cooked::AssetType::Texture)
+                .and_then([](const auto& bytes) { return readKtx2(bytes); })
+                .and_then([&](const Ktx2Image& image) {
+                    return batcher.images().add(name, {.width = image.width,
+                                                       .height = image.height,
+                                                       .format = formatOf(image.format),
+                                                       .mips = image.levels});
+                });
+        if (!loaded) {
+            logWarn("UI image of '{}': {}", tree_.describe(id)->id, loaded.error().message);
+        }
     }
 }
 

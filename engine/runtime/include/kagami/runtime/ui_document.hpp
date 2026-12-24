@@ -17,6 +17,7 @@ namespace kagami::runtime {
 struct UiDocumentNode {
     render_2d::UiNodeDesc desc;
     std::string textKey;
+    std::string font; ///< A face of the font set, tried before the chain of the locale.
     std::array<std::string, 4> neighbors;
     std::vector<UiDocumentNode> children;
 };

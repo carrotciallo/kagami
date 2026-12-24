@@ -23,7 +23,7 @@ constexpr std::size_t kMaxQuads =
     std::size_t{rhi::kMaxMeshTaskGroupsX} * std::size_t{gpu::kUiQuadsPerGroup};
 constexpr std::size_t kMaxClips = std::size_t{1} << 24U; // UiQuad::kindClip bits 8-31
 constexpr float kUnbounded = std::numeric_limits<float>::max();
-/// Between frames, a glyph page waits for the fragment shader to read it.
+/// Between frames, glyph pages and images wait for the fragment shader to read them.
 constexpr rg::ResourceState kPageRead{.access = rg::Access::SampledRead,
                                       .stages = rg::ShaderStages::Fragment};
 constexpr gpu::UiClip kNoClip{.min = {-kUnbounded, -kUnbounded}, .max = {kUnbounded, kUnbounded}};
@@ -290,9 +290,10 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
                                .quadCount = static_cast<std::uint32_t>(quads_.size()),
                                .sampler = device_->samplerIndex(sampler_)};
     const rg::BufferId buffer = graph.importBuffer(frameBuffer, rg::ImportDesc{.name = "ui_quads"});
-    std::vector<rg::TextureId> uploaded;
+    std::vector<rg::TextureId> uploaded = images_.upload(graph);
     if (!uploads.empty()) {
-        uploaded = uploadGlyphs(graph, buffer, clips.size() + quadBytes);
+        const auto pages = uploadGlyphs(graph, buffer, clips.size() + quadBytes);
+        uploaded.insert(uploaded.end(), pages.begin(), pages.end());
     }
     auto pass = graph.addPass(
         "ui_quads", rhi::QueueType::Graphics, [this, params, target](rg::PassContext& c) {
@@ -306,9 +307,9 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
             c.commands().endRendering();
         });
     pass.read(buffer, rg::Access::StorageRead, rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
-    for (const rg::TextureId page : uploaded) {
-        pass.read(page, rg::Access::SampledRead, rg::ShaderStages::Fragment);
-        graph.exportTexture(page, kPageRead);
+    for (const rg::TextureId texture : uploaded) {
+        pass.read(texture, rg::Access::SampledRead, rg::ShaderStages::Fragment);
+        graph.exportTexture(texture, kPageRead);
     }
     return pass.write(target, rg::Access::ColorAttachmentWrite);
 }

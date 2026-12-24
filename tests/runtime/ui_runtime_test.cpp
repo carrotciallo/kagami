@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "ui_font_fixture.hpp"
+
 #include <kagami/core/jobs.hpp>
 #include <kagami/runtime/replay.hpp>
 #include <kagami/runtime/ui_runtime.hpp>
@@ -89,8 +91,8 @@ void click(UiRuntime& ui, ActionMapper& mapper, std::string_view node, std::uint
 Session recordUi(platform::ResizeEvent viewport, JobSystem* jobs) {
     auto world = makeWorld(jobs);
     auto mapper = makeMapper();
-    const render_2d::FontLibrary fonts;
-    auto ui = UiRuntime::load(kMenu, fonts, {}, mapper.map());
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kMenu, fonts, mapper.map());
     REQUIRE(ui.has_value());
     REQUIRE(ui->syncBindings(world).has_value());
     ui->push(mapper, platform::WindowEvent{1, viewport});
@@ -125,8 +127,8 @@ Session recordUi(platform::ResizeEvent viewport, JobSystem* jobs) {
 TEST_CASE("UI model refresh and locale changes only affect display") {
     auto world = makeWorld();
     auto mapper = makeMapper();
-    const render_2d::FontLibrary fonts;
-    auto ui = UiRuntime::load(kMenu, fonts, {}, mapper.map());
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kMenu, fonts, mapper.map());
     REQUIRE(ui.has_value());
     const auto get = [&](std::string_view id) { return ui->tree().describe(ui->tree().find(id)); };
     REQUIRE(ui->syncBindings(world).has_value());
@@ -149,10 +151,10 @@ TEST_CASE("UI model refresh and locale changes only affect display") {
 }
 
 TEST_CASE("UI rejects an unresolved action name before creating a tree") {
-    const render_2d::FontLibrary fonts;
+    const UiFonts fonts;
     const auto map = ActionMap::create({});
     REQUIRE(map.has_value());
-    const auto ui = UiRuntime::load(kMenu, fonts, {}, *map);
+    const auto ui = UiRuntime::load(kMenu, fonts, *map);
     REQUIRE_FALSE(ui.has_value());
     CHECK(ui.error().message.starts_with("$.dispatch[0]"));
 }
@@ -171,8 +173,8 @@ TEST_CASE("UI handler failure keeps the other dispatches and the sampled action 
 })";
     auto world = makeWorld();
     auto mapper = makeMapper();
-    const render_2d::FontLibrary fonts;
-    auto ui = UiRuntime::load(kBroken, fonts, {}, mapper.map());
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kBroken, fonts, mapper.map());
     REQUIRE(ui.has_value());
     ui->push(mapper, platform::WindowEvent{1, platform::ResizeEvent{320, 240, 1.0}});
     click(*ui, mapper, "go", 12);
@@ -226,8 +228,8 @@ TEST_CASE("Typing in a text field stays from gameplay, and held keys still relea
                             .bindings = {KeyBinding{KeyCode::W}, KeyBinding{KeyCode::LeftShift}}}});
     REQUIRE(map.has_value());
     ActionMapper mapper(std::move(*map));
-    const render_2d::FontLibrary fonts;
-    auto ui = UiRuntime::load(kForm, fonts, {}, mapper.map());
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kForm, fonts, mapper.map());
     REQUIRE(ui.has_value());
     std::uint64_t now = 1;
     ui->push(mapper, platform::WindowEvent{now, platform::ResizeEvent{320, 240, 1.0}});
@@ -259,6 +261,54 @@ TEST_CASE("Typing in a text field stays from gameplay, and held keys still relea
     CHECK(key(KeyCode::W, false)); // Its press went to the field.
     CHECK_FALSE(key(KeyCode::W, true));
     CHECK(forward());
+}
+
+TEST_CASE("UI text uses the font chain of the locale and the face of its node") {
+    constexpr std::string_view kTitles = R"({
+        "defaultLocale":"en",
+        "locales":{"en":{"title":"A\u8bad"},"zh":{"title":"A\u8bad"}},
+        "root":{"kind":"box","id":"root","children":[
+            {"kind":"text","id":"plain","textKey":"title"},
+            {"kind":"text","id":"named","textKey":"title","font":"chinese"},
+            {"kind":"box","id":"row","width":160,"style":{"direction":"row","maxWidth":160},"children":[
+                {"kind":"text","id":"cut","text":"one two three four","overflow":"ellipsis",
+                 "width":1,"style":{"grow":1}},
+                {"kind":"button","id":"ok","text":"OK","width":100,"height":20}]}
+        ]}})";
+    const UiFonts fonts = test::cookedFonts();
+    const auto map = ActionMap::create({});
+    REQUIRE(map.has_value());
+    auto ui = UiRuntime::load(kTitles, fonts, *map);
+    REQUIRE(ui.has_value());
+    const auto fontOf = [&ui](std::string_view id, std::size_t glyph) {
+        const auto* text = ui->tree().textLayout(ui->tree().find(id));
+        REQUIRE(text != nullptr);
+        return text->lines.at(0).glyphs.at(glyph).glyph.font;
+    };
+    const auto latin = fonts.face("latin");
+    const auto chinese = fonts.face("chinese");
+    ui->layout({400, 200, 1.0});
+    CHECK(fontOf("plain", 0) == latin);
+    CHECK(fontOf("plain", 1) == chinese);
+    CHECK(fontOf("named", 0) == chinese);
+    const auto* cut = ui->tree().textLayout(ui->tree().find("cut"));
+    REQUIRE(cut->lines.size() == 1);
+    CHECK(cut->lines[0].width <= 60.0F); // What the button leaves.
+    CHECK(cut->lines[0].width > 30.0F);
+    CHECK(cut->lines[0].endByte < 18);
+
+    ui->setLocale("zh");
+    ui->layout({400, 200, 1.0});
+    CHECK(fontOf("plain", 0) == chinese);
+    ui->setLocale("he"); // No chain of its own.
+    ui->layout({400, 200, 1.0});
+    CHECK(fontOf("plain", 0) == latin);
+
+    const auto unknown = UiRuntime::load(
+        R"({"root":{"kind":"box","id":"root","children":[{"kind":"text","id":"t","font":"bold"}]}})",
+        fonts, *map);
+    REQUIRE_FALSE(unknown.has_value());
+    CHECK(unknown.error().message.starts_with("$.root.children[0].font:"));
 }
 
 } // namespace kagami::runtime

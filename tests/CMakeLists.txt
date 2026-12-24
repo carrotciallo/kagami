@@ -107,8 +107,9 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph_test.cpp tools/cook_timeline_test.cpp tools/cook_sound_assets_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
-    tools/cook_audio_test.cpp tools/cook_script_test.cpp)
+    tools/cook_audio_test.cpp tools/cook_script_test.cpp tools/cook_font_set_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_compile_definitions(kagami_cooker_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
     PRIVATE kagami_cooker kagami_cmp_core kagami_stb kagami_ozz_offline
@@ -548,6 +549,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_ui_test.cpp
         renderer/renderer_text_test.cpp
         renderer/renderer_ui_tree_test.cpp
+        renderer/renderer_ui_image_test.cpp
         renderer/renderer_ui_budget_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
@@ -564,7 +566,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami_debug_overlay)
     endif()
     kagami_configure_target(kagami_renderer_gpu_tests)
-    target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME renderer.gpu.smoke.${_pass}
@@ -723,7 +726,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         KAGAMI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/goldens")
     kagami_configure_target(kagami_agent_mcp_gpu_tests)
     target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
+        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
     add_dependencies(kagami_agent_mcp_gpu_tests kagami_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME agent_mcp.gpu.smoke.${_pass}
@@ -1003,6 +1007,8 @@ add_test(NAME render_2d.ui COMMAND kagami_ui_tests)
 
 add_executable(kagami_ui_runtime_tests runtime/ui_document_test.cpp runtime/ui_runtime_test.cpp)
 target_link_libraries(kagami_ui_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+target_include_directories(kagami_ui_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_compile_definitions(kagami_ui_runtime_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 kagami_configure_target(kagami_ui_runtime_tests)
 add_test(NAME runtime.ui COMMAND kagami_ui_runtime_tests "--test-suite-exclude=ui-replay")
 add_test(NAME runtime.input_replay.ui COMMAND kagami_ui_runtime_tests "--test-suite=ui-replay")

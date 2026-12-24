@@ -49,13 +49,18 @@ TEST_CASE("UI document reads styles, locale strings, bindings and named dispatch
 }
 
 TEST_CASE("UI document reads the look of a node") {
-    const auto parsed =
-        parseUiDocument(R"json({"root":{"kind":"image","id":"logo","image":"logo.ktx2",
+    const auto parsed = parseUiDocument(R"json({"root":{"kind":"image","id":"logo",
+        "image":"00000000-0000-0009-0000-00000000000A","slice":[4,5,6,7],"font":"title",
         "textColor":"#0a0B0c","textSize":24,
         "paint":{"fill":"#11223344","accent":"#FFFFFF","radius":3,"borderWidth":0}}})json");
     REQUIRE(parsed.has_value());
     const auto& desc = parsed->root.desc;
-    CHECK(desc.image == "logo.ktx2");
+    CHECK(desc.image == "00000000-0000-0009-0000-00000000000a");
+    CHECK(desc.slice.left == 4.0F);
+    CHECK(desc.slice.top == 5.0F);
+    CHECK(desc.slice.right == 6.0F);
+    CHECK(desc.slice.bottom == 7.0F);
+    CHECK(parsed->root.font == "title");
     CHECK(desc.textStyle.color == 0x0A0B0CFFU);
     CHECK(desc.textStyle.pixelSize == 24.0F);
     CHECK(desc.paint.fill == 0x11223344U);
@@ -65,8 +70,26 @@ TEST_CASE("UI document reads the look of a node") {
     CHECK(desc.paint.borderWidth == 0.0F);
 }
 
+TEST_CASE("UI document cuts text with an ellipsis after one line or more") {
+    const auto parsed = parseUiDocument(R"json({"root":{"kind":"box","id":"root","children":[
+        {"kind":"text","id":"wrapped","overflow":"wrap"},
+        {"kind":"text","id":"one","overflow":"ellipsis"},
+        {"kind":"button","id":"two","overflow":"ellipsis","maxLines":2}]}})json");
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->root.children[0].desc.maxLines == 0);
+    CHECK(parsed->root.children[1].desc.maxLines == 1);
+    CHECK(parsed->root.children[2].desc.maxLines == 2);
+}
+
 TEST_CASE("UI document rejects malformed fields and unresolved references at their JSON paths") {
-    const std::array<std::pair<std::string_view, std::string_view>, 19> bad{{
+    const std::array<std::pair<std::string_view, std::string_view>, 25> bad{{
+        {R"({"root":{"kind":"image","id":"root","image":"logo.png"}})", "$.root.image:"},
+        {R"({"root":{"kind":"image","id":"root","slice":[1,2]}})", "$.root.slice:"},
+        {R"({"root":{"kind":"image","id":"root","slice":[1,2,-3,4]}})", "$.root.slice[2]:"},
+        {R"({"root":{"kind":"text","id":"root","maxLines":2}})", "$.root.maxLines:"},
+        {R"({"root":{"kind":"text","id":"root","overflow":"ellipsis","maxLines":0}})",
+         "$.root.maxLines:"},
+        {R"({"root":{"kind":"text_field","id":"root","overflow":"ellipsis"}})", "$.root.overflow:"},
         {R"({"root":{"kind":"box","id":"root","paint":{"fill":"red"}}})", "$.root.paint.fill:"},
         {R"({"root":{"kind":"box","id":"root","paint":{"border":"#12345G"}}})",
          "$.root.paint.border:"},

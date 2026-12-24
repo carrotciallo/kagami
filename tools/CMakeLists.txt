@@ -43,8 +43,10 @@ add_library(kagami_cooker STATIC
     cooker/cook_scene.cpp
     cooker/cook_collision.cpp
     cooker/cook_acoustic.cpp
+    cooker/cook_font_set.cpp
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp
+    cooker/cook_model.cpp
     cooker/cook_motion_graph.cpp
     cooker/cook_sound_assets.cpp
     cooker/cook_timeline.cpp
@@ -54,6 +56,7 @@ add_library(kagami_cooker STATIC
     cooker/mesh_tangents.cpp
     cooker/ingest_animation.cpp
     cooker/ingest_gltf.cpp
+    cooker/output.cpp
     cooker/root_motion.cpp)
 target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
 target_link_libraries(kagami_cooker

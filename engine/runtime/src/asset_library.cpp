@@ -384,12 +384,16 @@ AssetLibrary::loadAnimation(const Guid& guid) const {
         });
 }
 
-Result<std::shared_ptr<const audio::Sound>> AssetLibrary::loadSound(const Guid& guid) const {
+Result<std::vector<std::byte>> AssetLibrary::read(const Guid& guid, cooked::AssetType type) const {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound, "sound not in the manifest: " + toString(guid));
+        return makeError(ErrorCode::NotFound, "asset not in the manifest: " + toString(guid));
     }
-    return readArtifact(directory_, *entry, cooked::AssetType::Sound)
+    return readArtifact(directory_, *entry, type);
+}
+
+Result<std::shared_ptr<const audio::Sound>> AssetLibrary::loadSound(const Guid& guid) const {
+    return read(guid, cooked::AssetType::Sound)
         .and_then([](const std::vector<std::byte>& bytes) { return audio::readSound(bytes); })
         .transform([](audio::Sound&& sound) {
             return std::make_shared<const audio::Sound>(std::move(sound));
@@ -397,21 +401,14 @@ Result<std::shared_ptr<const audio::Sound>> AssetLibrary::loadSound(const Guid& 
 }
 
 Result<SoundCue> AssetLibrary::loadSoundCue(const Guid& guid) const {
-    const cooked::ManifestEntry* entry = manifest_.find(guid);
-    if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound, "sound cue not in the manifest: " + toString(guid));
-    }
-    return readArtifact(directory_, *entry, cooked::AssetType::SoundCue)
+    return read(guid, cooked::AssetType::SoundCue)
         .and_then([](const std::vector<std::byte>& bytes) { return readCue(bytes); });
 }
 
 Result<MusicPiece> AssetLibrary::loadMusic(const Guid& guid) const {
-    const cooked::ManifestEntry* entry = manifest_.find(guid);
-    if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound, "music not in the manifest: " + toString(guid));
-    }
-    return readArtifact(directory_, *entry, cooked::AssetType::Music)
-        .and_then([](const std::vector<std::byte>& bytes) { return readMusicPiece(bytes); });
+    return read(guid, cooked::AssetType::Music).and_then([](const std::vector<std::byte>& bytes) {
+        return readMusicPiece(bytes);
+    });
 }
 
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
@@ -592,6 +589,8 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::Sound:    // Loaded when something plays it, like the two below.
             case cooked::AssetType::SoundCue:
             case cooked::AssetType::Music:
+            case cooked::AssetType::Font: // Loaded by UiFonts, like the one below.
+            case cooked::AssetType::FontSet:
                 break;
             case cooked::AssetType::Animation:
             case cooked::AssetType::Mesh:
