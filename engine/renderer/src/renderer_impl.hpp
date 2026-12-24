@@ -258,6 +258,7 @@ struct Renderer::Impl {
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::ToonRecord> scratchToonMaterials; ///< Empty without a toon key light.
     std::vector<gpu::LightRecord> scratchLights;
+    std::vector<std::uint32_t> scratchRayLights;
     std::vector<ResidencyState::FitItem> scratchFitItems;    ///< updateStreaming
     std::vector<ResidencyState::FitItem> scratchFitRequests; ///< updateStreaming
     std::vector<ResidencyState::PageItem> scratchPageItems;  ///< updateMeshStreaming

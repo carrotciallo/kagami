@@ -550,4 +550,22 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     return {};
 }
 
+Result<void> Renderer::Impl::reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,
+                                           rhi::BufferDesc desc) const {
+    if (capacity >= desc.size) {
+        return {};
+    }
+    desc.size = std::max(desc.size, capacity * 2);
+    device->destroyBuffer(buffer);
+    auto created = device->createBuffer(desc);
+    if (!created) {
+        buffer = {};
+        capacity = 0;
+        return std::unexpected(created.error());
+    }
+    buffer = *created;
+    capacity = desc.size;
+    return {};
+}
+
 } // namespace kagami::renderer

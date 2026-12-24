@@ -142,7 +142,8 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
 [[nodiscard]] Result<std::optional<gpu::LightRecord>>
 buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
             const HandlePool<ImageResource, ImageTag>& images, std::span<const std::uint64_t> keys,
-            std::span<const std::uint64_t> previousKeys, std::vector<gpu::LightRecord>& lights) {
+            std::span<const std::uint64_t> previousKeys, std::vector<gpu::LightRecord>& lights,
+            std::vector<std::uint32_t>& rayLights) {
     lights.clear();
     lights.reserve(frame.lights.size());
     std::optional<gpu::LightRecord> sun;
@@ -170,6 +171,14 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
     std::ranges::stable_partition(lights, [](const gpu::LightRecord& l) {
         return l.type == static_cast<std::uint32_t>(gpu::LightType::Directional);
     });
+    // BSDF rays cannot hit delta lights. Keep original, post-sort IDs and iteration order.
+    rayLights.clear();
+    for (std::uint32_t i = 0; i < lights.size(); ++i) {
+        if (lights[i].radius > 0.0F ||
+            lights[i].type == static_cast<std::uint32_t>(gpu::LightType::Rect)) {
+            rayLights.push_back(i);
+        }
+    }
     return sun;
 }
 
@@ -328,24 +337,6 @@ Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) c
     }
     slot.tlasTransmissive = *transmissive;
     slot.tlasCapacity = capacity;
-    return {};
-}
-
-Result<void> Renderer::Impl::reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,
-                                           rhi::BufferDesc desc) const {
-    if (capacity >= desc.size) {
-        return {};
-    }
-    desc.size = std::max(desc.size, capacity * 2);
-    device->destroyBuffer(buffer);
-    auto created = device->createBuffer(desc);
-    if (!created) {
-        buffer = {};
-        capacity = 0;
-        return std::unexpected(created.error());
-    }
-    buffer = *created;
-    capacity = desc.size;
     return {};
 }
 
@@ -599,7 +590,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     frameLightKeys.clear();
     std::ranges::transform(frame.lights, std::back_inserter(frameLightKeys), lightKey);
     const auto built = buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images,
-                                   frameLightKeys, historyLightKeys, lights);
+                                   frameLightKeys, historyLightKeys, lights, scratchRayLights);
     if (!built) {
         return std::unexpected(built.error());
     }
@@ -612,7 +603,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(skyData.error());
     }
 
-    // Layout: FrameConstants | instances | meshes | materials | lights | tasks | sky |
+    // Layout: FrameConstants | instances | meshes | materials | lights | ray lights | tasks | sky |
     // particles | decals | toon materials. The emitter table has a buffer of its own
     // (FrameSlot::emitters).
     SceneLayout layout;
@@ -627,6 +618,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.materials = section(materialRecords.size() * sizeof(gpu::MaterialRecord));
     layout.materialExtensions = section(materialExtensions.size() * sizeof(gpu::MaterialExtension));
     layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
+    const std::uint64_t rayLightsAt = section(scratchRayLights.size() * sizeof(std::uint32_t));
     layout.cullItems = section(std::uint64_t{cullItemCount} * sizeof(gpu::CullItem));
     layout.drawSlots = section(std::uint64_t{drawSlotCount} * sizeof(gpu::DrawSlot));
     layout.sky = section(sizeof(gpu::SkyRecord));
@@ -718,6 +710,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.materialExtensions = base + layout.materialExtensions;
     constants.bsdfLuts = device->bufferAddress(bsdfLuts);
     constants.lights = base + layout.lights;
+    constants.rayLights = base + rayLightsAt;
+    constants.rayLightCount = static_cast<std::uint32_t>(scratchRayLights.size());
     constants.tasks = device->bufferAddress(slot.tasks);
     if (auto r = writeEmitters(slot, constants); !r) {
         return r;
@@ -771,6 +765,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.materialExtensions,
                  std::span<const gpu::MaterialExtension>(materialExtensions));
     writeSection(bytes, layout.lights, std::span<const gpu::LightRecord>(lights));
+    writeSection(bytes, rayLightsAt, std::span<const std::uint32_t>(scratchRayLights));
     writeSection(bytes, layout.cullItems, std::span<const gpu::CullItem>(scratchCullItems));
     scratchDrawSlots.assign(
         drawSlotCount,

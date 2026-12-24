@@ -98,6 +98,25 @@ float3 missRadiance(FrameConstants* frame, float3 direction)
     return directLightingOn(frame) && frame.skyProbability > 0.0 ? float3(0.0) : environmentRadiance(frame, direction);
 }
 
+float3 mirrorLightHits<let kCompact : bool>(FrameConstants* frame, float3 origin, float3 direction,
+                                           bool found, float surfaceDistance, float bsdfPdf)
+{
+    float3 radiance = float3(0.0);
+    for (uint j = 0; j < rayLightCount<kCompact>(frame); ++j)
+    {
+        uint i = rayLightId<kCompact>(frame, j);
+        LightHit hit;
+        if (intersectLight(frame.lights[i], origin, direction, hit) &&
+            (!found || hit.distance <= surfaceDistance * 1.001 + 1e-4))
+        {
+            float lightPdf = lightSelectionPdf(frame, frameMix(frame), i) * hit.pdf;
+            float w = bsdfPdf > 0.0 ? powerHeuristic(bsdfPdf, lightPdf) : 1.0;
+            radiance += hit.radiance * w;
+        }
+    }
+    return radiance;
+}
+
 // Light along a mirror (or refracted) segment: area lights in front of the hit, the emission of
 // the surface hit, or on a miss the environment with its sun disks. `bsdfPdf` is the solid-angle
 // pdf of `direction` when NEE at `origin` sampled the lights and the sky too: those then take the
@@ -110,17 +129,14 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
     {
         return found ? float3(0.0) : environmentRadiance(frame, direction); // vertexDirect has the emission.
     }
-    float3 radiance = float3(0.0);
-    for (uint i = 0; i < frame.lightCount; ++i)
+    float3 radiance;
+    if (hasCompactRayLights(frame))
     {
-        LightHit hit;
-        if (intersectLight(frame.lights[i], origin, direction, hit) &&
-            (!found || hit.distance <= x.distance * 1.001 + 1e-4))
-        {
-            float lightPdf = lightSelectionPdf(frame, frameMix(frame), i) * hit.pdf;
-            float w = bsdfPdf > 0.0 ? powerHeuristic(bsdfPdf, lightPdf) : 1.0;
-            radiance += hit.radiance * w;
-        }
+        radiance = mirrorLightHits<true>(frame, origin, direction, found, x.distance, bsdfPdf);
+    }
+    else
+    {
+        radiance = mirrorLightHits<false>(frame, origin, direction, found, x.distance, bsdfPdf);
     }
     if (!found)
     {
