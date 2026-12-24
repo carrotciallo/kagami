@@ -31,6 +31,7 @@ import "common/radiance_cache.slang";
 import "common/random.slang";
 
 static const float kFogNewWeight = 4.0;
+static const float kMaxHalf = 65504.0;
 static const uint kTrainingBounces = 4;
 static const float kTrainingTextureLod = 2.0;
 
@@ -223,7 +224,9 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
     float previous = float(old);
     float weight = fogActive(frame) ? kFogNewWeight : 1.0;
     float alpha = clamp(weight * n / (previous + n + weight - 1.0), 1.0 / float(kCacheMaxSamples), 1.0);
-    float3 radiance = lerp(slotRadiance(s), mean, alpha);
+    // Capped at the largest finite f16: PackHalf2x16 may turn anything above into infinity (it does
+    // not on RADV), and no later sample would bring the cell back from that.
+    float3 radiance = min(lerp(slotRadiance(s), mean, alpha), kMaxHalf);
     uint samples = min(old + uint(n), uint(weight) * kCacheMaxSamples);
     s.radianceRG = packHalfPair(radiance.rg);
     s.radianceB = packHalfPair(float2(radiance.b, 0.0)) | (samples << 16);
