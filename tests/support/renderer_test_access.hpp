@@ -32,6 +32,7 @@ struct RendererTestAccess {
     [[nodiscard]] static std::uint64_t emitterKey(const Renderer& renderer) {
         return renderer.impl_->emitterTable.key;
     }
+
     [[nodiscard]] static std::uint32_t materialCount(const Renderer& renderer) {
         return renderer.impl_->materials.size();
     }
