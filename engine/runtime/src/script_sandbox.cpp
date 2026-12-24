@@ -5,12 +5,14 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <Luau/Common.h>
 #include <lua.h>
 #include <lualib.h>
 
 #include <array>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 #include <string_view>
 #include <utility>
 
@@ -108,9 +110,24 @@ void wrapCharged(lua_State* state, const ChargedBuiltin& builtin, lua_CFunction 
     lua_pop(state, 1);
 }
 
+void enableLuauFixes() noexcept {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // Luau 0.748 leaves LuauGcHeapShrinkFix off by default; without it, lgc.cpp subtracts
+        // unsigned heap sizes when the heap shrinks across a cycle and overflows int64_t.
+        for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag != nullptr;
+             flag = flag->next) {
+            if (std::string_view(flag->name) == "LuauGcHeapShrinkFix") {
+                flag->value = true;
+                break;
+            }
+        }
+    });
+}
+
 } // namespace
 
-ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
+ScriptHost::ScriptHost() : state_((enableLuauFixes(), lua_newstate(&ScriptHost::allocate, this))) {
     KAGAMI_ASSERT(state_ != nullptr, "Luau state allocation failed");
     lua_Callbacks* callbacks = lua_callbacks(state_);
     callbacks->userdata = this;
