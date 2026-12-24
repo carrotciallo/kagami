@@ -104,6 +104,10 @@ TEST_CASE("malformed schemas are rejected with the offending name") {
     expectError(
         R"({"name": "A", "gpu": true, "fields": [{"name": "x", "type": "float", "default": 1}]})",
         "GPU structs take no defaults");
+    expectError(R"({"name": "A", "doc": 42, "fields": [{"name": "x", "type": "float"}]})",
+                "struct A: doc must be a string or an array of strings");
+    expectError(R"({"name": "A", "doc": ["ok", 42], "fields": [{"name": "x", "type": "float"}]})",
+                "struct A: doc must be a string or an array of strings");
 
     // Non-numeric, negative or out-of-range numeric fields are rejected instead of coercing to 0.
     const auto expectExtraError = [](std::string_view structs, std::string_view extra,
@@ -145,4 +149,21 @@ TEST_CASE("malformed schemas are rejected with the offending name") {
     expectError(
         R"({"name": "A", "fields": [{"name": "x", "type": "float3", "default": [1, "2", 3]}]})",
         "x default");
+}
+
+TEST_CASE("struct doc accepts either a string or an array of lines") {
+    const auto model =
+        load(R"({"name": "Body", "component": true, "doc": ["First line", "second line."], )"
+             R"("fields": [{"name": "mass", "type": "float"}]})");
+    REQUIRE(model.has_value());
+    CHECK(only(*model).doc == "First line\nsecond line.");
+
+    const std::string cpp = schemac::emitCpp(model->schemas[0]);
+    CHECK(cpp.find("/// First line\n/// second line.\nstruct Body {") != std::string::npos);
+
+    const std::string json = schemac::emitJsonSchema(model->schemas[0]);
+    CHECK(json.find("\"description\": \"First line second line.\"") != std::string::npos);
+
+    const std::string mcp = schemac::emitMcpSchemas(model->schemas[0]);
+    CHECK(mcp.find("\"description\":\"First line second line.\"") != std::string::npos);
 }

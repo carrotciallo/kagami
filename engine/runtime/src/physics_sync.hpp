@@ -114,8 +114,8 @@ void savePhysics(const EntityPhysics& physics, BinaryWriter& out);
 
 /// One physics tick: kinematic bodies follow their Transform, characters take CharacterInput
 /// (a jump is consumed), then dynamic bodies and characters write their Transform back.
-/// `moves` is reusable scratch.
-void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
-                 std::vector<physics::CharacterMove>& moves);
+/// `moves` is reusable scratch. Fails if physics overflows a preallocated contact or pair limit.
+[[nodiscard]] Result<void> stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
+                                       std::vector<physics::CharacterMove>& moves);
 
 } // namespace kagami::runtime

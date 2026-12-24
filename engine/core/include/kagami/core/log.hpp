@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Minimal thread-safe logging to stderr. Formatting happens only when the level is enabled.
-// Not for per-frame hot paths: formatting allocates.
+// Minimal thread-safe logging to stderr, and to a file if there is one (log_file.hpp). Formatting
+// happens only when the level is enabled. Not for per-frame hot paths: formatting allocates.
 
 #include <cstdint>
 #include <format>
@@ -15,6 +15,8 @@ enum class LogLevel : std::uint8_t { Trace, Debug, Info, Warn, Error };
 
 void setLogLevel(LogLevel level) noexcept;
 [[nodiscard]] LogLevel logLevel() noexcept;
+/// Messages of LogLevel::Error since the start.
+[[nodiscard]] std::uint64_t loggedErrors() noexcept;
 
 namespace detail {
 void writeLog(LogLevel level, std::string_view message) noexcept;

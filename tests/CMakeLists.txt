@@ -13,18 +13,41 @@ add_test(NAME repo.spdx
     COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckSpdx.cmake")
 
-# G-strip (docs/ui.md §8): release builds contain no Dear ImGui. The other builds link it into the
-# viewer, which shows that the check would find it.
-set(_strip_check "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:kagami_mirror0>)
+# Third-party notices and asset licenses (docs/shipping.md §8).
+add_test(NAME repo.notices
+    COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
+            -DKAGAMI_DEPS=${PROJECT_BINARY_DIR}/_deps
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiNotices.cmake")
+add_test(NAME repo.asset_licenses
+    COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiAssetLicenses.cmake")
+
+# G-strip (docs/ui.md §8): release builds contain no Dear ImGui.
 set(_strip_script "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckStrip.cmake")
-if(KAGAMI_DEBUG_OVERLAY)
-    add_test(NAME repo.strip.detects
-        COMMAND ${_strip_check} -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR}/apps -P "${_strip_script}")
-    set_tests_properties(repo.strip.detects PROPERTIES
-        PASS_REGULAR_EXPRESSION "Strip check found Dear ImGui in:")
-else()
+if(NOT KAGAMI_DEBUG_OVERLAY)
     add_test(NAME repo.strip
-        COMMAND ${_strip_check} -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+        COMMAND "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:kagami_mirror0>
+                -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+endif()
+# Shows that the check finds what the packages of games must not have (KagamiGame.cmake), in
+# programs that do have it.
+function(kagami_test_strip_detects what program message)
+    add_test(NAME repo.strip.detects.${what}
+        COMMAND "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:${program}>
+                -DKAGAMI_FORBIDDEN=${what} -DKAGAMI_PATHS=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+    set_tests_properties(repo.strip.detects.${what} PROPERTIES
+        PASS_REGULAR_EXPRESSION "Strip check found:[ \n]+${message} in ")
+endfunction()
+kagami_test_strip_detects(mcp kagami_mirror0 "the MCP server")
+kagami_test_strip_detects(paths kagami_mirror0 "build paths")
+if(KAGAMI_DEBUG_OVERLAY)
+    kagami_test_strip_detects(imgui kagami_mirror0 "Dear ImGui")
+endif()
+if(KAGAMI_ENABLE_TRACY)
+    kagami_test_strip_detects(tracy kagami_mirror0 "Tracy")
+endif()
+if(NOT CMAKE_CROSSCOMPILING)
+    kagami_test_strip_detects(slang kagami_shader_lib_tests "the Slang compiler")
 endif()
 
 set(_kagami_module_map "${PROJECT_BINARY_DIR}/kagami_module_map.cmake")
@@ -108,12 +131,12 @@ add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp tools/cook_script_test.cpp tools/cook_font_set_test.cpp
-    tools/cook_navigation_test.cpp)
+    tools/cook_navigation_test.cpp tools/export_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_compile_definitions(kagami_cooker_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
-    PRIVATE kagami_cooker kagami_cmp_core kagami_stb kagami_ozz_offline
+    PRIVATE kagami_cooker kagami_exporter kagami_cmp_core kagami_stb kagami_ozz_offline
             doctest::doctest_with_main)
 kagami_configure_target(kagami_cooker_tests)
 add_test(NAME cooker.unit COMMAND kagami_cooker_tests)
@@ -172,8 +195,9 @@ add_test(NAME core.determinism
     COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;determinism" -DRUNS=3
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 add_test(NAME core.assert
-    COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;assert"
-            "-DEXPECT=KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
+    COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;assert;${CMAKE_CURRENT_BINARY_DIR}/core_probe.log"
+            "-DFILE=${CMAKE_CURRENT_BINARY_DIR}/core_probe.log"
+            "-DEXPECT=error an error before it, number 1.*KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiExpectFailure.cmake")
 
 # --- platform ------------------------------------------------------------------------------------
@@ -244,7 +268,7 @@ endif()
 
 # --- rhi -----------------------------------------------------------------------------------------
 
-# White-box tests of the Vulkan-free queue selection in engine/rhi/src.
+# White-box tests of the Vulkan-free parts of engine/rhi/src.
 add_executable(kagami_rhi_unit_tests rhi/rhi_unit_test.cpp)
 target_link_libraries(kagami_rhi_unit_tests PRIVATE kagami::rhi doctest::doctest_with_main)
 target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/rhi/src")

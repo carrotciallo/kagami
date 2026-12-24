@@ -32,7 +32,7 @@ physics::BodyId add(physics::World& world, const physics::BodyDesc& desc) {
 
 void run(physics::World& world, int ticks) {
     for (int i = 0; i < ticks; ++i) {
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
     }
 }
 

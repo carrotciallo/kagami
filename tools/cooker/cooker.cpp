@@ -22,7 +22,7 @@
 namespace kagami::cooker {
 namespace {
 
-constexpr std::uint32_t kCookDbMagic = 0x4244434B; // "KCDB"
+constexpr std::uint32_t kCookDbMagic = 0x3244434B; // "KCD2": with source files.
 constexpr std::string_view kMetaSuffix = ".meta.json";
 
 [[nodiscard]] Result<std::vector<std::string>> findMetas(const std::filesystem::path& root) {
@@ -149,6 +149,7 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
         out.string(source);
         out.u64(record.key.high);
         out.u64(record.key.low);
+        out.string(record.file);
         out.u32(static_cast<std::uint32_t>(record.entries.size()));
         for (std::size_t i = 0; i < record.entries.size(); ++i) {
             runtime::cooked::write(out, record.entries[i]);
@@ -176,6 +177,7 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
         CookRecord record;
         record.key.high = in.u64();
         record.key.low = in.u64();
+        record.file = in.string();
         const std::uint32_t entries = in.u32();
         for (std::uint32_t e = 0; e < entries && in.ok(); ++e) {
             runtime::cooked::ManifestEntry entry;
@@ -250,7 +252,8 @@ Result<CookStats> Cooker::cookAll() {
             }
             if (*exists) {
                 ++stats.hits;
-                next.emplace(meta, previous->second);
+                next.emplace(meta, previous->second).first->second.file =
+                    source->path.generic_string();
                 continue;
             }
         }
@@ -261,6 +264,7 @@ Result<CookStats> Cooker::cookAll() {
             continue;
         }
         ++stats.misses;
+        record->file = source->path.generic_string();
         next.emplace(meta, std::move(*record));
     }
     stats.removed = static_cast<std::uint32_t>(std::ranges::count_if(
@@ -288,6 +292,19 @@ Result<CookStats> Cooker::cookAll() {
         collectGarbage(options_.outDir, *manifest);
     }
     return stats;
+}
+
+Result<std::map<Guid, std::filesystem::path>> sourceFiles(const std::filesystem::path& outDir) {
+    return platform::readFile(outDir / "cookdb.bin")
+        .transform([](const std::vector<std::byte>& bytes) {
+            std::map<Guid, std::filesystem::path> files;
+            for (const auto& [meta, record] : readCookDb(bytes)) {
+                for (const runtime::cooked::ManifestEntry& entry : record.entries) {
+                    files.emplace(entry.guid, record.file);
+                }
+            }
+            return files;
+        });
 }
 
 } // namespace kagami::cooker

@@ -35,8 +35,13 @@ void trace(const char* format, ...) {
 // NOLINTEND(cert-dcl50-cpp,modernize-avoid-variadic-functions,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
 
 #ifdef JPH_ENABLE_ASSERTS
-/// Logs a failed Jolt assertion before Jolt stops at its breakpoint.
+/// Logs a failed Jolt assertion before Jolt stops at its breakpoint. Lets PhysicsSystem::Update
+/// return recoverable EPhysicsUpdateError overflows instead of trapping.
 bool assertFailed(const char* expression, const char* message, const char* file, JPH::uint line) {
+    if (expression != nullptr &&
+        std::string_view(expression) == "errors == EPhysicsUpdateError::None") {
+        return false;
+    }
     logError("jolt assertion {} ({}) failed at {}:{}", expression,
              message != nullptr ? message : "", file, line);
     return true;
@@ -77,6 +82,26 @@ constexpr JPH::EStateRecorderState kJoltState = JPH::EStateRecorderState::Global
                                                 JPH::EStateRecorderState::Bodies |
                                                 JPH::EStateRecorderState::Contacts;
 
+[[nodiscard]] std::string updateErrorMessage(JPH::EPhysicsUpdateError error, JPH::uint maxPairs,
+                                             JPH::uint maxConstraints) {
+    std::string flags;
+    const auto add = [&](JPH::EPhysicsUpdateError bit, std::string_view label) {
+        if ((error & bit) != JPH::EPhysicsUpdateError::None) {
+            if (!flags.empty()) {
+                flags += ", ";
+            }
+            flags += label;
+        }
+    };
+    add(JPH::EPhysicsUpdateError::BodyPairCacheFull,
+        std::format("body pairs (limit {})", maxPairs));
+    add(JPH::EPhysicsUpdateError::ContactConstraintsFull,
+        std::format("contact constraints (limit {})", maxConstraints));
+    add(JPH::EPhysicsUpdateError::ManifoldCacheFull,
+        std::format("contact manifolds (constraint limit {})", maxConstraints));
+    return std::format("physics step overflowed: {}", flags);
+}
+
 } // namespace
 
 void initializeJolt() {
@@ -94,6 +119,23 @@ void initializeJolt() {
 }
 
 Result<World> World::create(const WorldDesc& desc, JobSystem* jobs) {
+    if (desc.maxBodies == 0 || desc.maxBodies > JPH::PhysicsSystem::cMaxBodiesLimit) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("physics maxBodies ({}) must be in [1, {}]", desc.maxBodies,
+                                     JPH::PhysicsSystem::cMaxBodiesLimit));
+    }
+    if (desc.maxBodyPairs > JPH::ContactConstraintManager::cMaxBodyPairsLimit) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("physics maxBodyPairs ({}) exceeds limit {}",
+                                     desc.maxBodyPairs,
+                                     JPH::ContactConstraintManager::cMaxBodyPairsLimit));
+    }
+    if (desc.maxContactConstraints > JPH::ContactConstraintManager::cMaxContactConstraintsLimit) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("physics maxContactConstraints ({}) exceeds limit {}",
+                                     desc.maxContactConstraints,
+                                     JPH::ContactConstraintManager::cMaxContactConstraintsLimit));
+    }
     initializeJolt();
     auto impl = std::make_unique<Impl>(desc, jobs);
     impl->system.SetCombineFriction(combineFriction);
@@ -219,7 +261,7 @@ void World::addImpulse(BodyId id, const Vec3& impulse, const std::optional<Vec3d
     }
 }
 
-void World::step(float seconds, std::span<const CharacterMove> moves) {
+Result<void> World::step(float seconds, std::span<const CharacterMove> moves) {
     Impl& w = *impl_;
     // Index the moves once (the first per character wins), then step characters in id order.
     constexpr std::uint32_t kNoMove = UINT32_MAX;
@@ -249,13 +291,16 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
     w.freshBodies.clear();
     w.wakeDriven();
     const JPH::EPhysicsUpdateError error = w.system.Update(seconds, 1, &w.temp, w.jobSystem.get());
-    KAGAMI_ASSERT(error == JPH::EPhysicsUpdateError::None,
-                  "physics step overflowed a preallocated limit");
     if (w.coreJobs != nullptr) {
         // Core jobs still reference finished Jolt jobs; release them before the next step.
         w.coreJobs->drain();
     }
     w.contacts.endStep(w.system);
+    if (error != JPH::EPhysicsUpdateError::None) {
+        return makeError(ErrorCode::OutOfMemory,
+                         updateErrorMessage(error, w.maxBodyPairs, w.maxContactConstraints));
+    }
+    return {};
 }
 
 std::span<const ContactEvent> World::contacts() const noexcept {

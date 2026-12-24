@@ -86,7 +86,7 @@ void run(physics::World& world, const Scene& scene, int firstTick, int ticks) {
             physics::CharacterMove{.id = physics::CharacterId{0},
                                    .velocity = {tick % 240 < 120 ? 2.0F : -2.0F, 0.0F, 0.5F},
                                    .jumpSpeed = tick % 90 == 0 ? 5.0F : 0.0F}};
-        world.step(kDt, moves);
+        REQUIRE(world.step(kDt, moves).has_value());
     }
 }
 
@@ -179,9 +179,9 @@ TEST_CASE("character moves match by id in any order; the first per character win
         const std::array reordered{move(3, 2.0F), move(1, -1.0F), move(0, 1.0F), move(1, 5.0F)};
         for (int tick = 0; tick < 30; ++tick) {
             if (shuffled) {
-                world.step(kDt, reordered);
+                REQUIRE(world.step(kDt, reordered).has_value());
             } else {
-                world.step(kDt, ordered);
+                REQUIRE(world.step(kDt, ordered).has_value());
             }
         }
         CHECK(world.characterPose(physics::CharacterId{4}).position.x == doctest::Approx(16.0));
@@ -251,7 +251,7 @@ Standing standing() {
     scene.floor = *floor;
     scene.character = *character;
     for (int tick = 0; tick < 30; ++tick) {
-        scene.world.step(kDt, {});
+        REQUIRE(scene.world.step(kDt, {}).has_value());
     }
     REQUIRE(std::abs(scene.world.characterPose(scene.character).position.y) < 0.01);
     return scene;
@@ -259,8 +259,10 @@ Standing standing() {
 
 /// One step in which the character asks to jump; returns its feet afterwards.
 Vec3d jump(Standing& scene) {
-    scene.world.step(kDt,
-                     std::array{physics::CharacterMove{.id = scene.character, .jumpSpeed = 5.0F}});
+    REQUIRE(
+        scene.world
+            .step(kDt, std::array{physics::CharacterMove{.id = scene.character, .jumpSpeed = 5.0F}})
+            .has_value());
     return scene.world.characterPose(scene.character).position;
 }
 
@@ -270,7 +272,7 @@ physics::World sleepingBox() {
     REQUIRE(world.addBody(ground({})).has_value());
     REQUIRE(world.addBody({.pose = {.position = {0.0, 0.5, 0.0}}}).has_value());
     for (int tick = 0; tick < 120; ++tick) { // Jolt sleeps bodies resting for 0.5 s.
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
     }
     return world;
 }
@@ -304,7 +306,7 @@ TEST_CASE("a body reusing the slot of a character's removed floor does not carry
                                              .angularVelocity = {0.0F, 1.0F, 0.0F}});
     REQUIRE(reused.has_value());
     CHECK(reused.value_or(physics::BodyId{}).value == scene.floor.value);
-    scene.world.step(kDt, {});
+    REQUIRE(scene.world.step(kDt, {}).has_value());
     const Vec3d feet = scene.world.characterPose(scene.character).position;
     CHECK(std::abs(feet.x) < 1e-3);
     CHECK(std::abs(feet.z) < 1e-3);
@@ -313,7 +315,7 @@ TEST_CASE("a body reusing the slot of a character's removed floor does not carry
 TEST_CASE("a static body placed into a sleeping body wakes it") {
     const auto pushedOut = [](physics::World& world) {
         for (int tick = 0; tick < 60; ++tick) {
-            world.step(kDt, {});
+            REQUIRE(world.step(kDt, {}).has_value());
         }
         return world.bodyState(physics::BodyId{1}).pose.position.x < -0.05;
     };
@@ -328,7 +330,7 @@ TEST_CASE("a static body placed into a sleeping body wakes it") {
         far.pose.position.x = 20.0;
         const auto wall = world.addBody(far);
         REQUIRE(wall.has_value());
-        world.step(kDt, {});
+        REQUIRE(world.step(kDt, {}).has_value());
         world.teleport(wall.value_or(physics::BodyId{}), kWall.pose);
         CHECK(pushedOut(world));
     }
@@ -348,7 +350,7 @@ TEST_CASE("slot generations survive a rebuild, so later ids match the original r
     const auto freed = world.addBody({.pose = {.position = {3.0, 1.0, 0.0}}});
     REQUIRE((kept && freed));
     world.removeBody(freed.value_or(physics::BodyId{}));
-    world.step(kDt, {});
+    REQUIRE(world.step(kDt, {}).has_value());
     const std::vector<std::byte> saved = state(world);
 
     // Rebuild under the same ids (as a rollback does) and restore.
@@ -403,7 +405,7 @@ std::vector<std::byte> withFresh(std::span<const std::byte> saved,
 TEST_CASE("a body added and removed before a step leaves no trace in the fresh set") {
     physics::World world = makeWorld();
     REQUIRE(world.addBody(ground({})).has_value());
-    world.step(kDt, {});
+    REQUIRE(world.step(kDt, {}).has_value());
     const auto transient = world.addBody({.pose = {.position = {0.0, 1.0, 0.0}}});
     REQUIRE(transient.has_value());
     world.removeBody(transient.value_or(physics::BodyId{}));
@@ -417,4 +419,27 @@ TEST_CASE("a body added and removed before a step leaves no trace in the fresh s
     CHECK_FALSE(rebuilt.restoreState(withFresh(saved, std::array{1U})).has_value());
     CHECK_FALSE(rebuilt.restoreState(withFresh(saved, std::array{0U, 1U << 22U})).has_value());
     CHECK(rebuilt.restoreState(withFresh(saved, std::array{0U})).has_value());
+}
+
+TEST_CASE("a step that overflows contact or pair limits returns an error instead of aborting") {
+    CHECK_FALSE(physics::World::create({.maxBodies = 0}, nullptr).has_value());
+    auto created = physics::World::create(
+        {.maxBodies = 64, .maxBodyPairs = 8, .maxContactConstraints = 4}, nullptr);
+    REQUIRE(created.has_value());
+    physics::World world = std::move(*created);
+    REQUIRE(world.addBody(ground({})).has_value());
+    for (int i = 0; i < 20; ++i) {
+        const int column = i % 5;
+        const int row = i / 5;
+        const auto x = static_cast<double>(column) * 0.5;
+        const auto y = 0.5 + (static_cast<double>(row) * 0.5);
+        REQUIRE(world.addBody({.pose = {.position = {x, y, 0.0}}}).has_value());
+    }
+    kagami::Result<void> stepped;
+    for (int tick = 0; tick < 30 && stepped; ++tick) {
+        stepped = world.step(kDt, {});
+    }
+    REQUIRE_FALSE(stepped.has_value());
+    CHECK((stepped.error().code == kagami::ErrorCode::OutOfMemory));
+    CHECK(stepped.error().message.contains("overflowed"));
 }
