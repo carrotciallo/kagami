@@ -62,6 +62,9 @@ template <typename T>
     if (text == "fsr3") {
         return renderer::Upscaler::Fsr3;
     }
+    if (text == "dlss") {
+        return renderer::Upscaler::Dlss;
+    }
     return std::nullopt;
 }
 

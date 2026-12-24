@@ -299,6 +299,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"fsr3_upscale", "fsr3ReactivityMain", &pipelines.fsr3.reactivity},
         ComputeEntry{"fsr3_upscale", "fsr3InstabilityMain", &pipelines.fsr3.instability},
         ComputeEntry{"fsr3_upscale", "fsr3AccumulateMain", &pipelines.fsr3.accumulate},
+        ComputeEntry{"vendor_upscale", "vendorInputsMain", &pipelines.vendorInputs},
+        ComputeEntry{"vendor_upscale", "vendorOutputMain", &pipelines.vendorOutput},
         ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
         ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
         ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},

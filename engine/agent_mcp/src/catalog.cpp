@@ -316,7 +316,7 @@ constexpr std::string_view kRotation =
     if (name == "render_settings") {
         return object(
             "",
-            R"("quality":{"type":"string","enum":["Low","Medium","High","Ultra"]},"render_scale":{"type":"number","minimum":0,"maximum":1,"description":"0, or 0.5 to 1"},"frame_rate":{"type":"number","minimum":30,"maximum":240},"upscaler":{"type":"string","enum":["TAAU","FSR3"]})");
+            R"("quality":{"type":"string","enum":["Low","Medium","High","Ultra"]},"render_scale":{"type":"number","minimum":0,"maximum":1,"description":"0, or 0.5 to 1"},"frame_rate":{"type":"number","minimum":30,"maximum":240},"upscaler":{"type":"string","enum":["TAAU","FSR3","DLSS"],"description":"DLSS needs an NVIDIA GPU and a build with its SDK"})");
     }
     if (name == "view_capture") {
         return object(

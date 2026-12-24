@@ -362,6 +362,7 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> toonHistory{};
     bool toonValid = false;
     bool toonPass = false;        ///< This frame shades toon surfaces: toonInView().
+    bool vendorUpscaled = false;  ///< The frame being recorded: tryDlss() succeeded.
     float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
     float jitterPhases = 8.0F;    ///< Length of the jitter sequence.
     gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
@@ -755,6 +756,8 @@ private:
     void declareTaau(bool valid);
     /// FSR 3.1 (fsr3.cpp): `ids.radiance` to `ids.output`, with TAAU's colour histories.
     void declareFsr3(bool valid);
+    /// An upscaler of rhi::CommandList (vendor_upscale.cpp): `ids.radiance` to `ids.output`.
+    void declareVendorUpscale(bool valid);
     [[nodiscard]] Result<void> ensureFsr3History();
     void retireFsr3History();
     /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.

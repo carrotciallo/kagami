@@ -74,6 +74,8 @@ struct Pipelines {
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle taau;
     Fsr3Pipelines fsr3;
+    rhi::PipelineHandle vendorInputs;
+    rhi::PipelineHandle vendorOutput;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle exposure;

@@ -446,8 +446,10 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - **VLM self-verification gate**: multimodal model inspects upscaler/FG comparison captures for UI warping or disocclusion artifacts.
 
 **Status**: started 2026-12-24.
-- FSR super-resolution runs as passes of the render graph on Linux and Windows ([rendering.md](./rendering.md) §7.4). Checked on an NVIDIA L4 only: RADV and physical Windows are not verified.
-- Next: DLSS super-resolution and Ray Reconstruction with upscaling. The rest needs a Windows machine or a display.
+- FSR super-resolution runs as passes of the render graph on Linux and Windows ([rendering.md](./rendering.md) §7.4). Checked on an NVIDIA L4 and on the RX 7900 XT (RADV). Physical Windows is not verified.
+- DLSS super-resolution is an optional build option on Linux, with TAAU as its fallback ([rendering.md](./rendering.md) §7.5). Checked on the same L4 with DLSS 310.4.0.
+- Native-resolution Ray Reconstruction, which predates this phase, passed its jitter with the wrong sign. Fixed, it is the closest to the reference of all paths.
+- Next: Ray Reconstruction with upscaling, then FSR 4 and XeSS. The rest needs a Windows machine or a display.
 
 **Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.
 

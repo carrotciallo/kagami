@@ -1692,6 +1692,25 @@
       ]
     },
     {
+      "name": "VendorUpscaleParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "The passes around a vendor's upscaler (docs/rendering.md §7.5; shaders/vendor_upscale.slang). A pass sets only the slots it uses. All are storage slots.",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "radiance", "type": "uint32", "doc": "Internal Rgba32Float scene radiance."},
+        {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels."},
+        {"name": "position", "type": "uint32", "doc": "G-buffer position: w > 0 marks geometry."},
+        {"name": "color", "type": "uint32", "doc": "Internal Rgba16Float pre-exposed radiance."},
+        {"name": "depth", "type": "uint32", "doc": "Internal R32Float reversed infinite depth, 0 for the sky."},
+        {"name": "vendorMotion", "type": "uint32", "doc": "Internal Rg16Float motion, pixels, with that of the sky."},
+        {"name": "result", "type": "uint32", "doc": "Native Rgba16Float pre-exposed output of the upscaler."},
+        {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits."},
+        {"name": "upscaled", "type": "uint32", "doc": "0: the upscaler did not run and result is undefined."},
+        {"name": "padding", "type": "uint32", "doc": "Keeps the size a multiple of 8."}
+      ]
+    },
+    {
       "name": "FogParams",
       "gpu": true,
       "push_constant": true,

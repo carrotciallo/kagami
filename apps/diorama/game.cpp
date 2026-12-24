@@ -104,7 +104,8 @@ template <typename T, typename Out>
         return Menu::create({.document = json,
                              .settings = setup.settings,
                              .slots = std::move(slots),
-                             .systemLocale = platform::userLocale()},
+                             .systemLocale = platform::userLocale(),
+                             .dlss = game.renderer->upscalerAvailable(renderer::Upscaler::Dlss)},
                             *game.fonts, *game.mapper);
     });
     if (!menu) {

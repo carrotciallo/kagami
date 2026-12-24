@@ -12,6 +12,7 @@
 //   acceleration.cpp      BLAS/TLAS objects and builds
 //   swapchain.cpp         surfaces and swapchains
 //   commands.cpp          CommandList recording
+//   ngx.cpp, dlss.cpp, ray_reconstruction.cpp  NVIDIA NGX features (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
 
@@ -433,7 +434,7 @@ struct Device::Impl {
 
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     struct NgxState;
-    NgxState* ngx = nullptr;
+    std::shared_ptr<NgxState> ngx; ///< Shared only because the type is incomplete here.
     void releaseNgx();
     VkPhysicalDeviceProperties2 properties{};
     VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationProperties{};

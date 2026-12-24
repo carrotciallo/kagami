@@ -59,6 +59,7 @@ public:
         runtime::Settings settings;
         std::optional<runtime::SaveSlots> slots; ///< Without them, nothing is saved.
         std::string systemLocale;
+        bool dlss = false; ///< Offers DLSS, last of the upscalers.
     };
     /// `fonts` and `mapper` outlive the menu. The mapper has the default bindings, and gets those
     /// of the settings.
@@ -119,6 +120,7 @@ private:
     runtime::Settings settings_;
     std::optional<runtime::SaveSlots> slots_;
     std::string systemLocale_;
+    bool dlss_;
     runtime::UiRuntime ui_;
     runtime::ActionMapper* mapper_;
     runtime::ActionMap defaults_;

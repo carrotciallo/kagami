@@ -266,7 +266,16 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
     if (upscaler != historyUpscaler) {
         taauValid = false; // Another meaning of the same colour textures.
         retireFsr3History();
+        if (historyUpscaler == Upscaler::Dlss) {
+            if (auto released = device->releaseDlss(); !released) {
+                return released;
+            }
+        }
         historyUpscaler = upscaler;
+    }
+    if (upscaler == Upscaler::Dlss) { // Keeps its own.
+        retireHistoryTextures(*device, taauHistory);
+        return {};
     }
     if (!taauHistory[0].texture.isValid()) {
         taauValid = false;
@@ -309,6 +318,15 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         }
         allocExtent = {internalSize(target.width, taau.renderScale),
                        internalSize(target.height, taau.renderScale)};
+        if (upscaler == Upscaler::Dlss) {
+            const auto prepared = device->prepareDlss(allocExtent, nativeExtent);
+            if (!prepared) {
+                return std::unexpected(prepared.error());
+            }
+            if (!*prepared) {
+                upscaler = Upscaler::Taau;
+            }
+        }
         const float scale = controlScale(taau);
         frameExtent = {internalSize(target.width, scale), internalSize(target.height, scale)};
         if (taau.frameBudgetMs) {
@@ -341,6 +359,14 @@ void Renderer::Impl::declareUpscaler(bool reset) {
         ids.output = ids.radiance;
         return;
     }
+    const bool valid = !reset && taauValid;
+    ids.output = createNativeTarget(rhi::Format::Rgba32Float,
+                                    rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
+                                    "radiance_native");
+    if (upscaler == Upscaler::Dlss) {
+        declareVendorUpscale(valid);
+        return;
+    }
     const HistoryTexture& in = taauHistory.at(historyParity);
     const HistoryTexture& out = taauHistory.at(1 - historyParity);
     ids.taauHistoryIn = graph.importTexture(
@@ -349,17 +375,10 @@ void Renderer::Impl::declareUpscaler(bool reset) {
     ids.taauHistoryOut = graph.importTexture(
         out.texture, rg::ImportDesc{.state = out.written ? kSampled : rg::ResourceState{},
                                     .name = "taau_history"});
-    ids.output = createNativeTarget(rhi::Format::Rgba32Float,
-                                    rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
-                                    "radiance_native");
-    const bool valid = !reset && taauValid;
-    switch (upscaler) {
-    case Upscaler::Taau:
-        declareTaau(valid);
-        break;
-    case Upscaler::Fsr3:
+    if (upscaler == Upscaler::Fsr3) {
         declareFsr3(valid);
-        break;
+    } else {
+        declareTaau(valid);
     }
     graph.exportTexture(ids.taauHistoryIn, kSampled);
     graph.exportTexture(ids.taauHistoryOut, kSampled);

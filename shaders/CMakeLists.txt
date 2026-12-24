@@ -46,6 +46,7 @@ kagami_add_slang_spirv(kagami_shaders
         dof.slang
         motion_blur.slang
         ui_quads.slang
+        vendor_upscale.slang
         ${_overlay}
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 

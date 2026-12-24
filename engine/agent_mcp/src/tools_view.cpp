@@ -119,8 +119,8 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
          {"Medium", QualityTier::Medium},
          {"High", QualityTier::High},
          {"Ultra", QualityTier::Ultra}}};
-    constexpr std::string_view kTaau = "TAAU";
-    constexpr std::string_view kFsr3 = "FSR3";
+    using renderer::Upscaler;
+    constexpr std::array<std::string_view, 3> kUpscalers{"TAAU", "FSR3", "DLSS"}; // As the enum.
     const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
 
     const std::span tiers(kTiers);
@@ -133,6 +133,10 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
         return toolError("render_scale is 0 or in [0.5, 1]");
     }
     const auto rate = json::number(call.args, "frame_rate");
+    const auto upscalerName = json::string(call.args, "upscaler");
+    if (upscalerName == "DLSS" && !targets_.renderer->upscalerAvailable(Upscaler::Dlss)) {
+        return toolError("DLSS is not available on this GPU, driver or build");
+    }
 
     if (tier != tiers.end()) {
         giRate_ = renderer::qualityGiRate(tier->second);
@@ -141,7 +145,7 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
         targets_.renderer->setFogGrid(renderer::qualityFogGrid(tier->second));
     }
     float shown = 0.0F; // Dynamic.
-    auto upscaler = renderer::Upscaler::Taau;
+    auto upscaler = Upscaler::Taau;
     if (std::holds_alternative<renderer::NoUpscale>(upscaling_)) {
         shown = 1.0F;
     } else if (const auto* taau = std::get_if<renderer::Taau>(&upscaling_)) {
@@ -150,10 +154,11 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     } else {
         upscaler = std::get<renderer::FitMemory>(upscaling_).upscaler;
     }
-    if (const auto name = json::string(call.args, "upscaler")) {
-        upscaler = *name == kFsr3 ? renderer::Upscaler::Fsr3 : renderer::Upscaler::Taau;
+    if (upscalerName) {
+        upscaler = static_cast<Upscaler>(std::ranges::find(kUpscalers, *upscalerName) -
+                                         kUpscalers.begin());
     }
-    if (scale || rate || json::string(call.args, "upscaler")) {
+    if (scale || rate || upscalerName) {
         frameRate_ = static_cast<float>(rate.value_or(static_cast<double>(frameRate_)));
         shown = static_cast<float>(scale.value_or(static_cast<double>(shown)));
         upscaling_ = runtime::upscalingOf(shown, frameRate_, upscaler);
@@ -171,7 +176,7 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     yyjson_mut_obj_add_strncpy(doc.get(), root, "quality", name.data(), name.size());
     yyjson_mut_obj_add_real(doc.get(), root, "render_scale", static_cast<double>(shown));
     yyjson_mut_obj_add_real(doc.get(), root, "frame_rate", static_cast<double>(frameRate_));
-    const std::string_view shownUpscaler = upscaler == renderer::Upscaler::Fsr3 ? kFsr3 : kTaau;
+    const std::string_view shownUpscaler = kUpscalers.at(static_cast<std::size_t>(upscaler));
     yyjson_mut_obj_add_strn(doc.get(), root, "upscaler", shownUpscaler.data(),
                             shownUpscaler.size());
     return toolResult(doc.get(), root);

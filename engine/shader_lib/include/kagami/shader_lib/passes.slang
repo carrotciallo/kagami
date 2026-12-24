@@ -514,6 +514,21 @@ struct Fsr3Params
     uint padding;
 };
 
+struct VendorUpscaleParams
+{
+    FrameConstants* frame;
+    uint radiance;
+    uint motion;
+    uint position;
+    uint color;
+    uint depth;
+    uint vendorMotion;
+    uint result;
+    uint output;
+    uint upscaled;
+    uint padding;
+};
+
 struct FogParams
 {
     FrameConstants* frame;
