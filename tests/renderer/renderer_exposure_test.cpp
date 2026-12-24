@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <utility>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -117,6 +118,49 @@ struct ExposureScene {
     return 4.0 * sum / static_cast<double>(r.radiance.size());
 }
 
+/// Alternating emissive stripes provide local variance for TAAU's history clip. Uniform
+/// radiance would be clipped to the new exposure even if the history were not rescaled.
+[[nodiscard]] std::vector<float> taauExposureStep(float previousEv, float currentEv) {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId dark = f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                     .emissive = {0.01F, 0.01F, 0.01F},
+                                                     .metallic = 0.0F});
+    const renderer::MaterialId bright = f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                       .emissive = {0.08F, 0.08F, 0.08F},
+                                                       .metallic = 0.0F});
+    std::array<renderer::InstanceDesc, 10> instances;
+    for (std::size_t i = 0; i < instances.size(); ++i) {
+        const renderer::Placement place =
+            placeAt({-1.8 + static_cast<double>(i) * 0.4, 0.0, 0.0}, {0.4F, 10.0F, 1.0F});
+        instances.at(i) = {.mesh = quad,
+                           .material = i % 2 == 0 ? dark : bright,
+                           .entity = static_cast<std::uint32_t>(i + 1),
+                           .current = place,
+                           .previous = place};
+    }
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    for (int frame = 0; frame <= 24; ++frame) {
+        camera.ev100 = frame == 24 ? currentEv : previousEv;
+        unwrap(f.device->beginFrame(), "beginFrame");
+        unwrap(f.renderer->renderFrame({.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .directLighting = false,
+                                        .indirectLighting = false,
+                                        .accumulation = renderer::Accumulation::Temporal,
+                                        .resetHistory = frame == 0,
+                                        .upscaling = renderer::Taau{.renderScale = 0.5F}},
+                                       {.extent = kExtent,
+                                        .readbacks = frame == 24 ? renderer::Readback::Radiance
+                                                                 : renderer::Readback::None}),
+               "renderFrame");
+    }
+    CHECK(f.renderer->stats().internalExtent.width == 32);
+    CHECK(f.renderer->stats().internalExtent.height == 32);
+    return value(f.renderer->readback(), "readback").radiance;
+}
+
 } // namespace
 
 TEST_CASE("Exposure: pre-exposed histories follow an EV100 step without a brightness lag") {
@@ -136,6 +180,25 @@ TEST_CASE("Exposure: pre-exposed histories follow an EV100 step without a bright
     CAPTURE(steady);
     REQUIRE(steady > 0.0);
     CHECK(std::abs((stepped / steady) - 1.0) <= 0.02);
+}
+
+TEST_CASE("Exposure: TAAU history follows EV100 steps in both directions") {
+    for (const auto& [previousEv, currentEv] : {std::pair{0.0F, 2.0F}, std::pair{2.0F, 0.0F}}) {
+        const std::vector<float> stepped = taauExposureStep(previousEv, currentEv);
+        const std::vector<float> steady = taauExposureStep(currentEv, currentEv);
+        REQUIRE(stepped.size() == std::size_t{kExtent.width} * kExtent.height * 4);
+        REQUIRE(stepped.size() == steady.size());
+        double difference = 0.0;
+        double reference = 0.0;
+        for (std::size_t i = 1; i < steady.size(); i += 4) {
+            difference += std::abs(stepped.at(i) - steady.at(i));
+            reference += std::abs(steady.at(i));
+        }
+        CAPTURE(previousEv);
+        CAPTURE(currentEv);
+        REQUIRE(reference > 0.0);
+        CHECK(difference / reference <= 0.02);
+    }
 }
 
 TEST_CASE("Auto-exposure: resetHistory snaps to the histogram target after the readback "
