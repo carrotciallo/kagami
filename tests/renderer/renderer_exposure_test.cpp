@@ -132,7 +132,7 @@ struct ExposureScene {
     std::array<renderer::InstanceDesc, 10> instances;
     for (std::size_t i = 0; i < instances.size(); ++i) {
         const renderer::Placement place =
-            placeAt({-1.8 + static_cast<double>(i) * 0.4, 0.0, 0.0}, {0.4F, 10.0F, 1.0F});
+            placeAt({-1.8 + (static_cast<double>(i) * 0.4), 0.0, 0.0}, {0.4F, 10.0F, 1.0F});
         instances.at(i) = {.mesh = quad,
                            .material = i % 2 == 0 ? dark : bright,
                            .entity = static_cast<std::uint32_t>(i + 1),
