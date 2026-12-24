@@ -3,6 +3,7 @@
 
 #include "graph_impl.hpp"
 
+#include <kagami/core/math.hpp>
 #include <kagami/core/profile.hpp>
 
 #include <algorithm>
@@ -18,10 +19,6 @@ namespace {
 
 constexpr std::uint8_t queueBit(QueueType queue) {
     return static_cast<std::uint8_t>(1U << static_cast<unsigned>(queue));
-}
-
-constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
 }
 
 bool aliasable(const Lifetime& lifetime) {

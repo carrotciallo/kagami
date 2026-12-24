@@ -33,6 +33,11 @@ inline constexpr std::uint32_t kTriangleBits = 7U;
 inline constexpr std::uint32_t kNoVisibility = 4294967295U;
 /// VisBuffer x value of pixels no geometry covered.
 inline constexpr std::uint32_t kInvalidInstance = 4294967295U;
+/// Added to the levels of the texture feedback, which are relative to the resident image's
+/// mip 0 and may be finer (docs/geometry.md §6.3).
+inline constexpr std::uint32_t kFeedbackBias = 16U;
+/// Side of a motion blur tile, in native pixels (docs/rendering.md §11).
+inline constexpr std::uint32_t kMotionBlurTile = 20U;
 /// InstanceRecord::flags: the instance is the visible surface of a light that passes sample
 /// directly, so indirect rays ignore its emission (no double counting).
 inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;

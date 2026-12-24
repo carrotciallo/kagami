@@ -32,10 +32,6 @@ constexpr std::uint32_t kMinTlasInstances = 64;
 /// Rec.2020 luminance weights (Y row of the RGB -> XYZ matrix).
 constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.0593017165F};
 
-[[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
-}
-
 [[nodiscard]] gpu::Float4x4 toGpu(const Mat4& m) {
     gpu::Float4x4 r{};
     for (std::size_t i = 0; i < 4; ++i) {

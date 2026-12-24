@@ -5,6 +5,7 @@
 #include "renderer_impl.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -20,10 +21,6 @@ namespace {
 
 constexpr auto kAllShaders = rg::ShaderStages::Task | rg::ShaderStages::Mesh |
                              rg::ShaderStages::Fragment | rg::ShaderStages::Compute;
-
-[[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
-}
 
 struct UploadIds {
     std::vector<rg::BufferId> buffers;     ///< Copied buffers but the skins', for publication.

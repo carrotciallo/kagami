@@ -12,13 +12,21 @@
 
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <numbers>
+#include <type_traits>
 
 namespace kagami {
 
 inline constexpr float kPi = std::numbers::pi_v<float>;
 inline constexpr double kPiD = std::numbers::pi;
+
+/// The smallest multiple of `alignment` that is not below `value`.
+template <std::unsigned_integral T>
+[[nodiscard]] constexpr T alignUp(T value, std::type_identity_t<T> alignment) noexcept {
+    return (value + alignment - 1) / alignment * alignment;
+}
 
 struct Vec2 {
     float x = 0.0F;

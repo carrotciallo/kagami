@@ -125,7 +125,7 @@ void Renderer::Impl::declareMotionBlur(const CameraDesc& camera) {
     if (camera.shutterAngle <= 0.0F) {
         return;
     }
-    constexpr std::uint32_t kTile = 20; // motion_blur.slang
+    constexpr std::uint32_t kTile = gpu::kMotionBlurTile;
     const gpu::UInt2 native{nativeExtent.width, nativeExtent.height};
     const gpu::UInt2 tileExtent{(native.x + kTile - 1U) / kTile, (native.y + kTile - 1U) / kTile};
     const auto target = [this](gpu::UInt2 extent, rhi::Format format, std::string_view name) {

@@ -5,6 +5,7 @@
 #include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
 #include <kagami/rhi/spirv.hpp>
 
 #include <algorithm>
@@ -24,10 +25,6 @@ namespace kagami::renderer {
 namespace {
 
 constexpr std::uint64_t kSectionAlignment = 16;
-
-[[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
-}
 
 /// Retires the reservoir buffers and resets their entries. Returns whether any was live.
 bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di) {

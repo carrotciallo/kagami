@@ -405,7 +405,6 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
 // level the pixel's footprint needs, relative to the resident image's mip 0 and offset by
 // kFeedbackBias (streaming.cpp maps the slot back to its full chain), minimized into
 // feedback[slot]. One pixel of each 4 x 4 block writes per frame, rotating over 16 frames.
-static const int kFeedbackBias = 16;
 
 bool feedbackPixel(FrameConstants* frame, uint2 pixel)
 {
@@ -424,8 +423,8 @@ void feedbackTexture(uint* feedback, uint texture, Surface s)
     gSampledTextures[NonUniformResourceIndex(texture)].GetDimensions(width, height);
     float2 size = float2(width, height);
     float footprint = max(length(s.uvDdx * size), length(s.uvDdy * size));
-    int level = footprint > 0.0 ? int(floor(log2(footprint))) : -kFeedbackBias;
-    uint value = uint(clamp(level + kFeedbackBias, 0, 31));
+    int level = footprint > 0.0 ? int(floor(log2(footprint))) : -int(kFeedbackBias);
+    uint value = uint(clamp(level + int(kFeedbackBias), 0, 31));
     // Neighbouring pixels mostly share the texture: one atomic per wave then. (Min against max,
     // not WaveActiveAllEqual: the vote capability is not enabled.)
     if (WaveActiveMin(texture) == WaveActiveMax(texture))

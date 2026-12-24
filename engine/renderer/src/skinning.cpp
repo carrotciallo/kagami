@@ -8,6 +8,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
 
 #include <algorithm>
 #include <array>
@@ -35,10 +36,6 @@ constexpr std::uint32_t kSkinGroup = 64;
 /// VkPhysicalDeviceLimits::maxComputeWorkGroupCount guarantees this many groups.
 constexpr std::size_t kMaxSkinnedVertices = std::size_t{65535} * kSkinGroup;
 constexpr std::uint32_t kInfluences = 4;
-
-[[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
-}
 
 [[nodiscard]] Vec3 minOf(const Vec3& a, const Vec3& b) {
     return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};

@@ -4,7 +4,8 @@
 //   motionPrepareMain: per native pixel, the blur vector: the motion of the internal pixel under
 //                      it (the sky reprojects its view direction) times shutterAngle / 2pi, in
 //                      native pixels and at most kMaxBlur long, with the inverse view distance.
-//   motionTilesMain:   per kTile x kTile tile (one workgroup), the longest blur vector.
+//   motionTilesMain:   per tile of kMotionBlurTile pixels squared (one workgroup), the longest blur
+//                      vector.
 //   motionBlurMain:    the mean of kSamples dithered samples along the longest vector of the 3x3
 //                      tiles around the pixel, centered on it. Each sample stands for a moment of
 //                      the exposure: it shows the sample's color where the sample is in front of
@@ -23,8 +24,8 @@ import "common/post.slang";
 
 [[vk::push_constant]] ConstantBuffer<MotionBlurParams> gParams;
 
-static const uint kTile = 20; // Native pixels.
-static const float kMaxBlur = 2.0 * float(kTile); // Blur vector length: half of it on each side.
+// Blur vector length: half of it on each side.
+static const float kMaxBlur = 2.0 * float(kMotionBlurTile);
 static const int kSamples = 8;
 static const float kSoftDepth = 0.05; // Relative depth within which two surfaces count as level.
 
@@ -59,19 +60,19 @@ void motionPrepareMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[gParams.velocity][id.xy] = float4(blur, inverseDistance, 0.0);
 }
 
-groupshared float2 gLongest[kTile * kTile];
+groupshared float2 gLongest[kMotionBlurTile * kMotionBlurTile];
 
 [shader("compute")]
-[numthreads(kTile, kTile, 1)]
+[numthreads(kMotionBlurTile, kMotionBlurTile, 1)]
 void motionTilesMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
 {
     FrameConstants* frame = gParams.frame;
-    uint2 p = group.xy * kTile + local.xy;
+    uint2 p = group.xy * kMotionBlurTile + local.xy;
     gLongest[index] = all(p < frame.nativeExtent) ? gStorageTextures[gParams.velocity][p].xy : float2(0.0);
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 256; stride > 0; stride >>= 1)
     {
-        if (index < stride && index + stride < kTile * kTile)
+        if (index < stride && index + stride < kMotionBlurTile * kMotionBlurTile)
         {
             float2 a = gLongest[index];
             float2 b = gLongest[index + stride];
@@ -88,11 +89,11 @@ void motionTilesMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, u
 // The longest blur vector of the 3x3 tiles around native pixel `p`.
 float2 dominantAt(uint2 p, uint2 native)
 {
-    uint2 tiles = (native + kTile - 1) / kTile;
+    uint2 tiles = (native + kMotionBlurTile - 1) / kMotionBlurTile;
     float2 dominant = float2(0.0);
     for (uint i = 0; i < 9; ++i)
     {
-        int2 tile = int2(p / kTile) + int2(int(i % 3) - 1, int(i / 3) - 1);
+        int2 tile = int2(p / kMotionBlurTile) + int2(int(i % 3) - 1, int(i / 3) - 1);
         float2 v = loadClamped(gParams.tiles, tile, tiles).xy;
         dominant = dot(v, v) > dot(dominant, dominant) ? v : dominant;
     }
