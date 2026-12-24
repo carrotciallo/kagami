@@ -43,7 +43,8 @@ inline void must(const Result<void>& result, std::string_view what) {
     }
 }
 
-inline runtime::Entity apply(runtime::World& world, const runtime::Command& command) {
+template <typename C>
+inline runtime::Entity apply(runtime::World& world, const C& command) {
     return must(world.apply(command), "command").entity;
 }
 

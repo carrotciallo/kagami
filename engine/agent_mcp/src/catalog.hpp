@@ -6,6 +6,8 @@
 // declares its scalar envelope (ids, coordinates, options) beside its handler.
 
 #include <kagami/agent_mcp/session.hpp>
+#include <kagami/core/error.hpp>
+#include <kagami/core/json.hpp>
 
 #include <cstdint>
 #include <string>
@@ -37,6 +39,7 @@ enum class Handler : std::uint8_t {
     FindPath,
     Contacts,
     AudioVoices,
+    RenderSettings,
     Capture,
     Pick,
     LoadScript,
@@ -58,11 +61,14 @@ struct Tool {
     std::string_view structName; ///< SetStruct: the component or resource it sets.
     std::string description;
     std::string inputSchema; ///< Complete JSON Schema text.
+    json::Doc schemaDoc;     ///< Parsed `inputSchema`, built once for call validation.
 };
 
 /// Every tool, in listing order (built once).
 [[nodiscard]] const std::vector<Tool>& tools();
 /// The tool named `name` (dotted aliases accepted), or null.
 [[nodiscard]] const Tool* findTool(std::string_view name);
+/// Validates `args` against `tool`'s input schema (required keys, unknown keys, types, bounds).
+[[nodiscard]] Result<void> validateArguments(const Tool& tool, const yyjson_val* args);
 
 } // namespace kagami::agent_mcp

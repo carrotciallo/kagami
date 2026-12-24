@@ -10,6 +10,8 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <type_traits>
+#include <variant>
 
 namespace kagami::diorama {
 namespace {
@@ -81,6 +83,45 @@ Result<ActionMap> actionMap() {
          .bindings = {KeyBinding{KeyCode::V}, GamepadButtonBinding{GamepadButton::North}}},
         {.name = "restart"}, // The button of the closing card.
     });
+}
+
+bool keepWhileLoading(const platform::WindowEvent& event) {
+    using namespace platform;
+    return std::visit(
+        []<typename E>(const E& e) {
+            if constexpr (std::is_same_v<E, KeyEvent> || std::is_same_v<E, MouseButtonEvent>) {
+                return !e.pressed;
+            } else if constexpr (std::is_same_v<E, FocusEvent> || std::is_same_v<E, ResizeEvent>) {
+                return true;
+            } else {
+                static_assert(
+                    std::is_same_v<E, CloseRequestedEvent> || std::is_same_v<E, TextEvent> ||
+                        std::is_same_v<E, TextInputEvent> || std::is_same_v<E, MouseMoveEvent> ||
+                        std::is_same_v<E, MouseDeltaEvent> || std::is_same_v<E, ScrollEvent> ||
+                        std::is_same_v<E, PointerLockEvent> ||
+                        std::is_same_v<E, DisplayColorChanged>,
+                    "handle the new window event");
+                return false;
+            }
+        },
+        event.payload);
+}
+
+bool keepWhileLoading(const platform::GamepadEvent& event) {
+    using namespace platform;
+    return std::visit(
+        []<typename E>(const E& e) {
+            if constexpr (std::is_same_v<E, GamepadButtonEvent>) {
+                return !e.pressed;
+            } else {
+                static_assert(std::is_same_v<E, GamepadConnectedEvent> ||
+                                  std::is_same_v<E, GamepadDisconnectedEvent> ||
+                                  std::is_same_v<E, GamepadAxisEvent>,
+                              "handle the new gamepad event");
+                return true;
+            }
+        },
+        event.payload);
 }
 
 Result<InputTrack> InputTrack::parse(std::string_view json, const ActionMap& actions) {

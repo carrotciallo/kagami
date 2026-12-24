@@ -71,7 +71,6 @@ end)",
     // The placement of the crate after a tick, and how many pixels moved.
     const auto frame = [&] {
         world.tick();
-        unwrap(assets.loadPrefabs(*f.renderer, library), "loadPrefabs");
         unwrap(f.device->beginFrame(), "beginFrame");
         const renderer::FrameDesc desc = value(builder.build(world, assets, *f.renderer), "build");
         REQUIRE(desc.instances.size() == 1);

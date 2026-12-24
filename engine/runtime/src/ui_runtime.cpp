@@ -52,13 +52,21 @@ Result<UiNodeDesc> describe(const NodeRef& ref, const UiFonts& fonts) {
 }
 
 const std::string* lookup(const std::map<std::string, UiStringTable, std::less<>>& locales,
-                          std::string_view locale, const std::string& key) {
+                          std::string_view locale, std::string_view key) {
     const auto table = locales.find(locale);
     if (table == locales.end()) {
         return nullptr;
     }
     const auto entry = table->second.find(key);
     return entry == table->second.end() ? nullptr : &entry->second;
+}
+
+std::optional<float> asNumber(const UiValue& value) {
+    if (const auto* flag = std::get_if<bool>(&value)) {
+        return *flag ? 1.0F : 0.0F;
+    }
+    const auto* number = std::get_if<float>(&value);
+    return number == nullptr ? std::nullopt : std::optional(*number);
 }
 
 void pulse(ActionState& state, ActionSlot slot) {
@@ -128,17 +136,26 @@ Result<UiRuntime> UiRuntime::load(std::string_view json, const UiFonts& fonts,
 }
 
 void UiRuntime::setLocale(std::string_view locale) {
+    locale_ = locale;
     tree_.setFallback(fonts_->chain(locale));
     for (const auto& [id, key] : localized_) {
         const auto* text = lookup(locales_, locale, key);
         if (text == nullptr) {
             text = lookup(locales_, defaultLocale_, key);
-            if (missingKeys_.insert(key).second) {
+            if (missingKeys_.emplace(locale, key).second) {
                 logWarn("UI locale '{}': missing string '{}'", locale, key);
             }
         }
         tree_.setText(id, text == nullptr ? key : *text);
     }
+}
+
+std::string UiRuntime::text(std::string_view key) const {
+    const auto* text = lookup(locales_, locale_, key);
+    if (text == nullptr) {
+        text = lookup(locales_, defaultLocale_, key);
+    }
+    return text == nullptr ? std::string(key) : *text;
 }
 
 void UiRuntime::loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& batcher) const {
@@ -157,28 +174,40 @@ void UiRuntime::loadImages(const AssetLibrary& assets, render_2d::QuadBatcher& b
                                                        .mips = image.levels});
                 });
         if (!loaded) {
-            logWarn("UI image of '{}': {}", tree_.describe(id)->id, loaded.error().message);
+            logError("UI image of '{}': {}", tree_.describe(id)->id, loaded.error().message);
         }
     }
 }
 
 Result<void> UiRuntime::syncBindings(const World& world) {
+    // One missing or mismatched binding must not freeze the rest of the HUD; report the first
+    // failure after updating the remaining bindings.
+    Result<void> first;
+    const auto keep = [&first](Error error) {
+        if (first) {
+            first = std::unexpected(std::move(error));
+        }
+    };
     for (const auto& binding : bindings_) {
-        const auto value = world.readUiValue(binding.source, binding.entity, binding.key);
+        const auto value = binding.source == UiBindingSource::App
+                               ? Result<UiValue>(app_.read ? app_.read(binding.key) : UiValue{})
+                               : world.readUiValue(binding.source, binding.entity, binding.key);
         if (!value) {
-            return std::unexpected(value.error());
+            keep(value.error());
+            continue;
         }
         const auto id = tree_.find(binding.node);
         const auto* text = std::get_if<std::string>(&*value);
-        const auto* number = std::get_if<float>(&*value);
+        const std::optional<float> number = asNumber(*value);
         if (text != nullptr && binding.property == UiBindingProperty::Text) {
             tree_.setText(id, *text);
             continue;
         }
-        if (number == nullptr) {
-            return makeError(ErrorCode::InvalidArgument,
-                             std::format("UI binding '{}': value type does not fit node '{}'",
-                                         binding.key, binding.node));
+        if (!number) {
+            keep(Error{.code = ErrorCode::InvalidArgument,
+                       .message = std::format("UI binding '{}': value type does not fit node '{}'",
+                                              binding.key, binding.node)});
+            continue;
         }
         switch (binding.property) {
         case UiBindingProperty::Text:
@@ -192,16 +221,50 @@ Result<void> UiRuntime::syncBindings(const World& world) {
             break;
         }
     }
-    return {};
+    return first;
 }
 
 std::optional<platform::TextInputState> UiRuntime::takeTextInputState() {
     return tree_.takeTextInputState();
 }
 
+const UiBinding* UiRuntime::written(const render_2d::UiEvent& event) const {
+    if (event.kind != render_2d::UiEventKind::ValueChanged) {
+        return nullptr;
+    }
+    const auto property = std::holds_alternative<std::string>(event.value)
+                              ? UiBindingProperty::Text
+                              : UiBindingProperty::Value;
+    const auto binding = std::ranges::find_if(bindings_, [&](const UiBinding& candidate) {
+        return candidate.node == event.id && candidate.property == property;
+    });
+    return binding == bindings_.end() ? nullptr : &*binding;
+}
+
+bool UiRuntime::dispatchToApp(const render_2d::UiEvent& event) const {
+    const UiBinding* binding = written(event);
+    bool world = binding != nullptr && binding->source != UiBindingSource::App;
+    if (binding != nullptr && !world && app_.write) {
+        app_.write(binding->key, event.value);
+    }
+    for (const UiDispatch& dispatch : dispatch_) {
+        if (dispatch.node != event.id || dispatch.event != event.kind) {
+            continue;
+        }
+        if (dispatch.kind != UiDispatchKind::App) {
+            world = true;
+        } else if (app_.call) {
+            app_.call(dispatch.target);
+        }
+    }
+    return world;
+}
+
 void UiRuntime::collect(std::uint64_t timestampNs) {
     for (auto& event : tree_.takeEvents()) {
-        pending_.push_back({timestampNs, std::move(event)});
+        if (dispatchToApp(event)) {
+            pending_.push_back({timestampNs, std::move(event)});
+        }
     }
 }
 
@@ -266,15 +329,11 @@ Result<void> UiRuntime::activate(std::string_view id) {
 }
 
 Result<void> UiRuntime::writeBinding(World& world, const render_2d::UiEvent& event) const {
-    const auto property = std::holds_alternative<std::string>(event.value)
-                              ? UiBindingProperty::Text
-                              : UiBindingProperty::Value;
-    for (const auto& binding : bindings_) {
-        if (binding.node == event.id && binding.property == property) {
-            return world.writeUiValue(binding.source, binding.entity, binding.key, event.value);
-        }
+    const UiBinding* binding = written(event);
+    if (binding == nullptr || binding->source == UiBindingSource::App) {
+        return {};
     }
-    return {};
+    return world.writeUiValue(binding->source, binding->entity, binding->key, event.value);
 }
 
 Result<void> UiRuntime::dispatchEvent(World& world, const ActionMap& map,
@@ -284,15 +343,21 @@ Result<void> UiRuntime::dispatchEvent(World& world, const ActionMap& map,
         if (dispatch.node != event.id || dispatch.event != event.kind) {
             continue;
         }
-        if (dispatch.kind == UiDispatchKind::Script) {
+        switch (dispatch.kind) {
+        case UiDispatchKind::Script:
             if (auto result = world.callUiScript(dispatch.target); !result && first) {
                 first = std::move(result);
             }
-            continue;
+            break;
+        case UiDispatchKind::Action: {
+            const auto action = map.find(dispatch.target);
+            KAGAMI_ASSERT(action.has_value(), "applyInput uses the action map load() validated");
+            pulse(actions, map.slot(*action));
+            break;
         }
-        const auto action = map.find(dispatch.target);
-        KAGAMI_ASSERT(action.has_value(), "applyInput uses the action map load() validated");
-        pulse(actions, map.slot(*action));
+        case UiDispatchKind::App:
+            break; // Called when the event came.
+        }
     }
     return first;
 }
@@ -313,9 +378,7 @@ Result<void> UiRuntime::applyInput(World& world, ActionMapper& mapper, std::uint
         }
     };
     for (const auto& input : due) {
-        if (input.event.kind == render_2d::UiEventKind::ValueChanged) {
-            keep(writeBinding(world, input.event));
-        }
+        keep(writeBinding(world, input.event));
         keep(dispatchEvent(world, mapper.map(), input.event, state));
     }
     if (state != world.actions()) {

@@ -35,9 +35,14 @@ public:
         previousCamera_.reset();
     }
 
-    /// Builds the next frame. The returned spans stay valid until the next build() call.
-    [[nodiscard]] Result<renderer::FrameDesc> build(const World& world, const AssetLibrary& assets,
+    /// Builds the next frame. The returned spans stay valid until the next build() call. Makes
+    /// resident what an entity names and `assets` does not have yet, like the model of a prefab
+    /// that a script just spawned.
+    [[nodiscard]] Result<renderer::FrameDesc> build(const World& world, AssetLibrary& assets,
                                                     renderer::Renderer& renderer);
+    /// Removes the materials made for entities, which hold on to images of the library: before
+    /// AssetLibrary::unload(). The next build() makes them again.
+    void releaseMaterials(renderer::Renderer& renderer);
 
 private:
     explicit FrameBuilder(renderer::MeshId panel) noexcept : panel_(panel) {}
@@ -45,17 +50,17 @@ private:
                                                              renderer::Renderer& renderer);
     [[nodiscard]] Result<void> addLight(Entity entity, const Light& light,
                                         const renderer::Placement& current,
-                                        const renderer::Placement& previous,
-                                        const AssetLibrary& assets, renderer::Renderer& renderer);
+                                        const renderer::Placement& previous, AssetLibrary& assets,
+                                        renderer::Renderer& renderer);
     /// Appends `decal` at `placement` to decals_, with its material created or updated in place.
     [[nodiscard]] Result<void> addDecal(Entity entity, const Decal& decal,
-                                        const renderer::Placement& placement,
-                                        const AssetLibrary& assets, renderer::Renderer& renderer);
+                                        const renderer::Placement& placement, AssetLibrary& assets,
+                                        renderer::Renderer& renderer);
     /// Appends the parts of the entity's model, with its poses when it has a skeleton.
     [[nodiscard]] Result<void> addModel(const World& world, Entity entity, const Model& model,
                                         const renderer::Placement& current,
-                                        const renderer::Placement& previous,
-                                        const AssetLibrary& assets);
+                                        const renderer::Placement& previous, AssetLibrary& assets,
+                                        renderer::Renderer& renderer);
     /// Puts what the entity plays from `set` into pose_; returns a clip that `set` lacks, if any.
     std::optional<std::string_view> evaluatePose(const World& world, Entity entity,
                                                  const animation::AnimationSet& set);
@@ -80,7 +85,8 @@ private:
     [[nodiscard]] renderer::Placement previousOf(const Rendered& current) const;
     /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
     /// build changes any history, so a failed build leaves the next one unaffected.
-    [[nodiscard]] Result<void> resolveEmitters(const World& world, const AssetLibrary& assets);
+    [[nodiscard]] Result<void> resolveEmitters(const World& world, AssetLibrary& assets,
+                                               renderer::Renderer& renderer);
     /// Advances every resolved emitter's particles by `dt` seconds and fills particles_.
     void addParticles(const World& world, bool restart);
 
@@ -115,9 +121,6 @@ private:
     /// One material per decal entity (docs/rendering.md §14).
     std::map<std::uint64_t, DecalMaterial> decalMaterials_;
     std::vector<renderer::DecalDesc> decals_;
-    /// Materials of removed rect lights and decals, reused by the next new ones. Each frame
-    /// copies the material tables, so an update never reaches a frame in flight.
-    std::vector<renderer::MaterialId> freeProxies_;
     std::optional<std::uint64_t> revision_;
     struct Skeleton {
         /// The skin matrices of the frame before and of the one that build() makes: those of all

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <ranges>
 
@@ -131,6 +132,12 @@ constexpr std::string_view kRotation =
         {"music_play", Capability::SceneEdit, Handler::PlayMusic,
          "Start music in a state or, when it plays already, change to another state at its next "
          "bar line. Without music: end it.",
+         ""},
+        {"render_settings", Capability::SceneEdit, Handler::RenderSettings,
+         "Read the graphics settings of this session, and set those given: quality (what lighting "
+         "costs), render_scale (0: whatever holds frame_rate) and frame_rate (Hz, only for a "
+         "render_scale of 0). They are no part of the scene, and a file keeps none of them. "
+         "Captures with accumulate_frames above 1 ignore them.",
          ""},
         {"view_capture", Capability::Perception, Handler::Capture,
          "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
@@ -305,6 +312,11 @@ constexpr std::string_view kRotation =
     if (name == "query_path") {
         return object(R"("from","to")", std::format(R"("from":{0},"to":{0})", point));
     }
+    if (name == "render_settings") {
+        return object(
+            "",
+            R"("quality":{"type":"string","enum":["Low","Medium","High","Ultra"]},"render_scale":{"type":"number","minimum":0,"maximum":1,"description":"0, or 0.5 to 1"},"frame_rate":{"type":"number","minimum":30,"maximum":240})");
+    }
     if (name == "view_capture") {
         return object(
             "",
@@ -343,16 +355,24 @@ constexpr std::array<std::string_view, 18> kSettable{
     "CameraRig",  "IkTarget",   "FootIk",         "AudioSource", "Transform", "Light",
     "RigidBody",  "Character",  "CharacterInput", "Joint",       "Animator",  "Camera"};
 
+[[nodiscard]] json::Doc parseSchema(std::string_view text) {
+    auto parsed = json::read(text);
+    KAGAMI_ASSERT(parsed.has_value(), "tool input schema must be valid JSON");
+    return std::move(*parsed);
+}
+
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;
     for (const Spec& spec : specs()) {
-        out.push_back(Tool{
-            .name = std::string(spec.name),
-            .capability = spec.capability,
-            .handler = spec.handler,
-            .description = std::string(spec.description),
-            .inputSchema =
-                substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input))});
+        std::string schema =
+            substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input));
+        json::Doc doc = parseSchema(schema);
+        out.push_back(Tool{.name = std::string(spec.name),
+                           .capability = spec.capability,
+                           .handler = spec.handler,
+                           .description = std::string(spec.description),
+                           .inputSchema = std::move(schema),
+                           .schemaDoc = std::move(doc)});
     }
     for (const std::string_view name : kSettable) {
         // An index, not an iterator: std::array iterators are pointers in libstdc++ but classes
@@ -363,20 +383,211 @@ constexpr std::array<std::string_view, 18> kSettable{
         KAGAMI_ASSERT(index < schemas.size(), "settable struct not generated");
         const generated::StructSchema& schema = schemas.at(index);
         const std::string value = std::format(R"("value":"@{}")", name);
-        out.push_back(Tool{
-            .name = std::format("{}_set", schema.key),
-            .capability = Capability::SceneEdit,
-            .handler = Handler::SetStruct,
-            .structName = schema.name,
-            .description =
-                std::format("Set fields of the {} {}{}; omitted fields keep their value.", name,
-                            schema.resource ? "resource" : "component of entity id",
-                            schema.resource ? "" : " (scene-file field names)"),
-            .inputSchema = substitute(
-                schema.resource ? object(R"("value")", value)
-                                : object(R"("id","value")", std::format("{},{}", kId, value)))});
+        std::string inputSchema = substitute(
+            schema.resource ? object(R"("value")", value)
+                            : object(R"("id","value")", std::format("{},{}", kId, value)));
+        json::Doc doc = parseSchema(inputSchema);
+        out.push_back(Tool{.name = std::format("{}_set", schema.key),
+                           .capability = Capability::SceneEdit,
+                           .handler = Handler::SetStruct,
+                           .structName = schema.name,
+                           .description = std::format(
+                               "Set fields of the {} {}{}; omitted fields keep their value.", name,
+                               schema.resource ? "resource" : "component of entity id",
+                               schema.resource ? "" : " (scene-file field names)"),
+                           .inputSchema = std::move(inputSchema),
+                           .schemaDoc = std::move(doc)});
     }
     return out;
+}
+
+[[nodiscard]] std::string childPath(std::string_view parent, std::string_view key) {
+    return parent.empty() ? std::string(key) : std::format("{}.{}", parent, key);
+}
+
+[[nodiscard]] std::string_view textOf(const yyjson_val* value) {
+    return {yyjson_get_str(value), yyjson_get_len(value)};
+}
+
+[[nodiscard]] bool matchesType(const yyjson_val* value, std::string_view type) {
+    if (type == "object") {
+        return yyjson_is_obj(value);
+    }
+    if (type == "array") {
+        return yyjson_is_arr(value);
+    }
+    if (type == "string") {
+        return yyjson_is_str(value);
+    }
+    if (type == "boolean") {
+        return yyjson_is_bool(value);
+    }
+    if (type == "null") {
+        return yyjson_is_null(value);
+    }
+    if (type == "integer") {
+        return yyjson_is_int(value);
+    }
+    if (type == "number") {
+        return yyjson_is_num(value) && std::isfinite(yyjson_get_num(value));
+    }
+    return false;
+}
+
+[[nodiscard]] Result<void> checkType(const yyjson_val* value, const yyjson_val* schema,
+                                     std::string_view path) {
+    const yyjson_val* expected = yyjson_obj_get(schema, "type");
+    if (expected == nullptr) {
+        return {};
+    }
+    if (yyjson_is_str(expected)) {
+        const std::string_view type = textOf(expected);
+        if (matchesType(value, type)) {
+            return {};
+        }
+        return makeError(ErrorCode::InvalidArgument, std::format("{}: expected {}", path, type));
+    }
+    std::string allowed;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    const yyjson_val* item = nullptr;
+    yyjson_arr_foreach(expected, index, max, item) {
+        const std::string_view type = textOf(item);
+        if (matchesType(value, type)) {
+            return {};
+        }
+        allowed += (allowed.empty() ? "" : " or ") + std::string(type);
+    }
+    return makeError(ErrorCode::InvalidArgument, std::format("{}: expected {}", path, allowed));
+}
+
+[[nodiscard]] Result<void> checkEnum(const yyjson_val* value, const yyjson_val* schema,
+                                     std::string_view path) {
+    const yyjson_val* choices = yyjson_obj_get(schema, "enum");
+    if (choices == nullptr) {
+        return {};
+    }
+    std::string allowed;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    const yyjson_val* item = nullptr;
+    yyjson_arr_foreach(choices, index, max, item) {
+        if (yyjson_is_str(value) && yyjson_is_str(item) && textOf(value) == textOf(item)) {
+            return {};
+        }
+        allowed += (allowed.empty() ? "" : ", ") + std::string(textOf(item));
+    }
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("{}: must be one of {}", path, allowed));
+}
+
+[[nodiscard]] Result<void> checkScalarBounds(const yyjson_val* value, const yyjson_val* schema,
+                                             std::string_view path) {
+    if (yyjson_is_num(value)) {
+        const double n = yyjson_get_num(value);
+        if (const yyjson_val* min = yyjson_obj_get(schema, "minimum");
+            min != nullptr && n < yyjson_get_num(min)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: must be >= {}", path, yyjson_get_num(min)));
+        }
+        if (const yyjson_val* min = yyjson_obj_get(schema, "exclusiveMinimum");
+            min != nullptr && n <= yyjson_get_num(min)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: must be > {}", path, yyjson_get_num(min)));
+        }
+        if (const yyjson_val* max = yyjson_obj_get(schema, "maximum");
+            max != nullptr && n > yyjson_get_num(max)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: must be <= {}", path, yyjson_get_num(max)));
+        }
+    }
+    if (yyjson_is_str(value)) {
+        const std::size_t len = yyjson_get_len(value);
+        if (const yyjson_val* min = yyjson_obj_get(schema, "minLength");
+            min != nullptr && len < yyjson_get_uint(min)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: at least {} bytes", path, yyjson_get_uint(min)));
+        }
+        if (const yyjson_val* max = yyjson_obj_get(schema, "maxLength");
+            max != nullptr && len > yyjson_get_uint(max)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: at most {} bytes", path, yyjson_get_uint(max)));
+        }
+    }
+    return {};
+}
+
+struct ValidationFrame {
+    const yyjson_val* value;
+    const yyjson_val* schema;
+    std::string path;
+};
+
+[[nodiscard]] Result<void> checkArray(const yyjson_val* value, const yyjson_val* schema,
+                                      std::string_view path, std::vector<ValidationFrame>& work) {
+    const std::size_t size = yyjson_arr_size(value);
+    if (const yyjson_val* min = yyjson_obj_get(schema, "minItems");
+        min != nullptr && size < yyjson_get_uint(min)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{}: needs at least {} items", path, yyjson_get_uint(min)));
+    }
+    if (const yyjson_val* max = yyjson_obj_get(schema, "maxItems");
+        max != nullptr && size > yyjson_get_uint(max)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{}: at most {} items", path, yyjson_get_uint(max)));
+    }
+    const yyjson_val* items = yyjson_obj_get(schema, "items");
+    if (!yyjson_is_obj(items)) {
+        return {};
+    }
+    for (std::size_t i = size; i > 0; --i) {
+        work.push_back(ValidationFrame{.value = yyjson_arr_get(value, i - 1),
+                                       .schema = items,
+                                       .path = std::format("{}[{}]", path, i - 1)});
+    }
+    return {};
+}
+
+[[nodiscard]] Result<void> checkObject(const yyjson_val* value, const yyjson_val* schema,
+                                       std::string_view path, std::vector<ValidationFrame>& work) {
+    if (const yyjson_val* required = yyjson_obj_get(schema, "required")) {
+        std::size_t index = 0;
+        std::size_t max = 0;
+        const yyjson_val* item = nullptr;
+        yyjson_arr_foreach(required, index, max, item) {
+            const std::string_view name = textOf(item);
+            if (yyjson_obj_getn(value, name.data(), name.size()) == nullptr) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 path.empty()
+                                     ? std::format("missing required argument '{}'", name)
+                                     : std::format("{}: missing required field '{}'", path, name));
+            }
+        }
+    }
+    const yyjson_val* properties = yyjson_obj_get(schema, "properties");
+    const yyjson_val* additional = yyjson_obj_get(schema, "additionalProperties");
+    std::size_t index = 0;
+    std::size_t max = 0;
+    const yyjson_val* key = nullptr;
+    const yyjson_val* member = nullptr;
+    yyjson_obj_foreach(value, index, max, key, member) {
+        const std::string_view name = textOf(key);
+        const yyjson_val* prop = yyjson_is_obj(properties)
+                                     ? yyjson_obj_getn(properties, name.data(), name.size())
+                                     : nullptr;
+        if (prop != nullptr) {
+            work.push_back(
+                ValidationFrame{.value = member, .schema = prop, .path = childPath(path, name)});
+        } else if (yyjson_is_false(additional)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             path.empty() ? std::format("unknown argument '{}'", name)
+                                          : std::format("{}: no such field '{}'", path, name));
+        } else if (yyjson_is_obj(additional)) {
+            work.push_back(ValidationFrame{
+                .value = member, .schema = additional, .path = childPath(path, name)});
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -391,6 +602,35 @@ const Tool* findTool(std::string_view name) {
     std::ranges::replace(canonical, '.', '_'); // dotted aliases (Charter §21.2)
     const auto it = std::ranges::find(tools(), canonical, &Tool::name);
     return it != tools().end() ? &*it : nullptr;
+}
+
+Result<void> validateArguments(const Tool& tool, const yyjson_val* args) {
+    std::vector<ValidationFrame> work;
+    work.push_back(ValidationFrame{
+        .value = args, .schema = yyjson_doc_get_root(tool.schemaDoc.get()), .path = {}});
+    while (!work.empty()) {
+        const ValidationFrame frame = std::move(work.back());
+        work.pop_back();
+        if (auto ok = checkType(frame.value, frame.schema, frame.path); !ok) {
+            return ok;
+        }
+        if (auto ok = checkEnum(frame.value, frame.schema, frame.path); !ok) {
+            return ok;
+        }
+        if (auto ok = checkScalarBounds(frame.value, frame.schema, frame.path); !ok) {
+            return ok;
+        }
+        if (yyjson_is_arr(frame.value)) {
+            if (auto ok = checkArray(frame.value, frame.schema, frame.path, work); !ok) {
+                return ok;
+            }
+        } else if (yyjson_is_obj(frame.value)) {
+            if (auto ok = checkObject(frame.value, frame.schema, frame.path, work); !ok) {
+                return ok;
+            }
+        }
+    }
+    return {};
 }
 
 } // namespace kagami::agent_mcp

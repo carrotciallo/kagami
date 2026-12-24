@@ -49,6 +49,7 @@ struct CookStats {
 /// What one source produced; persisted in cookdb.bin.
 struct CookRecord {
     Hash128 key;
+    std::string file; ///< The source file, for the credits of a package.
     std::vector<runtime::cooked::ManifestEntry> entries;
     std::vector<std::vector<Guid>> dependencies; ///< Parallel to `entries`.
 };
@@ -69,6 +70,10 @@ private:
     CookOptions options_;
     std::map<std::string, CookRecord> records_; ///< By meta path relative to the source root.
 };
+
+/// The source file of every asset in `<out>/cookdb.bin`.
+[[nodiscard]] Result<std::map<Guid, std::filesystem::path>>
+sourceFiles(const std::filesystem::path& outDir);
 
 // --- Internals shared by the cooker translation units -------------------------------------
 

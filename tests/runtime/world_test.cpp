@@ -34,6 +34,7 @@ Registry baseScene() {
 World make(Registry scene) {
     auto world = World::create(std::move(scene));
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     return std::move(*world);
 }
 
@@ -250,14 +251,15 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
     const auto read = readSession(writeSession(session));
     REQUIRE(read.has_value());
     REQUIRE(read->journal.size() == 1);
-    const auto* spawned = std::get_if<SpawnEntity>(&read->journal.front().command);
-    REQUIRE(spawned != nullptr);
-    CHECK(spawned->particleEmitter.has_value());
+    const auto* boxed = std::get_if<Box<SpawnEntity>>(&read->journal.front().command);
+    REQUIRE(boxed != nullptr);
+    const SpawnEntity& spawned = **boxed;
+    CHECK(spawned.particleEmitter.has_value());
     const runtime::ParticleEmitter decoded =
-        spawned->particleEmitter.value_or(runtime::ParticleEmitter{});
+        spawned.particleEmitter.value_or(runtime::ParticleEmitter{});
     CHECK(decoded.rate == 45.0F);
     CHECK(decoded.opacityStart == 0.5F);
-    CHECK(spawned->decal.value_or(runtime::Decal{}).opacity == 0.25F);
+    CHECK(spawned.decal.value_or(runtime::Decal{}).opacity == 0.25F);
     const std::vector<std::uint64_t> none;
     CHECK(World::replay(read->start, read->journal, session.hashes.size()).value_or(none) ==
           session.hashes);
@@ -373,6 +375,7 @@ TEST_CASE("replay skips journal entries the snapshot already holds, even within 
     auto created = World::create(Registry{});
     REQUIRE(created.has_value());
     World world = std::move(*created);
+    world.setJournaling(true);
     REQUIRE(world.apply(SpawnEntity{.name = "before"}).has_value());
     const Snapshot start = world.snapshot();
     REQUIRE(world.apply(SpawnEntity{.name = "after"}).has_value()); // Same tick as the snapshot.
@@ -397,6 +400,7 @@ TEST_CASE("a session whose journal transactions run backwards is damaged") {
     auto created = World::create(Registry{});
     REQUIRE(created.has_value());
     World world = std::move(*created);
+    world.setJournaling(true);
     REQUIRE(world.apply(SpawnEntity{.name = "a"}).has_value());
     REQUIRE(world.apply(SpawnEntity{.name = "b"}).has_value());
     std::vector<JournalEntry> journal = world.journal();
@@ -406,6 +410,40 @@ TEST_CASE("a session whose journal transactions run backwards is damaged") {
     std::swap(journal[0].transaction, journal[1].transaction);
     CHECK_FALSE(
         readSession(writeSession(Session{.start = Snapshot{}, .journal = journal})).has_value());
+}
+
+TEST_CASE("journaling is opt-in, transactions stay monotonic and JournalEntry stays small") {
+    static_assert(sizeof(JournalEntry) <= 256, "large commands must stay boxed");
+    auto created = World::create(Registry{});
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    CHECK_FALSE(world.journaling());
+    CHECK(world.transactions() == 0);
+
+    REQUIRE(world.apply(SetActionState{ActionState{.held = 1}}).has_value());
+    CHECK(world.journal().empty());
+    CHECK(world.transactions() == 1);
+
+    // An empty transaction leaves transactions() unchanged.
+    REQUIRE(world.begin().has_value());
+    REQUIRE(world.commit().has_value());
+    CHECK(world.transactions() == 1);
+
+    // A non-empty transaction advances transactions() even with journaling off.
+    REQUIRE(world.begin().has_value());
+    REQUIRE(world.apply(SpawnEntity{.name = "quiet"}).has_value());
+    REQUIRE(world.commit().has_value());
+    CHECK(world.transactions() == 2);
+    CHECK(world.journal().empty());
+
+    // Opting in records subsequent commands with matching transaction ids.
+    world.setJournaling(true);
+    REQUIRE(world.apply(SetActionState{ActionState{.held = 2}}).has_value());
+    REQUIRE(world.journal().size() == 1);
+    CHECK(world.journal().back().transaction == 3);
+    CHECK(world.transactions() == 3);
+    world.clearJournal();
+    CHECK(world.journal().empty());
 }
 
 namespace {

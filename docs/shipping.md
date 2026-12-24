@@ -20,8 +20,7 @@ No stage needs a new dependency.
 
 **Order against Phase 10a.** The roadmap lists 10a as an input. What 10b takes from it is one more setting (which
 upscaler) and one more kind of file in a package (vendor runtimes). Both have their place below, and no
-stage waits for them. So the stages start now, while 10a waits for the approval of vendor SDKs and for a Windows
-machine. The phase closes after 10a, because its exit criteria ask for a run on physical Windows.
+stage waits for them. So the stages come first, while 10a waits for a Windows machine. The phase closes after 10a, because its exit criteria ask for a run on physical Windows.
 
 **Left out**: installers, signing, store integration, delta updates, archives instead of loose files, cloud saves.
 A package is a directory and its archive.
@@ -131,25 +130,28 @@ gives an empty cache, and the file is replaced at the next save.
 
 ## 6. The shipping build (E4)
 
-`KAGAMI_SHIPPING` is a CMake option; the presets `ship` and `msvc-ship` are `release` with it.
+`KAGAMI_SHIPPING` is a CMake option; the presets `ship` and `msvc-ship` are release builds with it, without tests, and build only the
+packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, over the same `game.cpp` and `self_test.cpp`.
 
 | | Development | Shipping |
 | :--- | :--- | :--- |
 | Data | `--assets`, `--shaders`, defaults in the build tree | `<executable>/data` only |
-| MCP server, captures, performance runs, validation layers, ImGui, Tracy | available | not compiled |
-| Command line | all of the application | `--user-dir`, `--windowed`, `--selftest [INPUT]` |
+| MCP server, captures, performance runs, ImGui, Tracy | available | not linked |
+| Validation layers | `--validation` | never asked for |
+| Command line | all of the application, also `--selftest` | `--user-dir`, `--selftest [INPUT]`, `--windowed` |
 | Log | stderr | also `cache/log.txt`, the last run |
 | Symbols and paths | kept | stripped into a separate file. No path of the build machine: `-ffile-prefix-map`, on MSVC `/d1trimfile` and `/PDBALTPATH` |
 | Windows | console, CRT as DLL | GUI subsystem, static CRT, so that no redistributable is needed |
 
 - An assertion that fails in a shipped game writes the message to the log before it aborts, past the lock of the logger, which the
   failing thread may hold.
-- `--selftest` loads the first level, renders 60 frames offscreen, opens the HRTF and mixes a second of sound, writes a save in a
-  temporary directory, loads it and compares, and fails for any script error. It exits with 0 or a message. With a recorded input it
-  plays that, and prints the state hash at the end. It is the gate's way in, and the first thing to ask of a player whose
+- `--selftest` plays the first second, or a recorded input, with every tick rendered offscreen and mixed, and logs the state hash at
+  the end. The last image must have more than one color. Then it writes a save in a temporary directory, loads it into a new world and
+  compares. Any error of a script or in the log fails it. It exits with 0 or a message. It is the gate's way in, and the first thing to ask of a player whose
   game does not start.
-- Windows programs start at `wmain` with `/ENTRY:wmainCRTStartup`, so that paths outside the code page survive, and attach to the
-  console of the caller if there is one, so that `--selftest` can be read.
+- Windows programs have a manifest that makes UTF-8 their code page (Windows 10 version 1903), so that every narrow path of the
+  engine can name a user directory in any script. They attach to the console of the caller if there is one, so that `--selftest` can
+  be read.
 - The static CRT needs the switch of every dependency that sets its own: `OPUS_STATIC_RUNTIME`, `USE_STATIC_MSVC_RUNTIME_LIBRARY`
   (Jolt) and `LUAU_STATIC_CRT`.
 - Linux programs link `libstdc++`, `libgcc_s`, Wayland, xkbcommon and udev dynamically: AGENTS.md §3.4 forbids
@@ -161,25 +163,27 @@ gives an empty cache, and the file is replaced at the next save.
 ## 7. Export (E4)
 
 ```
-kagami_export --game assets/diorama/diorama.game.json --assets DIR --shaders DIR --program FILE --platform linux|windows --out DIR
+kagami_export --game assets/diorama/diorama.game.json --platform linux|windows --program FILE --assets DIR --shaders DIR
+              --hrtf FILE --license FILE --notices FILE --asset-licenses FILE --out DIR
 ```
 
 The description of a game:
 
 ```json
-{"id": "dev.kagami.diorama", "title": "Kagami Diorama", "version": "1.0.0",
- "roots": ["garden", "study", "ui_fonts", "hud"], "hrtf": "audio/fabian.khrtf"}
+{"id": "dev.kagami.diorama", "title": "Kagami Diorama", "program": "kagami-diorama", "version": "0.1.0",
+ "roots": ["garden", "study", "ui_fonts", "hud"]}
 ```
+
+The build gives the program its id from this file, so the package does not contain it.
 
 The package:
 
 ```text
-kagami-diorama-1.0.0-linux-x86_64/
+kagami-diorama-0.1.0-linux-x86_64/
 ├── kagami-diorama             # .exe on Windows
 ├── README.txt                 # what it needs, where it keeps its files
 ├── licenses/                  # LICENSE, THIRD_PARTY_NOTICES.txt, CREDITS.txt
 └── data/
-    ├── game.json              # id, title, version, roots
     ├── assets/                # manifest.bin, navmesh.bin, data/
     ├── shaders/               # *.spv
     └── audio/fabian.khrtf
@@ -194,27 +198,30 @@ kagami-diorama-1.0.0-linux-x86_64/
 - **Shaders**: all of `kagami_shaders`, 16 MB today. The renderer opens every one of them at its start, also the reference path tracer.
 - **The same input gives the same bytes**: files in order of their names, no times, and archives with fixed owner, mode and date.
 - The exporter refuses to write into a directory that is not empty, and checks the package that it wrote (§8).
-- CMake: `kagami_add_game(TARGET ... GAME ...)` makes `<target>_package`, which cooks, builds and exports.
+- CMake: `kagami_package_game(<program> GAME ... ASSETS ...)` makes `<program>_package`, which cooks, builds, splits off the symbols,
+  exports and archives. `cmake --build --preset ship` builds all packages into `build/ship/packages/`.
 
 ## 8. Notices and checks (E5)
 
 - **Dependencies**: `cmake/KagamiNotices.json` has an entry per `FetchContent_Declare` and `file(DOWNLOAD)`: name, version, SPDX
-  license, all files with license texts in the sources (Luau has two), and where the code ends up: programs on Linux, programs on
-  Windows, development builds, tools or tests. A test compares it with the CMake files in both directions, checks the license against
-  the list of AGENTS.md §3.4 (with the reason written down for PFFFT, whose text has no SPDX name), and fails for a missing text of a
-  dependency that this build has. The generated `THIRD_PARTY_NOTICES.txt` has the entries that ship on the platform.
-- **Code without a dependency** has entries too: the parts adapted from ACES (`aces-core`), the AgX sigmoid, the spherical harmonics in
-  Steam Audio, and the gamepad database, whose license text is downloaded with it.
-- **Assets**: `assets/licenses.json` maps paths to license, author, source and changes. `assets/LICENSES.md` is generated from it,
-  and a test checks that it is current and that every file under `assets/` has an entry. The exporter goes from each packaged asset
-  to its source file to the entry, for which `cookdb.bin` records the file that was read: a path in the repository, or the name of
-  the dependency and a path in it. Files outside the manifest, such as the HRTF, take the same way. `CREDITS.txt` has author,
-  source, license and changes for CC-BY-4.0, the copyright line of each font with the text of OFL-1.1, and a line for CC0. An asset without an entry stops the export.
-- **Program**: the scan of `KagamiCheckStrip.cmake` gains patterns for Tracy, the MCP server, the Slang compiler and the paths of
-  the source and build trees. As now, each pattern has to be found somewhere, or the check proves nothing: ImGui,
-  the MCP server and paths in a `dev` program, Tracy in a `profile` one, Slang in the test program that links it.
-- **Files**: a package has the files of its manifest, with their hashes, and no others. Dynamic libraries that the program names
-  are on a list per platform, which `README.txt` prints.
+  license, all files with license texts in the sources (Luau has two), and on which platforms it is in programs that ship. The test
+  `repo.notices` compares it with the CMake files in both directions, checks the license against the list of AGENTS.md §3.4 (with
+  the reason written down for PFFFT and HarfBuzz, whose SPDX names are not on it), and fails for a missing text of a dependency that
+  this build has. `KagamiNotices.cmake` writes `THIRD_PARTY_NOTICES.txt` from the entries that ship on the platform.
+- **Code without a dependency** has entries too: the parts adapted from ACES (`aces-core`) and the AgX sigmoid, whose texts are the
+  comments of the files. The spherical harmonics in Steam Audio are a text of that entry. Programs that ship use the pinned Wayland
+  protocols, not those of the system, so that the license is there.
+- **Assets**: `assets/licenses.json` maps paths to author, source, license and changes. `assets/LICENSES.md` is generated from it, and
+  the test `repo.asset_licenses` checks that it is current and that every file under `assets/` has one entry. The exporter goes from
+  each packaged asset to its source file, which `cookdb.bin` records, and from there to the entry. The HRTF, which is not in the
+  manifest, takes the same way. `CREDITS.txt` has each entry once, with the copyright line of each font and one text of OFL-1.1. An
+  asset without an entry stops the export.
+- **Program**: `KagamiCheckStrip.cmake` looks in the packaged program for ImGui, Tracy, the MCP server, the Slang compiler and the
+  paths of the source and build trees. For each of them a test shows that the check finds it in a program that has it: ImGui, the MCP
+  server and paths in the viewer, Tracy in the viewer of a `profile` build, Slang in the test program that links it.
+- **Files**: the exporter writes into an empty directory, and only what it read with the right hash. The dynamic libraries that a
+  program names are on a list per platform in `KagamiGame.cmake`; `README.txt` says which the player needs.
+- Hosted CI builds the packages of both platforms with these checks, and on Linux exports twice and compares the archives.
 
 ## 9. Gates
 
@@ -226,14 +233,14 @@ kagami-diorama-1.0.0-linux-x86_64/
 | G-package | The packaged program runs `--selftest` with the recorded minute through both levels, and opens its window on a headless compositor, in a mount namespace where the source and build trees are empty, the package is read-only and the home is empty; the state hash equals that of the development build |
 | G-strip | No ImGui, Tracy, MCP, Slang or build path in any packaged program |
 | G-notices | Notices and credits match dependencies and packaged assets in both directions |
-| G-reproducible | Two exports from two build directories have equal archives, apart from the program |
+| G-reproducible | Two exports from one build tree have equal archives |
 | G-windows | The package from MSVC runs `--selftest` on physical Windows (needs the machine of Phase 10a). Unverified until then: MinGW and Wine run the CPU tests of E0 to E2, but neither the GPU path nor a package |
 
 G-package needs a GPU, so hosted CI builds and checks packages, and the self-hosted machine runs them.
 
-## 10. The rest of E6
+## 10. Menus, unloading and render settings (E6)
 
-- **Menus of the diorama**: title (continue, new, load, settings, credits, quit), pause, settings with rebinding, three slots
+- **Menus of the diorama** (`apps/diorama/menu.cpp`, `assets/diorama/menu.ui.json`): title (continue, new, load, settings, credits, quit), pause, settings with rebinding, three slots
   and the automatic one. They are UI documents over the paused world. Settings are not values of the world, and a paused
   world runs no tick, so `UiBindingSource` gains `App`: `UiRuntime` reads and writes these through functions of the
   application, at once and without a command in the journal.

@@ -73,6 +73,7 @@ struct Game {
         : library(openLibrary()), track(playthrough()), world([&] {
               auto created = World::create(Registry{}, jobs, library.get());
               REQUIRE(created.has_value());
+              created->setJournaling(true);
               return std::move(*created);
           }()) {
         load({.scene = sceneNamed("garden"), .keep = {}});
@@ -233,6 +234,45 @@ TEST_CASE("G-save: both levels of the diorama load from a file into a new world"
     saveAndLoad("study");
 }
 
+TEST_CASE("a saved game goes on where the scripts had shown something") {
+    Game game;
+    const auto restore = [&] {
+        const auto saved = game.world.saveState();
+        REQUIRE(saved.has_value());
+        REQUIRE(game.world.apply(LoadLevel{.scene = saved->level, .keep = {}}).has_value());
+        REQUIRE(game.world.apply(RestoreState{*saved}).has_value());
+        for (std::uint64_t i = 0; i < std::uint64_t{8} * World::kTicksPerSecond; ++i) {
+            game.world.tick();
+        }
+        CHECK(game.world.scriptErrors().empty());
+    };
+    while (game.value(4) == 0.0) { // Until the door begins to open.
+        REQUIRE(game.world.tickIndex() < game.track.ticks());
+        game.step();
+    }
+    const auto doorHeight = [&] {
+        return game.world.registry().get<Transform>(game.named("door"))->position.y;
+    };
+    restore(); // In the middle of it.
+    CHECK(doorHeight() < 0.0);
+    CHECK(game.value(4) == 0.0);
+    CHECK(game.value(7) == 1.0);
+    restore(); // Afterwards.
+    CHECK(doorHeight() < 0.0);
+    CHECK(game.value(7) == 1.0);
+    CHECK(game.world.registry().get<NavBlocker>(game.named("doorway"))->active == 0);
+
+    Game other;
+    while (other.levels.size() < 2 || other.value(5) == 0.0) { // To the closing card.
+        REQUIRE(other.world.tickIndex() < other.track.ticks());
+        other.step();
+    }
+    std::swap(game, other);
+    restore();
+    CHECK(game.value(5) == 1.0);
+    CHECK(game.world.registry().get<Light>(game.named("lamp 1"))->intensity == 420.0F);
+}
+
 TEST_CASE("the interface of the diorama fits its actions") {
     const auto document = parseUiDocument(sourceText("hud.ui.json"));
     INFO((document ? std::string{} : document.error().message));
@@ -240,6 +280,67 @@ TEST_CASE("the interface of the diorama fits its actions") {
     for (const UiDispatch& dispatch : document->dispatch) {
         CHECK(actionMap().find(dispatch.target).has_value());
     }
+}
+
+TEST_CASE("loading screen drops presses and pointer input but keeps releases and focus loss") {
+    using namespace platform;
+    const auto pushLoading = [](ActionMapper& mapper, const auto& event) {
+        if (diorama::keepWhileLoading(event)) {
+            mapper.push(event);
+        }
+    };
+
+    ActionMapper mapper(actionMap());
+    const auto move = mapper.map().find("move");
+    const auto jump = mapper.map().find("jump");
+    const auto run = mapper.map().find("run");
+    REQUIRE(move.has_value());
+    REQUIRE(jump.has_value());
+    REQUIRE(run.has_value());
+    const auto moveSlot = mapper.map().slot(move.value_or(0));
+    const auto jumpSlot = mapper.map().slot(jump.value_or(0));
+    const auto runSlot = mapper.map().slot(run.value_or(0));
+
+    // Hold W before loading starts.
+    mapper.push(WindowEvent{1, KeyEvent{.key = KeyCode::W, .pressed = true}});
+    auto state = mapper.sample(10);
+    CHECK(state.axes.at(moveSlot.index + 1U) == doctest::Approx(1.0F));
+
+    // Behind the loading screen: release W, try pressing Shift/mouse/gamepad buttons, move mouse.
+    pushLoading(mapper, WindowEvent{11, KeyEvent{.key = KeyCode::W, .pressed = false}});
+    pushLoading(mapper, WindowEvent{12, KeyEvent{.key = KeyCode::LeftShift, .pressed = true}});
+    pushLoading(mapper,
+                WindowEvent{13, MouseButtonEvent{.button = MouseButton::Left, .pressed = true}});
+    pushLoading(mapper, WindowEvent{14, MouseMoveEvent{.x = 100.0, .y = 50.0}});
+    pushLoading(mapper, GamepadEvent{15, GamepadConnectedEvent{.id = 1, .info = {}}});
+    pushLoading(mapper,
+                GamepadEvent{16, GamepadButtonEvent{
+                                     .id = 1, .button = GamepadButton::South, .pressed = true}});
+    state = mapper.sample(20);
+    CHECK(state.axes.at(moveSlot.index + 1U) == doctest::Approx(0.0F));
+    CHECK_FALSE(held(state, runSlot));
+    CHECK_FALSE(pressed(state, runSlot));
+    CHECK_FALSE(held(state, jumpSlot));
+    CHECK_FALSE(pressed(state, jumpSlot));
+
+    // Focus loss during loading also clears keys held before the load.
+    mapper.push(WindowEvent{21, KeyEvent{.key = KeyCode::LeftShift, .pressed = true}});
+    state = mapper.sample(30);
+    CHECK(held(state, runSlot));
+    pushLoading(mapper, WindowEvent{31, FocusEvent{.focused = false}});
+    state = mapper.sample(40);
+    CHECK_FALSE(held(state, runSlot));
+
+    // Releasing a held gamepad button during loading clears it too.
+    mapper.push(GamepadEvent{
+        41, GamepadButtonEvent{.id = 1, .button = GamepadButton::South, .pressed = true}});
+    state = mapper.sample(50);
+    CHECK(held(state, jumpSlot));
+    pushLoading(mapper,
+                GamepadEvent{42, GamepadButtonEvent{
+                                     .id = 1, .button = GamepadButton::South, .pressed = false}});
+    state = mapper.sample(60);
+    CHECK_FALSE(held(state, jumpSlot));
 }
 
 } // namespace kagami::runtime

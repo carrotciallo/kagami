@@ -11,6 +11,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <variant>
 
 namespace kagami::runtime {
@@ -26,6 +27,9 @@ public:
     [[nodiscard]] const Content& get(const AssetLibrary& assets, const Guid& guid);
     /// Null when `guid` is not a sound.
     [[nodiscard]] Sound sound(const AssetLibrary& assets, const Guid& guid);
+
+    /// Forgets the others. What plays holds on to its sound.
+    void retain(const std::set<Guid>& keep);
 
 private:
     struct Loaded {

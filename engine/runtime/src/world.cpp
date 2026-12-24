@@ -13,6 +13,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/hash.hpp>
+#include <kagami/core/log.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <algorithm>
@@ -349,11 +350,18 @@ Result<CommandResult> World::load(const LoadLevel& command) {
         });
 }
 
-std::optional<LoadLevel> World::takeLevelRequest() {
-    std::optional<LoadLevel> request = std::exchange(levelRequest_, std::nullopt);
-    if (request) {
-        std::erase_if(request->keep, [this](Entity entity) { return !registry_.alive(entity); });
+std::optional<LoadLevel> World::levelRequest() const {
+    if (!levelRequest_) {
+        return std::nullopt;
     }
+    LoadLevel request = *levelRequest_;
+    std::erase_if(request.keep, [this](Entity entity) { return !registry_.alive(entity); });
+    return request;
+}
+
+std::optional<LoadLevel> World::takeLevelRequest() {
+    auto request = levelRequest();
+    levelRequest_.reset();
     return request;
 }
 
@@ -403,7 +411,9 @@ Result<CommandResult> World::execute(const Command& command) {
                 }
                 removeEntity(registry_, physics_, messages_, c.entity);
                 return CommandResult{.entity = c.entity};
-            } else if constexpr (std::is_same_v<C, SpawnEntity> || std::is_same_v<C, SpawnPrefab>) {
+            } else if constexpr (std::is_same_v<C, Box<SpawnEntity>>) {
+                return spawn(*c);
+            } else if constexpr (std::is_same_v<C, SpawnPrefab>) {
                 return spawn(c);
             } else if constexpr (std::is_same_v<C, SendMessage>) {
                 return send(c);
@@ -441,10 +451,16 @@ Result<CommandResult> World::apply(const Command& command) {
         ++revision_; // Input is not a scene edit: renderer history stays valid.
     }
     if (snapshot_) {
-        pending_.push_back(command);
+        if (journaling_) {
+            pending_.push_back(command);
+        }
+        transactionCommands_ = true;
     } else {
-        journal_.push_back(
-            JournalEntry{.tick = tickIndex_, .transaction = ++transactions_, .command = command});
+        ++transactions_;
+        if (journaling_) {
+            journal_.push_back(
+                JournalEntry{.tick = tickIndex_, .transaction = transactions_, .command = command});
+        }
     }
     return result;
 }
@@ -454,6 +470,7 @@ Result<void> World::begin() {
         return makeError(ErrorCode::InvalidArgument, "a transaction is already open");
     }
     snapshot_ = snapshot();
+    transactionCommands_ = false;
     return {};
 }
 
@@ -461,12 +478,15 @@ Result<void> World::commit() {
     if (!snapshot_) {
         return makeError(ErrorCode::InvalidArgument, "no open transaction");
     }
-    ++transactions_;
-    for (Command& command : pending_) {
-        journal_.push_back(JournalEntry{
-            .tick = tickIndex_, .transaction = transactions_, .command = std::move(command)});
+    if (transactionCommands_) {
+        ++transactions_;
+        for (Command& command : pending_) {
+            journal_.push_back(JournalEntry{
+                .tick = tickIndex_, .transaction = transactions_, .command = std::move(command)});
+        }
     }
     pending_.clear();
+    transactionCommands_ = false;
     snapshot_.reset();
     ++revision_;
     return {};
@@ -490,9 +510,11 @@ Result<void> World::rollback() {
     });
     soundEvents_.emplace_back(SoundRewind{.tick = snapshot_->tick});
     levelRequest_.reset();
+    physicsError_.reset();
     snapshot_.reset();
     ++revision_;
     pending_.clear();
+    transactionCommands_ = false;
     return {};
 }
 
@@ -510,7 +532,7 @@ std::uint32_t World::advance(std::uint64_t elapsedNanoseconds,
                                                   kTickNanoseconds));
         }
         tick();
-        if (levelRequest_) {
+        if (levelRequest_ || paused_) {
             return i + 1;
         }
     }
@@ -526,7 +548,13 @@ void World::tick() {
     host_->run(scriptWorld(), scriptErrors_);
     stepAgents(registry_, physics_, *navigator_, kTickSeconds);
     moveByRoot(registry_, physics_.library);
-    stepPhysics(physics_, registry_, kTickSeconds, moves_);
+    if (auto stepped = stepPhysics(physics_, registry_, kTickSeconds, moves_); !stepped) {
+        physicsError_ = stepped.error();
+        paused_ = true;
+        logError("physics step failed at tick {}: {}", tickIndex_, stepped.error().message);
+    } else {
+        physicsError_.reset();
+    }
     stepRigs(registry_, physics_, kTickSeconds);
     stepView(registry_, physics_.library, kTickSeconds);
     ++tickIndex_;
@@ -584,6 +612,9 @@ Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
             }
         }
         world->tick();
+        if (world->physicsError()) {
+            return std::unexpected(*world->physicsError());
+        }
         hashes.push_back(world->stateHash());
     }
     return hashes;

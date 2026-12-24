@@ -74,6 +74,8 @@ public:
     static constexpr std::uint64_t kInstructionBudget = 1'000'000;
     /// Bytes the VM may hold across all scripts.
     static constexpr std::size_t kMemoryBudget = std::size_t{64} << 20U;
+    /// Full collection runs only when heap use reaches this threshold (or on a memory error).
+    static constexpr std::size_t kCollectThreshold = kMemoryBudget / 4;
 
     ScriptHost();
     ~ScriptHost();
@@ -88,7 +90,7 @@ public:
     /// Replaces the loaded scripts (sorted by name); each source must compile.
     void load(std::span<const ScriptSource> scripts);
     /// Installs one script's compiled bytecode, or unloads the script when `bytecode` is empty.
-    void set(std::string_view name, std::string bytecode);
+    void set(std::string_view name, std::string_view bytecode);
 
     /// Loads the cooked scripts that Script components of `registry` name and `scripts` lacks, from
     /// `library`, if there is one.
@@ -111,16 +113,12 @@ private:
         Entity entity;
         std::uint32_t component = 0;
         std::size_t offset = 0; ///< Into writeBytes_.
+        bool teleport = false;  ///< Of a Transform: places the entity, at rest.
     };
     struct Impulse {
         Entity entity;
         Vec3 impulse;
         std::optional<Vec3d> point;
-    };
-
-    struct Teleport {
-        Entity entity;
-        Transform transform;
     };
     struct Spawn {
         SpawnPrefab command;
@@ -131,6 +129,11 @@ private:
     struct Cancel {
         Entity to;
         std::string name;
+    };
+    /// One compiled script loaded once into the VM registry and cloned per handler thread.
+    struct LoadedScript {
+        std::string name;
+        int chunkRef = 0; ///< Registry reference from lua_ref.
     };
 
     static void* allocate(void* host, void* block, std::size_t oldSize, std::size_t newSize);
@@ -169,6 +172,7 @@ private:
     static int luaFormat(lua_State* state);
     static int luaFind(lua_State* state);
     static int luaSplit(lua_State* state);
+    static int luaCharged(lua_State* state);
 
     /// Adds `steps` safepoints to the handler's instruction budget; raises a Luau error past it.
     static void charge(lua_State* state, std::uint64_t steps);
@@ -181,6 +185,11 @@ private:
                      std::uint64_t self) const;
     void pushHit(lua_State* state, const Result<std::optional<physics::QueryHit>>& hit) const;
 
+    /// Loads `bytecode` once into the VM registry under `name` and returns its lua_ref.
+    [[nodiscard]] int loadChunk(std::string_view name, std::string_view bytecode);
+    /// Runs a cloned chunk of `script` in a fresh thread and then `body(thread)`.
+    [[nodiscard]] std::optional<std::string>
+    runAttempt(std::string_view script, int chunkRef, const std::function<bool(lua_State*)>& body);
     /// Runs the chunk of `script` and then `body(thread)`, which returns whether it succeeded and
     /// else leaves the message on the stack; the error message when something failed.
     [[nodiscard]] std::optional<std::string> call(std::string_view script,
@@ -199,8 +208,11 @@ private:
     [[nodiscard]] bool sunElsewhere(lua_State* state, Entity entity, const std::byte* bytes) const;
 
     std::size_t memory_ = 0; ///< Before state_: the allocator counts the state's own blocks.
+    bool oomHit_ = false;    ///< Set by allocate() when kMemoryBudget rejects an allocation.
+    bool collected_ = true;  ///< True when no handler ran since the last full collection.
+    std::uint64_t allocatedBytes_ = 0; ///< Monotonic bytes allocated; measures table.clone.
     lua_State* state_ = nullptr;
-    std::vector<std::pair<std::string, std::string>> bytecode_; ///< Sorted by script name.
+    std::vector<LoadedScript> scripts_; ///< Sorted by script name.
 
     // The handler call in progress.
     const ScriptWorld* world_ = nullptr;
@@ -213,7 +225,6 @@ private:
     std::vector<SoundStart> sounds_;
     std::optional<AudioMix> mix_;
     std::optional<SetMusic> music_;
-    std::vector<Teleport> teleports_;
     std::vector<Spawn> spawns_;
     std::vector<Entity> removals_;
     std::vector<std::variant<Message, Cancel>> messages_;

@@ -752,3 +752,70 @@ TEST_CASE("procedural materials take every extended factor and reject out-of-ran
     CHECK(m.specularColor.z == doctest::Approx(0.8F));
     CHECK(m.doubleSided == 1U);
 }
+
+TEST_CASE("procedural box, plane and room reject degenerate or non-positive sizes") {
+    const ScratchDir root("cooker-procmesh-bounds");
+    const std::filesystem::path source = root.path() / "src";
+    const std::filesystem::path out = root.path() / "out";
+    const std::array bad{
+        R"({"shape": "box", "min": [1, 0, 0], "max": [1, 1, 1]})",
+        R"({"shape": "box", "min": [2, 0, 0], "max": [1, 1, 1]})",
+        R"({"shape": "plane", "size": 0})",
+        R"({"shape": "plane", "size": -2})",
+        R"({"shape": "room", "interior": [0, 3, 8]})",
+        R"({"shape": "room", "interior": [6, -1, 8]})",
+        R"({"shape": "room", "wallThickness": 0})",
+        R"({"shape": "room", "windowSize": [0, 1]})",
+        R"({"shape": "room", "windowSize": [7, 1]})",
+        R"({"shape": "room", "windowSill": -0.1})",
+        R"({"shape": "room", "windowSill": 2.5, "windowSize": [2, 1]})",
+    };
+    for (std::size_t i = 0; i < bad.size(); ++i) {
+        const std::string name = std::format("bad{}", i);
+        writeText(source / (name + ".procmesh.json"), bad.at(i));
+        writeText(source / (name + ".procmesh.json.meta.json"),
+                  std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, name))));
+    }
+    writeText(source / "ok_room.procmesh.json", R"({"shape": "room"})");
+    writeText(source / "ok_room.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "ok_room"))));
+    const cooker::CookStats stats = cook(source, out);
+    CHECK(stats.failed == bad.size());
+    CHECK(stats.misses == 1);
+}
+
+TEST_CASE("glTF ingest fails on triangle strips/fans and skips points/lines") {
+    const auto makeGlb = [](int mode, bool includeTriangle) {
+        BinaryWriter bin;
+        for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F}) {
+            bin.f32(v);
+        }
+        std::string primitives =
+            std::format(R"({{"attributes":{{"POSITION":0}},"mode":{}}})", mode);
+        if (includeTriangle) {
+            primitives += R"(,{"attributes":{"POSITION":0},"mode":4})";
+        }
+        const std::string json = std::format(
+            R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],)"
+            R"("nodes":[{{"name":"mesh","mesh":0}}],)"
+            R"("meshes":[{{"primitives":[{}]}}],)"
+            R"("buffers":[{{"byteLength":{}}}],)"
+            R"("bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}}],)"
+            R"("accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}}]}})",
+            primitives, bin.size());
+        return glbOf(json, bin.take());
+    };
+    const Guid id = deriveGuid(Guid{}, "prim-mode");
+    const auto strip = cooker::ingestGltf(makeGlb(5, true), id);
+    REQUIRE_FALSE(strip.has_value());
+    CHECK(strip.error().message.contains("strip"));
+    const auto fan = cooker::ingestGltf(makeGlb(6, true), id);
+    REQUIRE_FALSE(fan.has_value());
+    CHECK(fan.error().message.contains("fan"));
+
+    for (const int mode : {0, 1, 2, 3}) { // points, lines, line_loop, line_strip
+        const auto ok = cooker::ingestGltf(makeGlb(mode, true), id);
+        REQUIRE(ok.has_value());
+        CHECK(ok->parts.size() == 1);
+    }
+}

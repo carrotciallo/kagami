@@ -372,11 +372,10 @@ std::uint32_t RenderGraph::Impl::addUse(std::uint32_t pass, std::uint32_t resour
     Pass& p = passes[pass];
     KAGAMI_ASSERT(!r.swapchain.isValid() || p.queue == rhi::QueueType::Graphics,
                   "swapchain images are used on the graphics queue only");
-    for (std::uint32_t i = p.firstUse; i < p.firstUse + p.useCount; ++i) {
-        KAGAMI_ASSERT(uses[i].resource != resource, "a resource is used once per pass");
-    }
+    KAGAMI_ASSERT(r.lastUsePass != pass, "a resource is used once per pass");
     static_cast<void>(mapAccess(access, stages, kind)); // validates access/kind/stages
     uses.push_back(Use{.resource = resource, .access = access, .stages = stages, .write = write});
+    r.lastUsePass = pass;
     ++p.useCount;
     compiled = false;
     if (write) {

@@ -12,6 +12,8 @@
 #include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <ranges>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace kagami::test {
@@ -56,6 +58,31 @@ TEST_CASE("animator tools take only clips of the model") {
     const auto prop = room.call("entity_spawn", R"({"name":"prop","components":{}})");
     room.call("animator_set", std::format(R"({{"id":{},"value":{{"clip":"run","speed":2}}}})",
                                           static_cast<std::uint64_t>(prop.number("id"))));
+}
+
+TEST_CASE("render_settings reads and changes how the session renders" *
+          doctest::test_suite("gpu-smoke")) {
+    McpRoom room;
+    room.call("view_capture", R"({"width":320,"height":180})");
+    const auto settings = [&](std::string_view arguments) {
+        const auto reply = room.call("render_settings", arguments);
+        return std::tuple(std::string(yyjson_get_str(reply.get("quality"))),
+                          reply.number("render_scale"), reply.number("frame_rate"));
+    };
+    CHECK(settings("{}") == std::tuple("High", 1.0, 60.0));
+    CHECK(settings(R"({"quality":"Low","render_scale":0.5})") == std::tuple("Low", 0.5, 60.0));
+    room.frame();
+    room.frame();
+    CHECK(settings(R"({"render_scale":0,"frame_rate":120})") == std::tuple("Low", 0.0, 120.0));
+    room.frame();
+    CHECK(settings(R"({"quality":"Ultra"})") == std::tuple("Ultra", 0.0, 120.0));
+    room.frame();
+    // A call that fails changes nothing.
+    room.reject("render_settings", R"({"quality":"Low","render_scale":0.3})");
+    room.reject("render_settings", R"({"quality":"low"})");
+    room.reject("render_settings", R"({"frame_rate":10})");
+    CHECK(settings("{}") == std::tuple("Ultra", 0.0, 120.0));
+    CHECK(room.world.journal().empty());
 }
 
 TEST_CASE("A6: rollback restores the hash; commit is captured and resets history" *

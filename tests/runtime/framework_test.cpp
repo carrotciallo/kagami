@@ -77,6 +77,7 @@ struct Fixture {
     World world = [this] {
         auto created = World::create(Registry{}, nullptr, library.get());
         REQUIRE(created.has_value());
+        created->setJournaling(true);
         return std::move(*created);
     }();
 
@@ -334,6 +335,28 @@ end)");
     CHECK(transformOf(world, ball).position.y > 1.99);
     REQUIRE(world.apply(SetTransform{.entity = ball}));
     CHECK(world.registry().get<PreviousTransform>(ball)->teleports == 2);
+}
+
+TEST_CASE_FIXTURE(Fixture, "teleports and writes of a handler apply in the order of the calls") {
+    const Entity mover = script("mover", R"(
+function tick(self)
+    if kagami.tick() == 0 then
+        kagami.teleport(self, { position = {10, 0, 0} })
+        kagami.set(self, "Transform", { position = {11, 0, 0} })
+    else
+        kagami.set(self, "Transform", { position = {20, 0, 0} })
+        kagami.teleport(self, { position = {21, 0, 0} })
+    end
+end)");
+    world.tick();
+    INFO(lastError());
+    CHECK(transformOf(world, mover).position.x == 11.0);
+    const auto* previous = world.registry().get<PreviousTransform>(mover);
+    REQUIRE(previous != nullptr);
+    CHECK(previous->teleports == 1);
+    CHECK(previous->value.position.x == 10.0); // The write moves it from there.
+    world.tick();
+    CHECK(transformOf(world, mover).position.x == 21.0);
 }
 
 TEST_CASE("P-state: prefabs, messages and teleports roll back and replay") {

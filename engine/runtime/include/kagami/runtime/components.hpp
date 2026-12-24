@@ -307,6 +307,9 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Spin& value
     value.radiansPerSecond = in.f32();
 }
 
+/// Tier 1 physics body (Charter §15) at the entity Transform; Transform.scale does not
+/// apply. Two bodies collide when each one's groups intersect the other's collidesWith
+/// (docs/physics.md §2).
 struct RigidBody {
     MotionType motion{MotionType::Dynamic};
     ShapeKind shape{ShapeKind::Box};
@@ -409,6 +412,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& 
     value.reportContacts = in.u32();
 }
 
+/// Kinematic capsule controller (Jolt CharacterVirtual); Transform.position is its feet.
+/// Moved by CharacterInput and gravity.
 struct Character {
     float radius{0.3F}; ///< Meters.
     float halfHeight{0.6F}; ///< Half the cylinder length, meters.
@@ -474,6 +479,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CharacterIn
     value.halfHeight = in.f32();
 }
 
+/// Runs the tick handler of the named Luau script every simulation tick (Charter §19.4).
+/// Scripts are stateless: persistent script state lives in components such as ScriptState.
 struct Script {
     std::array<char, 64> name{}; ///< A script loaded with SetScript, or the GUID of a cooked script.
 };
@@ -511,6 +518,10 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ScriptState
     }
 }
 
+/// Camera-facing billboard particles (docs/rendering.md §9.3), simulated on the CPU at
+/// render time. Cosmetic: not part of Snapshot or the state hash; they restart whenever
+/// the world revision changes (edits, commits, rollbacks). Particles leave along the
+/// entity's local +Y within coneAngle; size, color and opacity run linearly over life.
 struct ParticleEmitter {
     float rate{10.0F}; ///< Particles per second; rate * lifetime <= 4096.
     float lifetime{2.0F}; ///< Seconds.
@@ -575,6 +586,10 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ParticleEmi
     value.texture.high = in.u64(); value.texture.low = in.u64();
 }
 
+/// A projected decal (docs/rendering.md §14). Its box is the entity's Transform: the unit
+/// cube [-0.5, 0.5]^3 scaled by Transform.scale (meters), projecting along local -Z onto
+/// the surfaces inside it (u along local +X, v along local -Y). Primary surfaces, every
+/// ray hit and the reference see it; at most 64 per world are drawn.
 struct Decal {
     Vec3 color{Vec3{1.0F, 1.0F, 1.0F}}; ///< Base-color factor, linear Rec.709 like glTF, 0..1.
     float opacity{1.0F}; ///< 0..1, times the texture's alpha.
@@ -617,6 +632,10 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Decal& valu
     value.normalTexture.high = in.u64(); value.normalTexture.low = in.u64();
 }
 
+/// Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6).
+/// Angles and positions are those of `a` as seen from `b`, 0 where the two frames meet. It acts
+/// while both have a RigidBody and one of them is Dynamic. Removing either entity sets both to
+/// 0; a joint without `a` does nothing.
 struct Joint {
     Entity a;
     Entity b;
@@ -699,6 +718,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Joint& valu
     value.collideConnected = in.u32();
 }
 
+/// Plays a clip of the entity's Model (docs/animation.md §5). Without one, a model with a
+/// skeleton shows its rest pose.
 struct Animator {
     std::array<char, 64> clip{}; ///< Name of a clip of the model; empty is the rest pose, and so is a name that the model does not have.
     double time{0.0}; ///< Seconds into the clip; every tick adds speed / 60. Not wrapped: it keeps growing over the loops.
@@ -737,6 +758,9 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Animator& v
     value.rootMotion = in.u32();
 }
 
+/// Plays the clips of the entity's Model as a state machine asks (docs/gameplay.md §6.2),
+/// instead of an Animator. Set graph, parameters and rootMotion; the simulation writes
+/// the rest.
 struct AnimationGraph {
     Guid graph{}; ///< Manifest GUID of an animation graph.
     std::array<float, 8> parameters{}; ///< By their order in the graph.
@@ -901,6 +925,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Persistent&
     value.key = in.u32();
 }
 
+/// Pulls a limb of an animated model to this entity (docs/gameplay.md §6.3), in the drawn
+/// frame only.
 struct IkTarget {
     Entity model; ///< The entity with the Model; 0 for none. Removing it sets this to 0.
     std::array<char, 64> chain{}; ///< Name of a chain that the meta of the model gives.
@@ -925,6 +951,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] IkTarget& v
     value.weight = in.f32();
 }
 
+/// Puts the feet of the entity's Model on the ground (docs/gameplay.md §6.3), in the drawn
+/// frame only.
 struct FootIk {
     float weight{1.0F}; ///< In [0, 1].
     float reach{0.4F}; ///< How far above and below the entity a foot looks for the ground, meters, in [0.01, 10].
@@ -945,6 +973,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] FootIk& val
     value.reach = in.f32();
 }
 
+/// A camera at the entity's Transform (docs/gameplay.md §7). The active one of the highest
+/// priority, the lowest entity index among equals, is the view.
 struct VirtualCamera {
     std::uint32_t priority{0U};
     std::uint32_t active{1U}; ///< 0 or 1.
@@ -1001,6 +1031,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] VirtualCame
     value.tiltShift.x = in.f32(); value.tiltShift.y = in.f32();
 }
 
+/// Moves the entity, usually a VirtualCamera without physics, with a target
+/// (docs/gameplay.md §7).
 struct CameraRig {
     Entity target; ///< 0 for none: the entity stays where it is. Removing the target sets this to 0.
     CameraRigKind kind{CameraRigKind::Follow};
@@ -1085,6 +1117,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CameraRig& 
     value.teleports = in.u32();
 }
 
+/// Cuts a box that turns with the yaw of the entity out of the navigation mesh, e.g. a
+/// closed door (docs/gameplay.md §9.1). Transform.scale does not count.
 struct NavBlocker {
     Vec3 halfExtents{Vec3{0.5F, 1.0F, 0.5F}}; ///< Meters, about Transform.position.
     std::uint32_t active{1U}; ///< 0: it cuts nothing.
@@ -1105,6 +1139,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] NavBlocker&
     value.active = in.u32();
 }
 
+/// Walks an entity with a Character to a place, by writing its CharacterInput
+/// (docs/gameplay.md §9.1).
 struct NavAgent {
     Vec3d goal{Vec3d{0.0, 0.0, 0.0}}; ///< World space.
     std::uint32_t active{0U}; ///< 1: writes the velocity and facing of CharacterInput every tick; 0: stops once and leaves them alone.
@@ -1153,6 +1189,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] NavAgent& v
     value.replan = in.u32();
 }
 
+/// Plays a sequence of placements, camera shots, clips, sounds and messages
+/// (docs/gameplay.md §7.2).
 struct Sequence {
     Guid asset{}; ///< Manifest GUID of a sequence.
     double time{0.0}; ///< Seconds; while playing, every tick adds speed / 60. Writing it seeks, which fires no key.
@@ -1424,6 +1462,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Music& valu
     value.changeTick = in.u64();
 }
 
+/// The navigation mesh over the solid Static bodies (docs/gameplay.md §9.1), for agents
+/// of one size.
 struct Navigation {
     Vec3d boundsMin{Vec3d{-32.0, -8.0, -32.0}}; ///< The box that the mesh covers, at most 128 tiles of 64 cells in X and Z.
     Vec3d boundsMax{Vec3d{32.0, 24.0, 32.0}};

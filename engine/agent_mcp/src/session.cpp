@@ -56,7 +56,7 @@ struct Reply {
     yyjson_mut_obj_add_val(doc, result, "capabilities", capabilities);
     yyjson_mut_val* info = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_strn(doc, info, "name", kServerName.data(), kServerName.size());
-    yyjson_mut_obj_add_str(doc, info, "version", "0.6.0");
+    yyjson_mut_obj_add_str(doc, info, "version", KAGAMI_PROJECT_VERSION);
     yyjson_mut_obj_add_val(doc, result, "serverInfo", info);
     yyjson_mut_obj_add_str(
         doc, result, "instructions",
@@ -109,6 +109,9 @@ Session::Session(const SessionTargets& targets, Policy policy)
     : targets_(targets), policy_(std::move(policy)) {
     KAGAMI_ASSERT((targets_.ui == nullptr) == (targets_.input == nullptr),
                   "a session takes a UI together with its action mapper");
+    if (targets_.world != nullptr) {
+        targets_.world->setJournaling(true);
+    }
 }
 
 std::string Session::toolsJson() const {
@@ -203,6 +206,9 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     if (!yyjson_is_obj(args)) {
         return toolError("arguments must be a JSON object");
     }
+    if (auto valid = validateArguments(*tool, args); !valid) {
+        return toolError(valid.error().message);
+    }
     const ToolCall call{.args = args};
     switch (tool->handler) {
     case Handler::Describe:
@@ -241,6 +247,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return contacts(call);
     case Handler::AudioVoices:
         return audioVoices();
+    case Handler::RenderSettings:
+        return renderSettings(call);
     case Handler::Capture:
         return capture(call);
     case Handler::LoadScript:
@@ -293,7 +301,7 @@ Result<runtime::CommandResult> Session::apply(const runtime::Command& command) {
 ToolOutput Session::transaction(std::string_view name) {
     runtime::World& world = *targets_.world;
     Result<void> result;
-    const std::size_t journaled = world.journal().size();
+    const std::uint64_t before = world.transactions();
     if (name == "txn_begin") {
         result = world.begin();
         if (result) { // A refused begin keeps the open transaction's budgets.
@@ -316,9 +324,9 @@ ToolOutput Session::transaction(std::string_view name) {
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_bool(doc.get(), root, "ok", true);
     yyjson_mut_obj_add_uint(doc.get(), root, "tick", world.tickIndex());
-    // An empty transaction journals nothing and has no id to report.
-    if (name == "txn_commit" && world.journal().size() > journaled) {
-        yyjson_mut_obj_add_uint(doc.get(), root, "transaction", world.journal().back().transaction);
+    // An empty transaction commits nothing and has no id to report.
+    if (name == "txn_commit" && world.transactions() > before) {
+        yyjson_mut_obj_add_uint(doc.get(), root, "transaction", world.transactions());
     }
     return toolResult(doc.get(), root);
 }

@@ -164,6 +164,16 @@ void readBindings(const Group& input, BindingOverrides& out) {
 
 } // namespace
 
+renderer::Upscaling upscalingOf(float renderScale, float frameRate) noexcept {
+    // Of the time of a frame: the budget of the graphics queue leaves room for the spread of the
+    // frames (docs/rendering.md §7.3).
+    constexpr float kFrameShare = 0.855F;
+    if (renderScale != 0.0F) {
+        return renderer::Taau{.renderScale = renderScale};
+    }
+    return renderer::FitMemory{.frameBudgetMs = kFrameShare * 1000.0F / frameRate};
+}
+
 std::string settingsJson(const Settings& s) {
     const json::MutDoc doc(yyjson_mut_doc_new(nullptr));
     yyjson_mut_doc* d = doc.get();

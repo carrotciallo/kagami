@@ -130,6 +130,7 @@ public:
     [[nodiscard]] UiNodeId hovered() const;
     [[nodiscard]] UiNodeId captured() const;
     [[nodiscard]] std::size_t lastLayoutVisits() const;
+    [[nodiscard]] std::size_t lastLayoutShapes() const;
 
     /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image the
     /// batcher does not have shows as magenta.
@@ -138,6 +139,8 @@ public:
     /// True if gameplay must not receive this event. Gamepad commands are press edges.
     bool route(const platform::WindowEventPayload& event);
     bool gamepad(platform::GamepadButton button);
+    /// Without an event of input, as for the first button of a page. False if `id` cannot have it.
+    bool focus(UiNodeId id);
     /// Focuses a visible button, toggle or text field and presses it, as gamepad South would.
     [[nodiscard]] Result<void> activate(UiNodeId id);
     [[nodiscard]] std::vector<UiEvent> takeEvents();

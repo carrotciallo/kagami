@@ -73,6 +73,13 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
     return {};
 }
 
+void Renderer::Impl::setFogGrid(FogGrid grid) {
+    if (gridExtent(grid) != fog.extent) {
+        destroyFog(); // Once the frames in flight are done with them.
+        fog = FogResources(grid);
+    }
+}
+
 void Renderer::Impl::destroyFog() const {
     for (const rhi::TextureHandle t :
          {fog.source[0], fog.source[1], fog.direction[0], fog.direction[1], fog.indirect[0],

@@ -13,18 +13,41 @@ add_test(NAME repo.spdx
     COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckSpdx.cmake")
 
-# G-strip (docs/ui.md §8): release builds contain no Dear ImGui. The other builds link it into the
-# viewer, which shows that the check would find it.
-set(_strip_check "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:kagami_mirror0>)
+# Third-party notices and asset licenses (docs/shipping.md §8).
+add_test(NAME repo.notices
+    COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
+            -DKAGAMI_DEPS=${PROJECT_BINARY_DIR}/_deps
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiNotices.cmake")
+add_test(NAME repo.asset_licenses
+    COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiAssetLicenses.cmake")
+
+# G-strip (docs/ui.md §8): release builds contain no Dear ImGui.
 set(_strip_script "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckStrip.cmake")
-if(KAGAMI_DEBUG_OVERLAY)
-    add_test(NAME repo.strip.detects
-        COMMAND ${_strip_check} -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR}/apps -P "${_strip_script}")
-    set_tests_properties(repo.strip.detects PROPERTIES
-        PASS_REGULAR_EXPRESSION "Strip check found Dear ImGui in:")
-else()
+if(NOT KAGAMI_DEBUG_OVERLAY)
     add_test(NAME repo.strip
-        COMMAND ${_strip_check} -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+        COMMAND "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:kagami_mirror0>
+                -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+endif()
+# Shows that the check finds what the packages of games must not have (KagamiGame.cmake), in
+# programs that do have it.
+function(kagami_test_strip_detects what program message)
+    add_test(NAME repo.strip.detects.${what}
+        COMMAND "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:${program}>
+                -DKAGAMI_FORBIDDEN=${what} -DKAGAMI_PATHS=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+    set_tests_properties(repo.strip.detects.${what} PROPERTIES
+        PASS_REGULAR_EXPRESSION "Strip check found:[ \n]+${message} in ")
+endfunction()
+kagami_test_strip_detects(mcp kagami_mirror0 "the MCP server")
+kagami_test_strip_detects(paths kagami_mirror0 "build paths")
+if(KAGAMI_DEBUG_OVERLAY)
+    kagami_test_strip_detects(imgui kagami_mirror0 "Dear ImGui")
+endif()
+if(KAGAMI_ENABLE_TRACY)
+    kagami_test_strip_detects(tracy kagami_mirror0 "Tracy")
+endif()
+if(NOT CMAKE_CROSSCOMPILING)
+    kagami_test_strip_detects(slang kagami_shader_lib_tests "the Slang compiler")
 endif()
 
 set(_kagami_module_map "${PROJECT_BINARY_DIR}/kagami_module_map.cmake")
@@ -108,12 +131,12 @@ add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp tools/cook_script_test.cpp tools/cook_font_set_test.cpp
-    tools/cook_navigation_test.cpp)
+    tools/cook_navigation_test.cpp tools/export_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_compile_definitions(kagami_cooker_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
-    PRIVATE kagami_cooker kagami_cmp_core kagami_stb kagami_ozz_offline
+    PRIVATE kagami_cooker kagami_exporter kagami_cmp_core kagami_stb kagami_ozz_offline
             doctest::doctest_with_main)
 kagami_configure_target(kagami_cooker_tests)
 add_test(NAME cooker.unit COMMAND kagami_cooker_tests)
@@ -172,8 +195,9 @@ add_test(NAME core.determinism
     COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;determinism" -DRUNS=3
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 add_test(NAME core.assert
-    COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;assert"
-            "-DEXPECT=KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
+    COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;assert;${CMAKE_CURRENT_BINARY_DIR}/core_probe.log"
+            "-DFILE=${CMAKE_CURRENT_BINARY_DIR}/core_probe.log"
+            "-DEXPECT=error an error before it, number 1.*KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiExpectFailure.cmake")
 
 # --- platform ------------------------------------------------------------------------------------
@@ -244,7 +268,7 @@ endif()
 
 # --- rhi -----------------------------------------------------------------------------------------
 
-# White-box tests of the Vulkan-free queue selection in engine/rhi/src.
+# White-box tests of the Vulkan-free parts of engine/rhi/src.
 add_executable(kagami_rhi_unit_tests rhi/rhi_unit_test.cpp)
 target_link_libraries(kagami_rhi_unit_tests PRIVATE kagami::rhi doctest::doctest_with_main)
 target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/rhi/src")
@@ -326,8 +350,12 @@ set_tests_properties(audio.unit PROPERTIES RUN_SERIAL ON)
 # A-cost: a budget of the development machine, by hand in a release build (docs/audio.md §9).
 add_test(NAME audio.perf COMMAND kagami_audio_tests "-tc=audio perf*")
 set_tests_properties(audio.perf PROPERTIES LABELS "live;perf" RUN_SERIAL ON)
-add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
-set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
+# By hand (`ctest -L soak`): 30 minutes on the sound card of the desktop. A slower build takes most of
+# each period of the PipeWire graph, which other programs share, and its underruns say nothing.
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
+    set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
+endif()
 
 # --- runtime -------------------------------------------------------------------------------------
 
@@ -552,6 +580,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_glass_test.cpp
         renderer/renderer_fog_test.cpp
         renderer/renderer_lifetime_test.cpp
+        renderer/renderer_unloading_test.cpp
         renderer/renderer_memory_fit_test.cpp
         renderer/renderer_streaming_test.cpp
         renderer/renderer_page_streaming_test.cpp
@@ -576,7 +605,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif()
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
-        "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime" "${PROJECT_SOURCE_DIR}/engine/renderer/src")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME renderer.gpu.smoke.${_pass}
@@ -633,8 +662,10 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp
-        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp)
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/asset_lifetime_gpu_test.cpp
+        runtime/acoustics_gpu_test.cpp
+        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp
+        runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
         kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)
@@ -644,14 +675,15 @@ if(NOT CMAKE_CROSSCOMPILING)
         KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
         KAGAMI_ACOUSTICS_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/acoustics"
         KAGAMI_ACOUSTICS_SCENE="1f9dcd9c-b0de-5b32-9f7d-f2b346c7f3de"
+        KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
         ${_kagami_mirror0_definitions}
         ${_kagami_reference_cache_definitions}
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}|$<TARGET_FILE:kagami::runtime>|${KAGAMI_MIRROR0_ASSET_DIR}")
     kagami_configure_target(kagami_runtime_gpu_tests)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tools")
-    add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools" "${PROJECT_SOURCE_DIR}/apps/common" "${PROJECT_SOURCE_DIR}/engine/renderer/src")
+    add_dependencies(kagami_runtime_gpu_tests kagami_shaders kagami_diorama_assets)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME runtime.gpu.smoke.${_pass}
             COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")
@@ -1035,7 +1067,8 @@ add_test(NAME apps.mirror0.sequence COMMAND kagami_mirror0_sequence_tests)
 
 # The gameplay sample from recorded input (docs/gameplay.md §10, P-diorama), without a renderer.
 if(TARGET kagami_diorama_assets)
-    add_executable(kagami_diorama_tests runtime/diorama_test.cpp ../apps/diorama/input_track.cpp)
+    add_executable(kagami_diorama_tests runtime/diorama_test.cpp runtime/diorama_menu_test.cpp
+        ../apps/diorama/input_track.cpp ../apps/diorama/menu.cpp)
     target_link_libraries(kagami_diorama_tests PRIVATE kagami::runtime doctest::doctest_with_main)
     target_include_directories(kagami_diorama_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/diorama"
         "${CMAKE_CURRENT_SOURCE_DIR}/support")

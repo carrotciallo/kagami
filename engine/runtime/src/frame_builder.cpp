@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -90,6 +91,16 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 /// Longest particle step, seconds: a stalled frame does not release a burst.
 constexpr double kMaxParticleStep = 0.25;
 
+/// Moves what an entity names to `out`, or says of what it is missing.
+template <typename T>
+[[nodiscard]] Result<void> take(Result<T> loaded, std::string_view owner, T& out) {
+    if (!loaded) {
+        return makeError(loaded.error().code, std::format("{}: {}", owner, loaded.error().message));
+    }
+    out = std::move(*loaded);
+    return {};
+}
+
 /// Clears the `seen` marks of per-entity materials before a build.
 void unmark(auto& materials) {
     for (auto& entry : materials) {
@@ -97,13 +108,15 @@ void unmark(auto& materials) {
     }
 }
 
-/// Drops the per-entity materials a successful build did not use, keeping their ids for reuse.
-void recycle(auto& materials, std::vector<renderer::MaterialId>& free) {
-    std::erase_if(materials, [&free](auto& entry) {
-        if (!entry.second.seen) {
-            free.push_back(entry.second.id);
+/// Removes the per-entity materials that are not marked `seen`.
+void sweep(auto& materials, renderer::Renderer& renderer) {
+    std::erase_if(materials, [&renderer](const auto& entry) {
+        if (entry.second.seen) {
+            return false;
         }
-        return !entry.second.seen;
+        const Result<void> removed = renderer.removeMaterial(entry.second.id);
+        KAGAMI_ASSERT(removed.has_value(), "the frame builder has its own materials");
+        return true;
     });
 }
 
@@ -137,15 +150,7 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(std::uint64_t key, cons
         }
         return it->second.id;
     }
-    Result<renderer::MaterialId> material;
-    if (freeProxies_.empty()) {
-        material = renderer.addMaterial(desc);
-    } else if (auto updated = renderer.updateMaterial(freeProxies_.back(), desc); !updated) {
-        material = std::unexpected(updated.error());
-    } else {
-        material = freeProxies_.back();
-        freeProxies_.pop_back();
-    }
+    auto material = renderer.addMaterial(desc);
     if (material) {
         proxyMaterials_.emplace(key,
                                 ProxyMaterial{.id = *material, .emission = emission, .seen = true});
@@ -154,8 +159,8 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(std::uint64_t key, cons
 }
 
 Result<void> FrameBuilder::addDecal(Entity entity, const Decal& decal,
-                                    const renderer::Placement& placement,
-                                    const AssetLibrary& assets, renderer::Renderer& renderer) {
+                                    const renderer::Placement& placement, AssetLibrary& assets,
+                                    renderer::Renderer& renderer) {
     DecalLook look{.color = {decal.color.x, decal.color.y, decal.color.z, decal.opacity},
                    .roughness = decal.roughness,
                    .metallic = decal.metallic};
@@ -164,12 +169,9 @@ Result<void> FrameBuilder::addDecal(Entity entity, const Decal& decal,
         if (guid.isNull()) {
             continue;
         }
-        const std::optional<renderer::ImageId> resident = assets.findImage(guid);
-        if (!resident) {
-            return makeError(ErrorCode::NotFound,
-                             "decal references an unknown texture " + toString(guid));
+        if (auto found = take(assets.loadImage(renderer, guid), "decal", *image); !found) {
+            return found;
         }
-        *image = *resident;
     }
     const renderer::MaterialDesc desc{.baseColorFactor = look.color,
                                       .metallic = look.metallic,
@@ -187,15 +189,7 @@ Result<void> FrameBuilder::addDecal(Entity entity, const Decal& decal,
         it->second.seen = true;
         id = it->second.id;
     } else {
-        Result<renderer::MaterialId> material;
-        if (freeProxies_.empty()) {
-            material = renderer.addMaterial(desc);
-        } else if (auto updated = renderer.updateMaterial(freeProxies_.back(), desc); !updated) {
-            material = std::unexpected(updated.error());
-        } else {
-            material = freeProxies_.back();
-            freeProxies_.pop_back();
-        }
+        const auto material = renderer.addMaterial(desc);
         if (!material) {
             return std::unexpected(material.error());
         }
@@ -217,14 +211,13 @@ renderer::Placement FrameBuilder::previousOf(const Rendered& current) const {
 
 Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Model& model,
                                     const renderer::Placement& current,
-                                    const renderer::Placement& previous,
-                                    const AssetLibrary& assets) {
-    const std::optional<std::uint32_t> index = assets.find(model.asset);
-    if (!index) {
-        return makeError(ErrorCode::NotFound,
-                         "entity references an unknown asset " + toString(model.asset));
+                                    const renderer::Placement& previous, AssetLibrary& assets,
+                                    renderer::Renderer& renderer) {
+    std::uint32_t index = 0;
+    if (auto found = take(assets.load(renderer, model.asset), "entity", index); !found) {
+        return found;
     }
-    const Asset& asset = assets.at(*index);
+    const Asset& asset = assets.at(index);
     const std::uint32_t firstPose =
         asset.animation != nullptr ? addPoses(world, entity, current, asset) : 0;
     for (const AssetPart& part : asset.parts) {
@@ -241,25 +234,20 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
 
 Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                     const renderer::Placement& current,
-                                    const renderer::Placement& previous, const AssetLibrary& assets,
+                                    const renderer::Placement& previous, AssetLibrary& assets,
                                     renderer::Renderer& renderer) {
     LightProfileAsset profile;
     if (!light.ies.isNull()) {
-        const LightProfileAsset* resident = assets.findLightProfile(light.ies);
-        if (resident == nullptr) {
-            return makeError(ErrorCode::NotFound,
-                             "light references an unknown IES profile " + toString(light.ies));
+        if (auto found = take(assets.loadLightProfile(renderer, light.ies), "light", profile);
+            !found) {
+            return found;
         }
-        profile = *resident;
     }
     renderer::ImageId gobo;
     if (!light.gobo.isNull()) {
-        const std::optional<renderer::ImageId> resident = assets.findImage(light.gobo);
-        if (!resident) {
-            return makeError(ErrorCode::NotFound,
-                             "light references an unknown gobo " + toString(light.gobo));
+        if (auto found = take(assets.loadImage(renderer, light.gobo), "light", gobo); !found) {
+            return found;
         }
-        gobo = *resident;
     }
     // The renderer takes one key light (Light::response).
     const bool toonKey = light.response == LightResponse::ToonKey &&
@@ -299,7 +287,8 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
     return {};
 }
 
-Result<void> FrameBuilder::resolveEmitters(const World& world, const AssetLibrary& assets) {
+Result<void> FrameBuilder::resolveEmitters(const World& world, AssetLibrary& assets,
+                                           renderer::Renderer& renderer) {
     emitterBindings_.clear();
     const Registry& registry = world.registry();
     for (const Entity entity : registry.entities()) {
@@ -309,13 +298,11 @@ Result<void> FrameBuilder::resolveEmitters(const World& world, const AssetLibrar
         }
         renderer::ImageId texture;
         if (!emitter->texture.isNull()) {
-            const std::optional<renderer::ImageId> resident = assets.findImage(emitter->texture);
-            if (!resident) {
-                return makeError(ErrorCode::NotFound, "particle emitter references an unknown "
-                                                      "texture " +
-                                                          toString(emitter->texture));
+            if (auto found =
+                    take(assets.loadImage(renderer, emitter->texture), "particle emitter", texture);
+                !found) {
+                return found;
             }
-            texture = *resident;
         }
         emitterBindings_.emplace_back(entity, texture);
     }
@@ -362,14 +349,21 @@ void FrameBuilder::addParticles(const World& world, bool restart) {
     std::erase_if(emitters_, [](const auto& entry) { return !entry.second.seen; });
 }
 
-Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetLibrary& assets,
+void FrameBuilder::releaseMaterials(renderer::Renderer& renderer) {
+    unmark(proxyMaterials_);
+    unmark(decalMaterials_);
+    sweep(proxyMaterials_, renderer);
+    sweep(decalMaterials_, renderer);
+}
+
+Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary& assets,
                                                 renderer::Renderer& renderer) {
     instances_.clear();
     lights_.clear();
     next_.clear();
     decals_.clear();
     poses_.clear();
-    // A failed build may have marked proxies; only this build's marks decide what is recycled.
+    // A failed build may have marked proxies; only this build's marks decide what goes.
     unmark(skeletons_);
     for (auto& [key, skeleton] : skeletons_) {
         if (std::exchange(skeleton.returned, false)) {
@@ -402,7 +396,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
             }
         }
         if (const auto* model = registry.get<Model>(entity); model != nullptr) {
-            if (auto added = addModel(world, entity, *model, current, previous, assets); !added) {
+            if (auto added = addModel(world, entity, *model, current, previous, assets, renderer);
+                !added) {
                 return std::unexpected(added.error());
             }
         }
@@ -414,12 +409,12 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
             return std::unexpected(added.error());
         }
     }
-    if (auto resolved = resolveEmitters(world, assets); !resolved) {
+    if (auto resolved = resolveEmitters(world, assets, renderer); !resolved) {
         return std::unexpected(resolved.error());
     }
     // Nothing below fails: history changes only for a frame that is returned.
-    recycle(proxyMaterials_, freeProxies_);
-    recycle(decalMaterials_, freeProxies_);
+    sweep(proxyMaterials_, renderer);
+    sweep(decalMaterials_, renderer);
     std::erase_if(skeletons_, [](const auto& entry) { return !entry.second.seen; });
     for (auto& [key, skeleton] : skeletons_) {
         skeleton.returned = true;

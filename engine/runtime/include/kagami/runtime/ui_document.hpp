@@ -32,11 +32,11 @@ struct UiBinding {
     std::string node;
     UiBindingProperty property{};
     UiBindingSource source{};
-    std::string key;    ///< Component.field for ECS, a registered name for Luau.
-    std::string entity; ///< Entity name used by the ECS resolver.
+    std::string key;    ///< Component.field for ECS, a slot for Luau, any name for App.
+    std::string entity; ///< Entity name. Empty for App.
 };
 
-enum class UiDispatchKind : std::uint8_t { Action, Script };
+enum class UiDispatchKind : std::uint8_t { Action, Script, App };
 
 struct UiDispatch {
     std::string node;

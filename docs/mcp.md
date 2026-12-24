@@ -49,6 +49,7 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `query_path` | Perception | The path between two points on the navigation mesh of the current scene, its length, and whether it reaches the goal ([gameplay.md §9.1](./gameplay.md#91-navigation-g6)) |
 | `physics_contacts` | Perception | Contact events of the last tick, of one entity or all |
 | `audio_voices` | Perception | The sounds heard in the last frame: source, bus, gain, loudness, offset from the listener, and what occlusion and the room make of them ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
+| `render_settings` | SceneEdit | The graphics settings of the session, no part of the scene: `quality`, `render_scale` (0 holds the frame rate) and `frame_rate` ([shipping.md §3](./shipping.md#3-settings-e1)). Captures and the window of the viewer follow them |
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
 | `script_send` | SceneEdit | Send a message to the script of an entity, now or after a delay ([gameplay.md §3](./gameplay.md#3-events-and-timers-g0)) |

@@ -6,6 +6,7 @@
 #include <kagami/platform/audio_output.hpp>
 #include <kagami/runtime/audio_player.hpp>
 
+#include <filesystem>
 #include <memory>
 
 namespace kagami::app {
@@ -18,7 +19,8 @@ struct Sound {
     platform::AudioOutput output; ///< Renders `player`: destroyed first.
 };
 
-/// Reads the default HRTF. `jobs` outlives the result.
-[[nodiscard]] Result<std::unique_ptr<Sound>> openSound(JobSystem& jobs);
+/// `hrtf`: a .khrtf file. `jobs` outlives the result.
+[[nodiscard]] Result<std::unique_ptr<Sound>> openSound(JobSystem& jobs,
+                                                       const std::filesystem::path& hrtf);
 
 } // namespace kagami::app

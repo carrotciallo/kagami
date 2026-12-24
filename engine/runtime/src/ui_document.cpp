@@ -530,11 +530,18 @@ Result<void> binding(Value val, const std::string& path, UiBinding& out, const N
         return invalid(path + ".property", "value requires a toggle or slider");
     }
     if (auto r = choice(yyjson_obj_get(val, "source"), path + ".source", out.source,
-                        {{"ecs", UiBindingSource::Ecs}, {"luau", UiBindingSource::Luau}});
+                        {{"ecs", UiBindingSource::Ecs},
+                         {"luau", UiBindingSource::Luau},
+                         {"app", UiBindingSource::App}});
         !r) {
         return r;
     }
-    if (auto r = readString(yyjson_obj_get(val, "entity"), path + ".entity", out.entity); !r) {
+    const auto* entity = yyjson_obj_get(val, "entity");
+    if (out.source == UiBindingSource::App) {
+        if (entity != nullptr) {
+            return invalid(path + ".entity", "values of the application have no entity");
+        }
+    } else if (auto r = readString(entity, path + ".entity", out.entity); !r) {
         return r;
     }
     if (auto r = readString(yyjson_obj_get(val, "key"), path + ".key", out.key); !r) {
@@ -551,7 +558,7 @@ Result<void> binding(Value val, const std::string& path, UiBinding& out, const N
 }
 
 Result<void> dispatch(Value val, const std::string& path, UiDispatch& out, const Nodes& ids) {
-    if (auto r = object(val, path, {"node", "event", "action", "script"}); !r) {
+    if (auto r = object(val, path, {"node", "event", "action", "script", "app"}); !r) {
         return r;
     }
     if (auto r = readString(yyjson_obj_get(val, "node"), path + ".node", out.node); !r) {
@@ -570,12 +577,17 @@ Result<void> dispatch(Value val, const std::string& path, UiDispatch& out, const
     }
     const auto* action = yyjson_obj_get(val, "action");
     const auto* script = yyjson_obj_get(val, "script");
-    if ((action == nullptr) == (script == nullptr)) {
-        return invalid(path, "expected exactly one of action or script");
+    const auto* app = yyjson_obj_get(val, "app");
+    if (int{action != nullptr} + int{script != nullptr} + int{app != nullptr} != 1) {
+        return invalid(path, "expected exactly one of action, script or app");
     }
     if (action != nullptr) {
         out.kind = UiDispatchKind::Action;
         return readString(action, path + ".action", out.target);
+    }
+    if (app != nullptr) {
+        out.kind = UiDispatchKind::App;
+        return readString(app, path + ".app", out.target);
     }
     out.kind = UiDispatchKind::Script;
     if (auto r = readString(script, path + ".script", out.target); !r) {

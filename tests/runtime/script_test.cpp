@@ -30,6 +30,7 @@ namespace {
 World makeWorld() {
     auto world = World::create(Registry{});
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     return std::move(*world);
 }
 
@@ -130,6 +131,7 @@ TEST_CASE("scripts keep running on every entity after removals and slot reuse") 
     REQUIRE(jobs.has_value());
     auto created = World::create(Registry{}, jobs->get());
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     World world = std::move(*created);
     load(world, "counter", std::string(kCounter));
     const Entity a = spawnScripted(world, "counter");
@@ -286,6 +288,121 @@ end
         CAPTURE(error.message);
         CHECK(error.message.contains("instruction budget"));
     }
+}
+
+TEST_CASE("O(n) Luau library calls are charged against the instruction budget") {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 12> kCases{{
+        {"buffer_fill", R"(
+function tick(self)
+    local b = buffer.create(1048576)
+    for i = 1, 300 do buffer.fill(b, 0, 1) end
+end
+)"},
+        {"buffer_copy", R"(
+function tick(self)
+    local a = buffer.create(1048576)
+    local b = buffer.create(1048576)
+    for i = 1, 300 do buffer.copy(a, 0, b) end
+end
+)"},
+        {"table_find", R"(
+function tick(self)
+    local t = table.create(100000, 1)
+    for i = 1, 100 do table.find(t, 2) end
+end
+)"},
+        {"table_concat", R"(
+function tick(self)
+    local t = table.create(50000, "ab")
+    for i = 1, 200 do table.concat(t, ",") end
+end
+)"},
+        {"table_move", R"(
+function tick(self)
+    local a = table.create(100000, 1)
+    local b = table.create(100000, 0)
+    for i = 1, 100 do table.move(a, 1, 100000, 1, b) end
+end
+)"},
+        {"table_clone_array", R"(
+function tick(self)
+    local t = table.create(100000, 1)
+    for i = 1, 100 do table.clone(t) end
+end
+)"},
+        {"table_clone_hash", R"(
+function tick(self)
+    local t = {}
+    for i = 1, 16384 do t["k" .. i] = i end
+    for i = 1, 600 do table.clone(t) end
+end
+)"},
+        {"table_create", R"(
+function tick(self)
+    for i = 1, 100 do table.create(100000, 1) end
+end
+)"},
+        {"string_rep", R"(
+function tick(self)
+    for i = 1, 1000 do string.rep("abcd", 100000) end
+end
+)"},
+        {"string_reverse", R"(
+function tick(self)
+    local s = string.rep("abcd", 65536)
+    for i = 1, 2000 do string.reverse(s) end
+end
+)"},
+        {"string_upper", R"(
+function tick(self)
+    local s = string.rep("abcd", 65536)
+    for i = 1, 2000 do string.upper(s) end
+end
+)"},
+        {"string_lower", R"(
+function tick(self)
+    local s = string.rep("ABCD", 65536)
+    for i = 1, 2000 do string.lower(s) end
+end
+)"},
+    }};
+    for (const auto& [name, source] : kCases) {
+        CAPTURE(name);
+        World world = makeWorld();
+        load(world, std::string(name), std::string(source));
+        spawnScripted(world, name);
+        world.tick();
+        REQUIRE(world.scriptErrors().size() == 1);
+        CAPTURE(world.scriptErrors()[0].message);
+        CHECK(world.scriptErrors()[0].message.contains("instruction budget"));
+    }
+
+    // Small normal calls keep their exact results and stay well inside the budget.
+    World world = makeWorld();
+    load(world, "normal", R"(
+function tick(self)
+    local b = buffer.create(4)
+    buffer.fill(b, 0, 65)
+    local c = buffer.create(4)
+    buffer.copy(c, 0, b, 0, 4)
+    local t = table.create(3, "x")
+    local moved = table.create(3, "")
+    table.move(t, 1, 3, 1, moved)
+    local cloned = table.clone(moved)
+    local ok = buffer.tostring(c) == "AAAA"
+        and table.find(cloned, "x") == 1
+        and table.concat(cloned, "-") == "x-x-x"
+        and string.rep("ab", 3) == "ababab"
+        and string.reverse("abc") == "cba"
+        and string.upper("ab") == "AB"
+        and string.lower("AB") == "ab"
+    kagami.set(self, "ScriptState", { values = { ok and 1 or 0, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    const Entity normal = spawnScripted(world, "normal");
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, normal).values[0] == 1.0);
 }
 
 TEST_CASE("scripts write only the components and bodies they may drive") {
@@ -540,6 +657,7 @@ TEST_CASE("rollback restores scripts and script-driven state; replay reproduces 
     REQUIRE(jobs.has_value());
     auto created = World::create(Registry{}, jobs->get());
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     World world = std::move(*created);
     load(world, "counter", std::string(kCounter));
     spawnScripted(world, "counter");
@@ -580,6 +698,65 @@ TEST_CASE("rollback restores scripts and script-driven state; replay reproduces 
         REQUIRE(replayed.has_value());
         CHECK(*replayed == recorded);
     }
+}
+
+TEST_CASE("cloned chunks isolate top-level tables and retry after collection on OOM") {
+    World world = makeWorld();
+    // Top-level local tables and globals must be freshly created for every entity and tick.
+    load(world, "isolated", R"(
+local state = { n = 0 }
+shared_global = (shared_global or 0) + 1
+function tick(self)
+    state.n = state.n + 1
+    kagami.set(self, "ScriptState", { values = { state.n, shared_global, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    const Entity first = spawnScripted(world, "isolated");
+    const Entity second = spawnScripted(world, "isolated");
+    world.tick();
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, first).values[0] == 1.0);
+    CHECK(stateOf(world, first).values[1] == 1.0);
+    CHECK(stateOf(world, second).values[0] == 1.0);
+    CHECK(stateOf(world, second).values[1] == 1.0);
+
+    // Uncollected garbage below the GC threshold must not cause the next handler to OOM, even
+    // when the second handler probes allocation inside pcall.
+    World memWorld = makeWorld();
+    load(memWorld, "litter", R"(
+function tick(self)
+    local t = {}
+    for i = 1, 12 do t[i] = buffer.create(1048576) end
+    kagami.set(self, "ScriptState", { values = { #t, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    load(memWorld, "big_direct", R"(
+function tick(self)
+    local t = {}
+    for i = 1, 54 do t[i] = buffer.create(1048576) end
+    kagami.set(self, "ScriptState", { values = { #t, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    load(memWorld, "big_pcall", R"(
+function tick(self)
+    local ok = pcall(function()
+        local t = {}
+        for i = 1, 54 do t[i] = buffer.create(1048576) end
+    end)
+    kagami.set(self, "ScriptState", { values = { ok and 1 or 0, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    const Entity litter1 = spawnScripted(memWorld, "litter");
+    const Entity direct = spawnScripted(memWorld, "big_direct");
+    const Entity litter2 = spawnScripted(memWorld, "litter");
+    const Entity guarded = spawnScripted(memWorld, "big_pcall");
+    memWorld.tick();
+    CHECK(memWorld.scriptErrors().empty());
+    CHECK(stateOf(memWorld, litter1).values[0] == 12.0);
+    CHECK(stateOf(memWorld, direct).values[0] == 54.0);
+    CHECK(stateOf(memWorld, litter2).values[0] == 12.0);
+    CHECK(stateOf(memWorld, guarded).values[0] == 1.0);
 }
 
 } // namespace

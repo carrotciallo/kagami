@@ -35,6 +35,7 @@ struct Resource {
     std::optional<rhi::SyncPoint> wait;
     ResourceState final;
     std::uint32_t version = 0;                 ///< Current version while declaring.
+    std::uint32_t lastUsePass = kInvalidIndex; ///< Most recent pass declaring this resource.
     std::uint32_t exportBatch = kInvalidIndex; ///< Final batch index after compile().
 };
 

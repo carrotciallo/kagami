@@ -9,6 +9,7 @@
     },
     "Environment": {"mode": "Atmosphere"},
     "AudioMix": {"music": 0.7},
+    "Music": {"asset": "15de416a-0ceb-52a7-a9a2-eedae2b306d8", "state": "calm"},
     "Navigation": {
       "active": 1,
       "boundsMin": [-8, -1, -8.2],

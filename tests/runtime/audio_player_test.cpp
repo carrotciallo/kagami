@@ -99,6 +99,21 @@ TEST_CASE("a source plays at its time through seeks and pauses, and ends") {
     CHECK(player.audible().empty());
 }
 
+TEST_CASE("a sound that is unloaded while it plays goes on, and is read again when it is needed") {
+    SoundAssets assets;
+    AudioPlayer player = makePlayer();
+    World world = makeWorld();
+    const Entity entity = spawn(world, {.sound = kRamp, .spatial = 0, .playback = Playback::Once});
+    CHECK(std::abs(heard(run(world, player, assets, 30)) - timeOf(world, entity)) < 0.1);
+    player.unload({});
+    CHECK(std::abs(heard(run(world, player, assets, 30)) - timeOf(world, entity)) < 0.1);
+    player.unload({});
+    AudioSource source = *world.registry().get<AudioSource>(entity);
+    source.time = 0.5;
+    REQUIRE(world.apply(SetAudioSource{.entity = entity, .source = source}).has_value());
+    CHECK(std::abs(heard(run(world, player, assets, 10)) - timeOf(world, entity)) < 0.1);
+}
+
 TEST_CASE("a source that keeps its pace keeps its voice") {
     SoundAssets assets;
     AudioPlayer player = makePlayer();

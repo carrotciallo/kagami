@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -61,9 +62,9 @@ public:
     [[nodiscard]] static Result<AudioPlayer> create(std::span<const std::byte> hrtf,
                                                     JobSystem* jobs = nullptr);
     ~AudioPlayer();
-    /// Not after the first update().
+    /// Not after the first update(): a job may be using the player.
     AudioPlayer(AudioPlayer&&) noexcept;
-    AudioPlayer& operator=(AudioPlayer&&) noexcept;
+    AudioPlayer& operator=(AudioPlayer&&) = delete;
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
 
@@ -72,6 +73,9 @@ public:
     /// earlier updates; null without a renderer: then nothing muffles or reverberates.
     void update(World& world, const AssetLibrary& assets, const Listener& listener,
                 std::uint64_t elapsedNanoseconds, const renderer::Acoustics* acoustics = nullptr);
+    /// Between two updates: releases the sounds, cues and music that are not in `keep`
+    /// (AssetLibrary::reach()) once nothing plays them.
+    void unload(const std::set<Guid>& keep);
     /// From the next update().
     void setVolumes(const Volumes& volumes) noexcept { volumes_ = volumes; }
     /// For renderer::FrameDesc::acousticSources of the frame seen by the same listener: the loudest

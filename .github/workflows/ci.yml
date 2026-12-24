@@ -106,6 +106,10 @@ jobs:
             cc: clang-19
             cxx: clang++-19
             packages: clang-19 libclang-rt-19-dev
+          - preset: ship # Packages of games, with the checks of docs/shipping.md §8; no tests
+            cc: clang-19
+            cxx: clang++-19
+            packages: clang-19
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
@@ -162,26 +166,68 @@ jobs:
         # Runner kernels use 32 bits of mmap randomization, which older TSan runtimes reject.
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore compiler cache
+        id: ccache
         if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
           key: ccache-${{ matrix.preset }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.preset }}-
+      - name: Restore dependency downloads
+        id: downloads
+        if: needs.changes.outputs.code == 'true'
+        # The archives and sample models that CMake fetches, the same for every preset. CMake checks
+        # the SHA-256 of each and downloads only what is missing or differs.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('cmake/KagamiDependencies.cmake') }}
+      - name: Place dependency downloads
+        if: needs.changes.outputs.code == 'true' && steps.downloads.outputs.cache-hit == 'true'
+        shell: bash
+        run: mkdir -p build/${{ matrix.preset }} && cp -R .downloads build/${{ matrix.preset }}/_deps
       - name: Configure
         if: needs.changes.outputs.code == 'true'
         run: >-
           cmake --preset ${{ matrix.preset }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Collect dependency downloads
+        id: collect
+        if: needs.changes.outputs.code == 'true' && matrix.preset == 'gcc-dev' && steps.downloads.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir .downloads
+          cd build/${{ matrix.preset }}/_deps
+          cp -R ./*-tmp kagami_cmp_core kagami_gamecontrollerdb kagami_sample_models "$GITHUB_WORKSPACE/.downloads"
+      - name: Save dependency downloads
+        if: steps.collect.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .downloads
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
       - name: Build
         if: needs.changes.outputs.code == 'true'
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Compiler cache statistics
         if: needs.changes.outputs.code == 'true'
         run: ccache --show-stats
+      - name: Save compiler cache
+        # Only main's: a pull request starts from it too, and its own entries, up to 480 MB for each
+        # preset, would push main's out of the 10 GB that a repository has.
+        if: needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - name: Export again
+        if: needs.changes.outputs.code == 'true' && matrix.preset == 'ship'
+        run: |
+          sha256sum build/ship/packages/*.tar.gz | tee /tmp/first.sha256
+          cmake --build --preset ship
+          sha256sum --check /tmp/first.sha256
       - name: Test
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && matrix.preset != 'ship'
         # GPU suites skip without a device; the rest are independent processes.
         run: ctest --preset ${{ matrix.preset }} --parallel "$(nproc)"
 
@@ -195,9 +241,14 @@ jobs:
       matrix:
         include:
           - name: msvc-dev # the minimum toolset (MSVC 19.44), as the Linux jobs use theirs
+            preset: msvc-dev
             toolset: "14.44"
           - name: msvc-dev, latest # the image's default toolset
+            preset: msvc-dev
             toolset: ""
+          - name: msvc-ship # packages of games, no tests
+            preset: msvc-ship
+            toolset: "14.44"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
@@ -206,12 +257,37 @@ jobs:
         with:
           arch: x64
           toolset: ${{ matrix.toolset }}
+      - name: Restore dependency downloads
+        id: downloads
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('cmake/KagamiDependencies.cmake') }}
+      - name: Place dependency downloads
+        if: needs.changes.outputs.code == 'true' && steps.downloads.outputs.cache-hit == 'true'
+        shell: bash
+        run: mkdir -p build/${{ matrix.preset }} && cp -R .downloads build/${{ matrix.preset }}/_deps
       - name: Configure
         if: needs.changes.outputs.code == 'true'
-        run: cmake --preset msvc-dev
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Collect dependency downloads
+        id: collect
+        if: needs.changes.outputs.code == 'true' && matrix.name == 'msvc-dev' && steps.downloads.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir .downloads
+          cd build/${{ matrix.preset }}/_deps
+          cp -R ./*-tmp kagami_cmp_core kagami_gamecontrollerdb kagami_sample_models "$GITHUB_WORKSPACE/.downloads"
+      - name: Save dependency downloads
+        if: steps.collect.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .downloads
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
       - name: Build
         if: needs.changes.outputs.code == 'true'
-        run: cmake --build --preset msvc-dev
+        run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
-        if: needs.changes.outputs.code == 'true'
-        run: ctest --preset msvc-dev --parallel $env:NUMBER_OF_PROCESSORS
+        if: needs.changes.outputs.code == 'true' && matrix.preset != 'msvc-ship'
+        run: ctest --preset ${{ matrix.preset }} --parallel $env:NUMBER_OF_PROCESSORS

@@ -1,0 +1,1463 @@
+{
+  "defaultLocale": "en",
+  "locales": {
+    "en": {
+      "game": "Kagami Diorama",
+      "continue": "Continue",
+      "new": "New game",
+      "load": "Load game",
+      "save": "Save game",
+      "settings": "Settings",
+      "credits": "Credits",
+      "quit": "Quit",
+      "pause": "Paused",
+      "resume": "Resume",
+      "leave": "Leave to title",
+      "back": "Back",
+      "sound": "Sound",
+      "master": "Master",
+      "music": "Music",
+      "effects": "Effects",
+      "voice": "Voices",
+      "display": "Display",
+      "fullscreen": "Fullscreen",
+      "hdr": "HDR, if the display has it",
+      "vsync": "Vertical sync",
+      "paper_white": "HDR white",
+      "graphics": "Graphics",
+      "quality": "Quality",
+      "quality.low": "Low",
+      "quality.medium": "Medium",
+      "quality.high": "High",
+      "quality.ultra": "Ultra",
+      "render_scale": "Resolution",
+      "render_scale.auto": "Holds the frame rate",
+      "frame_rate": "Frame rate",
+      "locale": "Language",
+      "locale.system": "System",
+      "locale.name": "English",
+      "controls": "Controls",
+      "keyboard": "Keyboard and mouse",
+      "gamepad": "Gamepad",
+      "defaults": "Defaults",
+      "control.forward": "Forward",
+      "control.back": "Back",
+      "control.left": "Left",
+      "control.right": "Right",
+      "control.turn_left": "Turn view left",
+      "control.turn_right": "Turn view right",
+      "control.jump": "Jump",
+      "control.run": "Run",
+      "control.use": "Use",
+      "control.view": "Change camera",
+      "action.move": "Move",
+      "action.turn": "Turn view",
+      "action.jump": "Jump",
+      "action.run": "Run",
+      "action.use": "Use",
+      "action.view": "Change camera",
+      "stick.left": "Left stick",
+      "stick.right": "Right stick",
+      "bind.key": "Press a key or a mouse button. Escape cancels.",
+      "bind.pad": "Press a button of the gamepad. Escape cancels.",
+      "bind.taken": "Now without this input:",
+      "slot.auto": "Automatic",
+      "slot.numbered": "Slot",
+      "slot.empty": "empty",
+      "slot.damaged": "damaged",
+      "minutes": "min",
+      "save.done": "Saved.",
+      "save.failed": "The game could not be saved.",
+      "load.failed": "The game could not be loaded.",
+      "level.garden": "The Garden",
+      "level.study": "The Study",
+      "credits.text": "A gray-box game made with the Kagami engine. The licenses of everything in it are in the folder \"licenses\" next to the program."
+    },
+    "zh": {
+      "game": "Kagami 微缩场景",
+      "continue": "继续游戏",
+      "new": "新游戏",
+      "load": "读取存档",
+      "save": "保存游戏",
+      "settings": "设置",
+      "credits": "制作信息",
+      "quit": "退出",
+      "pause": "已暂停",
+      "resume": "返回游戏",
+      "leave": "回到标题画面",
+      "back": "返回",
+      "sound": "声音",
+      "master": "主音量",
+      "music": "音乐",
+      "effects": "音效",
+      "voice": "语音",
+      "display": "显示",
+      "fullscreen": "全屏",
+      "hdr": "HDR（需要显示器支持）",
+      "vsync": "垂直同步",
+      "paper_white": "HDR 界面亮度",
+      "graphics": "画面",
+      "quality": "画质",
+      "quality.low": "低",
+      "quality.medium": "中",
+      "quality.high": "高",
+      "quality.ultra": "极高",
+      "render_scale": "分辨率",
+      "render_scale.auto": "随帧率调整",
+      "frame_rate": "帧率",
+      "locale": "语言",
+      "locale.system": "跟随系统",
+      "locale.name": "中文",
+      "controls": "按键",
+      "keyboard": "键盘和鼠标",
+      "gamepad": "手柄",
+      "defaults": "恢复默认",
+      "control.forward": "向前",
+      "control.back": "向后",
+      "control.left": "向左",
+      "control.right": "向右",
+      "control.turn_left": "视角左转",
+      "control.turn_right": "视角右转",
+      "control.jump": "跳跃",
+      "control.run": "奔跑",
+      "control.use": "使用",
+      "control.view": "切换镜头",
+      "action.move": "移动",
+      "action.turn": "转动视角",
+      "action.jump": "跳跃",
+      "action.run": "奔跑",
+      "action.use": "使用",
+      "action.view": "切换镜头",
+      "stick.left": "左摇杆",
+      "stick.right": "右摇杆",
+      "bind.key": "请按一个键或鼠标按钮，Escape 取消。",
+      "bind.pad": "请按手柄上的按钮，Escape 取消。",
+      "bind.taken": "以下操作失去了这个按键：",
+      "slot.auto": "自动存档",
+      "slot.numbered": "存档",
+      "slot.empty": "空",
+      "slot.damaged": "已损坏",
+      "minutes": "分钟",
+      "save.done": "已保存。",
+      "save.failed": "无法保存游戏。",
+      "load.failed": "无法读取存档。",
+      "level.garden": "花园",
+      "level.study": "书房",
+      "credits.text": "用 Kagami 引擎制作的灰盒小游戏。其中所有内容的许可证都在程序旁边的 licenses 文件夹里。"
+    }
+  },
+  "root": {
+    "kind": "box",
+    "id": "root",
+    "paint": {"fill": "#05070B90", "border": "#00000000"},
+    "style": {"direction": "column", "padding": 24, "gap": 14, "mainAlign": "center", "crossAlign": "center"},
+    "children": [
+      {
+        "kind": "box",
+        "id": "title",
+        "width": 340,
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 14, "borderWidth": 1},
+        "style": {"direction": "column", "padding": 26, "gap": 10, "crossAlign": "stretch"},
+        "children": [
+          {
+            "kind": "text",
+            "id": "title.heading",
+            "textKey": "game",
+            "textSize": 28,
+            "textColor": "#FFC460"
+          },
+          {
+            "kind": "button",
+            "id": "title.continue",
+            "textKey": "continue",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "title.new",
+            "textKey": "new",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "title.load",
+            "textKey": "load",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "title.settings",
+            "textKey": "settings",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "title.credits",
+            "textKey": "credits",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "title.quit",
+            "textKey": "quit",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "pause",
+        "width": 340,
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 14, "borderWidth": 1},
+        "style": {"direction": "column", "padding": 26, "gap": 10, "crossAlign": "stretch"},
+        "children": [
+          {
+            "kind": "text",
+            "id": "pause.heading",
+            "textKey": "pause",
+            "textSize": 28,
+            "textColor": "#FFC460"
+          },
+          {
+            "kind": "button",
+            "id": "pause.resume",
+            "textKey": "resume",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "pause.save",
+            "textKey": "save",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "pause.load",
+            "textKey": "load",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "pause.settings",
+            "textKey": "settings",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "pause.leave",
+            "textKey": "leave",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "pause.quit",
+            "textKey": "quit",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "settings",
+        "width": 960,
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 14, "borderWidth": 1},
+        "style": {"direction": "column", "padding": 26, "gap": 10, "crossAlign": "stretch"},
+        "children": [
+          {
+            "kind": "text",
+            "id": "settings.heading",
+            "textKey": "settings",
+            "textSize": 28,
+            "textColor": "#FFC460"
+          },
+          {
+            "kind": "box",
+            "id": "settings.columns",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 36},
+            "children": [
+              {
+                "kind": "box",
+                "id": "settings.left",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {
+                  "direction": "column",
+                  "gap": 10,
+                  "grow": 1,
+                  "minWidth": 420,
+                  "crossAlign": "stretch"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "settings.sound",
+                    "textKey": "sound",
+                    "textSize": 16,
+                    "textColor": "#FFFFFFB0"
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.master.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.master.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.master.label",
+                            "textKey": "master",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "slider",
+                        "id": "settings.master",
+                        "width": 190,
+                        "height": 20,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      },
+                      {
+                        "kind": "box",
+                        "id": "settings.master.amount",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "minWidth": 76, "mainAlign": "end"},
+                        "children": [{"kind": "text", "id": "settings.master.value", "textSize": 18}]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.music.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.music.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.music.label",
+                            "textKey": "music",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "slider",
+                        "id": "settings.music",
+                        "width": 190,
+                        "height": 20,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      },
+                      {
+                        "kind": "box",
+                        "id": "settings.music.amount",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "minWidth": 76, "mainAlign": "end"},
+                        "children": [{"kind": "text", "id": "settings.music.value", "textSize": 18}]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.effects.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.effects.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.effects.label",
+                            "textKey": "effects",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "slider",
+                        "id": "settings.effects",
+                        "width": 190,
+                        "height": 20,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      },
+                      {
+                        "kind": "box",
+                        "id": "settings.effects.amount",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "minWidth": 76, "mainAlign": "end"},
+                        "children": [{"kind": "text", "id": "settings.effects.value", "textSize": 18}]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.voice.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.voice.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.voice.label",
+                            "textKey": "voice",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "slider",
+                        "id": "settings.voice",
+                        "width": 190,
+                        "height": 20,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      },
+                      {
+                        "kind": "box",
+                        "id": "settings.voice.amount",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "minWidth": 76, "mainAlign": "end"},
+                        "children": [{"kind": "text", "id": "settings.voice.value", "textSize": 18}]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "text",
+                    "id": "settings.graphics",
+                    "textKey": "graphics",
+                    "textSize": 16,
+                    "textColor": "#FFFFFFB0"
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.quality.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.quality.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.quality.label",
+                            "textKey": "quality",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "button",
+                        "id": "settings.quality",
+                        "textSize": 18,
+                        "height": 38,
+                        "width": 200,
+                        "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.render_scale.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.render_scale.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.render_scale.label",
+                            "textKey": "render_scale",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "button",
+                        "id": "settings.render_scale",
+                        "textSize": 18,
+                        "height": 38,
+                        "width": 200,
+                        "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.frame_rate.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.frame_rate.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.frame_rate.label",
+                            "textKey": "frame_rate",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "button",
+                        "id": "settings.frame_rate",
+                        "textSize": 18,
+                        "height": 38,
+                        "width": 200,
+                        "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": "box",
+                "id": "settings.right",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {
+                  "direction": "column",
+                  "gap": 10,
+                  "grow": 1,
+                  "minWidth": 420,
+                  "crossAlign": "stretch"
+                },
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "settings.display",
+                    "textKey": "display",
+                    "textSize": 16,
+                    "textColor": "#FFFFFFB0"
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.fullscreen.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.fullscreen.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.fullscreen.label",
+                            "textKey": "fullscreen",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "toggle",
+                        "id": "settings.fullscreen",
+                        "width": 48,
+                        "height": 24,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.vsync.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.vsync.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.vsync.label",
+                            "textKey": "vsync",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "toggle",
+                        "id": "settings.vsync",
+                        "width": 48,
+                        "height": 24,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.hdr.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.hdr.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.hdr.label",
+                            "textKey": "hdr",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "toggle",
+                        "id": "settings.hdr",
+                        "width": 48,
+                        "height": 24,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.paper_white.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.paper_white.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.paper_white.label",
+                            "textKey": "paper_white",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "slider",
+                        "id": "settings.paper_white",
+                        "width": 190,
+                        "height": 20,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      },
+                      {
+                        "kind": "box",
+                        "id": "settings.paper_white.amount",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "minWidth": 76, "mainAlign": "end"},
+                        "children": [{"kind": "text", "id": "settings.paper_white.value", "textSize": 18}]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.locale.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.locale.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.locale.label",
+                            "textKey": "locale",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "button",
+                        "id": "settings.locale",
+                        "textSize": 18,
+                        "height": 38,
+                        "width": 200,
+                        "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "button",
+                    "id": "settings.controls",
+                    "textKey": "controls",
+                    "textSize": 18,
+                    "height": 38,
+                    "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "button",
+            "id": "settings.back",
+            "textKey": "back",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "controls",
+        "width": 700,
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 14, "borderWidth": 1},
+        "style": {"direction": "column", "padding": 26, "gap": 10, "crossAlign": "stretch"},
+        "children": [
+          {
+            "kind": "text",
+            "id": "controls.heading",
+            "textKey": "controls",
+            "textSize": 28,
+            "textColor": "#FFC460"
+          },
+          {
+            "kind": "box",
+            "id": "controls.head",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12},
+            "children": [
+              {
+                "kind": "box",
+                "id": "controls.none",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1},
+                "children": []
+              },
+              {
+                "kind": "box",
+                "id": "controls.keyboard.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "controls.keyboard",
+                    "textKey": "keyboard",
+                    "textSize": 16,
+                    "textColor": "#FFFFFFB0"
+                  }
+                ]
+              },
+              {
+                "kind": "box",
+                "id": "controls.gamepad.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "controls.gamepad",
+                    "textKey": "gamepad",
+                    "textSize": 16,
+                    "textColor": "#FFFFFFB0"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.forward.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.forward.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.forward.label",
+                    "textKey": "control.forward",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.forward",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "forward.stick.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "forward.stick",
+                    "textKey": "stick.left",
+                    "textSize": 18,
+                    "textColor": "#FFFFFF80"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.back.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.back.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.back.label",
+                    "textKey": "control.back",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.back",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "back.stick.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "back.stick",
+                    "textKey": "stick.left",
+                    "textSize": 18,
+                    "textColor": "#FFFFFF80"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.left.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.left.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.left.label",
+                    "textKey": "control.left",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.left",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "left.stick.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "left.stick",
+                    "textKey": "stick.left",
+                    "textSize": 18,
+                    "textColor": "#FFFFFF80"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.right.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.right.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.right.label",
+                    "textKey": "control.right",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.right",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "right.stick.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "right.stick",
+                    "textKey": "stick.left",
+                    "textSize": 18,
+                    "textColor": "#FFFFFF80"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.turn_left.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.turn_left.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.turn_left.label",
+                    "textKey": "control.turn_left",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.turn_left",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "turn_left.stick.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "turn_left.stick",
+                    "textKey": "stick.right",
+                    "textSize": 18,
+                    "textColor": "#FFFFFF80"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.turn_right.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.turn_right.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.turn_right.label",
+                    "textKey": "control.turn_right",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.turn_right",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "turn_right.stick.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "minWidth": 200, "maxWidth": 200, "mainAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "turn_right.stick",
+                    "textKey": "stick.right",
+                    "textSize": 18,
+                    "textColor": "#FFFFFF80"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.jump.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.jump.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.jump.label",
+                    "textKey": "control.jump",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.jump",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "button",
+                "id": "pad.jump",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.run.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.run.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.run.label",
+                    "textKey": "control.run",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.run",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "button",
+                "id": "pad.run",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.use.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.use.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.use.label",
+                    "textKey": "control.use",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.use",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "button",
+                "id": "pad.use",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "control.view.row",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+            "children": [
+              {
+                "kind": "box",
+                "id": "control.view.cell",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                "children": [
+                  {
+                    "kind": "text",
+                    "id": "control.view.label",
+                    "textKey": "control.view",
+                    "textSize": 18
+                  }
+                ]
+              },
+              {
+                "kind": "button",
+                "id": "key.view",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "button",
+                "id": "pad.view",
+                "textSize": 18,
+                "height": 34,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "controls.buttons",
+            "paint": {"fill": "#00000000", "border": "#00000000"},
+            "style": {"direction": "row", "gap": 12},
+            "children": [
+              {
+                "kind": "button",
+                "id": "controls.defaults",
+                "textKey": "defaults",
+                "textSize": 18,
+                "height": 38,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              },
+              {
+                "kind": "box",
+                "id": "controls.gap",
+                "paint": {"fill": "#00000000", "border": "#00000000"},
+                "style": {"direction": "row", "grow": 1},
+                "children": []
+              },
+              {
+                "kind": "button",
+                "id": "controls.back",
+                "textKey": "back",
+                "textSize": 18,
+                "height": 38,
+                "width": 200,
+                "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "saves",
+        "width": 640,
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 14, "borderWidth": 1},
+        "style": {"direction": "column", "padding": 26, "gap": 10, "crossAlign": "stretch"},
+        "children": [
+          {"kind": "text", "id": "saves.heading", "textSize": 28, "textColor": "#FFC460"},
+          {
+            "kind": "button",
+            "id": "slot.auto",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "slot.1",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "slot.2",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "slot.3",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          },
+          {
+            "kind": "button",
+            "id": "saves.back",
+            "textKey": "back",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "credits",
+        "width": 560,
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 14, "borderWidth": 1},
+        "style": {"direction": "column", "padding": 26, "gap": 10, "crossAlign": "stretch"},
+        "children": [
+          {
+            "kind": "text",
+            "id": "credits.heading",
+            "textKey": "credits",
+            "textSize": 28,
+            "textColor": "#FFC460"
+          },
+          {"kind": "text", "id": "credits.text", "textKey": "credits.text", "textSize": 18},
+          {
+            "kind": "button",
+            "id": "credits.back",
+            "textKey": "back",
+            "textSize": 18,
+            "height": 38,
+            "paint": {"fill": "#2C3440", "border": "#4A5668", "accent": "#FFC460", "radius": 8}
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "message.panel",
+        "paint": {"fill": "#10141CF0", "border": "#4A5668", "radius": 10, "borderWidth": 1},
+        "style": {"direction": "row", "padding": 12},
+        "children": [{"kind": "text", "id": "message", "textSize": 18, "textColor": "#FFC460"}]
+      }
+    ]
+  },
+  "bindings": [
+    {"node": "title", "property": "shown", "source": "app", "key": "page.title"},
+    {"node": "title.continue", "property": "shown", "source": "app", "key": "can.continue"},
+    {"node": "title.load", "property": "shown", "source": "app", "key": "can.save"},
+    {"node": "pause", "property": "shown", "source": "app", "key": "page.pause"},
+    {"node": "pause.save", "property": "shown", "source": "app", "key": "can.save"},
+    {"node": "pause.load", "property": "shown", "source": "app", "key": "can.save"},
+    {"node": "settings.master", "property": "value", "source": "app", "key": "master"},
+    {"node": "settings.master.value", "property": "text", "source": "app", "key": "percent.master"},
+    {"node": "settings.music", "property": "value", "source": "app", "key": "music"},
+    {"node": "settings.music.value", "property": "text", "source": "app", "key": "percent.music"},
+    {"node": "settings.effects", "property": "value", "source": "app", "key": "effects"},
+    {
+      "node": "settings.effects.value",
+      "property": "text",
+      "source": "app",
+      "key": "percent.effects"
+    },
+    {"node": "settings.voice", "property": "value", "source": "app", "key": "voice"},
+    {"node": "settings.voice.value", "property": "text", "source": "app", "key": "percent.voice"},
+    {"node": "settings.quality", "property": "text", "source": "app", "key": "text.quality"},
+    {
+      "node": "settings.render_scale",
+      "property": "text",
+      "source": "app",
+      "key": "text.render_scale"
+    },
+    {"node": "settings.frame_rate", "property": "text", "source": "app", "key": "text.frame_rate"},
+    {"node": "settings.fullscreen", "property": "value", "source": "app", "key": "fullscreen"},
+    {"node": "settings.vsync", "property": "value", "source": "app", "key": "vsync"},
+    {"node": "settings.hdr", "property": "value", "source": "app", "key": "hdr"},
+    {"node": "settings.paper_white", "property": "value", "source": "app", "key": "paper_white"},
+    {
+      "node": "settings.paper_white.value",
+      "property": "text",
+      "source": "app",
+      "key": "text.paper_white"
+    },
+    {"node": "settings.locale", "property": "text", "source": "app", "key": "text.locale"},
+    {"node": "settings", "property": "shown", "source": "app", "key": "page.settings"},
+    {"node": "key.forward", "property": "text", "source": "app", "key": "key.forward"},
+    {"node": "key.back", "property": "text", "source": "app", "key": "key.back"},
+    {"node": "key.left", "property": "text", "source": "app", "key": "key.left"},
+    {"node": "key.right", "property": "text", "source": "app", "key": "key.right"},
+    {"node": "key.turn_left", "property": "text", "source": "app", "key": "key.turn_left"},
+    {"node": "key.turn_right", "property": "text", "source": "app", "key": "key.turn_right"},
+    {"node": "key.jump", "property": "text", "source": "app", "key": "key.jump"},
+    {"node": "pad.jump", "property": "text", "source": "app", "key": "pad.jump"},
+    {"node": "key.run", "property": "text", "source": "app", "key": "key.run"},
+    {"node": "pad.run", "property": "text", "source": "app", "key": "pad.run"},
+    {"node": "key.use", "property": "text", "source": "app", "key": "key.use"},
+    {"node": "pad.use", "property": "text", "source": "app", "key": "pad.use"},
+    {"node": "key.view", "property": "text", "source": "app", "key": "key.view"},
+    {"node": "pad.view", "property": "text", "source": "app", "key": "pad.view"},
+    {"node": "controls", "property": "shown", "source": "app", "key": "page.controls"},
+    {"node": "slot.auto", "property": "text", "source": "app", "key": "slot.auto"},
+    {"node": "slot.1", "property": "text", "source": "app", "key": "slot.1"},
+    {"node": "slot.2", "property": "text", "source": "app", "key": "slot.2"},
+    {"node": "slot.3", "property": "text", "source": "app", "key": "slot.3"},
+    {"node": "saves", "property": "shown", "source": "app", "key": "page.saves"},
+    {"node": "saves.heading", "property": "text", "source": "app", "key": "saves.title"},
+    {"node": "slot.auto", "property": "shown", "source": "app", "key": "loading"},
+    {"node": "credits", "property": "shown", "source": "app", "key": "page.credits"},
+    {"node": "message", "property": "text", "source": "app", "key": "message"},
+    {"node": "message.panel", "property": "shown", "source": "app", "key": "has.message"}
+  ],
+  "dispatch": [
+    {"node": "title.continue", "event": "activate", "app": "continue"},
+    {"node": "title.new", "event": "activate", "app": "new"},
+    {"node": "title.load", "event": "activate", "app": "load"},
+    {"node": "title.settings", "event": "activate", "app": "settings"},
+    {"node": "title.credits", "event": "activate", "app": "credits"},
+    {"node": "title.quit", "event": "activate", "app": "quit"},
+    {"node": "pause.resume", "event": "activate", "app": "resume"},
+    {"node": "pause.save", "event": "activate", "app": "save"},
+    {"node": "pause.load", "event": "activate", "app": "load"},
+    {"node": "pause.settings", "event": "activate", "app": "settings"},
+    {"node": "pause.leave", "event": "activate", "app": "leave"},
+    {"node": "pause.quit", "event": "activate", "app": "quit"},
+    {"node": "settings.quality", "event": "activate", "app": "next.quality"},
+    {"node": "settings.render_scale", "event": "activate", "app": "next.render_scale"},
+    {"node": "settings.frame_rate", "event": "activate", "app": "next.frame_rate"},
+    {"node": "settings.locale", "event": "activate", "app": "next.locale"},
+    {"node": "settings.controls", "event": "activate", "app": "controls"},
+    {"node": "settings.back", "event": "activate", "app": "back"},
+    {"node": "key.forward", "event": "activate", "app": "key.forward"},
+    {"node": "key.back", "event": "activate", "app": "key.back"},
+    {"node": "key.left", "event": "activate", "app": "key.left"},
+    {"node": "key.right", "event": "activate", "app": "key.right"},
+    {"node": "key.turn_left", "event": "activate", "app": "key.turn_left"},
+    {"node": "key.turn_right", "event": "activate", "app": "key.turn_right"},
+    {"node": "key.jump", "event": "activate", "app": "key.jump"},
+    {"node": "pad.jump", "event": "activate", "app": "pad.jump"},
+    {"node": "key.run", "event": "activate", "app": "key.run"},
+    {"node": "pad.run", "event": "activate", "app": "pad.run"},
+    {"node": "key.use", "event": "activate", "app": "key.use"},
+    {"node": "pad.use", "event": "activate", "app": "pad.use"},
+    {"node": "key.view", "event": "activate", "app": "key.view"},
+    {"node": "pad.view", "event": "activate", "app": "pad.view"},
+    {"node": "controls.defaults", "event": "activate", "app": "defaults"},
+    {"node": "controls.back", "event": "activate", "app": "back"},
+    {"node": "slot.auto", "event": "activate", "app": "slot.auto"},
+    {"node": "slot.1", "event": "activate", "app": "slot.1"},
+    {"node": "slot.2", "event": "activate", "app": "slot.2"},
+    {"node": "slot.3", "event": "activate", "app": "slot.3"},
+    {"node": "saves.back", "event": "activate", "app": "back"},
+    {"node": "credits.back", "event": "activate", "app": "back"}
+  ]
+}

@@ -270,3 +270,40 @@ TEST_CASE("bad collision settings and physics materials fail the cook") {
               std::format(R"({{"guid":"{}","collision":{{"mode":"mesh"}}}})", wood));
     CHECK(failsNaming(misplaced.path(), "wood.physmat.json.meta.json", "wood"));
 }
+
+TEST_CASE("collision glTF fails on triangle strips/fans and skips points/lines") {
+    const auto makeGlb = [](int mode) {
+        BinaryWriter bin;
+        for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F}) {
+            bin.f32(v);
+        }
+        const std::string json = std::format(
+            R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0,1]}}],)"
+            R"("nodes":[{{"name":"render","mesh":0}},{{"name":"COL_box","mesh":1}}],)"
+            R"("meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"mode":4}}]}},)"
+            R"({{"primitives":[{{"attributes":{{"POSITION":0}},"mode":{}}},)"
+            R"({{"attributes":{{"POSITION":0}},"mode":4}}]}}],)"
+            R"("buffers":[{{"byteLength":{}}}],)"
+            R"("bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}}],)"
+            R"("accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}}]}})",
+            mode, bin.size());
+        return glbOf(json, bin.take());
+    };
+    const auto cookMode = [&](int mode, std::string_view expectedError) {
+        const ScratchDir root("cook-collision-mode");
+        const std::filesystem::path source = root.path() / "source";
+        std::filesystem::create_directories(source);
+        REQUIRE(platform::writeFileAtomic(source / "shape.glb", makeGlb(mode)).has_value());
+        writeText(source / "shape.glb.meta.json",
+                  std::format(R"({{"guid":"{}","collision":{{"mode":"mesh","nodes":"COL_"}}}})",
+                              toString(kModel)));
+        if (expectedError.empty()) {
+            CHECK(cook(source, root.path() / "out").failed == 0);
+            return;
+        }
+        CHECK(failsNaming(root.path(), "shape.glb.meta.json", expectedError));
+    };
+    cookMode(5, "strip"); // triangle strip
+    cookMode(6, "fan");   // triangle fan
+    cookMode(1, {});      // lines skipped with warning
+}

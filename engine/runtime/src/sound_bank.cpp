@@ -12,7 +12,7 @@ namespace {
                                       cooked::AssetType type) {
     const auto content = [](auto&& loaded) -> SoundBank::Content {
         if (!loaded) {
-            logWarn("audio: {}", loaded.error().message);
+            logError("audio: {}", loaded.error().message);
             return {};
         }
         return *std::forward<decltype(loaded)>(loaded);
@@ -44,6 +44,10 @@ const SoundBank::Content& SoundBank::get(const AssetLibrary& assets, const Guid&
 SoundBank::Sound SoundBank::sound(const AssetLibrary& assets, const Guid& guid) {
     const auto* sound = std::get_if<Sound>(&get(assets, guid));
     return sound != nullptr ? *sound : nullptr;
+}
+
+void SoundBank::retain(const std::set<Guid>& keep) {
+    std::erase_if(loaded_, [&keep](const auto& loaded) { return !keep.contains(loaded.first); });
 }
 
 } // namespace kagami::runtime

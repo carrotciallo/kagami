@@ -94,136 +94,6 @@ TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks" *
     CHECK(room.world.registry().entityAt(hit.entity).isValid());
 }
 
-TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geometry on demand") {
-    const ScratchDir scratch("shared-emitter-mesh");
-    const auto source = scratch.path() / "source";
-    const auto out = scratch.path() / "out";
-    std::filesystem::create_directories(source);
-    const Guid lit = deriveGuid(Guid{}, "lit");
-    const Guid dark = deriveGuid(Guid{}, "dark");
-    const auto write = [](const std::filesystem::path& path, std::string_view text) {
-        unwrap(platform::writeFileAtomic(path, std::as_bytes(std::span(text))), "write");
-    };
-    // Cook one single-page emitter mesh, then author another model using precisely that mesh.
-    write(source / "panel.procmesh.json",
-          R"({"shape":"panel","material":{"emissive":[10,10,10]}})");
-    write(source / "panel.procmesh.json.meta.json",
-          std::format(R"({{"guid":"{}"}})", toString(lit)));
-    auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
-    static_cast<void>(value(cooker.cookAll(), "cook"));
-    runtime::Manifest manifest = value(
-        runtime::readManifest(value(platform::readFile(out / "manifest.bin"), "read manifest")),
-        "manifest");
-    const auto litEntry = *manifest.find(lit);
-    auto model = value(
-        runtime::readCookedModel(value(
-            runtime::readArtifact(out, litEntry, runtime::cooked::AssetType::Model), "read model")),
-        "model");
-    REQUIRE(model.materials.size() == 1);
-    model.materials.front().emissive = {};
-    const auto data = runtime::writeCookedModel(model);
-    const Hash128 hash = hash128(data);
-    auto darkEntry = litEntry;
-    darkEntry.guid = dark;
-    darkEntry.contentHash = {hash.high, hash.low};
-    darkEntry.size = data.size();
-    darkEntry.path.fill(0);
-    constexpr std::string_view kPath = "dark.kmodel";
-    std::ranges::copy(kPath, darkEntry.path.begin());
-    unwrap(platform::writeFileAtomic(out / kPath, data), "write dark model");
-    manifest.entries.push_back(darkEntry);
-    std::ranges::sort(manifest.entries, {}, &runtime::cooked::ManifestEntry::guid);
-    unwrap(platform::writeFileAtomic(out / "manifest.bin", runtime::writeManifest(manifest)),
-           "write manifest");
-
-    RendererFixture f;
-    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
-    const auto d = value(assets.load(*f.renderer, dark), "load dark");
-    const auto mesh = assets.at(d).parts.front().mesh;
-    CHECK(f.renderer->emitterGeometryBytes(mesh) == 0);
-    const auto l = value(assets.load(*f.renderer, lit), "load lit");
-    const auto& part = assets.at(l).parts.front();
-    REQUIRE(part.mesh == mesh);
-    const auto retained = f.renderer->emitterGeometryBytes(mesh);
-    CHECK(retained > 0);
-    MESSAGE("same cooked mesh emitter geometry bytes: dark 0, promoted "
-            << retained << ", first emissive frame releases it");
-    const auto camera = cameraAt({0.0, 0.0, 3.0});
-    const auto at = placeAt({});
-    const std::array instances{renderer::InstanceDesc{
-        .mesh = mesh, .material = part.material, .current = at, .previous = at}};
-    static_cast<void>(f.render({.camera = camera,
-                                .previousCamera = camera,
-                                .instances = instances,
-                                .accumulation = renderer::Accumulation::Mean},
-                               {.extent = kExtent, .readbacks = renderer::Readback::Radiance}));
-    CHECK(f.renderer->emitterGeometryBytes(mesh) == 0);
-}
-
-TEST_CASE("cooked models hot-reload at a frame boundary") {
-    const kagami::test::ScratchDir scratch("hot-reload-test");
-    const std::filesystem::path& root = scratch.path();
-    const std::filesystem::path source = root / "source";
-    const std::filesystem::path out = root / "out";
-    const Guid box = deriveGuid(Guid{}, "hot-reload-box");
-    const auto write = [&source](const std::string& name, const std::string& text) {
-        std::filesystem::create_directories(source);
-        unwrap(platform::writeFileAtomic(source / name,
-                                         std::as_bytes(std::span(text.data(), text.size()))),
-               "writeFileAtomic");
-    };
-    const auto cook = [&] {
-        auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
-        return value(cooker.cookAll(), "cookAll");
-    };
-    write("box.procmesh.json", R"({"shape": "box"})");
-    write("box.procmesh.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(box)));
-    write("scene.scene.json",
-          std::format(
-              R"({{"schema_version": 2, "resources": {{"Camera": {{"position": [0, 0, 3]}}}},)"
-              R"( "entities": [{{"id": 1, "components": {{"Transform": {{}}, )"
-              R"("Model": {{"asset": "{}"}}}}}}]}})",
-              toString(box)));
-    write("scene.scene.json.meta.json",
-          std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "hot-reload-scene"))));
-    CHECK(cook().misses == 2);
-
-    RendererFixture fixture;
-    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
-    World world{value(World::create(value(assets.loadScene(*fixture.renderer,
-                                                           deriveGuid(Guid{}, "hot-reload-scene")),
-                                          "loadScene")),
-                      "World::create")};
-    runtime::FrameBuilder builder =
-        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
-    const auto frame = [&] {
-        unwrap(fixture.device->beginFrame(), "beginFrame");
-        const renderer::FrameDesc desc =
-            value(builder.build(world, assets, *fixture.renderer), "build");
-        unwrap(fixture.renderer->renderFrame(
-                   desc, {.extent = kExtent,
-                          .readbacks = renderer::Readback::Pick,
-                          .pickPixel = {kExtent.width / 2, kExtent.height / 2}}),
-               "renderFrame");
-        return value(fixture.renderer->readback(), "readback");
-    };
-    CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
-    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0); // Nothing changed.
-
-    const std::uint32_t index = assets.find(box).value_or(0);
-    const renderer::MeshId before = assets.at(index).parts.front().mesh;
-    write("box.procmesh.json", R"({"shape": "box", "min": [-1, -1, -1], "max": [1, 1, 1]})");
-    const cooker::CookStats stats = cook();
-    CHECK(stats.misses == 1);
-    CHECK(stats.hits == 1);
-    // The edit lands between two frames: the next frame draws the re-uploaded mesh.
-    CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
-    CHECK(assets.at(index).parts.front().mesh != before);
-    CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
-    CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
-    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
-}
-
 TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the frame") {
     const kagami::test::ScratchDir scratch("light-assets-test");
     const std::filesystem::path& root = scratch.path();
@@ -242,20 +112,25 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     writeText("lamp.ies", iesFile(range(0.0, 90.0, 10.0), {0.0},
                                   [](double theta, double) { return 100.0 + theta; }));
     writeText("lamp.ies.meta.json", std::format(R"({{"guid": "{}"}})", toString(profile)));
-    std::vector<std::byte> png;
-    const std::array<std::uint8_t, 64> rgba{}; // 4 x 4 RGBA8.
-    REQUIRE(stbi_write_png_to_func(
-                [](void* context, void* data, int length) {
-                    const std::span bytes(static_cast<const std::byte*>(data),
-                                          static_cast<std::size_t>(length));
-                    auto* sink = static_cast<std::vector<std::byte>*>(context);
-                    sink->insert(sink->end(), bytes.begin(), bytes.end());
-                },
-                &png, 4, 4, 4, rgba.data(), 16) != 0);
-    write("gobo.png", png);
+    // 4 x 4 RGBA8, every byte `level`.
+    const auto pngOf = [](std::uint8_t level) {
+        std::array<std::uint8_t, 64> texels{};
+        texels.fill(level);
+        std::vector<std::byte> png;
+        REQUIRE(stbi_write_png_to_func(
+                    [](void* context, void* data, int length) {
+                        const std::span bytes(static_cast<const std::byte*>(data),
+                                              static_cast<std::size_t>(length));
+                        auto* sink = static_cast<std::vector<std::byte>*>(context);
+                        sink->insert(sink->end(), bytes.begin(), bytes.end());
+                    },
+                    &png, 4, 4, 4, texels.data(), 16) != 0);
+        return png;
+    };
+    write("gobo.png", pngOf(0));
     writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
     const Guid spark = deriveGuid(Guid{}, "light-assets-spark"); // Cooked, not in the scene.
-    write("spark.png", png);
+    write("spark.png", pngOf(128)); // The library shares images with equal content.
     writeText("spark.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(spark)));
     writeText("scene.scene.json",
               std::format(R"({{"schema_version": 9, "resources": {{}}, "entities": [)"
@@ -323,21 +198,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
 
     // Recooking the texture alone republishes it at the next reload, for the gobo and the
     // particles alike; until then the old image stays bound.
-    png.clear();
-    const std::array<std::uint8_t, 64> white = [] {
-        std::array<std::uint8_t, 64> texels{};
-        texels.fill(255);
-        return texels;
-    }();
-    REQUIRE(stbi_write_png_to_func(
-                [](void* context, void* data, int length) {
-                    const std::span bytes(static_cast<const std::byte*>(data),
-                                          static_cast<std::size_t>(length));
-                    auto* sink = static_cast<std::vector<std::byte>*>(context);
-                    sink->insert(sink->end(), bytes.begin(), bytes.end());
-                },
-                &png, 4, 4, 4, white.data(), 16) != 0);
-    write("gobo.png", png);
+    write("gobo.png", pngOf(255));
     cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "reopen");
     CHECK(value(cooker.cookAll(), "recook").misses >= 1);
     CHECK(assets.findImage(gobo) == goboImage);
@@ -356,17 +217,23 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     CHECK(respawned.front().texture == recooked.value_or(renderer::ImageId{}));
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
 
-    // A build that fails on an unresolved particle texture changes no history: once the texture
-    // is resident, the retry still resets for the edit that preceded the failure.
+    // A build that fails on a particle texture that cannot be read changes no history: once its
+    // file is there, the retry still resets for the edit that preceded the failure.
+    const auto* sparkEntry = assets.manifest().find(spark);
+    REQUIRE(sparkEntry != nullptr);
+    const std::filesystem::path sparkFile = out / runtime::Manifest::pathOf(*sparkEntry);
+    const std::filesystem::path away = root / "away";
+    std::filesystem::rename(sparkFile, away);
     unwrap(world.apply(runtime::SpawnEntity{
                .name = "sparks",
                .particleEmitter = runtime::ParticleEmitter{.rate = 600.0F, .texture = spark}}),
            "apply");
     unwrap(fixture.device->beginFrame(), "beginFrame");
     CHECK_FALSE(builder.build(world, assets, *fixture.renderer).has_value());
-    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
+    std::filesystem::rename(away, sparkFile);
     const renderer::FrameDesc retried =
         value(builder.build(world, assets, *fixture.renderer), "build");
+    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
     CHECK(retried.resetHistory);
     unwrap(fixture.renderer->renderFrame(retried, {.extent = kExtent}), "renderFrame");
     const std::vector<renderer::ParticleDesc> sparks = particlesAfter(1);
@@ -584,7 +451,7 @@ TEST_CASE("an animated model poses its skins at the interpolated time") {
 
 TEST_CASE("rect-light proxy materials are reused across light churn; hidden rects get none") {
     RendererFixture fixture;
-    const runtime::AssetLibrary assets;
+    runtime::AssetLibrary assets;
     World world{value(World::create(runtime::Registry{}), "World::create")};
     runtime::FrameBuilder builder =
         value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
@@ -598,7 +465,7 @@ TEST_CASE("rect-light proxy materials are reused across light churn; hidden rect
     runtime::Light hidden = rect;
     hidden.camera = runtime::CameraVisibility::Hidden;
     unwrap(world.apply(runtime::SpawnEntity{.name = "hidden", .light = hidden}), "apply");
-    std::vector<renderer::MaterialId> proxies;
+    std::vector<std::uint32_t> proxies; // Slots.
     runtime::Entity churned = spawnRect();
     for (int i = 0; i < 300; ++i) {
         unwrap(fixture.device->beginFrame(), "beginFrame");
@@ -607,8 +474,8 @@ TEST_CASE("rect-light proxy materials are reused across light churn; hidden rect
         CHECK(std::ranges::count_if(desc.instances, &renderer::InstanceDesc::lightProxy) == 2);
         CHECK(desc.lights.size() == 3);
         for (const renderer::InstanceDesc& instance : desc.instances) {
-            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material)) {
-                proxies.push_back(instance.material);
+            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material.index())) {
+                proxies.push_back(instance.material.index());
             }
         }
         unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
@@ -624,7 +491,7 @@ TEST_CASE("rect-light proxy materials are reused across light churn; hidden rect
 
 TEST_CASE("decal materials follow their component and are reused across decal churn") {
     RendererFixture fixture;
-    const runtime::AssetLibrary assets;
+    runtime::AssetLibrary assets;
     World world{value(World::create(runtime::Registry{}), "World::create")};
     runtime::FrameBuilder builder =
         value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
@@ -634,8 +501,8 @@ TEST_CASE("decal materials follow their component and are reused across decal ch
                      "apply")
             .entity;
     };
-    spawnDecal(1.0F); // Stays for the whole run.
-    std::vector<renderer::MaterialId> materials;
+    spawnDecal(1.0F);                     // Stays for the whole run.
+    std::vector<std::uint32_t> materials; // Slots.
     runtime::Entity churned = spawnDecal(0.5F);
     for (int i = 0; i < 100; ++i) {
         unwrap(fixture.device->beginFrame(), "beginFrame");
@@ -643,8 +510,8 @@ TEST_CASE("decal materials follow their component and are reused across decal ch
             value(builder.build(world, assets, *fixture.renderer), "build");
         REQUIRE(desc.decals.size() == 2);
         for (const renderer::DecalDesc& decal : desc.decals) {
-            if (!std::ranges::contains(materials, decal.material)) {
-                materials.push_back(decal.material);
+            if (!std::ranges::contains(materials, decal.material.index())) {
+                materials.push_back(decal.material.index());
             }
         }
         unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");

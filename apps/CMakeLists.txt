@@ -43,17 +43,31 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 # The gameplay sample (docs/gameplay.md §11).
-add_executable(kagami_diorama diorama/main.cpp diorama/frame_times.cpp diorama/input_track.cpp
-    common/loading_screen.cpp common/sound.cpp)
+file(READ "${PROJECT_SOURCE_DIR}/assets/diorama/diorama.game.json" _diorama_game)
+string(JSON _diorama_id GET "${_diorama_game}" id)
+add_executable(kagami_diorama diorama/game.cpp diorama/input_track.cpp diorama/menu.cpp
+    diorama/play.cpp diorama/self_test.cpp common/loading_screen.cpp common/sound.cpp)
 target_include_directories(kagami_diorama PRIVATE common)
-target_link_libraries(kagami_diorama PRIVATE kagami::agent_mcp)
-target_compile_definitions(kagami_diorama PRIVATE
-    KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
-    KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
-    KAGAMI_DIORAMA_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/diorama"
-    KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
+target_compile_definitions(kagami_diorama PRIVATE KAGAMI_DIORAMA_ID="${_diorama_id}")
+if(KAGAMI_SHIPPING)
+    target_sources(kagami_diorama PRIVATE diorama/main_shipping.cpp)
+    target_link_libraries(kagami_diorama PRIVATE kagami::runtime)
+    if(TARGET kagami_diorama_assets)
+        kagami_package_game(kagami_diorama
+            GAME "${PROJECT_SOURCE_DIR}/assets/diorama/diorama.game.json"
+            ASSETS "${PROJECT_BINARY_DIR}/assets/diorama"
+            ASSETS_TARGET kagami_diorama_assets)
+    endif()
+else()
+    target_sources(kagami_diorama PRIVATE diorama/main.cpp diorama/frame_times.cpp)
+    target_link_libraries(kagami_diorama PRIVATE kagami::agent_mcp)
+    target_compile_definitions(kagami_diorama PRIVATE
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
+        KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
+    if(TARGET kagami_diorama_assets)
+        add_dependencies(kagami_diorama kagami_diorama_assets)
+    endif()
+endif()
 kagami_configure_target(kagami_diorama)
 add_dependencies(kagami_diorama kagami_shaders)
-if(TARGET kagami_diorama_assets)
-    add_dependencies(kagami_diorama kagami_diorama_assets)
-endif()

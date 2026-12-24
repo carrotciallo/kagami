@@ -70,6 +70,7 @@ constexpr Vec3d kPlatform{8.0, 1.0, 5.0};
 Course makeCourse(JobSystem* jobs = nullptr, SimulationLibrary* library = nullptr) {
     auto created = World::create(Registry{}, jobs, library);
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     Course course{.world = std::move(*created), .door = {}, .walker = {}};
     World& world = course.world;
     REQUIRE(world.apply(SetNavigation{

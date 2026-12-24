@@ -707,11 +707,18 @@ struct GpuStats {
     std::vector<std::uint64_t> scaleSampleFrames;
 };
 
+struct PipelineProgress {
+    std::uint32_t ready = 0;
+    std::uint32_t total = 0;
+
+    [[nodiscard]] bool done() const noexcept { return ready == total; }
+};
+
 class Renderer {
 public:
     /// Queues the pipeline builds on `device`'s job system (rhi::DeviceDesc::jobs; inline without
-    /// one) and returns. Poll pipelinesReady() to present without a stall: a renderFrame() before
-    /// it reports true joins every outstanding build. That startup join is the one exception to
+    /// one) and returns. Poll pipelineProgress() to present without a stall: a renderFrame() before
+    /// it is done() joins every outstanding build. That startup join is the one exception to
     /// "a missing pipeline never delays the frame" (Charter §7.5, #96 A11), as every frame may
     /// use any pass (the lighting, the optional passes a FrameDesc turns on).
     [[nodiscard]] static Result<std::unique_ptr<Renderer>> create(rhi::Device& device,
@@ -729,8 +736,6 @@ public:
     [[nodiscard]] Result<void> enableMeshEmission(MeshId id,
                                                   std::span<const gpu::MeshVertex> vertices,
                                                   std::span<const std::uint32_t> indices);
-    /// Host geometry bytes retained solely for a potential first emissive use.
-    [[nodiscard]] std::uint64_t emitterGeometryBytes(MeshId id) const;
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
     /// Releases the mesh's GPU memory once the frames in flight are done with it. Instances
@@ -740,6 +745,10 @@ public:
     /// still name it fail the next frame.
     [[nodiscard]] Result<void> removeImage(ImageId id);
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
+    /// Instances and decals that still name it fail the next frame. NotFound for unknown ids.
+    [[nodiscard]] Result<void> removeMaterial(MaterialId id);
+    /// Between frames: the next one makes fog volumes of this size and starts their history anew.
+    void setFogGrid(FogGrid grid);
     /// Fine pages, then image levels, wanted but not yet loaded, each highest priority first;
     /// renderFrame refreshes the list. Requests taken by stagingFor() leave it until they are
     /// committed.
@@ -754,8 +763,8 @@ public:
     /// Triangle count of a mesh (0 for unknown ids).
     [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;
 
-    /// Whether every pipeline build has finished, without waiting; the error of a failed build.
-    [[nodiscard]] Result<bool> pipelinesReady();
+    /// How far the pipeline builds are, without waiting; the error of a failed build.
+    [[nodiscard]] Result<PipelineProgress> pipelineProgress();
     /// Declares and executes one frame. Requires a frame opened by rhi::Device::beginFrame().
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
     /// Waits for the most recent frame that requested readbacks and returns them.
@@ -778,6 +787,7 @@ public:
     struct Impl;
 
 private:
+    friend struct RendererTestAccess;
     explicit Renderer(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
 };

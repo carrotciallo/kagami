@@ -24,11 +24,41 @@ void initializeJolt();
 
 /// Jolt's default density, which cooked hulls keep.
 inline constexpr float kColliderDensity = 1000.0F;
-inline constexpr JPH::uint kMaxBodyPairs = 65536;
-inline constexpr JPH::uint kMaxContactConstraints = 16384;
+inline constexpr JPH::uint kMinBodyPairs = 1024;
+inline constexpr JPH::uint kMinContactConstraints = 512;
+inline constexpr JPH::uint kBodyPairsPerBody = 4;
+inline constexpr JPH::uint kContactConstraintsPerBody = 2;
 inline constexpr JPH::uint kMaxJobs = 2048;
 inline constexpr JPH::uint kMaxBarriers = 8;
-inline constexpr std::size_t kTempBytes = std::size_t{16} * 1024 * 1024;
+inline constexpr std::size_t kMinTempBytes = std::size_t{1} * 1024 * 1024;
+inline constexpr std::size_t kTempBytesPerBody = 1024;
+
+[[nodiscard]] inline JPH::uint resolvedMaxBodyPairs(const WorldDesc& desc) noexcept {
+    if (desc.maxBodyPairs != 0) {
+        return desc.maxBodyPairs;
+    }
+    const std::uint64_t scaled = std::uint64_t{desc.maxBodies} * kBodyPairsPerBody;
+    return static_cast<JPH::uint>(
+        std::min<std::uint64_t>(std::max<std::uint64_t>(scaled, kMinBodyPairs),
+                                JPH::ContactConstraintManager::cMaxBodyPairsLimit));
+}
+
+[[nodiscard]] inline JPH::uint resolvedMaxContactConstraints(const WorldDesc& desc) noexcept {
+    if (desc.maxContactConstraints != 0) {
+        return desc.maxContactConstraints;
+    }
+    const std::uint64_t scaled = std::uint64_t{desc.maxBodies} * kContactConstraintsPerBody;
+    return static_cast<JPH::uint>(
+        std::min<std::uint64_t>(std::max<std::uint64_t>(scaled, kMinContactConstraints),
+                                JPH::ContactConstraintManager::cMaxContactConstraintsLimit));
+}
+
+[[nodiscard]] inline JPH::uint resolvedTempBytes(const WorldDesc& desc) noexcept {
+    const std::uint64_t scaled = std::uint64_t{desc.maxBodies} * kTempBytesPerBody;
+    const std::uint64_t clamped =
+        std::clamp<std::uint64_t>(scaled, kMinTempBytes, std::uint64_t{128} * 1024 * 1024);
+    return static_cast<JPH::uint>(clamped);
+}
 
 [[nodiscard]] inline JPH::RVec3 toJolt(const Vec3d& v) {
     return {v.x, v.y, v.z};
@@ -157,7 +187,14 @@ public:
 };
 
 struct World::Impl {
-    explicit Impl(const WorldDesc& worldDesc, JobSystem* jobs) : desc(worldDesc) {
+    explicit Impl(const WorldDesc& worldDesc, JobSystem* jobs)
+        : desc(worldDesc), maxBodyPairs(resolvedMaxBodyPairs(worldDesc)),
+          maxContactConstraints(resolvedMaxContactConstraints(worldDesc))
+#ifndef JPH_DISABLE_TEMP_ALLOCATOR
+          ,
+          temp(resolvedTempBytes(worldDesc))
+#endif
+    {
         if (jobs != nullptr) {
             auto core = std::make_unique<CoreJobSystem>(*jobs, kMaxJobs, kMaxBarriers);
             coreJobs = core.get();
@@ -165,7 +202,7 @@ struct World::Impl {
         } else {
             jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(kMaxJobs);
         }
-        system.Init(desc.maxBodies, 0, kMaxBodyPairs, kMaxContactConstraints, trees, treeFilter,
+        system.Init(desc.maxBodies, 0, maxBodyPairs, maxContactConstraints, trees, treeFilter,
                     pairFilter);
         system.SetGravity(toJolt(desc.gravity));
         system.SetContactListener(&contacts);
@@ -312,13 +349,15 @@ struct World::Impl {
     }
 
     WorldDesc desc;
+    JPH::uint maxBodyPairs = 0;
+    JPH::uint maxContactConstraints = 0;
     layers::Trees trees;
     layers::TreeFilter treeFilter;
     layers::PairFilter pairFilter;
 #ifdef JPH_DISABLE_TEMP_ALLOCATOR
     JPH::TempAllocatorMalloc temp; ///< Sanitizer builds: heap blocks that ASan can check.
 #else
-    JPH::TempAllocatorImpl temp{kTempBytes};
+    JPH::TempAllocatorImplWithMallocFallback temp;
 #endif
     std::unique_ptr<JPH::JobSystem> jobSystem;
     CoreJobSystem* coreJobs = nullptr; ///< jobSystem when stepping on the core job system.

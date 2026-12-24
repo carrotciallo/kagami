@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <kagami/platform/system.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -153,6 +158,43 @@ Result<void> writeFileAtomic(const std::filesystem::path& path, std::span<const 
         return makeError(ErrorCode::Io, "cannot replace " + path.string());
     }
     return {};
+}
+
+std::string userLocale() {
+#ifdef _WIN32
+    std::array<wchar_t, LOCALE_NAME_MAX_LENGTH> name{};
+    const int length = GetUserDefaultLocaleName(name.data(), static_cast<int>(name.size()));
+    std::string out;
+    for (int i = 0; i + 1 < length; ++i) {
+        out += static_cast<char>(name.at(static_cast<std::size_t>(i))); // Always ASCII.
+    }
+    return out;
+#else
+    for (const char* variable : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): nothing in the engine changes the environment
+        const char* value = std::getenv(variable);
+        if (value == nullptr || *value == '\0') {
+            continue;
+        }
+        // language_TERRITORY.codeset@modifier
+        std::string locale(value);
+        locale.resize(std::min(locale.find_first_of(".@"), locale.size()));
+        std::ranges::replace(locale, '_', '-');
+        return locale == "C" || locale == "POSIX" ? std::string{} : locale;
+    }
+    return {};
+#endif
+}
+
+void attachParentConsole() noexcept {
+#ifdef _WIN32
+    // A caller that redirects stderr hands it over without a console.
+    if (GetStdHandle(STD_ERROR_HANDLE) == nullptr && AttachConsole(ATTACH_PARENT_PROCESS) != 0) {
+        std::FILE* reopened = nullptr;
+        (void)freopen_s(&reopened, "CONOUT$", "w",
+                        stderr); // Without it, only the log has the text.
+    }
+#endif
 }
 
 } // namespace kagami::platform

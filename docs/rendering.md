@@ -1886,9 +1886,9 @@ opaque surfaces; refraction uses the flag to tell entering from exiting.
   `E_t`.
 - Async pipeline creation on the job system: the RFC 0001 debt, issue #4. Pipeline count rises
   from 9 to about 40.
-- Startup readiness (#96 A11): `Renderer::pipelinesReady()` polls the builds without waiting
-  and reports a failed build. A `renderFrame()` issued before it reports true joins every
-  outstanding build. This is the one startup exception to Charter §7.5, because any frame may
+- Startup readiness (#96 A11): `Renderer::pipelineProgress()` polls the builds without
+  waiting and reports a failed build. A `renderFrame()` issued before it is done joins every
+  outstanding build, except a menu-only one, whose pipeline `create()` builds itself. This is the one startup exception to Charter §7.5, because any frame may
   turn on any pass.
   - On the RX 7900 XT (64 pipelines, 4 job workers), `create()` returns in about 24 ms. The
     builds finish in 0.53–0.65 s with a cold or a warm Mesa shader cache. The first frame after
@@ -2808,9 +2808,9 @@ not fail on these. They stay open as issues:
 - **Q4 — Thin-walled translucency**: sourced from `KHR_materials_diffuse_transmission`, which is
   still a release candidate. It is optional at ingest, so assets without it still load, and its
   parameters are isolated in `MaterialExtension`.
-- **Q5 — Render settings over MCP**: deferred to Phase 10b. In 7a, quality tier, render scale, DRT
-  preset and feature toggles go through `RendererDesc` and command-line options. Tests and gallery
-  captures use the same path.
+- **Q5 — Render settings over MCP**: since Phase 10b, `render_settings` reads and sets the quality tier,
+  the render scale and the frame rate of a session ([mcp.md §2](./mcp.md#2-tool-catalog)). The DRT preset
+  and the feature toggles stay in `RendererDesc` and command-line options, as do tests and gallery captures.
 - **Q6 — `color-management-v1.xml` in hosted CI**: Option A. Ubuntu 24.04 ships
   wayland-protocols 1.34; the protocol first appears in 1.41, and its v2 events require 1.47.
   CMake therefore fetches a pinned

@@ -3,16 +3,20 @@
 #include "tools.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
+#include <kagami/runtime/settings.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
 
 namespace kagami::agent_mcp {
 namespace {
-
-constexpr std::uint32_t kMaxAccumulation = 4096;
 
 [[nodiscard]] std::string hexColor(const std::array<std::uint8_t, 3>& rgb) {
     return std::format("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
@@ -49,11 +53,6 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         targets_.assets == nullptr) {
         return makeError(ErrorCode::Unsupported, "this session has no renderer to capture with");
     }
-    if (const runtime::SimulationLibrary* library = targets_.world->library(); library != nullptr) {
-        if (auto loaded = targets_.assets->loadPrefabs(*targets_.renderer, *library); !loaded) {
-            return std::unexpected(loaded.error());
-        }
-    }
     if (auto begun = targets_.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
     }
@@ -74,19 +73,18 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         desc->previousCamera = (*viewCameras_)[1];
     }
     desc->accumulation = accumulation;
-    desc->giRate = giRate_;
     desc->bloom = bloom_;
     desc->flare = flare_;
     desc->glare = glare_;
     desc->vignette = vignette_;
-    desc->subsurface = subsurface_;
-    desc->ultraTransmission = ultraTransmission_;
+    applyGraphics(*desc);
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||
                                   has(readbacks, renderer::Readback::Depth);
     if (accumulation == renderer::Accumulation::Temporal && !internalReadback) {
-        desc->upscaling = upscaling_;
         desc->rayReconstruction = rayReconstruction_;
+    } else {
+        desc->upscaling = renderer::NoUpscale{};
     }
     desc->resetHistory = desc->resetHistory || forceReset;
     const renderer::FrameTarget target{
@@ -104,31 +102,77 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
     return targets_.renderer->readback();
 }
 
+void Session::applyGraphics(renderer::FrameDesc& frame) const noexcept {
+    frame.giRate = giRate_;
+    frame.subsurface = subsurface_;
+    frame.ultraTransmission = ultraTransmission_;
+    frame.upscaling = upscaling_;
+}
+
+ToolOutput Session::renderSettings(const ToolCall& call) {
+    if (targets_.renderer == nullptr) {
+        return toolError("this session has no renderer");
+    }
+    using renderer::QualityTier;
+    constexpr std::array<std::pair<std::string_view, QualityTier>, 4> kTiers{
+        {{"Low", QualityTier::Low},
+         {"Medium", QualityTier::Medium},
+         {"High", QualityTier::High},
+         {"Ultra", QualityTier::Ultra}}};
+    const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
+
+    const std::span tiers(kTiers);
+
+    const auto quality = json::string(call.args, "quality");
+    const auto tier = std::ranges::find(tiers, quality.value_or(""),
+                                        &std::pair<std::string_view, QualityTier>::first);
+    const auto scale = json::number(call.args, "render_scale");
+    if (scale && *scale != 0.0 && *scale < 0.5) { // The schema has no gaps.
+        return toolError("render_scale is 0 or in [0.5, 1]");
+    }
+    const auto rate = json::number(call.args, "frame_rate");
+
+    if (tier != tiers.end()) {
+        giRate_ = renderer::qualityGiRate(tier->second);
+        subsurface_ = subsurface(tier->second);
+        ultraTransmission_ = tier->second == QualityTier::Ultra;
+        targets_.renderer->setFogGrid(renderer::qualityFogGrid(tier->second));
+    }
+    float shown = 0.0F; // Dynamic.
+    if (std::holds_alternative<renderer::NoUpscale>(upscaling_)) {
+        shown = 1.0F;
+    } else if (const auto* taau = std::get_if<renderer::Taau>(&upscaling_);
+               taau != nullptr && !taau->frameBudgetMs) {
+        shown = taau->renderScale;
+    }
+    if (scale || rate) {
+        frameRate_ = static_cast<float>(rate.value_or(static_cast<double>(frameRate_)));
+        shown = static_cast<float>(scale.value_or(static_cast<double>(shown)));
+        upscaling_ = runtime::upscalingOf(shown, frameRate_);
+    }
+
+    // The host may have set its own mix.
+    const auto now = std::ranges::find_if(tiers, [&](const auto& entry) {
+        return renderer::qualityGiRate(entry.second) == giRate_ &&
+               subsurface(entry.second) == subsurface_ &&
+               (entry.second == QualityTier::Ultra) == ultraTransmission_;
+    });
+    const std::string_view name = now != tiers.end() ? now->first : "Custom";
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_obj_add_strncpy(doc.get(), root, "quality", name.data(), name.size());
+    yyjson_mut_obj_add_real(doc.get(), root, "render_scale", static_cast<double>(shown));
+    yyjson_mut_obj_add_real(doc.get(), root, "frame_rate", static_cast<double>(frameRate_));
+    return toolResult(doc.get(), root);
+}
+
 Result<void> Session::resize(const ToolCall& call) {
-    std::optional<double> width;
-    if (yyjson_obj_get(call.args, "width") != nullptr) {
-        width = json::number(call.args, "width");
-        if (!width) {
-            return makeError(ErrorCode::InvalidArgument, "width must be an integer in [16, 3840]");
-        }
+    if (const yyjson_val* width = yyjson_obj_get(call.args, "width"); width != nullptr) {
+        extent_.width = static_cast<std::uint32_t>(yyjson_get_uint(width));
     }
-    std::optional<double> height;
-    if (yyjson_obj_get(call.args, "height") != nullptr) {
-        height = json::number(call.args, "height");
-        if (!height) {
-            return makeError(ErrorCode::InvalidArgument, "height must be an integer in [16, 2160]");
-        }
+    if (const yyjson_val* height = yyjson_obj_get(call.args, "height"); height != nullptr) {
+        extent_.height = static_cast<std::uint32_t>(yyjson_get_uint(height));
     }
-    const auto valid = [](std::optional<double> v, double max) {
-        return !v || (*v >= 16.0 && *v <= max && std::floor(*v) == *v);
-    };
-    if (!valid(width, 3840.0) || !valid(height, 2160.0)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "width/height must be integers in [16, 3840] x [16, 2160]");
-    }
-    extent_ =
-        platform::Extent{.width = width ? static_cast<std::uint32_t>(*width) : extent_.width,
-                         .height = height ? static_cast<std::uint32_t>(*height) : extent_.height};
     return {};
 }
 
@@ -136,18 +180,10 @@ ToolOutput Session::capture(const ToolCall& call) {
     if (auto resized = resize(call); !resized) {
         return toolError(resized.error().message);
     }
-    double requested = 1.0;
-    if (yyjson_obj_get(call.args, "accumulate_frames") != nullptr) {
-        const auto acc = json::number(call.args, "accumulate_frames");
-        if (!acc) {
-            return toolError("accumulate_frames must be an integer in [1, 4096]");
-        }
-        requested = *acc;
+    std::uint32_t frames = 1;
+    if (const yyjson_val* acc = yyjson_obj_get(call.args, "accumulate_frames"); acc != nullptr) {
+        frames = static_cast<std::uint32_t>(yyjson_get_uint(acc));
     }
-    if (requested < 1.0 || requested > kMaxAccumulation || std::floor(requested) != requested) {
-        return toolError("accumulate_frames must be an integer in [1, 4096]");
-    }
-    const auto frames = static_cast<std::uint32_t>(requested);
     // One frame continues the running temporal history; several average 1/N from scratch.
     const renderer::Accumulation mode =
         frames > 1 ? renderer::Accumulation::Converge : renderer::Accumulation::Temporal;
@@ -162,7 +198,7 @@ ToolOutput Session::capture(const ToolCall& call) {
         }
     }
 
-    const float ev100 = targets_.world->camera().ev100;
+    const float ev100 = targets_.renderer->stats().ev100;
     const LuminanceStats stats = luminanceStats(frame->radiance, ev100);
     auto sdr = png(*frame, displayBytes(frame->display));
     auto falseColorPng = png(*frame, falseColor(frame->radiance, ev100));
@@ -203,15 +239,12 @@ ToolOutput Session::capture(const ToolCall& call) {
 }
 
 ToolOutput Session::pick(const ToolCall& call) {
-    const auto u = json::number(call.args, "u");
-    const auto v = json::number(call.args, "v");
-    if (!u || !v || *u < 0.0 || *u > 1.0 || *v < 0.0 || *v > 1.0) {
-        return toolError("view_pick needs u and v in [0, 1]");
-    }
+    const double u = json::requireNumber(call.args, "u");
+    const double v = json::requireNumber(call.args, "v");
     const auto pixel = [](double t, std::uint32_t size) {
         return std::min(static_cast<std::uint32_t>(t * size), size - 1);
     };
-    const std::array pickPixel{pixel(*u, extent_.width), pixel(*v, extent_.height)};
+    const std::array pickPixel{pixel(u, extent_.width), pixel(v, extent_.height)};
     const auto frame =
         renderView(renderer::Readback::Pick, pickPixel, renderer::Accumulation::Temporal, false);
     if (!frame) {

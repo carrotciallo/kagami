@@ -340,7 +340,7 @@ void Navigator::build(const EntityPhysics& physics, const Sources& sources) {
             if (tile) {
                 tiles[i] = std::move(*tile);
             } else {
-                logError("({}, {}): {}", slot.x, slot.z, tile.error().message);
+                logError("navigation tile ({}, {}): {}", slot.x, slot.z, tile.error().message);
             }
         }
     };

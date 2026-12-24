@@ -3,6 +3,7 @@
 // path-qualified rejection of malformed source scenes.
 
 #include <kagami/core/guid.hpp>
+#include <kagami/core/reflection.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/world.hpp>
@@ -10,9 +11,12 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <ostream>
 #include <ranges>
 #include <span>
@@ -369,6 +373,26 @@ TEST_CASE("camera paths read plain and grouped camera lists in order") {
     const auto bad = runtime::readCameraPath(kJson, "bad");
     REQUIRE_FALSE(bad.has_value());
     CHECK(bad.error().message.find("bad[0].zoom") != std::string::npos);
+}
+
+TEST_CASE("signed integer fields reject values that would wrap") {
+    static constexpr std::array<kagami::reflect::FieldInfo, 1> kFields{
+        {{.name = "value", .kind = kagami::reflect::FieldKind::Int32, .size = 4}}};
+    static constexpr kagami::reflect::TypeInfo kInfo{
+        .name = "Signed", .size = 4, .alignment = 4, .fields = kFields};
+    std::int32_t value = 0;
+    const auto read = [&](std::string_view number) {
+        return runtime::readStructJson(kInfo, std::format(R"({{"value": {}}})", number),
+                                       std::as_writable_bytes(std::span(&value, 1)));
+    };
+    CHECK(read("2147483647").has_value());
+    CHECK(value == 2147483647);
+    CHECK(read("-2147483648").has_value());
+    CHECK(value == std::numeric_limits<std::int32_t>::min());
+    CHECK_FALSE(read("2147483648").has_value());
+    CHECK_FALSE(read("-2147483649").has_value());
+    CHECK_FALSE(read("18446744073709551615").has_value());
+    CHECK_FALSE(read("1.0").has_value());
 }
 
 TEST_CASE("malformed scenes are rejected with the offending path") {

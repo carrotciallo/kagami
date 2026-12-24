@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace kagami::runtime {
 namespace {
@@ -57,6 +58,7 @@ ActionMapper makeMapper() {
 World makeWorld(JobSystem* jobs = nullptr) {
     auto world = World::create(Registry{}, jobs);
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     const auto loaded = world->apply(SetScript{.name = "test_menu", .source = R"(
 function tick(self) end
 function confirm(self)
@@ -178,6 +180,69 @@ TEST_CASE("UI model refresh and locale changes only affect display") {
     CHECK(world.journal().size() == journalSize);
 }
 
+TEST_CASE("the application answers its bindings at once, and the journal has none of them") {
+    constexpr std::string_view kSettings = R"({
+  "defaultLocale":"en",
+  "locales":{"en":{"on":"On"}},
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"slider","id":"volume","height":20},
+    {"kind":"text","id":"page","height":20},
+    {"kind":"button","id":"back","height":20}
+  ]},
+  "bindings":[
+    {"node":"volume","property":"value","source":"app","key":"volume"},
+    {"node":"page","property":"shown","source":"app","key":"settings"},
+    {"node":"page","property":"text","source":"app","key":"name"}
+  ],
+  "dispatch":[
+    {"node":"back","event":"activate","app":"back"},
+    {"node":"back","event":"activate","action":"start"}
+  ]
+})";
+    auto world = makeWorld();
+    world.setPaused(true);
+    auto mapper = makeMapper();
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kSettings, fonts, mapper.map());
+    REQUIRE(ui.has_value());
+    CHECK_FALSE(ui->syncBindings(world).has_value()); // Nobody answers yet.
+    float volume = 0.25F;
+    std::vector<std::string> calls;
+    ui->setApp({.read = [&](std::string_view key) -> UiValue {
+                    if (key == "volume") {
+                        return volume;
+                    }
+                    return key == "settings" ? UiValue{true} : UiValue{ui->text("on")};
+                },
+                .write =
+                    [&](std::string_view key, const UiValue& value) {
+                        CHECK(key == "volume");
+                        volume = std::get<float>(value);
+                    },
+                .call = [&](std::string_view name) { calls.emplace_back(name); }});
+    REQUIRE(ui->syncBindings(world).has_value());
+    const auto get = [&](std::string_view id) { return ui->tree().describe(ui->tree().find(id)); };
+    CHECK(get("volume")->value == 0.25F);
+    CHECK(get("page")->shown);
+    CHECK(get("page")->text == "On");
+    CHECK(ui->text("nothing") == "nothing");
+
+    ui->layout({400, 300, 1.0});
+    const auto journalSize = world.journal().size();
+    click(*ui, mapper, "volume", 1);
+    CHECK(volume == 0.5F);
+    click(*ui, mapper, "back", 4);
+    CHECK(calls == std::vector<std::string>{"back"});
+    CHECK(world.journal().size() == journalSize);
+    // The action of the same button still waits for its tick.
+    REQUIRE(ui->applyInput(world, mapper, 10).has_value());
+    CHECK(pressed(world.actions(), mapper.map().slot(0)));
+    CHECK(calls.size() == 1);
+    CHECK(volume == 0.5F);
+    CHECK_FALSE(world.readUiValue(UiBindingSource::App, "", "volume").has_value());
+    CHECK_FALSE(world.writeUiValue(UiBindingSource::App, "", "volume", 1.0F).has_value());
+}
+
 TEST_CASE("UI rejects an unresolved action name before creating a tree") {
     const UiFonts fonts;
     const auto map = ActionMap::create({});
@@ -209,6 +274,36 @@ TEST_CASE("UI handler failure keeps the other dispatches and the sampled action 
     const auto input = ui->applyInput(world, mapper, 20);
     CHECK_FALSE(input.has_value());
     CHECK(pressed(world.actions(), mapper.map().slot(0)));
+}
+
+TEST_CASE("a failing HUD binding keeps updating later bindings and returns the first error") {
+    constexpr std::string_view kPartial = R"({
+  "defaultLocale":"en",
+  "locales":{"en":{}},
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"slider","id":"missing","height":20},
+    {"kind":"slider","id":"wrongType","height":20},
+    {"kind":"slider","id":"speed","height":20},
+    {"kind":"text","id":"label"}
+  ]},
+  "bindings":[
+    {"node":"missing","property":"value","source":"ecs","entity":"ghost","key":"Spin.radiansPerSecond"},
+    {"node":"wrongType","property":"value","source":"ecs","entity":"menu","key":"Name.value"},
+    {"node":"speed","property":"value","source":"ecs","entity":"menu","key":"Spin.radiansPerSecond"},
+    {"node":"label","property":"text","source":"ecs","entity":"menu","key":"Name.value"}
+  ]
+})";
+    const auto world = makeWorld();
+    const auto mapper = makeMapper();
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kPartial, fonts, mapper.map());
+    REQUIRE(ui.has_value());
+    const auto synced = ui->syncBindings(world);
+    REQUIRE_FALSE(synced.has_value());
+    CHECK(synced.error().message.contains("ghost"));
+    const auto get = [&](std::string_view id) { return ui->tree().describe(ui->tree().find(id)); };
+    CHECK(get("speed")->value == 0.25F);
+    CHECK(get("label")->text == "menu");
 }
 
 TEST_CASE("UI commands and replay hashes match across sizes and scales" *

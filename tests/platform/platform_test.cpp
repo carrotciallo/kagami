@@ -196,6 +196,18 @@ TEST_CASE("user directories follow the XDG variables, and ignore relative ones")
     const ScopedEnv homeless("HOME", "");
     CHECK_FALSE(userDirectories("dev.kagami.test").has_value());
 }
+
+TEST_CASE("the locale of the user is a BCP 47 name") {
+    using kagami::platform::userLocale;
+    const ScopedEnv all("LC_ALL", "");
+    const ScopedEnv messages("LC_MESSAGES", "");
+    const ScopedEnv language("LANG", "zh_CN.UTF-8");
+    CHECK(userLocale() == "zh-CN");
+    const ScopedEnv plain("LC_MESSAGES", "de@euro");
+    CHECK(userLocale() == "de");
+    const ScopedEnv none("LC_ALL", "C.UTF-8");
+    CHECK(userLocale().empty());
+}
 #endif
 
 namespace {

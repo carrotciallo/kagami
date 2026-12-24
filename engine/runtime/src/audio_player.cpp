@@ -94,7 +94,6 @@ AudioPlayer::AudioPlayer(audio::Mixer mixer, JobSystem* jobs)
 }
 
 AudioPlayer::AudioPlayer(AudioPlayer&&) noexcept = default;
-AudioPlayer& AudioPlayer::operator=(AudioPlayer&&) noexcept = default;
 
 AudioPlayer::~AudioPlayer() {
     if (reverb_ != nullptr && reverb_->jobs != nullptr) {
@@ -105,6 +104,10 @@ AudioPlayer::~AudioPlayer() {
 Result<AudioPlayer> AudioPlayer::create(std::span<const std::byte> hrtf, JobSystem* jobs) {
     return audio::Mixer::create(hrtf).transform(
         [jobs](audio::Mixer&& mixer) { return AudioPlayer(std::move(mixer), jobs); });
+}
+
+void AudioPlayer::unload(const std::set<Guid>& keep) {
+    bank_->retain(keep);
 }
 
 void AudioPlayer::takeEvents(World& world) {
