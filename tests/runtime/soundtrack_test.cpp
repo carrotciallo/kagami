@@ -32,7 +32,8 @@ using test::SoundAssets;
 
 constexpr float kTolerance = 2.0e-3F;
 
-void apply(World& world, const Command& command) {
+template <typename C>
+void apply(World& world, const C& command) {
     const auto applied = world.apply(command);
     INFO((applied ? std::string{} : applied.error().message));
     REQUIRE(applied.has_value());

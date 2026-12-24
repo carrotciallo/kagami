@@ -73,6 +73,7 @@ struct Game {
         : library(openLibrary()), track(playthrough()), world([&] {
               auto created = World::create(Registry{}, jobs, library.get());
               REQUIRE(created.has_value());
+              created->setJournaling(true);
               return std::move(*created);
           }()) {
         load({.scene = sceneNamed("garden"), .keep = {}});

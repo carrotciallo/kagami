@@ -57,6 +57,7 @@ ActionMapper makeMapper() {
 World makeWorld(JobSystem* jobs = nullptr) {
     auto world = World::create(Registry{}, jobs);
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     const auto loaded = world->apply(SetScript{.name = "test_menu", .source = R"(
 function tick(self) end
 function confirm(self)

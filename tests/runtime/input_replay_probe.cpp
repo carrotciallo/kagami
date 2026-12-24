@@ -118,7 +118,7 @@ void gameplay(World& world) {
 }
 
 void build(World& world) {
-    const auto spawn = [&](runtime::SpawnEntity spawnEntity) {
+    const auto spawn = [&](const runtime::SpawnEntity& spawnEntity) {
         static_cast<void>(must(world.apply(spawnEntity), "SpawnEntity"));
     };
     spawn({.name = "ground",
@@ -261,6 +261,7 @@ std::uint64_t countInputs(const std::vector<runtime::JournalEntry>& journal) {
 
 int record(const std::string& path, std::uint64_t ticks) {
     World world = must(World::create(runtime::Registry{}), "World::create");
+    world.setJournaling(true);
     runtime::Session session{.start = world.snapshot()};
     runtime::ActionMapper mapper(actionMap());
     InputScript script;

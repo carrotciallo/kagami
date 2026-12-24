@@ -450,7 +450,7 @@ ToolOutput Session::spawn(const ToolCall& call) {
     if (auto known = checkNames(targets_.world->registry(), *targets_.assets, command); !known) {
         return toolError(known.error().message);
     }
-    return idResult(apply(command));
+    return idResult(apply(runtime::Box<runtime::SpawnEntity>(std::move(command))));
 }
 
 ToolOutput Session::step(const ToolCall& call) const {

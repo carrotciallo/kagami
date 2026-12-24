@@ -24,6 +24,7 @@ namespace {
 World makeWorld(SimulationLibrary* collision = nullptr) {
     auto world = World::create(Registry{}, nullptr, collision);
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     return std::move(*world);
 }
 

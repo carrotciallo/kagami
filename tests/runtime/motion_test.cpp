@@ -51,6 +51,7 @@ struct Fixture {
     World world = [this] {
         auto created = World::create(Registry{}, nullptr, library.get());
         REQUIRE(created.has_value());
+        created->setJournaling(true);
         return std::move(*created);
     }();
 
@@ -448,7 +449,7 @@ end)"}));
 
     REQUIRE(f.world.apply(RemoveEntity{.entity = body}));
     CHECK_FALSE(held().model.isValid());
-    const auto refuses = [&](const Command& command) {
+    const auto refuses = [&](const auto& command) {
         CHECK_FALSE(f.world.apply(command).has_value());
     };
     refuses(SetIkTarget{.entity = handle, .target = target}); // Names the removed entity.

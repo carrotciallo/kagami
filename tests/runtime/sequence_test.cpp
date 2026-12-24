@@ -83,6 +83,7 @@ struct Stage {
     World world = [this] {
         auto created = World::create(Registry{}, nullptr, library.get());
         REQUIRE(created.has_value());
+        created->setJournaling(true);
         return std::move(*created);
     }();
 
