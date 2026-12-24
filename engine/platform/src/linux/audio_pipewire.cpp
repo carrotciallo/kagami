@@ -47,7 +47,7 @@ struct PipeWire {
 
 /// What the callbacks see. PipeWire calls onProcess on its real-time thread.
 struct Playback {
-    Playback(const PipeWire& api, AudioFeed& feed) : api(api), feed(feed) {}
+    Playback(const PipeWire& pipeWire, AudioFeed& audioFeed) : api(pipeWire), feed(audioFeed) {}
 
     const PipeWire& api;
     AudioFeed& feed;
