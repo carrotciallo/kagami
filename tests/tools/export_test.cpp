@@ -86,7 +86,8 @@ struct SmallGame {
                 .hrtf = root.path() / "voice.khrtf",
                 .license = root.path() / "LICENSE",
                 .notices = root.path() / "NOTICES",
-                .assetLicenses = root.path() / "licenses.json"};
+                .assetLicenses = root.path() / "licenses.json",
+                .vendor = {}};
     }
 
     ScratchDir root{"export"};
@@ -135,6 +136,23 @@ TEST_CASE("a package has what the roots reach, and the same input gives the same
     CHECK((filesIn(game.root.path() / "second") == files));
     // Not over something else.
     CHECK_FALSE(exporter::writePackage(game.inputs(), first).has_value());
+}
+
+TEST_CASE("vendor files ship where they are, and never replace a file of the package") {
+    const SmallGame game;
+    const auto vendor = game.root.path() / "vendor";
+    writeText(vendor / "upscaler.so", "runtime");
+    writeText(vendor / "licenses" / "Upscaler.txt", "terms");
+    auto inputs = game.inputs();
+    inputs.vendor = vendor;
+    REQUIRE(exporter::writePackage(inputs, game.root.path() / "with").has_value());
+    const auto files = filesIn(game.root.path() / "with");
+    CHECK(files.size() == 13);
+    CHECK(files.contains("upscaler.so"));
+    CHECK(files.contains("licenses/Upscaler.txt"));
+
+    writeText(vendor / "bell", "not the program");
+    CHECK_FALSE(exporter::writePackage(inputs, game.root.path() / "replaced").has_value());
 }
 
 TEST_CASE("an export stops for an asset without a permitted license") {

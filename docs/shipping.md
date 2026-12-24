@@ -165,7 +165,7 @@ packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, 
 
 ```
 kagami_export --game assets/diorama/diorama.game.json --platform linux|windows --program FILE --assets DIR --shaders DIR
-              --hrtf FILE --license FILE --notices FILE --asset-licenses FILE --out DIR
+              --hrtf FILE --license FILE --notices FILE --asset-licenses FILE --out DIR [--vendor DIR]
 ```
 
 The description of a game:
@@ -199,6 +199,12 @@ kagami-diorama-0.1.0-linux-x86_64/
 - **Shaders**: all of `kagami_shaders`, 16 MB today. The renderer opens every one of them at its start, also the reference path tracer.
 - **The same input gives the same bytes**: files in order of their names, no times, and archives with fixed owner, mode and date.
 - The exporter refuses to write into a directory that is not empty, and checks the package that it wrote (§8).
+- **Vendor runtimes** (rendering.md §7.5–§7.8) go in only on request. A shipping build that is configured with the SDK of a vendor stops
+  until `KAGAMI_PACKAGE_VENDOR_RUNTIMES=ON` says that its files may be handed out. The runtime libraries then lie next to the program,
+  where shipping builds look for them, and the license texts, byte for byte, in `licenses/<SDK>/`. CMake collects them in
+  `<build>/vendor`, and `--vendor` copies that directory. A file that would replace one of the package stops the export. Whoever hands
+  out the package answers for the other terms: NVIDIA, for one, asks for its marks and an attribution in the credits of the game,
+  which the diorama does not have.
 - CMake: `kagami_package_game(<program> GAME ... ASSETS ...)` makes `<program>_package`, which cooks, builds, splits off the symbols,
   exports and archives. `cmake --build --preset ship` builds all packages into `build/ship/packages/`.
 

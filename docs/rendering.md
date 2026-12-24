@@ -1893,7 +1893,8 @@ NVIDIA file, and a build without the SDK has no DLSS.
 
 **Build.** Download the [DLSS SDK](https://github.com/NVIDIA/DLSS), accept its license, and configure
 with `-DKAGAMI_NGX_ROOT=<SDK>`. Linux x86-64 only for now. The model library is loaded at run time
-from `KAGAMI_NGX_FEATURE_DIR`, by default the SDK's `rel` directory.
+from `KAGAMI_NGX_FEATURE_DIR`, by default the SDK's `rel` directory, and in shipping builds from the
+directory of the executable. Packages contain it only on request ([shipping.md](./shipping.md) §7).
 
 **The SDK must suit the driver.** NGX checks the signature of the model library, and a driver rejects
 libraries it does not know. Driver 580.82.07 runs 310.4.0. It rejects the signatures of 310.5.3,
@@ -1972,8 +1973,8 @@ it with Vulkan support since FSR SDK 2.4.0, only as a signed Windows library.
 license, and configure a Windows target (MSVC or MinGW-w64) with `-DKAGAMI_FSR_SDK_ROOT=<SDK>`. The
 library, `amd_fidelityfx_upscaler_vk.dll`, is loaded at run time from the directory of the
 executable, else from `KAGAMI_FSR_RUNTIME_DIR`, by default the SDK's `signedbin`. Shipping builds
-look only next to the executable and in the system directory. Packages of `kagami_export` do not
-contain it.
+look only next to the executable and in the system directory. Packages contain it only on
+request ([shipping.md](./shipping.md) §7).
 
 **Availability.** The library also holds FSR 3.1 and 2 and falls back to them. `Upscaler::Fsr4` is
 available only if it offers a version 4 for the GPU. The engine has FSR 3.1 on every GPU (§7.4).
@@ -2012,7 +2013,7 @@ Intel ships it as a Windows library only.
 **Build.** Get the [XeSS SDK](https://github.com/intel/xess) 3.0.2, which holds version 2.0.2 of the
 super resolution, accept its license, and configure a Windows target with
 `-DKAGAMI_XESS_ROOT=<SDK>`. `libxess.dll` is found like the library of §7.7, with
-`KAGAMI_XESS_RUNTIME_DIR` for development builds. Packages of `kagami_export` do not contain it.
+`KAGAMI_XESS_RUNTIME_DIR` for development builds. It enters packages like that library.
 
 **Device.** The library names the device extensions and features that it needs, so it is loaded
 before the device is created. On the RX 7900 XT that is `VK_EXT_mutable_descriptor_type`, 8-bit
