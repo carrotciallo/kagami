@@ -214,9 +214,10 @@ if(UNIX)
     add_executable(kagami_wayland_color_tests platform/wayland_color_test.cpp)
     # render_2d for the input method round trip through a UI text field.
     target_link_libraries(kagami_wayland_color_tests PRIVATE kagami::platform kagami::render_2d
-        doctest::doctest_with_main kagami_wayland_protocols PkgConfig::KAGAMI_WAYLAND_SERVER)
+        doctest::doctest_with_main kagami_wayland_protocols PkgConfig::KAGAMI_WAYLAND_SERVER
+        PkgConfig::KAGAMI_XKBCOMMON)
     target_include_directories(kagami_wayland_color_tests PRIVATE
-        "${PROJECT_SOURCE_DIR}/engine/platform/src")
+        "${PROJECT_SOURCE_DIR}/engine/platform/src" support)
     target_compile_definitions(kagami_wayland_color_tests PRIVATE
         KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
     kagami_configure_target(kagami_wayland_color_tests)

@@ -40,6 +40,8 @@ struct zwp_text_input_v3;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
+struct xkb_compose_table;
+struct xkb_compose_state;
 struct libdecor;
 struct libdecor_frame;
 struct libdecor_configuration;
@@ -121,9 +123,15 @@ private:
     void onSeatCapabilities(std::uint32_t capabilities);
     void attachKeyboard();
     void attachPointer();
+    /// Dead keys and compose sequences of the user's locale, looked up as setlocale() does.
+    void createComposeState();
     void onKeymap(std::uint32_t format, int fd, std::uint32_t size);
     void onKey(std::uint32_t key, bool pressed);
     void emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed);
+    /// The text of a key that went down, after dead keys and compose sequences.
+    [[nodiscard]] std::optional<TextEvent> textOf(std::uint32_t key);
+    /// Acts for the held key when its time has come; at most once, so a stall brings no burst.
+    void repeatKey();
     void onPointerEnter(std::uint32_t serial, double x, double y);
     void onPointerLeave();
     void onPointerMotion(double x, double y);
@@ -209,6 +217,15 @@ private:
     xkb_context* xkbContext_ = nullptr;
     xkb_keymap* keymap_ = nullptr;
     xkb_state* xkbState_ = nullptr;
+    xkb_compose_table* composeTable_ = nullptr; ///< Null when the locale has none.
+    xkb_compose_state* composeState_ = nullptr;
+
+    // wl_keyboard.repeat_info; these values hold until it comes.
+    std::uint64_t repeatDelayNs_ = 600'000'000;
+    std::uint64_t repeatIntervalNs_ = 40'000'000; ///< 0: keys do not repeat.
+    std::uint32_t repeatKey_ = 0;                 ///< The evdev code of the held key, or 0.
+    std::uint64_t repeatNextNs_ = 0;
+    std::optional<TextEvent> repeatText_;
 
     std::vector<WindowEvent> pending_;
     std::uint64_t pendingKeyboardTimestamp_ = 0;

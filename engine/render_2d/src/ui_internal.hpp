@@ -97,6 +97,8 @@ struct UiTree::Impl {
     bool navigate(UiNav direction);
     bool tab(bool backwards);
     bool key(const platform::KeyEvent& data);
+    /// Held keys edit text and move sliders; they do not press buttons again.
+    bool keyRepeat(platform::KeyCode key);
     bool fieldKey(UiNodeRecord& node, UiTextField& field, const platform::KeyEvent& data);
     void fieldEdited(UiNodeRecord& node, const UiTextField& field);
     bool button(const platform::MouseButtonEvent& data);

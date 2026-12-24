@@ -73,6 +73,7 @@ Result<void> WaylandWindow::connect(const WindowDesc& desc) {
     if (xkbContext_ == nullptr) {
         return makeError(ErrorCode::Platform, "xkb_context_new failed");
     }
+    createComposeState();
 
     static constexpr wl_registry_listener kRegistryListener{
         .global =
@@ -303,6 +304,7 @@ Result<void> WaylandWindow::pollEvents(std::vector<WindowEvent>& out) {
     if (!dispatched) {
         return dispatched;
     }
+    repeatKey(); // After the dispatch: a release that came meanwhile ends it.
     out.insert(out.end(), pending_.begin(), pending_.end());
     pending_.clear();
     return {};

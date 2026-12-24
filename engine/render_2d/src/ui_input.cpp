@@ -307,6 +307,16 @@ bool UiTree::Impl::key(const platform::KeyEvent& data) {
     return false;
 }
 
+bool UiTree::Impl::keyRepeat(platform::KeyCode key) {
+    using platform::KeyCode;
+    const auto* node = nodes.get(focus);
+    if (node == nullptr || key == KeyCode::Tab || key == KeyCode::Enter) {
+        return false;
+    }
+    return (node->field || node->desc.kind == UiKind::Slider) &&
+           this->key({.key = key, .pressed = true});
+}
+
 bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
                             const platform::KeyEvent& data) {
     using platform::KeyCode;
@@ -373,6 +383,9 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
     }
     if (const auto* data = std::get_if<ScrollEvent>(&event)) {
         return impl_->wheel(*data);
+    }
+    if (const auto* repeat = std::get_if<KeyRepeatEvent>(&event)) {
+        return impl_->keyRepeat(repeat->key);
     }
     if (const auto* data = std::get_if<KeyEvent>(&event)) {
         return impl_->key(*data);

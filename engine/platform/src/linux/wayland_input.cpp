@@ -14,10 +14,14 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <system_error>
 
 namespace kagami::platform::detail {
@@ -45,6 +49,9 @@ MouseButton mouseButtonFromLinux(std::uint32_t button) noexcept {
         return MouseButton::Other;
     }
 }
+
+/// xkb keycodes are evdev codes with this offset.
+constexpr std::uint32_t kXkbOffset = 8;
 
 /// Continuous wl_pointer axis units per wheel notch (libinput's default).
 constexpr double kAxisUnitsPerNotch = 15.0;
@@ -98,6 +105,10 @@ void WaylandWindow::attachKeyboard() {
             [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface) {
                 if (surface == self(data)->surface_) {
                     self(data)->keyboardFocused_ = false;
+                    self(data)->repeatKey_ = 0;
+                    if (self(data)->composeState_ != nullptr) {
+                        xkb_compose_state_reset(self(data)->composeState_);
+                    }
                     self(data)->push(FocusEvent{false});
                 }
             },
@@ -114,7 +125,15 @@ void WaylandWindow::attachKeyboard() {
                                           group);
                 }
             },
-        .repeat_info = [](void*, wl_keyboard*, std::int32_t, std::int32_t) {},
+        .repeat_info =
+            [](void* data, wl_keyboard*, std::int32_t rate, std::int32_t delay) {
+                WaylandWindow* window = self(data);
+                window->repeatKey_ = 0;
+                window->repeatIntervalNs_ =
+                    rate > 0 ? std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(rate) : 0;
+                window->repeatDelayNs_ =
+                    static_cast<std::uint64_t>(std::max(delay, 0)) * std::uint64_t{1'000'000};
+            },
     };
     keyboard_ = wl_seat_get_keyboard(seat_);
     wl_keyboard_add_listener(keyboard_, &kKeyboardListener, this);
@@ -193,6 +212,22 @@ void WaylandWindow::attachPointer() {
     }
 }
 
+void WaylandWindow::createComposeState() {
+    const char* locale = "C";
+    for (const char* name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): the engine never modifies its environment
+        if (const char* value = std::getenv(name); value != nullptr && *value != '\0') {
+            locale = value;
+            break;
+        }
+    }
+    composeTable_ =
+        xkb_compose_table_new_from_locale(xkbContext_, locale, XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if (composeTable_ != nullptr) {
+        composeState_ = xkb_compose_state_new(composeTable_, XKB_COMPOSE_STATE_NO_FLAGS);
+    }
+}
+
 void WaylandWindow::onKeymap(std::uint32_t format, int fd, std::uint32_t size) {
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
         close(fd);
@@ -213,6 +248,7 @@ void WaylandWindow::onKeymap(std::uint32_t format, int fd, std::uint32_t size) {
         logWarn("cannot compile the Wayland keymap");
         return;
     }
+    repeatKey_ = 0;
     if (xkbState_ != nullptr) {
         xkb_state_unref(xkbState_);
     }
@@ -232,18 +268,65 @@ void WaylandWindow::onKey(std::uint32_t key, bool pressed) {
 
 void WaylandWindow::emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed) {
     pending_.push_back(WindowEvent{timestamp, KeyEvent{keyCodeFromEvdev(key), key, pressed}});
-    // Only keys not consumed by the compositor/IME reach wl_keyboard.
-    if (!pressed || xkbState_ == nullptr) {
+    if (!pressed) {
+        if (key == repeatKey_) {
+            repeatKey_ = 0;
+        }
         return;
     }
+    // Only keys not consumed by the compositor/IME reach wl_keyboard.
+    if (xkbState_ == nullptr) {
+        return;
+    }
+    const std::optional<TextEvent> text = textOf(key);
+    if (text) {
+        pending_.push_back(WindowEvent{timestamp, *text});
+    }
+    if (repeatIntervalNs_ != 0 && xkb_keymap_key_repeats(keymap_, key + kXkbOffset) != 0) {
+        repeatKey_ = key;
+        repeatNextNs_ = timestamp + repeatDelayNs_;
+        repeatText_ = text;
+    }
+}
+
+std::optional<TextEvent> WaylandWindow::textOf(std::uint32_t key) {
+    const xkb_keycode_t code = key + kXkbOffset;
     TextEvent text;
-    // xkb keycodes are evdev codes offset by 8.
-    const int length =
-        xkb_state_key_get_utf8(xkbState_, key + 8, text.utf8.data(), text.utf8.size());
+    int length = 0;
+    const bool fed =
+        composeState_ != nullptr &&
+        xkb_compose_state_feed(composeState_, xkb_state_key_get_one_sym(xkbState_, code)) ==
+            XKB_COMPOSE_FEED_ACCEPTED;
+    const xkb_compose_status status =
+        fed ? xkb_compose_state_get_status(composeState_) : XKB_COMPOSE_NOTHING;
+    if (status == XKB_COMPOSE_COMPOSING || status == XKB_COMPOSE_CANCELLED) {
+        return std::nullopt;
+    }
+    if (status == XKB_COMPOSE_COMPOSED) {
+        length = xkb_compose_state_get_utf8(composeState_, text.utf8.data(), text.utf8.size());
+    } else {
+        length = xkb_state_key_get_utf8(xkbState_, code, text.utf8.data(), text.utf8.size());
+    }
     const auto first = static_cast<unsigned char>(text.utf8[0]);
-    if (length > 0 && static_cast<std::size_t>(length) < text.utf8.size() && first >= 0x20 &&
-        first != 0x7F) {
-        pending_.push_back(WindowEvent{timestamp, text});
+    const bool printable = first >= 0x20 && first != 0x7F;
+    if (length <= 0 || static_cast<std::size_t>(length) >= text.utf8.size() || !printable) {
+        return std::nullopt;
+    }
+    return text;
+}
+
+void WaylandWindow::repeatKey() {
+    if (repeatKey_ == 0) {
+        return;
+    }
+    const std::uint64_t now = monotonicNanoseconds();
+    if (now < repeatNextNs_) {
+        return;
+    }
+    repeatNextNs_ = std::max(repeatNextNs_ + repeatIntervalNs_, now);
+    pending_.push_back(WindowEvent{now, KeyRepeatEvent{keyCodeFromEvdev(repeatKey_)}});
+    if (repeatText_) {
+        pending_.push_back(WindowEvent{now, *repeatText_});
     }
 }
 
@@ -313,6 +396,7 @@ void WaylandWindow::releaseKeyboard() {
     }
     keyboard_ = nullptr;
     keyboardFocused_ = false;
+    repeatKey_ = 0;
 }
 
 void WaylandWindow::releasePointer() {
@@ -419,6 +503,14 @@ void WaylandWindow::destroyInput() noexcept {
     if (keymap_ != nullptr) {
         xkb_keymap_unref(keymap_);
         keymap_ = nullptr;
+    }
+    if (composeState_ != nullptr) {
+        xkb_compose_state_unref(composeState_);
+        composeState_ = nullptr;
+    }
+    if (composeTable_ != nullptr) {
+        xkb_compose_table_unref(composeTable_);
+        composeTable_ = nullptr;
     }
     if (xkbContext_ != nullptr) {
         xkb_context_unref(xkbContext_);

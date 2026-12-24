@@ -246,6 +246,10 @@ Wayland window commits only a changed state and reports an empty preedit only to
 so an input method that answers every commit cannot start a loop. On Win32 a password field has no
 input method; its characters arrive as `TextEvent`.
 `TextEvent` stays for plain key text while no IME is active.
+A held key sends `KeyRepeatEvent`, and its `TextEvent` again, at the rate the user set up: on Wayland
+the window makes them from `wl_keyboard.repeat_info`, on Win32 they are the repeated `WM_KEYDOWN` and
+`WM_CHAR`. Text fields and sliders act on it; the action map ignores it. On Wayland the text
+of a key goes through the compose table of the locale, for dead keys without an input method.
 
 ### 5.2 Wayland (`text-input-unstable-v3`)
 

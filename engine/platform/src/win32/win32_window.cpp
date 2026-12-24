@@ -328,12 +328,15 @@ private:
         case WM_SYSKEYUP: {
             const bool pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             const bool repeat = pressed && (lParam & (LPARAM{1} << 30)) != 0;
-            if (!repeat) {
-                std::uint32_t scancode = (static_cast<std::uint32_t>(lParam) >> 16U) & 0xFFU;
-                if ((lParam & (LPARAM{1} << 24)) != 0) {
-                    scancode |= 0xE000U;
-                }
-                push(KeyEvent{keyCodeFromSet1Scancode(scancode), scancode, pressed});
+            std::uint32_t scancode = (static_cast<std::uint32_t>(lParam) >> 16U) & 0xFFU;
+            if ((lParam & (LPARAM{1} << 24)) != 0) {
+                scancode |= 0xE000U;
+            }
+            const KeyCode key = keyCodeFromSet1Scancode(scancode);
+            if (repeat) {
+                push(KeyRepeatEvent{key});
+            } else {
+                push(KeyEvent{key, scancode, pressed});
             }
             // Let Alt+F4 and other system keys keep their default behaviour.
             return std::nullopt;
@@ -367,21 +370,21 @@ private:
             return 0;
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP:
-            push(MouseButtonEvent{MouseButton::Left, message == WM_LBUTTONDOWN});
+            onMouseButton(MouseButton::Left, message == WM_LBUTTONDOWN, wParam);
             return 0;
         case WM_RBUTTONDOWN:
         case WM_RBUTTONUP:
-            push(MouseButtonEvent{MouseButton::Right, message == WM_RBUTTONDOWN});
+            onMouseButton(MouseButton::Right, message == WM_RBUTTONDOWN, wParam);
             return 0;
         case WM_MBUTTONDOWN:
         case WM_MBUTTONUP:
-            push(MouseButtonEvent{MouseButton::Middle, message == WM_MBUTTONDOWN});
+            onMouseButton(MouseButton::Middle, message == WM_MBUTTONDOWN, wParam);
             return 0;
         case WM_XBUTTONDOWN:
         case WM_XBUTTONUP:
-            push(MouseButtonEvent{GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? MouseButton::Back
-                                                                         : MouseButton::Forward,
-                                  message == WM_XBUTTONDOWN});
+            onMouseButton(GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? MouseButton::Back
+                                                                 : MouseButton::Forward,
+                          message == WM_XBUTTONDOWN, wParam);
             return TRUE;
         case WM_MOUSEWHEEL:
             push(ScrollEvent{0.0, GET_WHEEL_DELTA_WPARAM(wParam) / double{WHEEL_DELTA}});
@@ -517,6 +520,18 @@ private:
         device.dwFlags = RIDEV_REMOVE;
         device.hwndTarget = nullptr;
         RegisterRawInputDevices(&device, 1, sizeof(device));
+    }
+
+    /// Captures the mouse while any button is down: a drag that ends outside the window still
+    /// brings its release. `wParam`: of the message, with the buttons that are down after it.
+    void onMouseButton(MouseButton button, bool pressed, WPARAM wParam) {
+        push(MouseButtonEvent{button, pressed});
+        constexpr WORD kButtons = MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2;
+        if (pressed) {
+            SetCapture(hwnd_);
+        } else if ((GET_KEYSTATE_WPARAM(wParam) & kButtons) == 0 && GetCapture() == hwnd_) {
+            ReleaseCapture();
+        }
     }
 
     void push(WindowEventPayload payload) {
