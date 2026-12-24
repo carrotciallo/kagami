@@ -3,11 +3,17 @@
 #include "tools.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
+#include <kagami/runtime/settings.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
 
 namespace kagami::agent_mcp {
 namespace {
@@ -47,11 +53,6 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         targets_.assets == nullptr) {
         return makeError(ErrorCode::Unsupported, "this session has no renderer to capture with");
     }
-    if (const runtime::SimulationLibrary* library = targets_.world->library(); library != nullptr) {
-        if (auto loaded = targets_.assets->loadPrefabs(*targets_.renderer, *library); !loaded) {
-            return std::unexpected(loaded.error());
-        }
-    }
     if (auto begun = targets_.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
     }
@@ -72,19 +73,18 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         desc->previousCamera = (*viewCameras_)[1];
     }
     desc->accumulation = accumulation;
-    desc->giRate = giRate_;
     desc->bloom = bloom_;
     desc->flare = flare_;
     desc->glare = glare_;
     desc->vignette = vignette_;
-    desc->subsurface = subsurface_;
-    desc->ultraTransmission = ultraTransmission_;
+    applyGraphics(*desc);
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||
                                   has(readbacks, renderer::Readback::Depth);
     if (accumulation == renderer::Accumulation::Temporal && !internalReadback) {
-        desc->upscaling = upscaling_;
         desc->rayReconstruction = rayReconstruction_;
+    } else {
+        desc->upscaling = renderer::NoUpscale{};
     }
     desc->resetHistory = desc->resetHistory || forceReset;
     const renderer::FrameTarget target{
@@ -100,6 +100,70 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         return renderer::FrameReadback{};
     }
     return targets_.renderer->readback();
+}
+
+void Session::applyGraphics(renderer::FrameDesc& frame) const noexcept {
+    frame.giRate = giRate_;
+    frame.subsurface = subsurface_;
+    frame.ultraTransmission = ultraTransmission_;
+    frame.upscaling = upscaling_;
+}
+
+ToolOutput Session::renderSettings(const ToolCall& call) {
+    if (targets_.renderer == nullptr) {
+        return toolError("this session has no renderer");
+    }
+    using renderer::QualityTier;
+    constexpr std::array<std::pair<std::string_view, QualityTier>, 4> kTiers{
+        {{"Low", QualityTier::Low},
+         {"Medium", QualityTier::Medium},
+         {"High", QualityTier::High},
+         {"Ultra", QualityTier::Ultra}}};
+    const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
+
+    const std::span tiers(kTiers);
+
+    const auto quality = json::string(call.args, "quality");
+    const auto tier = std::ranges::find(tiers, quality.value_or(""),
+                                        &std::pair<std::string_view, QualityTier>::first);
+    const auto scale = json::number(call.args, "render_scale");
+    if (scale && *scale != 0.0 && *scale < 0.5) { // The schema has no gaps.
+        return toolError("render_scale is 0 or in [0.5, 1]");
+    }
+    const auto rate = json::number(call.args, "frame_rate");
+
+    if (tier != tiers.end()) {
+        giRate_ = renderer::qualityGiRate(tier->second);
+        subsurface_ = subsurface(tier->second);
+        ultraTransmission_ = tier->second == QualityTier::Ultra;
+        targets_.renderer->setFogGrid(renderer::qualityFogGrid(tier->second));
+    }
+    float shown = 0.0F; // Dynamic.
+    if (std::holds_alternative<renderer::NoUpscale>(upscaling_)) {
+        shown = 1.0F;
+    } else if (const auto* taau = std::get_if<renderer::Taau>(&upscaling_);
+               taau != nullptr && !taau->frameBudgetMs) {
+        shown = taau->renderScale;
+    }
+    if (scale || rate) {
+        frameRate_ = static_cast<float>(rate.value_or(static_cast<double>(frameRate_)));
+        shown = static_cast<float>(scale.value_or(static_cast<double>(shown)));
+        upscaling_ = runtime::upscalingOf(shown, frameRate_);
+    }
+
+    // The host may have set its own mix.
+    const auto now = std::ranges::find_if(tiers, [&](const auto& entry) {
+        return renderer::qualityGiRate(entry.second) == giRate_ &&
+               subsurface(entry.second) == subsurface_ &&
+               (entry.second == QualityTier::Ultra) == ultraTransmission_;
+    });
+    const std::string_view name = now != tiers.end() ? now->first : "Custom";
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_obj_add_strncpy(doc.get(), root, "quality", name.data(), name.size());
+    yyjson_mut_obj_add_real(doc.get(), root, "render_scale", static_cast<double>(shown));
+    yyjson_mut_obj_add_real(doc.get(), root, "frame_rate", static_cast<double>(frameRate_));
+    return toolResult(doc.get(), root);
 }
 
 Result<void> Session::resize(const ToolCall& call) {

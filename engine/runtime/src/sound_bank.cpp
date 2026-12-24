@@ -46,4 +46,8 @@ SoundBank::Sound SoundBank::sound(const AssetLibrary& assets, const Guid& guid) 
     return sound != nullptr ? *sound : nullptr;
 }
 
+void SoundBank::retain(const std::set<Guid>& keep) {
+    std::erase_if(loaded_, [&keep](const auto& loaded) { return !keep.contains(loaded.first); });
+}
+
 } // namespace kagami::runtime

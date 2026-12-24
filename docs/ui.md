@@ -304,16 +304,19 @@ whole pixels happens after scaling, so 1 px borders stay sharp.
 
 A node that is not `shown` takes no space and no input and draws nothing. The root is always shown.
 
-**Bindings** refresh from the world every frame: `text` of a string or a number, `value` of a toggle or
-slider, and `shown`, which hides the node while the value is 0.
+**Bindings** refresh every frame: `text` of a string or a number, `value` of a toggle or
+slider, and `shown`, which hides the node while the value is 0. Their `source` is a component field
+(`ecs`), a slot of a `ScriptState` (`luau`) or the application itself (`app`), which is for what is no part of
+the world, such as settings.
 
 ### 6.3 Input
 
 - **Pointer**: hit test in reverse paint order; hover, press and release with capture.
-- **Keyboard**: one focused node. Tab and Shift+Tab move in document order. Text fields consume
+- **Keyboard**: one focused node. Tab and Shift+Tab move in document order, and the arrow keys as the
+  buttons of a gamepad do, once a node has the focus. Text fields consume
   text and IME events (§5) and, while focused, every key except Escape and F1–F12.
 - **Gamepad**: spatial navigation picks the nearest focusable node in the pressed direction,
-  weighted by alignment. A node may name explicit neighbors.
+  weighted by alignment. A node may name explicit neighbors. Left and right move a focused slider.
 - UI input is routed before gameplay actions. A consumed event does not reach the `ActionMapper`.
   A release follows its press: it is consumed only if the press was, so a key held before a field took
   the focus still releases in gameplay.
@@ -323,6 +326,10 @@ slider, and `shown`, which hides the node while the value is 0.
 The UI is not part of simulation state. A UI interaction enters the journal as the action or
 command it produces at the tick boundary, never as pointer coordinates. Replay therefore does not
 depend on layout, resolution or fonts. The existing input-replay tests gain a UI-driven case.
+
+What concerns only the application is no command: `UiRuntime::setApp()` takes functions that read and
+write the `app` values and that receive the events a document dispatches to `"app"`. The UI calls them as
+soon as the event comes, so menus work over a paused world, and a journal has none of it.
 
 ### 6.5 Drawing
 

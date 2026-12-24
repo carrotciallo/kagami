@@ -43,6 +43,9 @@ struct MeshBuffers {
     std::vector<std::uint32_t> indices;
 };
 
+/// The assets that the components of `entity` name.
+[[nodiscard]] std::vector<Guid> assetsOf(const Registry& registry, Entity entity);
+
 /// Builds meshlets for `mesh` and uploads it.
 [[nodiscard]] Result<renderer::MeshId> uploadMesh(renderer::Renderer& renderer,
                                                   const MeshBuffers& mesh, std::string_view name);
@@ -78,6 +81,7 @@ struct Asset {
     Guid guid;
     std::string name;
     std::vector<AssetPart> parts;
+    std::vector<renderer::MaterialId> materials;              ///< Its own, also those of no part.
     std::shared_ptr<const animation::AnimationSet> animation; ///< Null when every part is rigid.
     std::optional<std::uint32_t> headSkin; ///< Of `animation`: moves the character's head.
     Vec3 boundsMin;                        ///< Of the rest pose.
@@ -124,19 +128,25 @@ public:
     [[nodiscard]] Result<MusicPiece> loadMusic(const Guid& guid) const;
     /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
-    /// Makes resident what the prefabs of `library` reference, those that it loaded since the last
-    /// call. Call it between the ticks and FrameBuilder::build().
-    [[nodiscard]] Result<void> loadPrefabs(renderer::Renderer& renderer,
-                                           const SimulationLibrary& library);
     /// Makes what loadScene() would need resident, for as long as `budgetSeconds` and at least one
     /// asset per call: a loading screen calls it every frame until it is done().
     [[nodiscard]] Result<LoadProgress> preload(renderer::Renderer& renderer, const Guid& scene,
                                                double budgetSeconds);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model and standalone texture whose artifacts changed and returns how many were replaced;
-    /// on failure nothing is replaced. Replaced GPU resources
-    /// stay allocated until the renderer is destroyed (a development-only cost).
+    /// on failure nothing is replaced. The images and meshes that were replaced stay allocated
+    /// until the next unload().
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
+
+    /// The assets in the manifest that the scene `scene` and the entities `keep` of `registry`
+    /// reach, over all dependencies: what is needed after LoadLevel.
+    [[nodiscard]] Result<std::set<Guid>> reach(const Guid& scene, const Registry& registry,
+                                               std::span<const Entity> keep) const;
+    /// Releases every cooked model, IES profile and texture that is not in `keep`, and the files
+    /// that stream them; the GPU memory follows after the frames in flight. An image that a
+    /// material of someone else still samples stays until the next call. Changes the indices of the
+    /// others.
+    void unload(renderer::Renderer& renderer, const std::set<Guid>& keep);
 
     /// Asset streaming (docs/geometry.md §6): of the models loaded from now on, material textures
     /// register only their mip tail and meshes only their coarse page, and stream() loads the
@@ -190,9 +200,11 @@ private:
     [[nodiscard]] Result<void> readNow(platform::AsyncReader& reader,
                                        platform::AsyncReader::File file, std::uint64_t offset,
                                        std::span<std::byte> destination);
-    [[nodiscard]] Result<std::vector<renderer::MaterialId>>
-    uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials,
-                    std::span<const cooked::ToonMaterial> toon);
+    /// Appends to `uploaded`, also when it fails.
+    [[nodiscard]] Result<void> uploadMaterials(renderer::Renderer& renderer,
+                                               std::span<const cooked::Material> materials,
+                                               std::span<const cooked::ToonMaterial> toon,
+                                               std::vector<renderer::MaterialId>& uploaded);
     [[nodiscard]] Result<renderer::MeshId> loadMesh(renderer::Renderer& renderer,
                                                     const cooked::ManifestEntry& entry);
     /// Registers the coarse page of `mesh`, read from `entry`'s file.
@@ -208,6 +220,9 @@ private:
     loadAnimation(const Guid& guid) const;
     [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
                                        const cooked::ManifestEntry& model);
+    /// Fills `asset`, whose materials are to be removed when it fails.
+    [[nodiscard]] Result<void> uploadModel(renderer::Renderer& renderer,
+                                           const cooked::ManifestEntry& model, Asset& asset);
     [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;
     /// Makes `asset` resident and indexes it by GUID (the first asset with a GUID wins).
     std::uint32_t append(Asset asset);
@@ -217,7 +232,6 @@ private:
     std::filesystem::file_time_type manifestTime_;
     Hash128 manifestHash_;
     std::vector<Asset> assets_;
-    std::set<Guid> prefabs_;                      ///< Whose dependencies are resident.
     std::map<Guid, std::uint32_t> byGuid_;        ///< Per-entity lookups every frame.
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
     std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.

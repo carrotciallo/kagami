@@ -1,29 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "game.hpp"
 
+#include "play.hpp"
+
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <format>
 #include <span>
-#include <thread>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace kagami::diorama {
 namespace {
-
-/// Seconds of loading per frame behind the loading screen.
-constexpr double kLoadPerFrame = 0.008;
-/// Holds 60 frames per second: the budget of the graphics queue leaves room for the spread of the
-/// frames (docs/rendering.md §7.3).
-constexpr float kFrameBudgetMs = 14.25F;
-constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 
 /// Moves the value of `result` to `out`, or gives its error.
 template <typename T, typename Out>
@@ -52,25 +44,6 @@ template <typename T, typename Out>
     std::ranges::transform(bytes, text.begin(),
                            [](std::byte byte) { return std::to_integer<char>(byte); });
     return text;
-}
-
-[[nodiscard]] Result<void> openWindow(Game& game, const Setup& setup) {
-    auto swapchain = game.device->createSwapchain(rhi::SwapchainDesc{
-        .window = game.window->nativeHandle(),
-        .extent = game.window->framebufferExtent(),
-        .preferredEncoding = setup.hdr ? rhi::DisplayEncoding::Hdr10 : rhi::DisplayEncoding::Sdr,
-        .debugName = "diorama"});
-    if (!swapchain) {
-        return std::unexpected(swapchain.error());
-    }
-    game.swapchain = *swapchain;
-    if (auto pads = platform::Gamepads::create()) {
-        game.gamepads = std::move(*pads);
-    } else {
-        logWarn("no gamepads: {}", pads.error().message);
-    }
-    return take(app::LoadingScreen::create(*game.device, setup.shaders), game.loading)
-        .and_then([&] { return take(app::openSound(*game.jobs, setup.hrtf), game.sound); });
 }
 
 [[nodiscard]] Result<void> loadUi(Game& game, const Setup& setup) {
@@ -103,159 +76,45 @@ template <typename T, typename Out>
         !quads) {
         return quads;
     }
-    const auto load = [&](const Guid& hud) {
-        return game.assets->read(hud, runtime::cooked::AssetType::UiDocument)
-            .and_then([&](const std::vector<std::byte>& json) {
-                return runtime::UiRuntime::load(textOf(json), *game.fonts, game.mapper->map());
-            });
+    const auto document = [&](std::string_view name) {
+        return assetNamed(*game.assets, name)
+            .and_then([&](const Guid& guid) {
+                return game.assets->read(guid, runtime::cooked::AssetType::UiDocument);
+            })
+            .transform([](const std::vector<std::byte>& json) { return textOf(json); });
     };
-    if (auto ui = take(assetNamed(*game.assets, "hud").and_then(load), game.ui); !ui) {
+    auto hud = document("hud").and_then([&](const std::string& json) {
+        return runtime::UiRuntime::load(json, *game.fonts, game.mapper->map());
+    });
+    if (auto ui = take(std::move(hud), game.ui); !ui) {
         return ui;
     }
-    game.ui->loadImages(*game.assets, *game.quads);
-    game.chinese = setup.locale == "zh";
-    game.ui->setLocale(setup.locale);
-    return {};
-}
-
-/// The keys of the application itself. False for every other event.
-[[nodiscard]] bool handleKey(Game& game, const platform::WindowEvent& event) {
-    const auto* key = std::get_if<platform::KeyEvent>(&event.payload);
-    if (key == nullptr || !key->pressed) {
-        return false;
-    }
-    if (key->key == platform::KeyCode::L) {
-        game.chinese = !game.chinese;
-        game.ui->setLocale(game.chinese ? "zh" : "en");
-        return true;
-    }
-    if (key->key == platform::KeyCode::F5) {
-        if (auto saved = game.world->saveState()) {
-            game.saved = std::move(*saved);
-        } else {
-            logWarn("save: {}", saved.error().message);
+    game.ui->setApp({.read = [&game](std::string_view key) -> runtime::UiValue {
+                         return key == "hint"
+                                    ? runtime::UiValue(controlsHint(*game.ui, *game.mapper))
+                                    : runtime::UiValue{};
+                     },
+                     .write = {},
+                     .call = {}});
+    auto menu = document("menu").and_then([&](const std::string& json) {
+        std::optional<runtime::SaveSlots> slots;
+        if (setup.window && setup.user && setup.input.empty()) {
+            slots.emplace(setup.user->data / "saves", std::string(kApplicationId));
         }
-        return true;
+        return Menu::create({.document = json,
+                             .settings = setup.settings,
+                             .slots = std::move(slots),
+                             .systemLocale = platform::userLocale()},
+                            *game.fonts, *game.mapper);
+    });
+    if (!menu) {
+        return std::unexpected(menu.error());
     }
-    if (key->key == platform::KeyCode::F9 && game.saved) {
-        if (auto restored = game.world->apply(runtime::RestoreState{*game.saved}); !restored) {
-            logWarn("load: {}", restored.error().message);
-        }
-        return true;
+    game.menu = std::move(*menu);
+    for (runtime::UiRuntime* ui : {game.ui.get(), &game.menu->ui()}) {
+        ui->loadImages(*game.assets, *game.quads);
+        ui->setLocale(game.menu->locale());
     }
-    return false;
-}
-
-/// Routes the pending events; false when the window asked to close.
-[[nodiscard]] Result<bool> pollInput(Game& game) {
-    const bool loading = game.progress.has_value();
-    std::vector<platform::WindowEvent> events;
-    if (auto polled = game.window->pollEvents(events); !polled) {
-        return std::unexpected(polled.error());
-    }
-    for (const platform::WindowEvent& event : events) {
-        if (std::holds_alternative<platform::CloseRequestedEvent>(event.payload)) {
-            return false;
-        }
-        // Behind the loading screen, drop presses and pointer/text events so the old level has
-        // nothing to click or restore, but keep releases, focus changes and resizes so held keys
-        // clear.
-        if (loading) {
-            if (keepWhileLoading(event)) {
-                game.ui->push(*game.mapper, event);
-            }
-            continue;
-        }
-        if (!handleKey(game, event)) {
-            game.ui->push(*game.mapper, event);
-        }
-    }
-    if (game.gamepads) {
-        std::vector<platform::GamepadEvent> pads;
-        game.gamepads->poll(pads);
-        for (const platform::GamepadEvent& event : pads) {
-            if (!loading || keepWhileLoading(event)) {
-                game.ui->push(*game.mapper, event);
-            }
-        }
-    }
-    return true;
-}
-
-/// Keeps audio advancing and yields the CPU while the window has a zero extent (minimized).
-void idleMinimized(Game& game, std::uint64_t sinceLastFrame) {
-    if (game.sound && !game.progress) {
-        const runtime::Camera& camera = game.world->camera();
-        game.sound->player.update(*game.world, *game.assets, {camera.position, camera.rotation},
-                                  sinceLastFrame, &game.renderer->acoustics());
-    }
-    std::this_thread::sleep_for(kMinimizedWait);
-}
-
-/// Renders and presents one window frame.
-[[nodiscard]] Result<void> windowFrame(Game& game, std::uint64_t sinceLastFrame) {
-    const platform::Extent extent = game.window->framebufferExtent();
-    if (extent.width == 0 || extent.height == 0) {
-        idleMinimized(game, sinceLastFrame);
-        return {};
-    }
-    if (auto begun = game.device->beginFrame(); !begun) {
-        return begun;
-    }
-    auto acquired = game.device->acquireNextImage(game.swapchain, extent);
-    if (!acquired) {
-        return std::unexpected(acquired.error());
-    }
-    if (!acquired->has_value()) {
-        idleMinimized(game, sinceLastFrame);
-        return {}; // Zero extent reported by the swapchain: nothing to present.
-    }
-    const rhi::SwapchainInfo info = game.device->swapchainInfo(game.swapchain);
-    const platform::DisplayColorInfo display = game.window->displayColorInfo();
-    const renderer::DrtPreset preset = info.encoding == rhi::DisplayEncoding::Sdr
-                                           ? renderer::DrtPreset::Sdr
-                                           : renderer::DrtPreset::Matched;
-    renderer::FrameTarget target{.swapchain = game.swapchain,
-                                 .swapchainImage = (*acquired)->texture,
-                                 .extent = info.extent,
-                                 .encoding = info.encoding,
-                                 .displayTransform =
-                                     renderer::drtPreset(preset, renderer::DrtLook::Aces,
-                                                         display.peakNits, display.primaries)};
-    Result<void> rendered;
-    if (game.progress) {
-        target.scene3d = false;
-        target.overlay = game.loading->build(*game.progress, info.extent);
-        rendered = game.renderer->renderFrame({}, target);
-    } else {
-        rendered = renderWorld(game, target, game.window->contentScale(), sinceLastFrame);
-    }
-    if (!rendered) {
-        return rendered;
-    }
-    return game.device->present(game.swapchain);
-}
-
-/// Loads the level that was asked for, and shows the loading screen until it and the pipelines are
-/// there. The first start builds the pipelines, which takes seconds.
-[[nodiscard]] Result<void> load(Game& game) {
-    game.levels.update(*game.world, *game.assets, *game.renderer, kLoadPerFrame);
-    game.progress = game.levels.progress();
-    if (game.pipelinesReady) {
-        return {};
-    }
-    const auto pipelines = game.renderer->pipelineProgress();
-    if (!pipelines) {
-        return std::unexpected(pipelines.error());
-    }
-    if (pipelines->done()) {
-        game.pipelinesReady = true;
-        savePipelines(game);
-        return {};
-    }
-    game.progress =
-        std::min(game.progress.value_or(1.0F),
-                 static_cast<float>(pipelines->ready) / static_cast<float>(pipelines->total));
     return {};
 }
 
@@ -266,9 +125,7 @@ Result<std::unique_ptr<Game>> open(const Setup& setup) {
     const std::string cache =
         setup.user ? (setup.user->cache / "pipelines.bin").string() : std::string{};
     game->keepPipelines = !cache.empty();
-    game->quality = setup.quality;
-    game->upscaling = setup.scale ? renderer::Upscaling(renderer::Taau{.renderScale = *setup.scale})
-                                  : renderer::FitMemory{.frameBudgetMs = kFrameBudgetMs};
+    game->applied = setup.settings;
     const auto simulation = [&] -> Result<void> {
         if (auto opened = take(runtime::SimulationLibrary::open(setup.assets), game->library);
             !opened) {
@@ -278,15 +135,14 @@ Result<std::unique_ptr<Game>> open(const Setup& setup) {
             runtime::World::create(runtime::Registry{}, game->jobs.get(), game->library.get()),
             game->world);
     };
-    const auto start = [&] -> Result<void> {
-        return assetNamed(*game->assets, "garden").transform([&](const Guid& scene) {
-            game->levels.request({.scene = scene, .keep = {}});
-        });
-    };
     auto ready =
         take(JobSystem::create({}), game->jobs)
             .and_then([&] -> Result<void> {
-                return setup.window ? take(platform::Window::create({.title = "Kagami diorama"}),
+                return setup.window ? take(platform::Window::create(
+                                               {.title = "Kagami diorama",
+                                                .appId = kApplicationId,
+                                                .width = setup.settings.windowSize[0],
+                                                .height = setup.settings.windowSize[1]}),
                                            game->window)
                                     : Result<void>{};
             })
@@ -302,11 +158,11 @@ Result<std::unique_ptr<Game>> open(const Setup& setup) {
                             game->device);
             })
             .and_then([&] {
-                return take(
-                    renderer::Renderer::create(
-                        *game->device, {.shaderDirectory = setup.shaders,
-                                        .fogGrid = renderer::qualityFogGrid(setup.quality)}),
-                    game->renderer);
+                return take(renderer::Renderer::create(
+                                *game->device,
+                                {.shaderDirectory = setup.shaders,
+                                 .fogGrid = renderer::qualityFogGrid(setup.settings.quality)}),
+                            game->renderer);
             })
             .and_then([&] { return take(runtime::AssetLibrary::open(setup.assets), game->assets); })
             .and_then(simulation)
@@ -314,39 +170,31 @@ Result<std::unique_ptr<Game>> open(const Setup& setup) {
                 [&] { return take(runtime::FrameBuilder::create(*game->renderer), game->builder); })
             .and_then([&] { return loadUi(*game, setup); })
             .and_then([&] { return setup.window ? openWindow(*game, setup) : Result<void>{}; })
-            .and_then(start);
+            .and_then([&] { return requestStart(*game, !setup.window || !setup.input.empty()); });
     if (!ready) {
         return std::unexpected(ready.error());
     }
     return game;
 }
 
-Result<void> play(Game& game) {
-    std::uint64_t last = platform::monotonicNanoseconds();
-    while (true) {
-        const auto open = pollInput(game);
-        if (!open) {
-            return std::unexpected(open.error());
-        }
-        if (!*open) {
-            return game.device->waitIdle();
-        }
-        const std::uint64_t now = platform::monotonicNanoseconds();
-        const std::uint64_t sinceLastFrame = now - std::exchange(last, now);
-        if (auto loaded = load(game); !loaded) {
-            return loaded;
-        }
-        if (!game.progress) {
-            game.world->advance(sinceLastFrame,
-                                [&](std::uint64_t untilNow) { applyInput(game, now - untilNow); });
-        }
-        auto frame = game.assets->loadPrefabs(*game.renderer, *game.library).and_then([&] {
-            return windowFrame(game, sinceLastFrame);
-        });
-        if (!frame) {
-            return frame;
-        }
-    }
+std::filesystem::path settingsFile(const platform::UserDirectories& user) {
+    return user.config / "settings.json";
+}
+
+Result<void> requestStart(Game& game, bool play) {
+    return assetNamed(*game.assets, "garden").transform([&](const Guid& scene) {
+        game.levels.request({.scene = scene, .keep = {}});
+        game.arrival = Arrival{.play = play, .save = {}};
+    });
+}
+
+bool updateLevel(Game& game, double budgetSeconds) {
+    return game.levels.update({.world = *game.world,
+                               .assets = *game.assets,
+                               .renderer = *game.renderer,
+                               .builder = *game.builder,
+                               .player = game.sound ? &game.sound->player : nullptr},
+                              budgetSeconds);
 }
 
 void applyInput(Game& game, std::uint64_t tickEndNs) {
@@ -366,7 +214,10 @@ void applyInput(Game& game, std::uint64_t tickEndNs) {
 }
 
 renderer::OverlayRecorder buildUi(Game& game, platform::Extent extent, double scale) {
-    if (const auto synced = game.ui->syncBindings(*game.world); !synced) {
+    const bool open = game.menu->open();
+    if (const auto synced =
+            open ? game.menu->sync(*game.world) : game.ui->syncBindings(*game.world);
+        !synced) {
         if (synced.error().message != game.lastBindingError) {
             game.lastBindingError = synced.error().message;
             logWarn("ui: {}", game.lastBindingError);
@@ -374,9 +225,10 @@ renderer::OverlayRecorder buildUi(Game& game, platform::Extent extent, double sc
     } else {
         game.lastBindingError.clear();
     }
-    game.ui->layout({.width = extent.width, .height = extent.height, .scale = scale});
+    runtime::UiRuntime& ui = open ? game.menu->ui() : *game.ui;
+    ui.layout({.width = extent.width, .height = extent.height, .scale = scale});
     game.quads->clear();
-    game.ui->tree().draw(*game.quads);
+    ui.tree().draw(*game.quads);
     return renderer::OverlayRecorder{
         .record =
             [](void* context, rg::RenderGraph& graph, rg::TextureId target, platform::Extent size) {
@@ -393,10 +245,11 @@ Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
     }
     frame->bloom = 0.04F;
     frame->vignette = 0.2F;
-    frame->upscaling = game.upscaling;
-    frame->giRate = renderer::qualityGiRate(game.quality);
-    frame->subsurface = game.quality >= renderer::QualityTier::High;
-    frame->ultraTransmission = game.quality == renderer::QualityTier::Ultra;
+    const renderer::QualityTier quality = game.applied.quality;
+    frame->upscaling = runtime::upscalingOf(game.applied.renderScale, game.applied.frameRate);
+    frame->giRate = renderer::qualityGiRate(quality);
+    frame->subsurface = quality >= renderer::QualityTier::High;
+    frame->ultraTransmission = quality == renderer::QualityTier::Ultra;
     frame->deltaSeconds = static_cast<float>(static_cast<double>(sinceLastFrame) * 1e-9);
     if (game.sound) {
         game.sound->player.update(*game.world, *game.assets,
@@ -405,6 +258,7 @@ Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
         frame->acousticSources = game.sound->player.acousticSources();
     }
     target.overlay = buildUi(game, target.extent, scale);
+    target.paperWhiteNits = game.applied.paperWhiteNits;
     return game.renderer->renderFrame(*frame, target);
 }
 

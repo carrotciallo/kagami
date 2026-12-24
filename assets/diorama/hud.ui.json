@@ -6,7 +6,13 @@
       "goal.garden": "Collect the lights to open the door",
       "goal.door": "Go through the door",
       "goal.study": "Ring the bell on the pedestal",
-      "hint": "WASD move   Shift run   Space jump   E use   Q/R turn view   V camera   L language",
+      "hint.move": "move",
+      "hint.run": "run",
+      "hint.jump": "jump",
+      "hint.use": "use",
+      "hint.turn": "turn view",
+      "hint.view": "camera",
+      "hint.menu": "menu",
       "end.title": "The study is lit",
       "end.text": "Thank you for playing this gray-box diorama.",
       "again": "Play again"
@@ -16,7 +22,13 @@
       "goal.garden": "收集灯火，打开大门",
       "goal.door": "穿过大门",
       "goal.study": "敲响台座上的铃",
-      "hint": "WASD 移动   Shift 奔跑   空格 跳跃   E 使用   Q/R 转动视角   V 切换镜头   L 语言",
+      "hint.move": "移动",
+      "hint.run": "奔跑",
+      "hint.jump": "跳跃",
+      "hint.use": "使用",
+      "hint.turn": "转动视角",
+      "hint.view": "切换镜头",
+      "hint.menu": "菜单",
       "end.title": "书房亮起来了",
       "end.text": "感谢游玩这个灰盒微缩场景。",
       "again": "再玩一次"
@@ -111,7 +123,6 @@
           {
             "kind": "text",
             "id": "hint",
-            "textKey": "hint",
             "textSize": 14,
             "textColor": "#FFFFFFB0",
             "width": 1,
@@ -123,6 +134,7 @@
     ]
   },
   "bindings": [
+    {"node": "hint", "property": "text", "source": "app", "key": "hint"},
     {"node": "found", "property": "text", "source": "luau", "entity": "director", "key": "1"},
     {"node": "total", "property": "text", "source": "luau", "entity": "director", "key": "2"},
     {"node": "status", "property": "shown", "source": "luau", "entity": "director", "key": "3"},

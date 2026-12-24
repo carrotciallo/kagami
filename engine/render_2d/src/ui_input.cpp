@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <format>
 #include <limits>
+#include <optional>
 
 namespace kagami::render_2d {
 
@@ -17,6 +18,23 @@ bool uiFocusable(UiKind kind) {
     return kind == UiKind::Button || kind == UiKind::Toggle || kind == UiKind::Slider ||
            kind == UiKind::TextField;
 }
+
+namespace {
+
+std::optional<UiNav> arrow(platform::KeyCode key) {
+    if (key == platform::KeyCode::Left) {
+        return UiNav::Left;
+    }
+    if (key == platform::KeyCode::Right) {
+        return UiNav::Right;
+    }
+    if (key == platform::KeyCode::Up) {
+        return UiNav::Up;
+    }
+    return key == platform::KeyCode::Down ? std::optional(UiNav::Down) : std::nullopt;
+}
+
+} // namespace
 
 void UiTree::Impl::emit(UiEventKind kind, const UiNodeRecord& node, UiValue value) {
     events.push_back(UiEvent{kind, node.desc.id, std::move(value)});
@@ -120,9 +138,14 @@ bool UiTree::Impl::tab(bool backwards) {
 }
 
 bool UiTree::Impl::navigate(UiNav direction) {
-    const auto* from = nodes.get(focus);
+    auto* from = nodes.get(focus);
     if (from == nullptr) {
         return tab(false);
+    }
+    const bool horizontal = direction == UiNav::Left || direction == UiNav::Right;
+    if (from->desc.kind == UiKind::Slider && horizontal) {
+        step(*from, direction);
+        return true;
     }
     std::vector<UiNodeId> candidates;
     focusables(root, candidates);
@@ -131,7 +154,6 @@ bool UiTree::Impl::navigate(UiNav direction) {
         setFocus(explicitNext);
         return true;
     }
-    const bool horizontal = direction == UiNav::Left || direction == UiNav::Right;
     const bool negative = direction == UiNav::Left || direction == UiNav::Up;
     UiNodeId nearest;
     float best = std::numeric_limits<float>::infinity();
@@ -189,6 +211,16 @@ void UiTree::Impl::slide(UiNodeRecord& node) {
             node.desc.value = value;
             emit(UiEventKind::ValueChanged, node, value);
         }
+    }
+}
+
+void UiTree::Impl::step(UiNodeRecord& slider, UiNav direction) {
+    constexpr float kStep = 0.05F;
+    const float value =
+        std::clamp(slider.desc.value + (direction == UiNav::Left ? -kStep : kStep), 0.0F, 1.0F);
+    if (slider.desc.value != value) {
+        slider.desc.value = value;
+        emit(UiEventKind::ValueChanged, slider, value);
     }
 }
 
@@ -258,20 +290,12 @@ bool UiTree::Impl::key(const platform::KeyEvent& data) {
     if (node->field) {
         return fieldKey(*node, *node->field, data);
     }
-    if (node->desc.kind == UiKind::Slider &&
-        (data.key == KeyCode::Left || data.key == KeyCode::Right)) {
-        constexpr float kStep = 0.05F;
-        const float value =
-            std::clamp(node->desc.value + (data.key == KeyCode::Left ? -kStep : kStep), 0.0F, 1.0F);
-        if (data.pressed && node->desc.value != value) {
-            node->desc.value = value;
-            emit(UiEventKind::ValueChanged, *node, value);
-        }
-        return true;
-    }
     if ((node->desc.kind == UiKind::Button || node->desc.kind == UiKind::Toggle) &&
         (data.key == KeyCode::Enter || data.key == KeyCode::Space)) {
         return !data.pressed || activate(focus);
+    }
+    if (const auto direction = arrow(data.key)) {
+        return !data.pressed || navigate(*direction);
     }
     return false;
 }
@@ -383,6 +407,15 @@ bool UiTree::gamepad(platform::GamepadButton button) {
     default:
         return false;
     }
+}
+
+bool UiTree::focus(UiNodeId id) {
+    const auto* node = impl_->nodes.get(id);
+    if (node == nullptr || !uiFocusable(node->desc.kind)) {
+        return false;
+    }
+    impl_->setFocus(id);
+    return true;
 }
 
 Result<void> UiTree::activate(UiNodeId id) {

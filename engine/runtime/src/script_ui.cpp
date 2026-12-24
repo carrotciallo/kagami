@@ -190,6 +190,9 @@ Result<void> ScriptHost::invoke(const ScriptWorld& world, const CallUiScript& co
 
 Result<UiValue> World::readUiValue(UiBindingSource source, std::string_view entity,
                                    std::string_view key) const {
+    if (source == UiBindingSource::App) {
+        return makeError(ErrorCode::InvalidArgument, "the world has no values of the application");
+    }
     return uiEntity(registry_, entity).and_then([&](Entity resolved) {
         return ScriptHost::readUiValue(registry_, resolved, source, key);
     });
@@ -197,6 +200,9 @@ Result<UiValue> World::readUiValue(UiBindingSource source, std::string_view enti
 
 Result<void> World::writeUiValue(UiBindingSource source, std::string_view entity,
                                  std::string_view key, const UiValue& value) {
+    if (source == UiBindingSource::App) {
+        return makeError(ErrorCode::InvalidArgument, "the world has no values of the application");
+    }
     return uiEntity(registry_, entity).and_then([&](Entity resolved) {
         return apply(SetUiValue{.entity = resolved,
                                 .source = source,

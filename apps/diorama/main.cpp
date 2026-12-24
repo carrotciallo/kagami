@@ -2,21 +2,24 @@
 // The gray-box diorama (docs/gameplay.md §11): a small game of two levels that uses every part of
 // the gameplay framework, played in a window or from recorded input.
 //
-//   kagami_diorama [--hdr] [--locale en|zh] [--input TRACK.json] [--validation off|core|sync|gpuav]
-//                  [--quality low|medium|high|ultra] [--scale SCALE] [--perf WIDTHxHEIGHT]
-//                  [--capture DIR --at SECONDS[,SECONDS...]] [--assets DIR] [--shaders DIR]
-//                  [--user-dir DIR] [--selftest]
+//   kagami_diorama [--windowed] [--locale en|zh] [--input TRACK.json]
+//                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
+//                  [--scale SCALE] [--perf WIDTHxHEIGHT]
+//                  [--capture DIR --at SECONDS[,SECONDS...] [--page PAGE]] [--assets DIR]
+//                  [--shaders DIR] [--user-dir DIR] [--selftest]
 //
 // The assets are a kagami_cook output of assets/diorama (the kagami_diorama_assets target).
 // --input plays recorded input instead of the devices. --capture plays it offscreen, without
 // waiting for real time, and writes the frames at the given times as DIR/<seconds>.png, at native
-// resolution. --perf plays it offscreen at that output size, one tick per frame, and logs the frame
-// times. The render scale falls to hold 60 frames per second unless --scale fixes it. The files of
-// the user lie in the directories of the platform, or below --user-dir; without a window only
-// there.
+// resolution, with a page of the menu over them if --page names one. --perf plays it offscreen at
+// that output size, one tick per frame, and logs the frame times. The render scale falls to hold
+// the frame rate unless --scale fixes it. The files of the user lie in the directories of the
+// platform, or below --user-dir; without a window only there.
+// --locale, --quality and --scale replace what the settings of the user say.
 #include "arguments.hpp"
 #include "frame_times.hpp"
 #include "game.hpp"
+#include "play.hpp"
 #include "self_test.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
@@ -55,8 +58,13 @@ struct Options {
     std::string userDirectory;
     std::string capture;
     std::vector<double> at; ///< Seconds, ascending.
+    std::string page;       ///< Of the menu, over the captures.
     std::optional<platform::Extent> perf;
     bool selfTest = false;
+    // Instead of the settings.
+    std::string locale;
+    std::optional<renderer::QualityTier> quality;
+    std::optional<float> scale;
 };
 
 [[nodiscard]] Result<void> writeDisplay(const std::filesystem::path& path,
@@ -78,7 +86,8 @@ struct Options {
         return makeError(ErrorCode::Io,
                          std::format("cannot create {}: {}", options.capture, error.message()));
     }
-    game.levels.update(*game.world, *game.assets, *game.renderer, diorama::kLoadAtOnce);
+    diorama::updateLevel(game, diorama::kLoadAtOnce);
+    game.menu->show(diorama::menuPageNamed(options.page).value_or(diorama::MenuPage::None));
     std::uint64_t tick = 0;
     for (const double seconds : options.at) {
         const auto last =
@@ -86,7 +95,7 @@ struct Options {
         for (; tick <= last; ++tick) {
             diorama::applyInput(game, 0);
             game.world->tick();
-            game.levels.update(*game.world, *game.assets, *game.renderer, diorama::kLoadAtOnce);
+            diorama::updateLevel(game, diorama::kLoadAtOnce);
             if (tick + kSettleTicks < last) {
                 continue;
             }
@@ -99,10 +108,8 @@ struct Options {
             const renderer::FrameTarget target{.extent = kCaptureExtent,
                                                .readbacks = shown ? renderer::Readback::Display
                                                                   : renderer::Readback::None};
-            auto rendered =
-                game.assets->loadPrefabs(*game.renderer, *game.library)
-                    .and_then([&] { return game.device->beginFrame(); })
-                    .and_then([&] { return diorama::renderWorld(game, target, 1.0, 0); });
+            auto rendered = game.device->beginFrame().and_then(
+                [&] { return diorama::renderWorld(game, target, 1.0, 0); });
             if (!rendered) {
                 return rendered;
             }
@@ -130,17 +137,14 @@ struct Options {
     }
     game.sound = std::move(*sound);
     diorama::FrameTimes times;
-    game.levels.update(*game.world, *game.assets, *game.renderer, diorama::kLoadAtOnce);
+    diorama::updateLevel(game, diorama::kLoadAtOnce);
     for (std::uint64_t i = 0; i < ticks; ++i) {
         const std::uint64_t start = platform::monotonicNanoseconds();
         diorama::applyInput(game, 0);
         game.world->tick();
         const std::uint64_t ticked = platform::monotonicNanoseconds();
-        game.levels.update(*game.world, *game.assets, *game.renderer, diorama::kLoadAtOnce);
-        if (auto begun = game.assets->loadPrefabs(*game.renderer, *game.library).and_then([&] {
-                return game.device->beginFrame();
-            });
-            !begun) {
+        diorama::updateLevel(game, diorama::kLoadAtOnce);
+        if (auto begun = game.device->beginFrame(); !begun) {
             return begun;
         }
         const std::uint64_t begun = platform::monotonicNanoseconds();
@@ -185,8 +189,9 @@ struct Options {
 
 /// The member that the option `name` sets as it is, or null.
 [[nodiscard]] std::string* textOption(Options& options, std::string_view name) {
-    const std::array<std::pair<std::string_view, std::string*>, 6> members{
-        {{"--locale", &options.setup.locale},
+    const std::array<std::pair<std::string_view, std::string*>, 7> members{
+        {{"--locale", &options.locale},
+         {"--page", &options.page},
          {"--input", &options.setup.input},
          {"--capture", &options.capture},
          {"--assets", &options.assets},
@@ -212,8 +217,9 @@ struct Options {
         options.setup.assets = options.assets;
     }
     options.setup.window = options.capture.empty() && !options.perf && !options.selfTest;
-    if (!options.capture.empty()) {
-        options.setup.scale = options.setup.scale.value_or(1.0F);
+    if (!options.page.empty() &&
+        (options.capture.empty() || !diorama::menuPageNamed(options.page))) {
+        return makeError(ErrorCode::InvalidArgument, "--page needs a page and --capture");
     }
     // Runs without a window leave the files of the user alone.
     if (options.setup.window || !options.userDirectory.empty()) {
@@ -223,6 +229,18 @@ struct Options {
         }
         options.setup.user = std::move(*user);
     }
+    runtime::Settings& settings = options.setup.settings;
+    if (options.setup.window) {
+        settings = runtime::loadSettings(diorama::settingsFile(*options.setup.user));
+    } else {
+        settings.locale = "en";
+        settings.renderScale = options.capture.empty() ? 0.0F : 1.0F;
+    }
+    if (!options.locale.empty()) {
+        settings.locale = options.locale;
+    }
+    settings.quality = options.quality.value_or(settings.quality);
+    settings.renderScale = options.scale.value_or(settings.renderScale);
     return options;
 }
 
@@ -230,8 +248,8 @@ struct Options {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
         const std::string_view name = args[i];
-        if (name == "--hdr") {
-            options.setup.hdr = true;
+        if (name == "--windowed") {
+            options.setup.windowed = true;
             continue;
         }
         if (name == "--selftest") {
@@ -248,10 +266,10 @@ struct Options {
         } else if (const auto mode = app::parseValidation(value); name == "--validation" && mode) {
             options.setup.validation = *mode;
         } else if (const auto tier = app::parseQuality(value); name == "--quality" && tier) {
-            options.setup.quality = *tier;
+            options.quality = tier;
         } else if (const auto scale = app::parseNumber<float>(value);
                    name == "--scale" && scale && *scale >= 0.5F && *scale <= 1.0F) {
-            options.setup.scale = scale;
+            options.scale = scale;
         } else if (const auto extent = parseExtent(value); name == "--perf" && extent) {
             options.perf = extent;
         } else if (name == "--at") {

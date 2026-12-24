@@ -45,8 +45,8 @@ endif()
 # The gameplay sample (docs/gameplay.md §11).
 file(READ "${PROJECT_SOURCE_DIR}/assets/diorama/diorama.game.json" _diorama_game)
 string(JSON _diorama_id GET "${_diorama_game}" id)
-add_executable(kagami_diorama diorama/game.cpp diorama/input_track.cpp diorama/self_test.cpp
-    common/loading_screen.cpp common/sound.cpp)
+add_executable(kagami_diorama diorama/game.cpp diorama/input_track.cpp diorama/menu.cpp
+    diorama/play.cpp diorama/self_test.cpp common/loading_screen.cpp common/sound.cpp)
 target_include_directories(kagami_diorama PRIVATE common)
 target_compile_definitions(kagami_diorama PRIVATE KAGAMI_DIORAMA_ID="${_diorama_id}")
 if(KAGAMI_SHIPPING)

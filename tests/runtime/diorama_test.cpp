@@ -234,6 +234,45 @@ TEST_CASE("G-save: both levels of the diorama load from a file into a new world"
     saveAndLoad("study");
 }
 
+TEST_CASE("a saved game goes on where the scripts had shown something") {
+    Game game;
+    const auto restore = [&] {
+        const auto saved = game.world.saveState();
+        REQUIRE(saved.has_value());
+        REQUIRE(game.world.apply(LoadLevel{.scene = saved->level, .keep = {}}).has_value());
+        REQUIRE(game.world.apply(RestoreState{*saved}).has_value());
+        for (std::uint64_t i = 0; i < std::uint64_t{8} * World::kTicksPerSecond; ++i) {
+            game.world.tick();
+        }
+        CHECK(game.world.scriptErrors().empty());
+    };
+    while (game.value(4) == 0.0) { // Until the door begins to open.
+        REQUIRE(game.world.tickIndex() < game.track.ticks());
+        game.step();
+    }
+    const auto doorHeight = [&] {
+        return game.world.registry().get<Transform>(game.named("door"))->position.y;
+    };
+    restore(); // In the middle of it.
+    CHECK(doorHeight() < 0.0);
+    CHECK(game.value(4) == 0.0);
+    CHECK(game.value(7) == 1.0);
+    restore(); // Afterwards.
+    CHECK(doorHeight() < 0.0);
+    CHECK(game.value(7) == 1.0);
+    CHECK(game.world.registry().get<NavBlocker>(game.named("doorway"))->active == 0);
+
+    Game other;
+    while (other.levels.size() < 2 || other.value(5) == 0.0) { // To the closing card.
+        REQUIRE(other.world.tickIndex() < other.track.ticks());
+        other.step();
+    }
+    std::swap(game, other);
+    restore();
+    CHECK(game.value(5) == 1.0);
+    CHECK(game.world.registry().get<Light>(game.named("lamp 1"))->intensity == 420.0F);
+}
+
 TEST_CASE("the interface of the diorama fits its actions") {
     const auto document = parseUiDocument(sourceText("hud.ui.json"));
     INFO((document ? std::string{} : document.error().message));

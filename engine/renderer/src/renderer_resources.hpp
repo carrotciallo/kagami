@@ -255,7 +255,7 @@ struct AtmosphereResources {
 struct FogResources {
     explicit FogResources(FogGrid grid);
 
-    platform::Extent extent; ///< Selected at renderer creation.
+    platform::Extent extent;
     /// 3D, ping-pong: albedo times the in-scattered radiance towards the camera (exposed; alpha:
     /// history frames); source[parity] is the newest.
     std::array<rhi::TextureHandle, 2> source;
