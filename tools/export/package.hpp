@@ -47,6 +47,9 @@ struct PackageInputs {
     std::filesystem::path license;       ///< Text of the license of the game.
     std::filesystem::path notices;       ///< THIRD_PARTY_NOTICES.txt of the program.
     std::filesystem::path assetLicenses; ///< assets/licenses.json.
+    /// Every file below it ships at the same place: vendor runtimes next to the program, and the
+    /// texts of their licenses. Empty without any.
+    std::filesystem::path vendor;
 };
 
 /// Writes the package to `directory`, which is missing or empty. The same inputs give the same

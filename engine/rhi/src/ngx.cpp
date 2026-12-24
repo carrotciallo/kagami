@@ -3,9 +3,11 @@
 #include "ngx.hpp"
 
 #include <kagami/core/log.hpp>
+#include <kagami/platform/directories.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #else
 #include "device_impl.hpp"
 #endif
@@ -19,8 +21,18 @@ Device::Impl::NgxState* Device::Impl::NgxState::open(Device::Impl& device) {
     }
     if (device.ngx == nullptr) {
         device.ngx = std::make_shared<NgxState>();
-        // The externally installed feature libraries are not part of the executable.
+#ifdef KAGAMI_SHIPPING
+        // Packages have the feature libraries next to the program.
+        const auto directory = platform::executableDirectory();
+        if (!directory) {
+            logWarn("rhi: NGX is off, {}", directory.error().message);
+            return nullptr;
+        }
+        const std::wstring features = directory->wstring();
+        const wchar_t* featurePath = features.c_str();
+#else
         const wchar_t* featurePath = KAGAMI_NGX_FEATURE_DIR;
+#endif
         NVSDK_NGX_FeatureCommonInfo info{};
         info.PathListInfo.Path = &featurePath;
         info.PathListInfo.Length = 1;

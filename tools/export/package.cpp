@@ -132,6 +132,19 @@ using runtime::cooked::ManifestEntry;
     return {};
 }
 
+/// Copies the files below `from`, which must not replace one of the package.
+[[nodiscard]] Result<void> writeVendor(const std::filesystem::path& from,
+                                       const std::filesystem::path& to) {
+    if (from.empty()) {
+        return {};
+    }
+    std::error_code error;
+    std::filesystem::copy(from, to, std::filesystem::copy_options::recursive, error);
+    return error ? makeError(ErrorCode::Io, std::format("cannot copy the vendor files of {}: {}",
+                                                        from.string(), error.message()))
+                 : Result<void>{};
+}
+
 [[nodiscard]] Result<void> writeProgram(const PackageInputs& inputs,
                                         const std::filesystem::path& to) {
     return copyFile(inputs.program, to).and_then([&] -> Result<void> {
@@ -321,7 +334,8 @@ Result<void> writePackage(const PackageInputs& inputs, const std::filesystem::pa
             return platform::writeFileAtomic(directory / "README.txt",
                                              bytesOf(readme(inputs, *program)));
         })
-        .and_then([&] { return writeProgram(inputs, directory / name); });
+        .and_then([&] { return writeProgram(inputs, directory / name); })
+        .and_then([&] { return writeVendor(inputs.vendor, directory); });
 }
 
 } // namespace kagami::exporter

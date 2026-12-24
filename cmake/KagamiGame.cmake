@@ -3,7 +3,27 @@
 
 if(KAGAMI_SHIPPING)
     add_custom_target(kagami_packages)
+    file(REMOVE_RECURSE "${PROJECT_BINARY_DIR}/vendor")
 endif()
+
+# Programs with an adapter for a vendor SDK are for players only together with its runtime, and only
+# on request: the terms of each vendor bind whoever hands out the package (docs/shipping.md §8).
+option(KAGAMI_PACKAGE_VENDOR_RUNTIMES "Put the runtimes of the vendor SDKs into packages" OFF)
+
+# kagami_vendor_runtime(<name> FILES <file>... LICENSES <file>...)
+# Puts the files next to the program of each package, and the texts into licenses/<name>/.
+function(kagami_vendor_runtime name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "FILES;LICENSES")
+    if(NOT KAGAMI_SHIPPING)
+        return()
+    endif()
+    if(NOT KAGAMI_PACKAGE_VENDOR_RUNTIMES)
+        message(FATAL_ERROR "Packages with ${name} contain files of its vendor. Read their terms, "
+                            "then set KAGAMI_PACKAGE_VENDOR_RUNTIMES=ON.")
+    endif()
+    file(COPY ${arg_FILES} DESTINATION "${PROJECT_BINARY_DIR}/vendor")
+    file(COPY ${arg_LICENSES} DESTINATION "${PROJECT_BINARY_DIR}/vendor/licenses/${name}")
+endfunction()
 
 # kagami_package_game(<program> GAME <file.game.json> ASSETS <dir> ASSETS_TARGET <target>)
 # Makes the target <program>_package, a part of kagami_packages, which writes
@@ -53,6 +73,10 @@ function(kagami_package_game program)
                      --mtime=2000-01-01T00:00:00Z --mode=u=rwX,go=rX
                      --file "${_name}-${_version}-linux-x86_64.tar.gz" "${_name}-${_version}-linux-x86_64")
     endif()
+    set(_vendor)
+    if(EXISTS "${PROJECT_BINARY_DIR}/vendor")
+        set(_vendor --vendor "${PROJECT_BINARY_DIR}/vendor")
+    endif()
     set(_package "${_packages}/${_name}-${_version}-${_platform}-x86_64")
     set(_notices "${_work}/THIRD_PARTY_NOTICES.txt")
     kagami_write_notices(${_platform} "${_notices}")
@@ -64,7 +88,7 @@ function(kagami_package_game program)
             --assets "${arg_ASSETS}" --shaders "${KAGAMI_SHADER_DIR}"
             --hrtf "${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
             --license "${PROJECT_SOURCE_DIR}/LICENSE" --notices "${_notices}"
-            --asset-licenses "${PROJECT_SOURCE_DIR}/assets/licenses.json" --out "${_package}"
+            --asset-licenses "${PROJECT_SOURCE_DIR}/assets/licenses.json" --out "${_package}" ${_vendor}
         COMMAND "${CMAKE_COMMAND}" "-DKAGAMI_REQUIRED=${_package}/${_file}"
             "-DKAGAMI_FORBIDDEN=imgui;tracy;mcp;slang;paths"
             "-DKAGAMI_PATHS=${PROJECT_SOURCE_DIR};${PROJECT_BINARY_DIR}"

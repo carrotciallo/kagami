@@ -3,7 +3,7 @@
 //
 //   kagami_export --game FILE.game.json --platform linux|windows --program FILE --assets DIR
 //                 --shaders DIR --hrtf FILE --license FILE --notices FILE
-//                 --asset-licenses FILE --out DIR
+//                 --asset-licenses FILE --out DIR [--vendor DIR]
 #include "json_members.hpp"
 #include "package.hpp"
 
@@ -23,7 +23,7 @@ using namespace kagami; // NOLINT(google-build-using-namespace): application ent
 constexpr std::string_view kUsage =
     "usage: kagami_export --game FILE.game.json --platform linux|windows --program FILE "
     "--assets DIR --shaders DIR --hrtf FILE --license FILE --notices FILE "
-    "--asset-licenses FILE --out DIR";
+    "--asset-licenses FILE --out DIR [--vendor DIR]";
 
 [[nodiscard]] std::optional<exporter::Platform> parsePlatform(std::string_view text) {
     if (text == "linux") {
@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     std::map<std::string_view, std::string> options{
         {"--game", ""},           {"--platform", ""}, {"--program", ""}, {"--assets", ""},
         {"--shaders", ""},        {"--hrtf", ""},     {"--license", ""}, {"--notices", ""},
-        {"--asset-licenses", ""}, {"--out", ""}};
+        {"--asset-licenses", ""}, {"--out", ""},      {"--vendor", ""}};
     for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
         const auto option = options.find(args[i]);
         if (option == options.end()) {
@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     }
     const auto platform = parsePlatform(options["--platform"]);
     for (const auto& [name, value] : options) {
-        if (value.empty() || !platform) {
+        if ((value.empty() && name != "--vendor") || !platform) {
             logError("{}", kUsage);
             return 2;
         }
@@ -68,7 +68,8 @@ int main(int argc, char** argv) {
                                                .hrtf = options["--hrtf"],
                                                .license = options["--license"],
                                                .notices = options["--notices"],
-                                               .assetLicenses = options["--asset-licenses"]},
+                                               .assetLicenses = options["--asset-licenses"],
+                                               .vendor = options["--vendor"]},
                                               options["--out"]);
             });
     if (!written) {

@@ -42,6 +42,9 @@ if(KAGAMI_NGX_ROOT)
         "Directory containing the installed NGX ray reconstruction runtime")
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_NGX=1
         "KAGAMI_NGX_FEATURE_DIR=L\"${KAGAMI_NGX_FEATURE_DIR}\"")
+    file(GLOB kagami_ngx_runtimes "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlss.so.*"
+        "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlssd.so.*")
+    kagami_vendor_runtime(DLSS FILES ${kagami_ngx_runtimes} LICENSES "${KAGAMI_NGX_ROOT}/LICENSE.txt")
 endif()
 # External SDK only, like the one above. AMD ships FSR 4 as a signed Windows DLL.
 set(KAGAMI_FSR_SDK_ROOT "" CACHE PATH "Optional AMD FSR SDK root, 2.4.0 or later (Windows x86-64)")
@@ -56,6 +59,8 @@ if(KAGAMI_FSR_SDK_ROOT)
         "Directory containing amd_fidelityfx_upscaler_vk.dll")
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_FSR4=1
         "KAGAMI_FSR_RUNTIME_DIR=L\"${KAGAMI_FSR_RUNTIME_DIR}\"")
+    kagami_vendor_runtime(FSR FILES "${KAGAMI_FSR_RUNTIME_DIR}/amd_fidelityfx_upscaler_vk.dll"
+        LICENSES "${kagami_fsr_kit}/docs/license.md")
 endif()
 # External SDK only, like the ones above.
 set(KAGAMI_XESS_ROOT "" CACHE PATH "Optional Intel XeSS SDK root, 3.0.2 or later (Windows x86-64)")
@@ -68,6 +73,8 @@ if(KAGAMI_XESS_ROOT)
         "Directory containing libxess.dll")
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_XESS=1
         "KAGAMI_XESS_RUNTIME_DIR=L\"${KAGAMI_XESS_RUNTIME_DIR}\"")
+    kagami_vendor_runtime(XeSS FILES "${KAGAMI_XESS_RUNTIME_DIR}/libxess.dll"
+        LICENSES "${KAGAMI_XESS_ROOT}/LICENSE.txt" "${KAGAMI_XESS_ROOT}/third-party-programs.txt")
 endif()
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 # Jolt stays private: the public API exposes only kagami ids and POD descriptors.
