@@ -5,12 +5,15 @@
 //   kagami_diorama [--hdr] [--locale en|zh] [--input TRACK.json] [--validation off|core|sync|gpuav]
 //                  [--quality low|medium|high|ultra] [--scale SCALE] [--perf WIDTHxHEIGHT]
 //                  [--capture DIR --at SECONDS[,SECONDS...]] [--assets DIR] [--shaders DIR]
+//                  [--user-dir DIR]
 //
 // The assets are a kagami_cook output of assets/diorama (the kagami_diorama_assets target).
 // --input plays recorded input instead of the devices. --capture plays it offscreen, without
 // waiting for real time, and writes the frames at the given times as DIR/<seconds>.png, at native
 // resolution. --perf plays it offscreen at that output size, one tick per frame, and logs the frame
-// times. The render scale falls to hold 60 frames per second unless --scale fixes it.
+// times. The render scale falls to hold 60 frames per second unless --scale fixes it. The files of
+// the user lie in the directories of the platform, or below --user-dir; without a window only
+// there.
 #include "arguments.hpp"
 #include "frame_times.hpp"
 #include "input_track.hpp"
@@ -20,6 +23,7 @@
 #include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/log.hpp>
+#include <kagami/platform/directories.hpp>
 #include <kagami/platform/gamepad.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/platform/window.hpp>
@@ -57,6 +61,7 @@ using namespace kagami; // NOLINT(google-build-using-namespace): application ent
 constexpr double kLoadPerFrame = 0.008;
 constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
 constexpr platform::Extent kCaptureExtent{1280, 720};
+constexpr std::string_view kApplicationId = "dev.kagami.diorama";
 /// Holds 60 frames per second: the budget of the graphics queue leaves room for the spread of the
 /// frames (docs/rendering.md §7.3).
 constexpr float kFrameBudgetMs = 14.25F;
@@ -75,6 +80,7 @@ struct Options {
     std::optional<float> scale;
     std::string assets = KAGAMI_DIORAMA_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
+    std::string userDirectory;
 };
 
 /// Members in the order that destruction needs reversed.
@@ -100,9 +106,12 @@ struct Diorama {
     // Of the window.
     rhi::SwapchainHandle swapchain;
     std::unique_ptr<app::LoadingScreen> loading;
+    std::optional<float> progress; ///< Of the loading screen while it shows.
     std::unique_ptr<app::Sound> sound;
     std::unique_ptr<platform::Gamepads> gamepads;
     std::optional<runtime::SavedState> saved;
+    bool keepPipelines = false;
+    bool pipelinesReady = false;
     bool chinese = false;
 };
 
@@ -201,9 +210,36 @@ template <typename T, typename Out>
     return {};
 }
 
+/// The file of the pipeline cache, or empty for none.
+[[nodiscard]] std::string pipelineCachePath(const Options& options, bool windowed) {
+    if (!windowed && options.userDirectory.empty()) {
+        return {};
+    }
+    const auto user = platform::userDirectories(kApplicationId, options.userDirectory);
+    if (!user) {
+        logWarn("pipelines will not be kept: {}", user.error().message);
+        return {};
+    }
+    return (user->cache / "pipelines.bin").string();
+}
+
+/// Keeps the pipelines for the next start.
+void savePipelines(Diorama& game) {
+    if (!game.keepPipelines) {
+        return;
+    }
+    const rhi::PipelineCacheStats stats = game.device->pipelineCacheStats();
+    logInfo("pipelines: {} built, {} of them from the cache", stats.built, stats.hits);
+    if (auto saved = game.device->savePipelineCache(); !saved) {
+        logWarn("{}", saved.error().message);
+    }
+}
+
 [[nodiscard]] Result<std::unique_ptr<Diorama>> setUp(const Options& options) {
     auto game = std::make_unique<Diorama>();
     const bool windowed = options.capture.empty() && !options.perf;
+    const std::string cache = pipelineCachePath(options, windowed);
+    game->keepPipelines = !cache.empty();
     game->quality = options.quality;
     if (options.scale || !options.capture.empty()) {
         game->upscaling = renderer::Taau{.renderScale = options.scale.value_or(1.0F)};
@@ -235,6 +271,7 @@ template <typename T, typename Out>
                                  .validation = options.validation,
                                  .presentation = windowed,
                                  .jobs = game->jobs.get(),
+                                 .pipelineCachePath = cache,
                                  // The levels are small, so targets for 4K fit 8 GB cards too.
                                  .memoryBudgets = rhi::k12GbMemoryBudgets}),
                             game->device);
@@ -327,7 +364,7 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
             return false;
         }
         // Behind the loading screen, the old level has nothing left to click or to restore.
-        if (!game.levels.progress() && !handleKey(game, event)) {
+        if (!game.progress && !handleKey(game, event)) {
             game.ui->push(*game.mapper, event);
         }
     }
@@ -394,9 +431,9 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
                                      renderer::drtPreset(preset, renderer::DrtLook::Aces,
                                                          display.peakNits, display.primaries)};
     Result<void> rendered;
-    if (const std::optional<float> progress = game.levels.progress()) {
+    if (game.progress) {
         target.scene3d = false;
-        target.overlay = game.loading->build(*progress, info.extent);
+        target.overlay = game.loading->build(*game.progress, info.extent);
         rendered = game.renderer->renderFrame({}, target);
     } else {
         rendered = renderWorld(game, target, game.window->contentScale(), sinceLastFrame);
@@ -405,6 +442,29 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
         return rendered;
     }
     return game.device->present(game.swapchain);
+}
+
+/// Loads the level that was asked for, and shows the loading screen until it and the pipelines are
+/// there. The first start builds the pipelines, which takes seconds.
+[[nodiscard]] Result<void> load(Diorama& game) {
+    game.levels.update(*game.world, *game.assets, *game.renderer, kLoadPerFrame);
+    game.progress = game.levels.progress();
+    if (game.pipelinesReady) {
+        return {};
+    }
+    const auto pipelines = game.renderer->pipelineProgress();
+    if (!pipelines) {
+        return std::unexpected(pipelines.error());
+    }
+    if (pipelines->done()) {
+        game.pipelinesReady = true;
+        savePipelines(game);
+        return {};
+    }
+    game.progress =
+        std::min(game.progress.value_or(1.0F),
+                 static_cast<float>(pipelines->ready) / static_cast<float>(pipelines->total));
+    return {};
 }
 
 [[nodiscard]] Result<void> play(Diorama& game) {
@@ -419,9 +479,13 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         const std::uint64_t sinceLastFrame = now - std::exchange(last, now);
-        game.levels.update(*game.world, *game.assets, *game.renderer, kLoadPerFrame);
-        game.world->advance(sinceLastFrame,
-                            [&](std::uint64_t untilNow) { applyInput(game, now - untilNow); });
+        if (auto loaded = load(game); !loaded) {
+            return loaded;
+        }
+        if (!game.progress) {
+            game.world->advance(sinceLastFrame,
+                                [&](std::uint64_t untilNow) { applyInput(game, now - untilNow); });
+        }
         auto frame = game.assets->loadPrefabs(*game.renderer, *game.library).and_then([&] {
             return windowFrame(game, sinceLastFrame);
         });
@@ -567,7 +631,10 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
     if (name == "--assets") {
         return &options.assets;
     }
-    return name == "--shaders" ? &options.shaders : nullptr;
+    if (name == "--shaders") {
+        return &options.shaders;
+    }
+    return name == "--user-dir" ? &options.userDirectory : nullptr;
 }
 
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
@@ -614,6 +681,13 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
     return options;
 }
 
+[[nodiscard]] Result<void> run(Diorama& game, const Options& options) {
+    if (options.perf) {
+        return measure(game, *options.perf, game.track ? game.track->ticks() : 0);
+    }
+    return options.capture.empty() ? play(game) : capture(game, options);
+}
+
 } // namespace
 
 // NOLINTNEXTLINE(bugprone-exception-escape): only std::bad_alloc can escape, which terminates.
@@ -626,10 +700,7 @@ int main(int argc, char** argv) {
     }
     const auto result =
         setUp(*options).and_then([&](const std::unique_ptr<Diorama>& game) -> Result<void> {
-            if (options->perf) {
-                return measure(*game, *options->perf, game->track ? game->track->ticks() : 0);
-            }
-            return options->capture.empty() ? play(*game) : capture(*game, *options);
+            return run(*game, *options).transform([&] { savePipelines(*game); });
         });
     if (!result) {
         logError("{}", result.error().message);

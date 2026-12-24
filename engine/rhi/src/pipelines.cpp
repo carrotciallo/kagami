@@ -4,7 +4,6 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
-#include <kagami/platform/system.hpp>
 
 #include <format>
 #include <memory>
@@ -76,54 +75,15 @@ constexpr auto kWriteAllComponents = VkColorComponentFlags{VK_COLOR_COMPONENT_R_
     return state;
 }
 
+/// Asks how the driver came by a pipeline: `out` lives until the pipeline is created.
+[[nodiscard]] VkPipelineCreationFeedbackCreateInfo feedbackTo(VkPipelineCreationFeedback& out,
+                                                              const void* next) {
+    return {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
+            .pNext = next,
+            .pPipelineCreationFeedback = &out};
+}
+
 } // namespace
-
-Result<void> Device::Impl::loadPipelineCache() {
-    std::vector<std::byte> initial;
-    if (!pipelineCachePath.empty()) {
-        if (auto bytes = platform::readFile(pipelineCachePath)) {
-            initial = std::move(*bytes);
-        }
-    }
-    // Vulkan validates the header (vendor, device, pipelineCacheUUID) and ignores stale data.
-    const VkPipelineCacheCreateInfo info{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
-        .initialDataSize = initial.size(),
-        .pInitialData = initial.empty() ? nullptr : initial.data(),
-    };
-    if (const VkResult result = vkCreatePipelineCache(device, &info, nullptr, &pipelineCache);
-        result != VK_SUCCESS) {
-        return std::unexpected(vk::makeVkError(result, "vkCreatePipelineCache"));
-    }
-    return {};
-}
-
-Result<void> Device::savePipelineCache() {
-    Impl& d = *impl_;
-    if (auto lost = d.lostError()) {
-        return std::unexpected(*lost);
-    }
-    if (d.pipelineCachePath.empty()) {
-        return makeError(ErrorCode::InvalidArgument, "no pipeline cache path configured");
-    }
-    std::size_t size = 0;
-    if (const VkResult result = vkGetPipelineCacheData(d.device, d.pipelineCache, &size, nullptr);
-        result != VK_SUCCESS) {
-        return std::unexpected(d.fail(result, "vkGetPipelineCacheData"));
-    }
-    std::vector<std::byte> data(size);
-    if (const VkResult result =
-            vkGetPipelineCacheData(d.device, d.pipelineCache, &size, data.data());
-        result != VK_SUCCESS && result != VK_INCOMPLETE) {
-        return std::unexpected(d.fail(result, "vkGetPipelineCacheData"));
-    }
-    data.resize(size);
-    if (const auto written = platform::writeFileAtomic(d.pipelineCachePath, data); !written) {
-        return makeError(ErrorCode::Io,
-                         std::format("cannot write pipeline cache '{}'", d.pipelineCachePath));
-    }
-    return {};
-}
 
 std::unique_lock<std::mutex> Device::Impl::lockPipelineBuild() {
     // Driver compilation of instrumented shaders can use several GiB per pipeline (#44).
@@ -152,8 +112,11 @@ Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc&
     if (fixedSubgroup) {
         stageFlags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     }
+    VkPipelineCreationFeedback feedback{};
+    const VkPipelineCreationFeedbackCreateInfo feedbackInfo = feedbackTo(feedback, nullptr);
     const VkComputePipelineCreateInfo info{
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .pNext = &feedbackInfo,
         .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                   .pNext = fixedSubgroup ? &subgroupSize : nullptr,
                   .flags = stageFlags,
@@ -168,6 +131,7 @@ Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc&
         result != VK_SUCCESS) {
         return std::unexpected(vk::makeVkError(result, "vkCreateComputePipelines"));
     }
+    countPipeline(feedback);
     setDebugName(VK_OBJECT_TYPE_PIPELINE, pipeline, pipelineDesc.debugName);
     return pipeline;
 }
@@ -265,9 +229,11 @@ Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipel
         .dynamicStateCount = pipelineDesc.dynamicCullMode ? 3U : 2U,
         .pDynamicStates = dynamicStates.data(),
     };
+    VkPipelineCreationFeedback feedback{};
+    const VkPipelineCreationFeedbackCreateInfo feedbackInfo = feedbackTo(feedback, &rendering);
     const VkGraphicsPipelineCreateInfo info{
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .pNext = &rendering,
+        .pNext = &feedbackInfo,
         .stageCount = static_cast<std::uint32_t>(stages.size()),
         .pStages = stages.data(),
         .pViewportState = &viewport,
@@ -284,6 +250,7 @@ Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipel
         result != VK_SUCCESS) {
         return std::unexpected(vk::makeVkError(result, "vkCreateGraphicsPipelines"));
     }
+    countPipeline(feedback);
     setDebugName(VK_OBJECT_TYPE_PIPELINE, pipeline, pipelineDesc.debugName);
     return pipeline;
 }

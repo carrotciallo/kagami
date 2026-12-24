@@ -244,7 +244,7 @@ endif()
 
 # --- rhi -----------------------------------------------------------------------------------------
 
-# White-box tests of the Vulkan-free queue selection in engine/rhi/src.
+# White-box tests of the Vulkan-free parts of engine/rhi/src.
 add_executable(kagami_rhi_unit_tests rhi/rhi_unit_test.cpp)
 target_link_libraries(kagami_rhi_unit_tests PRIVATE kagami::rhi doctest::doctest_with_main)
 target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/rhi/src")

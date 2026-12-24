@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // GPU-free RHI tests: logical-queue mapping (Charter §7.2), the capability refusal report
-// (Charter §7.1) and the POD types shared with Vulkan. White-box: includes the Vulkan-free
-// engine/rhi/src/queue_selection.hpp.
+// (Charter §7.1), the pipeline cache file (docs/shipping.md §5) and the POD types shared with
+// Vulkan. White-box: includes Vulkan-free headers of engine/rhi/src.
 
+#include "pipeline_cache.hpp"
 #include "queue_selection.hpp"
 
 #include <kagami/rhi/types.hpp>
@@ -10,9 +11,12 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <ostream> // doctest stringifies std::string_view through operator<<
+#include <span>
+#include <vector>
 
 namespace rhi = kagami::rhi;
 using rhi::detail::QueueFamilyDesc;
@@ -157,4 +161,33 @@ TEST_CASE("Swapchain encodings fall back along HDR10, scRGB, SDR unless forced")
     CHECK((selectEncoding(DisplayEncoding::Scrgb, true, all) == DisplayEncoding::Scrgb));
     CHECK_FALSE(selectEncoding(DisplayEncoding::Hdr10, true, noHdr10).has_value());
     CHECK_FALSE(selectEncoding(DisplayEncoding::Scrgb, true, sdrOnly).has_value());
+}
+
+TEST_CASE("A pipeline cache file is read back only whole and by the driver that wrote it") {
+    using rhi::detail::packPipelineCache;
+    using rhi::detail::PipelineCacheKey;
+    using rhi::detail::unpackPipelineCache;
+    const PipelineCacheKey key{
+        .vendorId = 0x1002, .deviceId = 0x744C, .driverVersion = 7, .cacheUuid = {1, 2, 3}};
+    const std::array data{std::byte{10}, std::byte{20}, std::byte{30}, std::byte{40}};
+    const std::vector<std::byte> file = packPipelineCache(key, data);
+    CHECK(std::ranges::equal(unpackPipelineCache(key, file), data));
+
+    PipelineCacheKey other = key;
+    other.driverVersion = 8;
+    CHECK(unpackPipelineCache(other, file).empty());
+    other = key;
+    other.cacheUuid.back() = 1;
+    CHECK(unpackPipelineCache(other, file).empty());
+
+    for (std::size_t size = 0; size < file.size(); ++size) {
+        CAPTURE(size);
+        CHECK(unpackPipelineCache(key, std::span(file).first(size)).empty());
+        std::vector<std::byte> damaged = file;
+        damaged.at(size) ^= std::byte{1};
+        CHECK(unpackPipelineCache(key, damaged).empty());
+    }
+    std::vector<std::byte> longer = file;
+    longer.push_back(std::byte{0});
+    CHECK(unpackPipelineCache(key, longer).empty());
 }
