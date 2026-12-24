@@ -46,11 +46,11 @@ Timeline intro() {
                           .animations = {{.time = 0.5F, .action = TimelineClip{.clip = "run"}}}});
     out.tracks.push_back({.entity = "dancer",
                           .animations = {{.time = 0.5F, .action = TimelineState{.state = "Hit"}}}});
-    out.tracks.push_back(
-        {.entity = "wide",
-         .placements = {{.time = 0.0F, .position = Vec3d{0.0, 1.0, 8.0}},
-                        {.time = 2.0F, .position = Vec3d{4.0, 1.0, 8.0}}},
-         .lenses = {{.time = 0.0F, .verticalFov = 1.0F}, {.time = 2.0F, .verticalFov = 0.5F}}});
+    out.tracks.push_back({.entity = "wide",
+                          .placements = {{.time = 0.0F, .position = Vec3d{0.0, 1.0, 8.0}},
+                                         {.time = 2.0F, .position = Vec3d{4.0, 1.0, 8.0}}},
+                          .lenses = {{.time = 0.0F, .verticalFov = 1.0F, .focusDistance = 0.1F},
+                                     {.time = 2.0F, .verticalFov = 0.5F, .focusDistance = 0.1F}}});
     return out;
 }
 
@@ -139,6 +139,19 @@ struct Stage {
 };
 
 } // namespace
+
+TEST_CASE("a lens track stops at the closest focus of its camera") {
+    Stage stage;
+    REQUIRE(stage.world.apply(SetVirtualCamera{
+        .entity = stage.wide, .camera = {.active = 0, .focalLength = 0.5F, .fNumber = 2.0F}}));
+    stage.set(0.0, 1.0F);
+    stage.run(30);
+    const auto& wide = *stage.world.registry().get<VirtualCamera>(stage.wide);
+    CHECK(wide.verticalFov < 1.0F);
+    CHECK(wide.focusDistance > wide.focalLength);
+    CHECK(wide.focusDistance < 0.51F);
+    CHECK(World::create(stage.world.snapshot(), nullptr, stage.library.get()).has_value());
+}
 
 TEST_CASE("a sequence places, animates, sounds and sends, then ends") {
     Stage stage;

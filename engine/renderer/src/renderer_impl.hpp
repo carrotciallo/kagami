@@ -117,6 +117,8 @@ struct FrameIds {
     rg::TextureId ui; ///< UIColorAndAlpha; invalid without an overlay.
     rg::TextureId target;
     rg::BufferId readback;
+    rg::BufferId exposureHistogram; ///< This frame exports a histogram to the host.
+    rg::BufferId acousticSamples;   ///< This frame exports acoustics samples to the host.
     rg::BufferId tlasScratch;
     rg::BufferId blasScratch;
     rg::BufferId posedScratch;
@@ -176,7 +178,7 @@ struct Renderer::Impl {
         bool hdr = false;
         rhi::BufferHandle buffer;
     };
-    std::vector<AcesBuffer> aces;       ///< Created on first use by acesParams().
+    std::vector<AcesBuffer> aces;       ///< Bounded, last used last (display.cpp).
     detail::ExposureState autoExposure; ///< exposure.cpp
     detail::AcousticState acoustics;    ///< acoustics.cpp
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts

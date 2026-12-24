@@ -77,5 +77,11 @@ TEST_CASE("Sequence rejects out-of-range fps and camera fields") {
                 "24",
                 R"({"position":[0,0,0],"rotation":[0,0,0,1],"verticalFov":1,"focalLength":0.05,"focusDistance":4,"fNumber":0,"shutterAngle":0,"ev100":7,"tiltShift":[2,0]})"))
             .has_value());
+    CHECK_FALSE(
+        kagami::mirror0::parseSequence(
+            make(
+                "24",
+                R"({"position":[0,0,0],"rotation":[0,0,0,1],"verticalFov":1,"focalLength":0.05,"focusDistance":0.05,"fNumber":2,"shutterAngle":0,"ev100":7})"))
+            .has_value());
 }
 } // namespace

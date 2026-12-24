@@ -107,7 +107,7 @@ float3 indirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
 
 float3 particleLight(FrameConstants* frame, float3 p, float3 n, uint index)
 {
-    Random random = Random(uint2(index, 0), frame.frameIndex, 13);
+    Random random = Random(uint2(index, 0), frame.frameIndex, kRandomParticles);
     float3 light = float3(0.0);
     if (directLightingOn(frame))
     {

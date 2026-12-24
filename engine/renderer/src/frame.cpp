@@ -492,6 +492,17 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
         rrActive = false;
         return r;
     }
+    // A declared pass does not write anything when the frame fails before submission.
+    if (ids.exposureHistogram.isValid()) {
+        autoExposure.written[slotIndex] = autoExposure.generation;
+    }
+    if (ids.acousticSamples.isValid()) {
+        auto& traced = acoustics.slots.at(slotIndex);
+        traced.generation = acoustics.generation;
+        traced.frame = device->frameIndex();
+        acoustics.pathsGeneration = acoustics.generation;
+        acoustics.pathsOrigin = frame.camera.position;
+    }
     return {};
 }
 

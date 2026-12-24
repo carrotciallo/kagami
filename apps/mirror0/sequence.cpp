@@ -107,6 +107,10 @@ template <std::size_t N>
         return makeError(ErrorCode::InvalidArgument,
                          path + ".fNumber: expected zero or at least 0.5");
     }
+    if (c.fNumber > 0.0F && c.focusDistance < c.focalLength * renderer::kMinFocusRatio) {
+        return makeError(ErrorCode::InvalidArgument,
+                         path + ".focusDistance: expected at least 1.01 focalLength");
+    }
     if (const yyjson_val* blades = yyjson_obj_get(v, "bladeCount")) {
         const auto count = yyjson_get_uint(blades);
         if (!yyjson_is_uint(blades) || (count != 0 && (count < 3 || count > 16))) {

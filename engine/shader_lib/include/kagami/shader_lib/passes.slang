@@ -36,6 +36,26 @@ static const uint kLookAgx = 1u;
 static const uint kExposureBins = 128u;
 static const float kExposureMinEv = -8.0;
 static const float kExposureMaxEv = 20.0;
+static const uint kRandomAcoustics = 0u;
+static const uint kRandomDiCandidates = 1u;
+static const uint kRandomReference = 2u;
+static const uint kRandomDiReuse = 3u;
+static const uint kRandomDiPresample = 4u;
+static const uint kRandomDiTile = 5u;
+static const uint kRandomCacheUpdate = 6u;
+static const uint kRandomGiTrace = 7u;
+static const uint kRandomSpecTrace = 8u;
+static const uint kRandomFroxelFog = 9u;
+static const uint kRandomParticles = 10u;
+static const uint kRandomDenoise = 11u;
+static const uint kRandomTranslucentResolve = 12u;
+static const uint kRandomSubsurface = 13u;
+static const uint kRandomCacheResolve = 14u;
+static const uint kRandomToonVisibility = 15u;
+static const uint kRandomTranslucentBlend = 16u;
+static const uint kRandomDenoisePreBlur = 17u;
+static const uint kRandomGiUpsample = 18u;
+static const uint kRandomToonTemporal = 19u;
 
 struct OcclusionParams
 {

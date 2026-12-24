@@ -50,7 +50,7 @@ void subsurfaceMain(uint3 id : SV_DispatchThreadID)
     bool direct = (frame.flags & kFrameDirectLighting) != 0;
     bool indirect = (frame.flags & kFrameIndirectLighting) != 0;
 
-    Random random = Random(id.xy, frame.frameIndex, 13);
+    Random random = Random(id.xy, frame.frameIndex, kRandomSubsurface);
     SubsurfaceFrame f = subsurfaceFrame(position, normal, meanFreePath, baseColor, instance);
     float3 light = float3(0.0);
     for (uint i = 0; i < kSubsurfaceProbes; ++i)

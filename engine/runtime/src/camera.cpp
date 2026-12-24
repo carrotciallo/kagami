@@ -7,6 +7,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/renderer/renderer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -196,19 +197,25 @@ Result<void> validateCameraRig(const Registry& registry, Entity self, const Came
     return {};
 }
 
+float focusInReach(float distance, float focalLength, float fNumber) {
+    return fNumber > 0.0F ? std::max(distance, focalLength * renderer::kMinFocusRatio) : distance;
+}
+
 Camera blend(const Camera& from, const Camera& to, double t) {
     const auto f = static_cast<float>(t);
     // Blur grows with the diameter of the aperture, and 0 stands for a pinhole.
     const auto aperture = [](float fNumber) { return fNumber > 0.0F ? 1.0F / fNumber : 0.0F; };
     const float open = std::lerp(aperture(from.fNumber), aperture(to.fNumber), f);
+    const float fNumber = open > 0.0F ? 1.0F / open : 0.0F;
+    const float focalLength = std::lerp(from.focalLength, to.focalLength, f);
+    const float focus = 1.0F / std::lerp(1.0F / from.focusDistance, 1.0F / to.focusDistance, f);
     return {.position = lerp(from.position, to.position, t),
             .rotation = nlerp(from.rotation, to.rotation, f),
             .verticalFov = std::lerp(from.verticalFov, to.verticalFov, f),
             .ev100 = std::lerp(from.ev100, to.ev100, f),
-            .focalLength = std::lerp(from.focalLength, to.focalLength, f),
-            .fNumber = open > 0.0F ? 1.0F / open : 0.0F,
-            .focusDistance =
-                1.0F / std::lerp(1.0F / from.focusDistance, 1.0F / to.focusDistance, f),
+            .focalLength = focalLength,
+            .fNumber = fNumber,
+            .focusDistance = focusInReach(focus, focalLength, fNumber),
             .shutterAngle = std::lerp(from.shutterAngle, to.shutterAngle, f),
             .bladeCount = to.bladeCount,
             .tiltShift = {std::lerp(from.tiltShift.x, to.tiltShift.x, f),

@@ -178,7 +178,7 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     {
         return;
     }
-    Random random = Random(pixel, frame.frameIndex, 7 + (gParams.ray << 8));
+    Random random = Random(pixel, frame.frameIndex, kRandomGiTrace + (gParams.ray << 8u));
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
     GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gParams.cacheStaging, random);
@@ -213,7 +213,7 @@ void giTraceSparse<let kGlass : bool>(uint2 cell)
         gSparse.samples[index] = s;
         return;
     }
-    Random random = Random(pixel, frame.frameIndex, 7);
+    Random random = Random(pixel, frame.frameIndex, kRandomGiTrace);
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
     GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gSparse.cacheStaging, random);

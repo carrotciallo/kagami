@@ -73,6 +73,31 @@ inline constexpr std::uint32_t kExposureBins = 128U;
 inline constexpr float kExposureMinEv = -8.0F;
 inline constexpr float kExposureMaxEv = 20.0F;
 
+/// Independent shader PRNG domains, one per use. The low eight bits identify the stream; GI uses the higher ones for the ray within the pixel.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class RandomStream : std::uint32_t {
+    Acoustics = 0,
+    DiCandidates = 1,
+    Reference = 2,
+    DiReuse = 3,
+    DiPresample = 4,
+    DiTile = 5,
+    CacheUpdate = 6,
+    GiTrace = 7,
+    SpecTrace = 8,
+    FroxelFog = 9,
+    Particles = 10,
+    Denoise = 11,
+    TranslucentResolve = 12,
+    Subsurface = 13,
+    CacheResolve = 14,
+    ToonVisibility = 15,
+    TranslucentBlend = 16,
+    DenoisePreBlur = 17,
+    GiUpsample = 18,
+    ToonTemporal = 19,
+};
+
 /// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.
 struct OcclusionParams {
     DeviceAddress visibility; ///< Persistent visibility words: per instance one word (0 or 1), then one bit per meshlet.
@@ -1232,6 +1257,30 @@ static_assert(offsetof(AcousticsParams, restart) == 52);
 static_assert(sizeof(AcousticsParams) <= kPushConstantSize);
 
 namespace reflection {
+
+inline constexpr std::array<reflect::EnumValue, 20> kRandomStreamValues{{
+    {.name = "Acoustics", .value = 0},
+    {.name = "DiCandidates", .value = 1},
+    {.name = "Reference", .value = 2},
+    {.name = "DiReuse", .value = 3},
+    {.name = "DiPresample", .value = 4},
+    {.name = "DiTile", .value = 5},
+    {.name = "CacheUpdate", .value = 6},
+    {.name = "GiTrace", .value = 7},
+    {.name = "SpecTrace", .value = 8},
+    {.name = "FroxelFog", .value = 9},
+    {.name = "Particles", .value = 10},
+    {.name = "Denoise", .value = 11},
+    {.name = "TranslucentResolve", .value = 12},
+    {.name = "Subsurface", .value = 13},
+    {.name = "CacheResolve", .value = 14},
+    {.name = "ToonVisibility", .value = 15},
+    {.name = "TranslucentBlend", .value = 16},
+    {.name = "DenoisePreBlur", .value = 17},
+    {.name = "GiUpsample", .value = 18},
+    {.name = "ToonTemporal", .value = 19},
+}};
+inline constexpr reflect::EnumInfo kRandomStreamEnum{.name = "RandomStream", .values = kRandomStreamValues};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kOcclusionParamsFields{{
     {.name = "visibility", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

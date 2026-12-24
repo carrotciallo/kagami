@@ -418,7 +418,10 @@ Result<void> validateCamera(const Camera& camera) {
     const bool lens =
         finite(camera.focalLength) && camera.focalLength > 0.0F && finite(camera.fNumber) &&
         (camera.fNumber == 0.0F || camera.fNumber >= 0.5F) && finite(camera.focusDistance) &&
-        camera.focusDistance > 0.0F && finite(camera.shutterAngle) && camera.shutterAngle >= 0.0F &&
+        camera.focusDistance > 0.0F &&
+        camera.focusDistance ==
+            focusInReach(camera.focusDistance, camera.focalLength, camera.fNumber) &&
+        finite(camera.shutterAngle) && camera.shutterAngle >= 0.0F &&
         camera.shutterAngle <= 2.0F * kPi &&
         (camera.bladeCount == 0 || (camera.bladeCount >= 3 && camera.bladeCount <= kMaxBlades)) &&
         tilt(camera.tiltShift.x) && tilt(camera.tiltShift.y);
@@ -430,7 +433,8 @@ Result<void> validateCamera(const Camera& camera) {
         return makeError(
             ErrorCode::InvalidArgument,
             "camera needs 0 < fov < pi, EV100 in [-30, 30], focalLength > 0, fNumber 0 "
-            "or >= 0.5, focusDistance > 0, shutterAngle in [0, 2pi], bladeCount 0 or "
+            "or >= 0.5, focusDistance > 0 and with an fNumber at least 1.01 focalLength, "
+            "shutterAngle in [0, 2pi], bladeCount 0 or "
             "3..16 and |tiltShift| < pi/2");
     }
     return {};

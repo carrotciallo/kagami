@@ -2460,9 +2460,10 @@ default except exposure, and every effect is quality-gated.
 | Motion blur | `Camera` `shutterAngle` > 0 (radians of the frame period; 0, the default, disables it). Four passes (`motion_blur.slang`, `post.cpp`) after DoF: `motion_prepare` (native blur vector = internal motion × `shutterAngle / 2π`, at most 40 px, the sky reprojecting its view direction; Rgba16Float with the inverse distance), `motion_tiles` (longest vector per 20 px tile, one workgroup each), `motion_blur` (mean of 8 dithered samples along the longest vector of the 3×3 tiles: a sample in front whose motion sweeps over the pixel, or behind and uncovered by the pixel's motion, shows its color, otherwise the pixel's own, which is an energy-preserving box filter for moving objects over a still background) and `motion_resolve` (copies the result back). Both skip pixels whose neighborhood moves under half a pixel, so a static scene is bit-identical. About 0.15 ms at 1440p on a static frame and 0.5 ms when everything moves (RX 7900 XT, `kagami_mirror0 --perf`) |
 
 `Camera` (schema v8) and `CameraDesc` carry `focalLength` (meters; with `verticalFov` it sets the
-sensor height), `fNumber` (0 is a pinhole), `focusDistance` (meters), `shutterAngle` (radians of
-the frame period, 0..2π), `bladeCount` (0 round, or 3..16) and `tiltShift` (focus-plane pitch and
-yaw, radians). Their defaults disable DoF and motion blur. The Mirror-0 fly camera moves the view
+sensor height), `fNumber` (0 is a pinhole), `focusDistance` (meters; with an `fNumber` at least
+1.01 `focalLength`, where camera blends and `lens` keys stop), `shutterAngle` (radians of the
+frame period, 0..2π), `bladeCount` (0 round, or 3..16) and `tiltShift` (focus-plane pitch and yaw,
+radians). Their defaults disable DoF and motion blur. The Mirror-0 fly camera moves the view
 and takes the lens and shutter from the scene.
 
 **Gates**:

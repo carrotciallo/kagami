@@ -124,8 +124,10 @@ void detail::AcousticState::accumulate(
 
 void Renderer::Impl::updateAcoustics(std::uint32_t slotIndex) {
     detail::AcousticState::Slot& slot = acoustics.slots.at(slotIndex);
+    // The public accessor may run after submission, before this slot's next beginFrame wait.
     // Results of frames before the latest reset describe a scene that is gone.
-    if (std::exchange(slot.generation, 0) != acoustics.generation) {
+    if (slot.frame == device->frameIndex() ||
+        std::exchange(slot.generation, 0) != acoustics.generation) {
         return;
     }
     std::array<gpu::AcousticSample, gpu::kAcousticSamples> samples{};
@@ -180,7 +182,6 @@ Result<void> Renderer::Impl::declareAcoustics(const FrameDesc& frame, std::uint3
     std::memcpy(device->mappedBytes(slot.sources).data(), records.data(), sizeof(records));
 
     const Vec3 moved = toCameraRelative(frame.camera.position, acoustics.pathsOrigin);
-    slot.origin = frame.camera.position;
     slot.params = {
         .frame = frameAddress,
         .sources = device->bufferAddress(slot.sources),
@@ -203,9 +204,6 @@ Result<void> Renderer::Impl::declareAcoustics(const FrameDesc& frame, std::uint3
     auto pass = graph.addPass(
         "acoustics", rhi::QueueType::AsyncCompute, [this, slotIndex](rg::PassContext& c) {
             const detail::AcousticState::Slot& traced = acoustics.slots.at(slotIndex);
-            // Not before: a frame that does not fit is declared again.
-            acoustics.pathsGeneration = acoustics.generation;
-            acoustics.pathsOrigin = traced.origin;
             c.commands().bindPipeline(pipelines.acousticsDirect);
             c.commands().pushConstants(traced.params);
             constexpr std::uint32_t kDirectGroup = 8;
@@ -223,7 +221,7 @@ Result<void> Renderer::Impl::declareAcoustics(const FrameDesc& frame, std::uint3
     graph.exportBuffer(samples, rg::ResourceState{.access = rg::Access::HostRead,
                                                   .queue = rhi::QueueType::AsyncCompute});
     graph.exportBuffer(paths, kKept);
-    slot.generation = acoustics.generation;
+    ids.acousticSamples = samples;
     return {};
 }
 

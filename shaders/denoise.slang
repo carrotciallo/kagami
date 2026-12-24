@@ -131,7 +131,7 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
                           ? sqrt(max(moments.y - moments.x * moments.x, 0.0) / samples) + 0.02 * history + 1e-6
                           : sqrt(max(d.moments.y - d.moments.x * d.moments.x, 0.0)) + 0.1 * d.moments.x + 1e-6;
     // A per-pixel, per-frame rotation turns the fixed pattern into noise the history averages out.
-    Random random = Random(pixel, frame.frameIndex, 37);
+    Random random = Random(pixel, frame.frameIndex, kRandomDenoisePreBlur);
     float angle = random.next() * 6.2831853;
     float2 direction = float2(cos(angle), sin(angle));
     // Taps lie in the tangent plane, so a grazing surface is not blurred along its depth.
@@ -397,7 +397,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     fastIn *= float4(r, 1.0, r, 1.0);
     float guide = diffuseHistory.a > 0.0 ? luminance(diffuseHistory.rgb) * r : 0.0;
     preBlur(p, current, id.xy, diffuseHistory.a, guide, momentsIn.xy, diffuseInput);
-    Random random = Random(id.xy, frame.frameIndex, 11);
+    Random random = Random(id.xy, frame.frameIndex, kRandomDenoise);
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
     float lengthScale = all(frame.extent == frame.prevInternalExtent) ? 1.0 : 0.5;
     bool dynamic = gStorageTextures[p.dynamic][id.xy].x > 0.0;

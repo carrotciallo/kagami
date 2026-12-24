@@ -159,7 +159,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
 {
     FrameConstants* frame = gAcoustics.frame;
     AcousticSample* samples = gAcoustics.samples + kMaxAcousticSources * kAcousticPoints + thread * kAcousticBounces;
-    Random random = Random(uint2(thread, 0), gAcoustics.seed, 0);
+    Random random = Random(uint2(thread, 0), gAcoustics.seed, kRandomAcoustics);
     AcousticPath path = gAcoustics.paths[thread];
     path.origin -= gAcoustics.moved;
     bool ended = gAcoustics.restart != 0 || all(path.direction == 0.0);

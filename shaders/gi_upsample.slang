@@ -63,7 +63,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
         offsets[3] = int2(side, down);
     }
     BsdfLobes gi = indirectLobes(r);
-    Random random = Random(id.xy, frame.frameIndex, 41);
+    Random random = Random(id.xy, frame.frameIndex, kRandomGiUpsample);
     float depth = length(r.position);
     float3 diffuse = float3(0.0);
     float3 specular = float3(0.0);
@@ -89,7 +89,6 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
         bool similar = abs(length(there) - depth) < kDiDepthThreshold * depth &&
                        dot(r.material.normal, normal) > kDiNormalThreshold;
         float w = (similar ? 1.0 : kGiDissimilarWeight) / (1.0 + dot(d, d));
-        weights += w;
         uint c = uint(cell.y) * cells.x + uint(cell.x);
         GiSample s = gSparse.samples[c];
         bool hit = s.weight > 0.0;
@@ -110,6 +109,8 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
             l /= reach;
             radiance = fogBetween(frame, r.position, s.position, radiance, random.next()) * (s.weight * to);
         }
+        // Only a rejected reconnection is absent; valid black samples still count.
+        weights += w;
         if (all(radiance <= 0.0) || (dot(l, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)))
         {
             continue;

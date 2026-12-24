@@ -19,6 +19,6 @@ void diPresampleMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    Random random = Random(uint2(id.x % kDiTileSize, id.x / kDiTileSize), gParams.frame.frameIndex, 4);
+    Random random = Random(uint2(id.x % kDiTileSize, id.x / kDiTileSize), gParams.frame.frameIndex, kRandomDiPresample);
     gParams.tiles[id.x] = presampleLight(gParams.frame, float3(random.next(), random.next2()));
 }

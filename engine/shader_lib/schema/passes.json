@@ -158,6 +158,19 @@
       "value": 20.0
     }
   ],
+  "enums": [
+    {"name": "RandomStream", "slang_prefix": "kRandom",
+     "doc": "Independent shader PRNG domains, one per use. The low eight bits identify the stream; GI uses the higher ones for the ray within the pixel.",
+     "values": [
+       {"name": "Acoustics"}, {"name": "DiCandidates"}, {"name": "Reference"},
+       {"name": "DiReuse"}, {"name": "DiPresample"}, {"name": "DiTile"},
+       {"name": "CacheUpdate"}, {"name": "GiTrace"}, {"name": "SpecTrace"},
+       {"name": "FroxelFog"}, {"name": "Particles"}, {"name": "Denoise"},
+       {"name": "TranslucentResolve"}, {"name": "Subsurface"}, {"name": "CacheResolve"},
+       {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
+       {"name": "DenoisePreBlur"}, {"name": "GiUpsample"}, {"name": "ToonTemporal"}
+     ]}
+  ],
   "structs": [
     {
       "name": "OcclusionParams",

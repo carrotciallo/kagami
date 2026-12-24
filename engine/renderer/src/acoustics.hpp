@@ -20,9 +20,9 @@ struct AcousticState {
         rhi::BufferHandle samples;              ///< Host-readable AcousticSample records.
         std::vector<AcousticSourceDesc> traced; ///< What the frame in this slot traces.
         gpu::AcousticsParams params{};
-        Vec3d origin;                 ///< Camera of that frame.
         float seconds = 0.0F;         ///< FrameDesc::deltaSeconds of that frame.
-        std::uint64_t generation = 0; ///< Of that frame; 0: nothing pending.
+        std::uint64_t generation = 0; ///< Reset generation of the submitted frame; 0: none.
+        std::uint64_t frame = 0;      ///< Frame that submitted these samples.
     };
     std::array<Slot, rhi::kFramesInFlight> slots;
     std::uint64_t generation = 1; ///< Incremented by resetHistory.

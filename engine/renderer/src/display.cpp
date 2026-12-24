@@ -5,9 +5,16 @@
 #include "renderer_impl.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace kagami::renderer {
+namespace {
+
+/// SDR and the HDR presets; one more display transform costs a new fit when it is back.
+constexpr std::size_t kMaxAcesBuffers = 8;
+
+} // namespace
 
 DisplayTransform drtPreset(DrtPreset preset, DrtLook look, double displayPeakNits,
                            const std::optional<color::RgbColorSpace>& displayPrimaries) {
@@ -41,7 +48,8 @@ Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transfo
                entry.hdr == hdr;
     });
     if (found != aces.end()) {
-        return device->bufferAddress(found->buffer);
+        std::rotate(found, found + 1, aces.end());
+        return device->bufferAddress(aces.back().buffer);
     }
     auto buffer = device->createBuffer(rhi::BufferDesc{.size = sizeof(gpu::AcesParams),
                                                        .usage = rhi::BufferUsage::Storage,
@@ -55,6 +63,10 @@ Result<std::uint64_t> Renderer::Impl::acesParams(const DisplayTransform& transfo
     const gpu::AcesParams params = detail::makeAcesParams(transform.peakNits, transform.limiting,
                                                           hdr ? color::kRec2020 : color::kRec709);
     std::memcpy(device->mappedBytes(*buffer).data(), &params, sizeof(params));
+    if (aces.size() == kMaxAcesBuffers) {
+        device->destroyBuffer(aces.front().buffer); // Waits for the frames that read it.
+        aces.erase(aces.begin());
+    }
     aces.push_back({transform.peakNits, transform.limiting, hdr, *buffer});
     return device->bufferAddress(*buffer);
 }

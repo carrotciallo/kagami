@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sequence.hpp"
 
+#include "camera.hpp"
 #include "structure.hpp"
 #include "validation.hpp"
 
@@ -143,7 +144,9 @@ void place(const Stage& stage, Entity entity, const Timeline::Track& track,
 
 void setLens(VirtualCamera& camera, const Timeline::Lens& now) {
     camera.verticalFov = now.verticalFov.value_or(camera.verticalFov);
-    camera.focusDistance = now.focusDistance.value_or(camera.focusDistance);
+    // The keys were checked without this camera's focal length.
+    camera.focusDistance = focusInReach(now.focusDistance.value_or(camera.focusDistance),
+                                        camera.focalLength, camera.fNumber);
     camera.ev100 = now.ev100.value_or(camera.ev100);
 }
 

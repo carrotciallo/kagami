@@ -376,6 +376,10 @@ enum class ExposureMode : std::uint8_t {
     Auto,
 };
 
+/// A thin lens focuses beyond its focal length only: with an `fNumber`, `focusDistance` is at least
+/// this many times `focalLength`.
+inline constexpr float kMinFocusRatio = 1.01F;
+
 struct CameraDesc {
     Vec3d position;
     Quat rotation;
@@ -387,7 +391,7 @@ struct CameraDesc {
     // blur.
     float focalLength = 0.05F;    ///< Meters; with verticalFov it sets the sensor height.
     float fNumber = 0.0F;         ///< 0 is a pinhole: no depth of field.
-    float focusDistance = 10.0F;  ///< Meters along the view axis.
+    float focusDistance = 10.0F;  ///< Meters along the view axis; see kMinFocusRatio.
     float shutterAngle = 0.0F;    ///< Radians of the frame period, [0, 2pi]; 0: no motion blur.
     std::uint32_t bladeCount = 0; ///< 0 (round) or 3..16.
     std::array<float, 2> tiltShift{0.0F, 0.0F}; ///< Focus-plane pitch and yaw, radians.

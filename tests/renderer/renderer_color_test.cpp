@@ -243,6 +243,41 @@ TEST_CASE("DRT presets: ACES 2.0 P3-D65 HDR 500/1000/2000/4000 matches OpenColor
     }
 }
 
+TEST_CASE("ACES tables remain bounded across changes of the HDR peak" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const auto camera = cameraAt({});
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .environment = {.radiance = {4.0F, 1.0F, 0.25F}},
+                                    .directLighting = false,
+                                    .indirectLighting = false};
+    renderer::FrameTarget target{.extent = {.width = 32, .height = 32},
+                                 .encoding = rhi::DisplayEncoding::Hdr10,
+                                 .readbacks = Readback::Display};
+    const auto draw = [&](float peak) {
+        target.displayTransform =
+            renderer::DisplayTransform{.peakNits = peak, .limiting = color::kP3D65};
+        return displayCode(f.render(frame, target), 16, 16);
+    };
+    const auto original = draw(500.0F);
+    for (int peak = 600; peak <= 1200; peak += 100) {
+        (void)draw(static_cast<float>(peak));
+    }
+    constexpr auto kStaging = static_cast<std::size_t>(rhi::MemoryCategory::Staging);
+    unwrap(f.device->waitIdle(), "retire the first set of buffers");
+    const auto full = f.device->memoryStats().categories.at(kStaging).used;
+    for (int peak = 1300; peak <= 2200; peak += 100) {
+        (void)draw(static_cast<float>(peak));
+    }
+    unwrap(f.device->waitIdle(), "retire evicted ACES buffers");
+    CHECK(f.device->memoryStats().categories.at(kStaging).used == full);
+    const auto revisited = draw(500.0F);
+    for (std::size_t c = 0; c < original.size(); ++c) {
+        CHECK(std::abs(original[c] - revisited[c]) <= 1);
+    }
+}
+
 TEST_CASE("DRT presets: Matched clamps the display peak; SDR rejects an HDR transform") {
     using renderer::DrtLook;
     using renderer::DrtPreset;

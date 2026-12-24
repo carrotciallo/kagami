@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -269,6 +270,28 @@ TEST_CASE("DoF: far and near emitters blur by their CoC; an emitter in focus sta
     REQUIRE(nearTop < 120);
     CHECK(green(sharp, 240, nearTop - 8) == 0.0F);
     CHECK(green(blurred, 240, nearTop - 8) > 0.0F);
+}
+
+TEST_CASE("DoF: a tilted focus plane crossing the focal length stays finite" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const auto quad = f.addMesh(makeQuad());
+    const auto material = f.addMaterial({.emissive = {10.0F, 10.0F, 10.0F}});
+    const auto place = placeAt({0.0, 0.0, -0.3}, {1.0F, 1.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = material, .current = place, .previous = place}};
+    auto camera = lensCamera();
+    camera.focusDistance = 0.051F;
+    camera.tiltShift[1] = 0.9F;
+    const auto result =
+        f.render({.camera = camera,
+                  .previousCamera = camera,
+                  .instances = instances,
+                  .directLighting = false,
+                  .indirectLighting = false},
+                 {.extent = {.width = 64, .height = 64}, .readbacks = Readback::Radiance});
+    REQUIRE_FALSE(result.radiance.empty());
+    CHECK(std::ranges::all_of(result.radiance, [](float value) { return std::isfinite(value); }));
 }
 
 TEST_CASE("Motion blur: a static scene is unchanged; a moving emitter smears along its motion, "
