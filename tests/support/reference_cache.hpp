@@ -51,14 +51,14 @@ public:
         add(std::string_view(std::string(std::istreambuf_iterator<char>(file), {})));
     }
     /// A file, or every regular file below a directory in path order.
-    void addInput(const std::filesystem::path& path) {
+    void addInput(const std::filesystem::path& path, bool headersOnly = false) {
         if (!std::filesystem::is_directory(path)) {
             addFile(path);
             return;
         }
         std::vector<std::filesystem::path> files;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(path)) {
-            if (entry.is_regular_file()) {
+            if (entry.is_regular_file() && (!headersOnly || entry.path().extension() == ".hpp")) {
                 files.push_back(entry.path());
             }
         }
@@ -104,6 +104,13 @@ public:
         add(c.verticalFov);
         add(c.nearPlane);
         add(c.ev100);
+        add(c.exposure);
+        add(c.focalLength);
+        add(c.fNumber);
+        add(c.focusDistance);
+        add(c.shutterAngle);
+        add(c.bladeCount);
+        add(c.tiltShift);
     }
     void add(const renderer::InstanceDesc& i) {
         add(i.mesh);
@@ -135,6 +142,7 @@ public:
         add(l.gobo);
         add(l.angularRadius);
         add(l.sun);
+        add(l.toonKey);
     }
 
     [[nodiscard]] std::string hex() const {
@@ -156,9 +164,12 @@ inline const std::string& engineInputs() {
             key.addInput(std::filesystem::path(inputs.substr(0, end)));
             inputs.remove_prefix(std::min(end + 1, inputs.size()));
         }
-        // The gate helpers that drive the frames, next to this header.
-        key.addInput(
-            std::filesystem::path(std::source_location::current().file_name()).parent_path());
+        const auto support =
+            std::filesystem::path(std::source_location::current().file_name()).parent_path();
+        key.addInput(support);
+        for (const auto* directory : {"renderer", "runtime", "tools"}) {
+            key.addInput(support.parent_path() / directory, true);
+        }
         return key.hex();
     }();
     return hex;
@@ -236,27 +247,28 @@ inline void store(const std::filesystem::path& path, const renderer::FrameReadba
     std::filesystem::rename(partial, path); // Atomic: a parallel reader sees all or nothing.
 }
 
-} // namespace reference_cache
-
-/// Returns the readback of `render()` (a Converge reference of `frame` over `frames` frames),
-/// from the cache when the engine, the calling test source, the frame and the driver are
-/// unchanged. Readbacks carry radiance and display only.
-inline renderer::FrameReadback cachedReference(const rhi::Device& device,
-                                               const renderer::FrameDesc& frame,
-                                               const renderer::FrameTarget& target,
-                                               std::uint32_t frames, std::source_location where,
-                                               const auto& render) {
-    reference_cache::Key key;
-    key.add(std::string_view(reference_cache::engineInputs()));
-    key.addFile(where.file_name());
-    key.add(where.line());
-    key.add(std::string_view(device.adapter().name));
-    key.add(std::string_view(device.adapter().driverInfo));
-    key.add(device.adapter().apiVersion);
-    key.add(frames);
+/// Serialize values, not storage addresses or struct padding. The Converge gate sets
+/// accumulation, history reset, frame index and readbacks; the Temporal-only settings are ignored.
+inline void addFrame(Key& key, const renderer::FrameDesc& frame,
+                     const renderer::FrameTarget& target, std::string_view sceneContent) {
+    key.add(sceneContent);
     key.add(target.extent.width);
     key.add(target.extent.height);
     key.add(target.encoding);
+    key.add(target.testPattern);
+    key.add(target.scene3d);
+    const renderer::DisplayTransform transform =
+        target.displayTransform.value_or(renderer::drtPreset(
+            target.encoding == rhi::DisplayEncoding::Sdr ? renderer::DrtPreset::Sdr
+                                                         : renderer::DrtPreset::Hdr1000Rec2020,
+            renderer::DrtLook::Aces, 0.0, {}));
+    key.add(transform.peakNits);
+    key.add(transform.look);
+    for (const auto& c : {transform.limiting.red, transform.limiting.green, transform.limiting.blue,
+                          transform.limiting.white}) {
+        key.add(c.x);
+        key.add(c.y);
+    }
     key.add(frame.camera);
     key.add(frame.previousCamera);
     key.add(frame.instances.size());
@@ -277,14 +289,65 @@ inline renderer::FrameReadback cachedReference(const rhi::Device& device,
     key.add(frame.indirectLighting);
     key.add(frame.view);
 
-    const std::filesystem::path path =
-        std::filesystem::path(KAGAMI_REFERENCE_CACHE_DIR) / (key.hex() + ".bin");
-    if (auto cached = reference_cache::load(path)) {
+    key.add(frame.fog.density);
+    key.add(frame.fog.heightFalloff);
+    key.add(frame.fog.albedo);
+    key.add(frame.fog.g);
+    key.add(frame.decals.size());
+    for (const renderer::DecalDesc& decal : frame.decals) {
+        key.add(decal.placement);
+        key.add(decal.material);
+        key.add(decal.angleFade);
+    }
+    key.add(frame.bloom);
+    key.add(frame.flare);
+    key.add(frame.vignette);
+    key.add(frame.glare);
+    if (frame.camera.exposure == renderer::ExposureMode::Auto) {
+        key.add(frame.deltaSeconds);
+    }
+}
+
+inline renderer::FrameReadback get(const std::filesystem::path& path, const auto& render) {
+    if (auto cached = load(path)) {
         return *std::move(cached);
     }
     renderer::FrameReadback result = render();
-    reference_cache::store(path, result);
+    store(path, result);
     return result;
+}
+
+} // namespace reference_cache
+
+/// Identity of mesh/material/image data not already fixed by hashed fixture sources and cooked
+/// inputs. Callers must hash any varying resource content, even when the renderer handles match.
+struct ReferenceScene {
+    std::string_view content;
+};
+/// Only for deterministic resources completely defined by the hashed sources and disk inputs.
+inline constexpr ReferenceScene kSourceBackedReference{};
+
+/// Returns a cached Converge readback when the scene, engine, caller, frame and driver match.
+inline renderer::FrameReadback cachedReference(ReferenceScene scene, const rhi::Device& device,
+                                               const renderer::FrameDesc& frame,
+                                               const renderer::FrameTarget& target,
+                                               std::uint32_t frames, std::source_location where,
+                                               const auto& render) {
+    // Overlay callbacks cannot be fingerprinted from the target descriptor.
+    if (target.overlay) {
+        return render();
+    }
+    reference_cache::Key key;
+    key.add(std::string_view(reference_cache::engineInputs()));
+    key.addFile(where.file_name());
+    key.add(where.line());
+    key.add(std::string_view(device.adapter().name));
+    key.add(std::string_view(device.adapter().driverInfo));
+    key.add(device.adapter().apiVersion);
+    key.add(frames);
+    reference_cache::addFrame(key, frame, target, scene.content);
+    return reference_cache::get(
+        std::filesystem::path(KAGAMI_REFERENCE_CACHE_DIR) / (key.hex() + ".bin"), render);
 }
 
 } // namespace kagami::test

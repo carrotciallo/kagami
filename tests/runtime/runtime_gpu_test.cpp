@@ -602,7 +602,7 @@ TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
     unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
 
     const renderer::FrameReadback reference =
-        renderReference(*room.device, *room.renderer, frame, target);
+        renderReference(kSourceBackedReference, *room.device, *room.renderer, frame, target);
     const renderer::FrameReadback realtime =
         renderRealtime(*room.device, *room.renderer, frame, target);
     const GateMetrics m = compareToReference(reference, realtime);
@@ -624,7 +624,7 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
     unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
 
     const renderer::FrameReadback reference =
-        renderReference(*room.device, *room.renderer, frame, target);
+        renderReference(kSourceBackedReference, *room.device, *room.renderer, frame, target);
     // The denoised image four frames after a reset. A filter that drops the bright outliers of a
     // short history instead of spreading them shows up as a dark start (docs/rendering.md §6.2).
     const GateMetrics start =
