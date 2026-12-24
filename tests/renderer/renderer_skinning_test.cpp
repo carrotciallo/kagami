@@ -281,7 +281,7 @@ TEST_CASE("9a G-ghost: a swinging limb, its shadow and its reflection leave no t
     for (const std::uint32_t i : kSamples) {
         const auto palette = paletteAt(i);
         const std::array poses{renderer::PoseDesc{.current = palette, .previous = palette}};
-        references.push_back(renderConverge(kSourceBackedReference, *f.device, *f.renderer,
+        references.push_back(renderConverge(*f.device, *f.renderer,
                                             frameOf(poses, Accumulation::Converge), target, 1024));
     }
 

@@ -250,8 +250,7 @@ inline void store(const std::filesystem::path& path, const renderer::FrameReadba
 /// Serialize values, not storage addresses or struct padding. The Converge gate sets
 /// accumulation, history reset, frame index and readbacks; the Temporal-only settings are ignored.
 inline void addFrame(Key& key, const renderer::FrameDesc& frame,
-                     const renderer::FrameTarget& target, std::string_view sceneContent) {
-    key.add(sceneContent);
+                     const renderer::FrameTarget& target) {
     key.add(target.extent.width);
     key.add(target.extent.height);
     key.add(target.encoding);
@@ -319,16 +318,10 @@ inline renderer::FrameReadback get(const std::filesystem::path& path, const auto
 
 } // namespace reference_cache
 
-/// Identity of mesh/material/image data not already fixed by hashed fixture sources and cooked
-/// inputs. Callers must hash any varying resource content, even when the renderer handles match.
-struct ReferenceScene {
-    std::string_view content;
-};
-/// Only for deterministic resources completely defined by the hashed sources and disk inputs.
-inline constexpr ReferenceScene kSourceBackedReference{};
-
-/// Returns a cached Converge readback when the scene, engine, caller, frame and driver match.
-inline renderer::FrameReadback cachedReference(ReferenceScene scene, const rhi::Device& device,
+/// Returns a cached Converge readback when the engine, caller, frame and driver match. Meshes and
+/// materials count by handle, and by the hashed sources and inputs that define them: a call site
+/// must not render different contents behind equal handles.
+inline renderer::FrameReadback cachedReference(const rhi::Device& device,
                                                const renderer::FrameDesc& frame,
                                                const renderer::FrameTarget& target,
                                                std::uint32_t frames, std::source_location where,
@@ -345,7 +338,7 @@ inline renderer::FrameReadback cachedReference(ReferenceScene scene, const rhi::
     key.add(std::string_view(device.adapter().driverInfo));
     key.add(device.adapter().apiVersion);
     key.add(frames);
-    reference_cache::addFrame(key, frame, target, scene.content);
+    reference_cache::addFrame(key, frame, target);
     return reference_cache::get(
         std::filesystem::path(KAGAMI_REFERENCE_CACHE_DIR) / (key.hex() + ".bin"), render);
 }

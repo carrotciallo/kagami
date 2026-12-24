@@ -328,8 +328,8 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
     std::vector<renderer::FrameReadback> reference(kFrames);
     for (std::uint32_t i = 0; i < kFrames; ++i) {
         if (sampled(i)) {
-            reference[i] = renderConverge(kSourceBackedReference, *f.device, *f.renderer,
-                                          sceneAt(i, false), target, kReferenceFrames);
+            reference[i] =
+                renderConverge(*f.device, *f.renderer, sceneAt(i, false), target, kReferenceFrames);
         }
     }
 
@@ -425,8 +425,7 @@ TEST_CASE("D-c: reflections of many lamps stay sharp under a strafe") {
                                        .readbacks = renderer::Readback::Display |
                                                     renderer::Readback::Visibility};
     const renderer::FrameReadback reference =
-        renderConverge(kSourceBackedReference, *f.device, *f.renderer, sceneAt(kLast, kLast),
-                       target, kReferenceFrames);
+        renderConverge(*f.device, *f.renderer, sceneAt(kLast, kLast), target, kReferenceFrames);
     renderer::FrameReadback realtime;
     runTemporal(
         *f.device, *f.renderer, target, kLast + 1,

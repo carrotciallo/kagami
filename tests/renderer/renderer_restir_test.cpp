@@ -117,7 +117,7 @@ TEST_CASE("R-DI: ReSTIR DI on 1000 emissive triangles against the reference") {
     const renderer::FrameTarget target{.extent = kGateExtent};
 
     const renderer::FrameReadback reference =
-        renderReference(kSourceBackedReference, *f.device, *f.renderer, frame, target);
+        renderReference(*f.device, *f.renderer, frame, target);
     const renderer::FrameReadback realtime = renderRealtime(*f.device, *f.renderer, frame, target);
     const GateMetrics m = compareToReference(reference, realtime);
     MESSAGE("R-DI emissive triangles: mean luminance error "
@@ -186,7 +186,7 @@ TEST_CASE("R-GI: indirect lighting in a Cornell box with a thin dividing wall") 
     const renderer::FrameTarget target{.extent = kGateExtent};
 
     const renderer::FrameReadback reference =
-        renderReference(kSourceBackedReference, *f.device, *f.renderer, frame, target);
+        renderReference(*f.device, *f.renderer, frame, target);
     renderer::FrameTarget ids = target;
     ids.readbacks = renderer::Readback::Visibility;
     const renderer::FrameReadback vis = f.render(frame, ids);

@@ -54,20 +54,20 @@ inline renderer::FrameReadback renderRealtime(rhi::Device& device, renderer::Ren
 
 /// Converge over `frames` frames; cached on disk (reference_cache.hpp), keyed by the call site.
 inline renderer::FrameReadback
-renderConverge(ReferenceScene scene, rhi::Device& device, renderer::Renderer& r,
-               const renderer::FrameDesc& frame, const renderer::FrameTarget& target,
-               std::uint32_t frames, std::source_location where = std::source_location::current()) {
-    return cachedReference(scene, device, frame, target, frames, where, [&] {
+renderConverge(rhi::Device& device, renderer::Renderer& r, const renderer::FrameDesc& frame,
+               const renderer::FrameTarget& target, std::uint32_t frames,
+               std::source_location where = std::source_location::current()) {
+    return cachedReference(device, frame, target, frames, where, [&] {
         return renderGateFrames(device, r, frame, target, frames, renderer::Accumulation::Converge,
                                 0, renderer::Accumulation::Converge);
     });
 }
 
 inline renderer::FrameReadback
-renderReference(ReferenceScene scene, rhi::Device& device, renderer::Renderer& r,
-                const renderer::FrameDesc& frame, const renderer::FrameTarget& target,
+renderReference(rhi::Device& device, renderer::Renderer& r, const renderer::FrameDesc& frame,
+                const renderer::FrameTarget& target,
                 std::source_location where = std::source_location::current()) {
-    return renderConverge(scene, device, r, frame, target, kGateReferenceFrames, where);
+    return renderConverge(device, r, frame, target, kGateReferenceFrames, where);
 }
 
 struct GateMetrics {

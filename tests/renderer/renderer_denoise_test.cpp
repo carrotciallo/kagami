@@ -224,8 +224,8 @@ TEST_CASE("D-a: demodulated denoising keeps texture and normal-map detail") {
     const renderer::FrameDesc frame = scene.frame(scene.camera, scene.camera);
     const renderer::FrameTarget target{.extent = kGateExtent};
 
-    const renderer::FrameReadback reference = renderConverge(
-        kSourceBackedReference, *f.device, *f.renderer, frame, target, kGateReferenceFrames);
+    const renderer::FrameReadback reference =
+        renderConverge(*f.device, *f.renderer, frame, target, kGateReferenceFrames);
     constexpr std::uint32_t kFrame = 32;
     // Every GI rate (docs/rendering.md §5.2.1): gi_upsample must not smear the demodulated detail.
     for (const GiRateCase& rate : kGiRates) {
@@ -422,12 +422,12 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             .camera = camera, .previousCamera = camera, .instances = instances, .lights = lights};
     };
     const renderer::FrameTarget target{.extent = kGateExtent};
-    const renderer::FrameReadback refOn = renderConverge(
-        kSourceBackedReference, *f.device, *f.renderer, scene(on), target, kGateReferenceFrames);
-    const renderer::FrameReadback refOff = renderConverge(
-        kSourceBackedReference, *f.device, *f.renderer, scene(off), target, kGateReferenceFrames);
-    const renderer::FrameReadback refMoved = renderConverge(
-        kSourceBackedReference, *f.device, *f.renderer, scene(moved), target, kGateReferenceFrames);
+    const renderer::FrameReadback refOn =
+        renderConverge(*f.device, *f.renderer, scene(on), target, kGateReferenceFrames);
+    const renderer::FrameReadback refOff =
+        renderConverge(*f.device, *f.renderer, scene(off), target, kGateReferenceFrames);
+    const renderer::FrameReadback refMoved =
+        renderConverge(*f.device, *f.renderer, scene(moved), target, kGateReferenceFrames);
 
     struct Case {
         std::string name;
@@ -546,7 +546,7 @@ TEST_CASE("D-b: lighting follows emitters that keep moving") {
                           Case{"swarm", Emitter::Swarm}}) {
         const renderer::FrameTarget target{.extent = kGateExtent};
         const auto reference = [&](std::uint32_t frame) {
-            return radianceLuminance(renderConverge(kSourceBackedReference, *f.device, *f.renderer,
+            return radianceLuminance(renderConverge(*f.device, *f.renderer,
                                                     sceneAt(c.emitter, frame), target,
                                                     kGateReferenceFrames / 4));
         };
@@ -629,14 +629,13 @@ TEST_CASE("T: TAAU against the native reference, static and in a dolly") {
                         kGateExtent.height);
     };
     const renderer::FrameReadback still =
-        renderConverge(kSourceBackedReference, *f.device, *f.renderer,
-                       scene.frame(scene.camera, scene.camera), target, kGateReferenceFrames);
+        renderConverge(*f.device, *f.renderer, scene.frame(scene.camera, scene.camera), target,
+                       kGateReferenceFrames);
     std::vector<renderer::FrameReadback> dolly;
     dolly.reserve(kDollySamples.size());
     for (const std::uint32_t i : kDollySamples) {
-        dolly.push_back(renderConverge(kSourceBackedReference, *f.device, *f.renderer,
-                                       scene.frame(dollyAt(i), dollyAt(i)), target,
-                                       kDollyReferenceFrames));
+        dolly.push_back(renderConverge(*f.device, *f.renderer, scene.frame(dollyAt(i), dollyAt(i)),
+                                       target, kDollyReferenceFrames));
     }
 
     // Calibrated (docs/rendering.md §7.3): measured 0.039, 0.045, 0.047 and 0.060. The LLD's 0.03
