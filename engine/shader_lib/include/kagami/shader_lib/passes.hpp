@@ -978,6 +978,36 @@ static_assert(offsetof(Fsr3Params, jitterPhases) == 128);
 static_assert(offsetof(Fsr3Params, padding) == 132);
 static_assert(sizeof(Fsr3Params) <= kPushConstantSize);
 
+/// The passes around a vendor's upscaler (docs/rendering.md §7.5; shaders/vendor_upscale.slang). A pass sets only the slots it uses. All are storage slots.
+struct VendorUpscaleParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t radiance; ///< Internal Rgba32Float scene radiance.
+    std::uint32_t motion; ///< Internal unjittered motion, pixels.
+    std::uint32_t position; ///< G-buffer position: w > 0 marks geometry.
+    std::uint32_t color; ///< Internal Rgba16Float pre-exposed radiance.
+    std::uint32_t depth; ///< Internal R32Float reversed infinite depth, 0 for the sky.
+    std::uint32_t vendorMotion; ///< Internal Rg16Float motion, pixels, with that of the sky.
+    std::uint32_t result; ///< Native Rgba16Float pre-exposed output of the upscaler.
+    std::uint32_t output; ///< Native Rgba32Float scene radiance, linear Rec.2020 nits.
+    std::uint32_t upscaled; ///< 0: the upscaler did not run and result is undefined.
+    std::uint32_t padding; ///< Keeps the size a multiple of 8.
+};
+
+static_assert(kIsGpuPod<VendorUpscaleParams>);
+static_assert(sizeof(VendorUpscaleParams) == 48 && alignof(VendorUpscaleParams) == 8);
+static_assert(offsetof(VendorUpscaleParams, frame) == 0);
+static_assert(offsetof(VendorUpscaleParams, radiance) == 8);
+static_assert(offsetof(VendorUpscaleParams, motion) == 12);
+static_assert(offsetof(VendorUpscaleParams, position) == 16);
+static_assert(offsetof(VendorUpscaleParams, color) == 20);
+static_assert(offsetof(VendorUpscaleParams, depth) == 24);
+static_assert(offsetof(VendorUpscaleParams, vendorMotion) == 28);
+static_assert(offsetof(VendorUpscaleParams, result) == 32);
+static_assert(offsetof(VendorUpscaleParams, output) == 36);
+static_assert(offsetof(VendorUpscaleParams, upscaled) == 40);
+static_assert(offsetof(VendorUpscaleParams, padding) == 44);
+static_assert(sizeof(VendorUpscaleParams) <= kPushConstantSize);
+
 /// Froxel fog passes (shaders/froxel_fog.slang, docs/rendering.md §4.5).
 struct FogParams {
     DeviceAddress frame; ///< FrameConstants
@@ -1739,6 +1769,21 @@ inline constexpr std::array<reflect::FieldInfo, 29> kFsr3ParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kFsr3ParamsInfo{.name = "Fsr3Params", .size = 136, .alignment = 8, .fields = kFsr3ParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 11> kVendorUpscaleParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "color", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "depth", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "vendorMotion", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "result", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "output", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "upscaled", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kVendorUpscaleParamsInfo{.name = "VendorUpscaleParams", .size = 48, .alignment = 8, .fields = kVendorUpscaleParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 12> kFogParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -1883,7 +1928,7 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
 inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 55> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 56> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kSkinParamsInfo,
@@ -1925,6 +1970,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 55> kPassesTypes{{
     &kDrtParamsInfo,
     &kTaauParamsInfo,
     &kFsr3ParamsInfo,
+    &kVendorUpscaleParamsInfo,
     &kFogParamsInfo,
     &kSkyParamsInfo,
     &kEncodeParamsInfo,

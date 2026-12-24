@@ -139,7 +139,8 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
     ids.motion =
         createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable | U::Sampled, "motion");
-    ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage, "reactive");
+    ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage | U::Sampled,
+                                "reactive");
     // Sampled: fog_tiles reads it (docs/rendering.md §4.5).
     // Readback::Denoiser copies the signals and the position and normal G-buffers (readback.cpp).
     const rhi::TextureUsage dn = has(frameReadbacks, Readback::Denoiser) ? kReadable : U::Storage;
@@ -312,7 +313,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     }
     denoiserValid = temporal;
     if (upscaled) {
-        taauHistory[out].written = true;
+        taauHistory[out].written = taauHistory[out].texture.isValid();
         for (HistoryTexture& h : fsr3History.at(out)) {
             h.written = h.texture.isValid();
         }

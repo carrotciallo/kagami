@@ -18,7 +18,7 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers. FSR 3.1 has landed since (§7.4).
+- Phase 10a: vendor upscalers. FSR 3.1 (§7.4) and DLSS (§7.5) have landed since.
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -1806,14 +1806,21 @@ static bound + 0.03.
 | 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
 | 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
-FSR 3.1 (§7.4) has the same bounds. Both upscalers on an NVIDIA L4, 2026-12-24 (static, dolly p95):
+FSR 3.1 (§7.4) and DLSS (§7.5) have the same bounds. All three on an NVIDIA L4, 2026-12-25 (static,
+dolly p95):
 
-| Scale | TAAU | FSR 3.1 |
-| ---: | ---: | ---: |
-| 1.0 | 0.024, 0.052 | 0.031, 0.043 |
-| 0.75 | 0.031, 0.060 | 0.037, 0.055 |
-| 0.67 | 0.033, 0.065 | 0.043, 0.062 |
-| 0.5 | 0.049, 0.082 | 0.060, 0.076 |
+| Scale | TAAU | FSR 3.1 | DLSS 310.4.0 |
+| ---: | ---: | ---: | ---: |
+| 1.0 | 0.024, 0.052 | 0.031, 0.043 | 0.022, 0.045 |
+| 0.75 | 0.031, 0.060 | 0.037, 0.055 | 0.028, 0.056 |
+| 0.67 | 0.033, 0.065 | 0.043, 0.062 | 0.031, 0.061 |
+| 0.5 | 0.049, 0.082 | 0.060, 0.076 | 0.045, 0.073 |
+
+TAAU and FSR measure within 0.001 of this on the RX 7900 XT (RADV).
+
+Ray reconstruction at native resolution (`FrameDesc::rayReconstruction`) measures 0.020, 0.025 in the
+same gate, and its static bound is 0.03. Until 2026-12-25 it passed the jitter with the wrong sign
+(§7.5), which measured 0.036, 0.051.
 
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
@@ -1829,7 +1836,7 @@ excluding frames pinned at 0.5. Phase 7b B6 measured at most 1 change per 60 fra
 
 ### 7.4 FSR 3.1 (`Upscaler::Fsr3`, `fsr3.cpp`)
 
-`Taau` and `FitMemory` name the upscaler. TAAU is the default; the other is the super-resolution of
+`Taau` and `FitMemory` name the upscaler. TAAU is the default. This one is the super-resolution of
 the FidelityFX SDK 1.1.4 (MIT).
 
 **Integration.** The passes are AMD's own HLSL headers, fetched unmodified, pinned by SHA-256, and
@@ -1867,10 +1874,56 @@ own histories are released when a frame uses TAAU.
 
 **Choice.** TAAU stays the default. Gate T puts FSR ahead in motion and behind on static views, and
 FSR costs more. On the A4 scene, 1080p → 1440p on an NVIDIA L4: 1.9 ms for the FSR passes against
-0.84 ms for `taau`, and 62 MiB more targets. Its cost on the RX 7900 XT is not measured yet.
+0.84 ms for `taau`, and 62 MiB more targets. On the RX 7900 XT: 0.72 ms
+against 0.27 ms.
 
 A player picks it in `runtime::Settings::upscaler`, an agent with `render_settings`, and the
-samples take `--upscaler taau|fsr3`.
+samples take `--upscaler taau|fsr3|dlss`.
+
+### 7.5 DLSS (`Upscaler::Dlss`, `vendor_upscale.cpp`, `rhi/src/dlss.cpp`)
+
+DLSS super resolution through NVIDIA NGX, on NVIDIA GPUs. It is optional: the repository holds no
+NVIDIA file, and a build without the SDK has no DLSS.
+
+**Build.** Download the [DLSS SDK](https://github.com/NVIDIA/DLSS), accept its license, and configure
+with `-DKAGAMI_NGX_ROOT=<SDK>`. Linux x86-64 only for now. The model library is loaded at run time
+from `KAGAMI_NGX_FEATURE_DIR`, by default the SDK's `rel` directory.
+
+**The SDK must suit the driver.** NGX checks the signature of the model library, and a driver rejects
+libraries it does not know. Driver 580.82.07 runs 310.4.0. It rejects the signatures of 310.5.3,
+310.7.0, 310.9.1 and 310.9.16, and does not run 310.6.0 either. The log then says
+`NGX reports no SuperSampling.Available`. `libnvidia-ngx.so.1` of the driver must be on the library
+path.
+
+**Release duties.** Packages of `kagami_export` do not contain DLSS. Whoever ships a game with it has
+to follow NVIDIA's license.
+
+| Pass | Work |
+| :--- | :--- |
+| `vendor_inputs` | Pre-exposed color, reversed depth, and motion with that of the sky |
+| `vendor_upscale` | `CommandList::tryDlss()` |
+| `vendor_output` | Removes the exposure, or takes this frame's nearest samples if DLSS failed |
+
+**Interface.** `CommandList::Upscale` names no vendor: it holds what the temporal upscalers of all
+vendors read. FSR 4 and XeSS can each add their own call next to `tryDlss()` and reuse the outer
+two passes.
+
+**Conventions**:
+- NGX wants the offset of the image, the negated `jitter` of §7.1. With the other sign, the static
+  FLIP of gate T at scale 0.5 rises from 0.045 to 0.072.
+- DLSS keeps its own history. A switch to another upscaler frees it.
+- NGX clears its output image, which therefore needs the transfer-destination usage.
+
+**Fallback.** `Renderer::upscalerAvailable()` tells whether the build, GPU and driver have DLSS; menus
+and `render_settings` offer it only then. Otherwise `Upscaler::Dlss` renders with TAAU. So does an
+extent at which DLSS fails, until the extent changes: it refuses an output of 40×27.
+
+**Tests** cover it where it is available; `KAGAMI_REQUIRE_DLSS=1` fails a run without it. Hosted CI
+has no NVIDIA GPU and never runs DLSS.
+
+**Cost** on the A4 scene, 1080p → 1440p on an NVIDIA L4: 2.75 ms for the three passes, 2.0 ms of it
+DLSS itself, against 1.9 ms for FSR 3.1 and 0.82 ms for `taau`. The engine's targets are 60 MiB
+smaller than with TAAU, but the driver reports 142 MiB more in total: NGX allocates its own.
 
 ## 8. Geometry Features
 

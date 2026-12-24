@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace kagami::test {
@@ -642,23 +644,37 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
     // and 0.04 at scales 1.0 and 0.75 sit below the denoiser's own residual (D-a: 0.051 without
     // TAAU), so those bounds are the measurements plus margin.
     using enum renderer::Upscaler;
-    struct Scale {
-        renderer::Upscaler upscaler;
-        float scale;
+    struct Case {
+        std::string name;
+        renderer::Upscaling upscaling;
         double bound;
     };
-    for (const Scale s :
-         {Scale{Taau, 1.0F, 0.045}, Scale{Taau, 0.75F, 0.05}, Scale{Taau, 0.67F, 0.055},
-          Scale{Taau, 0.5F, 0.07}, Scale{Fsr3, 1.0F, 0.045}, Scale{Fsr3, 0.75F, 0.05},
-          Scale{Fsr3, 0.67F, 0.055}, Scale{Fsr3, 0.5F, 0.07}}) {
-        const renderer::Upscaling upscaling =
-            renderer::Taau{.renderScale = s.scale, .upscaler = s.upscaler};
+    std::vector<Case> cases;
+    for (const auto& [name, upscaler] :
+         {std::pair{"TAAU", Taau}, std::pair{"FSR 3.1", Fsr3}, std::pair{"DLSS", Dlss}}) {
+        if (!f.renderer->upscalerAvailable(upscaler)) {
+            continue;
+        }
+        for (const auto& [scale, bound] : {std::pair{1.0F, 0.045}, std::pair{0.75F, 0.05},
+                                           std::pair{0.67F, 0.055}, std::pair{0.5F, 0.07}}) {
+            cases.push_back(
+                {name, renderer::Taau{.renderScale = scale, .upscaler = upscaler}, bound});
+        }
+    }
+    if (test::environmentValue("KAGAMI_REQUIRE_RR") == "1") {
+        cases.push_back(
+            {"ray reconstruction", renderer::NoUpscale{}, 0.03}); // Measured 0.020 and 0.025.
+    }
+    for (const Case& c : cases) {
+        const bool rr = std::holds_alternative<renderer::NoUpscale>(c.upscaling);
+        const auto* taau = std::get_if<renderer::Taau>(&c.upscaling);
         double staticFlip = 0.0;
         runTemporal(
             *f.device, *f.renderer, target, kStatic + 1,
             [&](std::uint32_t) {
                 renderer::FrameDesc frame = scene.frame(scene.camera, scene.camera);
-                frame.upscaling = upscaling;
+                frame.upscaling = c.upscaling;
+                frame.rayReconstruction = rr;
                 return frame;
             },
             [&](std::uint32_t i) {
@@ -674,7 +690,8 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
             *f.device, *f.renderer, target, kDollyFrames,
             [&](std::uint32_t i) {
                 renderer::FrameDesc frame = scene.frame(dollyAt(i), dollyAt(i == 0 ? 0 : i - 1));
-                frame.upscaling = upscaling;
+                frame.upscaling = c.upscaling;
+                frame.rayReconstruction = rr;
                 return frame;
             },
             [&](std::uint32_t i) {
@@ -686,10 +703,11 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
                                                         kDollySamples.begin());
                 worstDolly = std::max(worstDolly, flipOf(dolly[k], r));
             });
-        MESSAGE("T " << std::string(s.upscaler == Fsr3 ? "FSR 3.1" : "TAAU") << " scale " << s.scale
+        MESSAGE("T " << c.name << " scale " << (taau != nullptr ? taau->renderScale : 1.0F)
                      << ": static FLIP " << staticFlip << ", dolly p95 FLIP " << worstDolly);
-        CHECK(staticFlip <= s.bound);
-        CHECK(worstDolly <= s.bound + 0.03);
+        CHECK(f.renderer->rayReconstructionActive() == rr);
+        CHECK(staticFlip <= c.bound);
+        CHECK(worstDolly <= c.bound + 0.03);
     }
 }
 

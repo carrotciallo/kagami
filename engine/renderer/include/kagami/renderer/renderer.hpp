@@ -455,6 +455,7 @@ struct NoUpscale {};
 enum class Upscaler : std::uint8_t {
     Taau, ///< The engine's own (docs/rendering.md §7.2).
     Fsr3, ///< AMD FSR 3.1 (§7.4), on every GPU. No sharpening.
+    Dlss, ///< NVIDIA DLSS (§7.5). Taau where Renderer::upscalerAvailable() says no.
 };
 /// Temporal upscaling (docs/rendering.md §7): jittered internal frames at `renderScale` per axis,
 /// in [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
@@ -792,6 +793,8 @@ public:
     /// What FrameDesc::acousticSources sound like, once rhi::Device::beginFrame() opened a frame:
     /// that of kFramesInFlight frames ago. Empty after FrameDesc::resetHistory until the next one.
     [[nodiscard]] const Acoustics& acoustics();
+    /// Whether this build, GPU and driver run `upscaler`; Taau and Fsr3 always run.
+    [[nodiscard]] bool upscalerAvailable(Upscaler upscaler) const;
     /// True when the latest frame used vendor reconstruction instead of the native result.
     [[nodiscard]] bool rayReconstructionActive() const noexcept;
 

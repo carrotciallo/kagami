@@ -256,6 +256,25 @@ public:
     };
     /// False leaves output undefined: callers must run the hand-written path.
     [[nodiscard]] bool tryRayReconstruction(const RayReconstruction& frame);
+
+    /// What every vendor's temporal upscaler reads. Inputs: sampled, shader-read layout, valid in
+    /// their first `extent` pixels. Output: storage and transfer destination, general layout.
+    struct Upscale {
+        TextureHandle color;    ///< Linear HDR, times `exposure`. `output` has the same scale.
+        TextureHandle depth;    ///< Reversed and infinite: 1 at the near plane, 0 for the sky.
+        TextureHandle motion;   ///< From this frame to the previous one, unjittered input pixels.
+        TextureHandle reactive; ///< 1: ignore the history.
+        TextureHandle output;
+        platform::Extent extent;
+        std::array<float, 2> jitter{}; ///< Input pixels, from a pixel's centre to its sample.
+        float exposure = 1.0F;
+        bool reset = false;
+    };
+    /// After a Device::prepareDlss() that returned true for this frame. False leaves `output`
+    /// undefined, and prepareDlss() returns false until the extents change. Record outside
+    /// rendering; rebind state after it.
+    [[nodiscard]] bool tryDlss(const Upscale& frame);
+
     void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
     /// Issues min(count, maxDraws) draws. Each record is three uint32 task-group counts, packed
     /// back to back from `offset`; the count is a uint32 at `countOffset`. Both buffers need
@@ -351,6 +370,15 @@ public:
     /// reconstruction extent. Waits for outstanding device work before retiring the history.
     /// The next successful evaluation starts with a reset. No-op without an active backend.
     [[nodiscard]] Result<void> resetRayReconstruction();
+
+    /// Whether this build, GPU and driver run DLSS super resolution. The first call starts NGX.
+    [[nodiscard]] bool dlssAvailable();
+    /// Before recording a frame with CommandList::tryDlss(): the largest input and the output
+    /// extent. Other extents than before drain the device and restart the history. False where
+    /// DLSS is not available or failed at these extents.
+    [[nodiscard]] Result<bool> prepareDlss(platform::Extent input, platform::Extent output);
+    /// Drains the device and frees what DLSS holds. No-op without it.
+    [[nodiscard]] Result<void> releaseDlss();
 
     // --- Resources ---
 
