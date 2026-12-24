@@ -78,6 +78,7 @@
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -86,6 +87,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -98,6 +100,7 @@ using mirror0::Options;
 /// Seconds of loading per frame behind the loading screen; without a window nobody waits.
 constexpr double kLoadPerFrame = 0.008;
 constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
+constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 
 struct Viewer {
     // Builds the device's pipelines asynchronously, so it outlives the device.
@@ -243,6 +246,16 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return {};
 }
 
+/// Keeps audio advancing and yields the CPU while the window has a zero extent (minimized).
+void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
+    if (v.sound) {
+        const runtime::Camera& camera = v.world.camera();
+        v.sound->player.update(v.world, v.assets, {camera.position, camera.rotation},
+                               sinceLastFrame, &v.renderer->acoustics());
+    }
+    std::this_thread::sleep_for(kMinimizedWait);
+}
+
 /// Renders and presents one window frame; false when the window asked to close.
 [[nodiscard]] Result<bool> windowFrame(Viewer& v, const Options& options,
                                        std::uint64_t sinceLastFrame) {
@@ -264,16 +277,21 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (auto loaded = v.assets.loadPrefabs(*v.renderer, *v.library); !loaded) {
         return std::unexpected(loaded.error());
     }
+    const platform::Extent extent = v.window->framebufferExtent();
+    if (extent.width == 0 || extent.height == 0) {
+        idleMinimized(v, sinceLastFrame);
+        return true;
+    }
     if (auto begun = v.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
     }
-    const platform::Extent extent = v.window->framebufferExtent();
     auto acquired = v.device->acquireNextImage(v.swapchain, extent);
     if (!acquired) {
         return std::unexpected(acquired.error());
     }
     if (!acquired->has_value()) {
-        return true; // Zero extent: nothing to present this frame.
+        idleMinimized(v, sinceLastFrame);
+        return true; // Zero extent reported by the swapchain: nothing to present.
     }
     auto frame = v.builder.build(v.world, v.assets, *v.renderer);
     if (!frame) {
