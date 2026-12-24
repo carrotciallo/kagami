@@ -56,7 +56,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
     {
         return;
     }
-    Random random = Random(id.xy, frame.frameIndex, 6);
+    Random random = Random(id.xy, frame.frameIndex, kRandomCacheUpdate);
     uint2 pixel = min(id.xy * gUpdate.tile + uint2(random.next2() * float(gUpdate.tile)), frame.extent - 1);
     GBufferPixel g = loadGBuffer(frame, gUpdate.gbuffer, pixel);
     if (!g.valid)
@@ -204,7 +204,7 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
     uint old = slotCount(s);
     if (gResolve.kept < 1.0 && old > 0)
     {
-        Random random = Random(uint2(index, 0), frame.frameIndex, 41);
+        Random random = Random(uint2(index, 0), frame.frameIndex, kRandomCacheResolve);
         old = uint(float(old) * gResolve.kept + random.next());
     }
     if (staging.count == 0)

@@ -146,9 +146,9 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         return;
     }
     // One tile per workgroup, re-drawn every frame.
-    Random tileRandom = Random(group.xy, frame.frameIndex, 5);
+    Random tileRandom = Random(group.xy, frame.frameIndex, kRandomDiTile);
     uint tile = min(uint(tileRandom.next() * float(kDiTileCount)), kDiTileCount - 1);
-    Random random = Random(id.xy, frame.frameIndex, 2);
+    Random random = Random(id.xy, frame.frameIndex, kRandomDiCandidates);
     bool moving;
     DiReservoir reservoir = initialReservoir(frame, r, tile, random, moving);
     if (moving)

@@ -223,7 +223,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     }
     bool lightsOn = (frame.flags & kFrameDirectLighting) != 0;
     bool indirectOn = (frame.flags & kFrameIndirectLighting) != 0;
-    Random random = Random(id.xy, frame.frameIndex, 2);
+    Random random = Random(id.xy, frame.frameIndex, kRandomReference);
     float3 origin = float3(0.0);
     float3 direction = cameraRay(frame, float2(id.xy) + random.next2());
     float3 throughput = float3(1.0);

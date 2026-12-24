@@ -81,7 +81,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    Random random = Random(id.xy, frame.frameIndex, 8);
+    Random random = Random(id.xy, frame.frameIndex, kRandomSpecTrace);
     // One ray for the smooth lobes, base or clearcoat, picked by their albedos (§3.1).
     BsdfLobes lobes = r.lobes;
     float3 n = r.material.normal;

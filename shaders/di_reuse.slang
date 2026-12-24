@@ -106,7 +106,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         gParams.history[index] = history;
         return;
     }
-    Random random = Random(id.xy, frame.frameIndex, 3);
+    Random random = Random(id.xy, frame.frameIndex, kRandomDiReuse);
     DiReservoir reservoir = gParams.reservoirs[index];
     if (gParams.spatial != 0)
     {

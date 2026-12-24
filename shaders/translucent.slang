@@ -378,9 +378,12 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
 {
     FrameConstants* frame = gParams.frame;
     uint2 pixel = uint2(vertex.position.xy);
-    Surface s = visBufferSurface(frame, uint2(vertex.id.x, vertex.id.y | triangle), pixel);
+    uint2 vis = uint2(vertex.id.x, vertex.id.y | triangle);
+    Surface s = visBufferSurface(frame, vis, pixel);
     PathVertex x = primaryVertex(frame, s);
-    Random random = Random(pixel, frame.frameIndex, 12);
+    // The packed instance/meshlet/triangle identity separates overlapping blended layers.
+    uint layer = pcgHash(vis.x ^ pcgHash(vis.y));
+    Random random = Random(pixel, frame.frameIndex ^ layer, kRandomTranslucentBlend);
     float3 reflection;
     float pathRoughness;
     float4 anchor;
@@ -434,7 +437,7 @@ void translucentResolveMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
         return;
     }
-    Random random = Random(pixel, frame.frameIndex, 12);
+    Random random = Random(pixel, frame.frameIndex, kRandomTranslucentResolve);
     float3 reflection;
     float pathRoughness;
     float4 anchor;

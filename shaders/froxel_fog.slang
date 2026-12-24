@@ -263,7 +263,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     FrameConstants* frame = gParams.frame;
-    Random random = Random(uint2(id.x, id.y + id.z * grid.y), frame.frameIndex, 11);
+    Random random = Random(uint2(id.x, id.y + id.z * grid.y), frame.frameIndex, kRandomFroxelFog);
     float3 jitter = float3(random.next2(), random.next());
     // Unjittered screen position (froxelScreenUv): the TAA jitter must not move the cells.
     float2 screen = (float2(id.xy) + jitter.xy) / float2(grid.xy) * float2(frame.extent);

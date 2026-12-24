@@ -111,7 +111,7 @@ void toonVisibilityMain(uint3 id : SV_DispatchThreadID)
     if (vis.x != kInvalidInstance && toonShaded(frame, vis.x))
     {
         GBufferPixel g = loadGBuffer(frame, p.gbuffer, id.xy);
-        Random random = Random(id.xy, frame.frameIndex, 41);
+        Random random = Random(id.xy, frame.frameIndex, kRandomToonVisibility);
         LightSample ls = sampleLight(frame.lights[frame.toonKey], g.position, random.next2());
         float weight = paintedShadowWeight(frame, vis, id.xy);
         visibility = ls.valid ? keyVisibility(frame, g, vis.x, ls, random.next() < weight) : 0.0;
@@ -224,7 +224,7 @@ void toonTemporalMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[p.filtered][id.xy] = float4(0.0, kNotToon, 0.0, 0.0);
         return;
     }
-    Random random = Random(id.xy, frame.frameIndex, 43);
+    Random random = Random(id.xy, frame.frameIndex, kRandomToonTemporal);
     if (p.mean != 0)
     {
         float2 history = p.reset == 0 ? gStorageTextures[p.historyIn][id.xy].xy : float2(0.0);
