@@ -626,8 +626,9 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
         double bound;
     };
     std::vector<Case> cases;
-    for (const auto& [name, upscaler] : {std::pair{"TAAU", Taau}, std::pair{"FSR 3.1", Fsr3},
-                                         std::pair{"DLSS", Dlss}, std::pair{"DLSS-RR", DlssRr}}) {
+    for (const auto& [name, upscaler] :
+         {std::pair{"TAAU", Taau}, std::pair{"FSR 3.1", Fsr3}, std::pair{"DLSS", Dlss},
+          std::pair{"DLSS-RR", DlssRr}, std::pair{"FSR 4", Fsr4}}) {
         if (!f.renderer->upscalerAvailable(upscaler)) {
             continue;
         }

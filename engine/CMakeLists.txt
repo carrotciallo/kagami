@@ -43,6 +43,20 @@ if(KAGAMI_NGX_ROOT)
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_NGX=1
         "KAGAMI_NGX_FEATURE_DIR=L\"${KAGAMI_NGX_FEATURE_DIR}\"")
 endif()
+# External SDK only, like the one above. AMD ships FSR 4 as a signed Windows DLL.
+set(KAGAMI_FSR_SDK_ROOT "" CACHE PATH "Optional AMD FSR SDK root, 2.4.0 or later (Windows x86-64)")
+if(KAGAMI_FSR_SDK_ROOT)
+    if(NOT WIN32)
+        message(FATAL_ERROR "KAGAMI_FSR_SDK_ROOT supports Windows targets only")
+    endif()
+    set(kagami_fsr_kit "${KAGAMI_FSR_SDK_ROOT}/Kits/FidelityFX")
+    target_include_directories(kagami_rhi SYSTEM PRIVATE "${kagami_fsr_kit}/api/include"
+        "${kagami_fsr_kit}/upscalers/include")
+    set(KAGAMI_FSR_RUNTIME_DIR "${kagami_fsr_kit}/signedbin" CACHE PATH
+        "Directory containing amd_fidelityfx_upscaler_vk.dll")
+    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_FSR4=1
+        "KAGAMI_FSR_RUNTIME_DIR=L\"${KAGAMI_FSR_RUNTIME_DIR}\"")
+endif()
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 # Jolt stays private: the public API exposes only kagami ids and POD descriptors.
 target_link_libraries(kagami_physics PRIVATE Jolt)

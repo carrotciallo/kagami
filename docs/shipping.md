@@ -59,7 +59,7 @@ of display modes: the size of the image is set by the render scale, and the UI s
 | Group | Fields |
 | :--- | :--- |
 | Display | `fullscreen`, `windowSize`, `hdr`, `paperWhiteNits`, `vsync` |
-| Graphics | `quality` (tier), `renderScale` (0: dynamic, holds the frame rate), `frameRate` (the target), `upscaler` (TAAU, FSR 3.1 or, in builds with its SDK, DLSS without or with ray reconstruction; rendering.md §7.4–§7.6) |
+| Graphics | `quality` (tier), `renderScale` (0: dynamic, holds the frame rate), `frameRate` (the target), `upscaler` (TAAU, FSR 3.1 or, in builds with their SDKs, DLSS without or with ray reconstruction and FSR 4; rendering.md §7.4–§7.7) |
 | Audio | `master`, `music`, `effects`, `voice` |
 | Game | `locale`, and a map of named numbers for the game itself |
 | Input | `bindings`: action → list of bindings, only for actions that the player changed |

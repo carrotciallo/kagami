@@ -17,16 +17,13 @@ struct Device::Impl::NgxState {
     struct Feature {
         NVSDK_NGX_Parameter* params = nullptr;
         NVSDK_NGX_Handle* handle = nullptr;
-        platform::Extent input;
-        platform::Extent output;
         bool unsupported = false;
-        bool failed = false; ///< Creating or evaluating it, until it is released.
     };
     bool initialized = false;
-    std::array<Feature, 2> features;
+    std::array<Feature, 2> features; ///< The first two of VendorUpscaler.
 
-    [[nodiscard]] Feature& feature(DlssFeature kind) {
-        return features.at(static_cast<std::size_t>(kind));
+    [[nodiscard]] Feature& feature(VendorUpscaler upscaler) {
+        return features.at(static_cast<std::size_t>(upscaler));
     }
 
     /// Whether the GPU, driver and feature library run the feature that `availableKey` names. Null

@@ -36,9 +36,10 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
     const RendererFixture f;
     using enum renderer::Upscaler;
     std::vector<renderer::Upscaler> upscalers{Fsr3, Taau, Fsr3};
-    for (const auto upscaler : {Dlss, DlssRr}) {
+    for (const auto upscaler : {Dlss, DlssRr, Fsr4}) {
         const bool available = f.renderer->upscalerAvailable(upscaler);
-        if (environmentValue("KAGAMI_REQUIRE_DLSS") == "1") {
+        if (environmentValue(upscaler == Fsr4 ? "KAGAMI_REQUIRE_FSR4" : "KAGAMI_REQUIRE_DLSS") ==
+            "1") {
             REQUIRE(available);
         }
         if (available) {
@@ -56,20 +57,24 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
                               .environment = {.radiance = {40.0F, 30.0F, 20.0F}}};
     renderer::FrameTarget target{.readbacks = renderer::Readback::Radiance};
     constexpr std::uint32_t kFrames = 24;
-    // The second is smaller than one tile of the pyramids, and too small for DLSS: TAAU runs.
+    // The second is smaller than one tile of the pyramids. It is too small for DLSS: TAAU runs. The
+    // network of FSR 4 sees mostly its border: up to 0.04 darker, 0.11 under dynamic resolution.
     for (const platform::Extent extent : {platform::Extent{.width = 333, .height = 187},
                                           platform::Extent{.width = 40, .height = 27}}) {
         CAPTURE(extent.width);
         target.extent = extent;
         frame.upscaling = renderer::NoUpscale{};
         const double native = meanRadiance(f.render(frame, target, kFrames));
+        const auto tolerance = [&](renderer::Upscaler upscaler) {
+            return upscaler == Fsr4 && extent.width == 40 ? 0.15 : 0.02;
+        };
         for (const auto upscaler : upscalers) {
             CAPTURE(static_cast<int>(upscaler));
             for (const float scale : {1.0F, 0.6F, 0.5F}) {
                 CAPTURE(scale);
                 frame.upscaling = renderer::Taau{.renderScale = scale, .upscaler = upscaler};
                 const double mean = meanRadiance(f.render(frame, target, kFrames));
-                CHECK(std::abs((mean / native) - 1.0) <= 0.02);
+                CHECK(std::abs((mean / native) - 1.0) <= tolerance(upscaler));
             }
         }
         // A budget that no frame meets: dynamic resolution lowers the scale while histories live.
@@ -78,7 +83,7 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
             frame.upscaling =
                 renderer::Taau{.renderScale = 1.0F, .frameBudgetMs = 1e-3F, .upscaler = upscaler};
             const double dynamic = meanRadiance(f.render(frame, target, 2 * kFrames));
-            CHECK(std::abs((dynamic / native) - 1.0) <= 0.02);
+            CHECK(std::abs((dynamic / native) - 1.0) <= tolerance(upscaler));
         }
     }
 }

@@ -47,35 +47,37 @@ void Renderer::Impl::declareVendorUpscale(const CameraDesc& camera, bool valid) 
         }
     }
     {
-        auto pass =
-            graph.addPass("vendor_upscale", rhi::QueueType::Graphics,
-                          [this, color, depth, motion, result, valid, &camera](rg::PassContext& c) {
-                              const rhi::CommandList::Upscale frame{
-                                  .color = c.texture(color),
-                                  .depth = c.texture(depth),
-                                  .motion = c.texture(motion),
-                                  .reactive = c.texture(ids.reactive),
-                                  .output = c.texture(result),
-                                  .extent = frameExtent,
-                                  .jitter = {jitter.x, jitter.y},
-                                  .exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100)),
-                                  .reset = !valid};
-                              if (!reconstructs) {
-                                  vendorUpscaled = c.commands().tryDlss(frame);
-                                  return;
-                              }
-                              const float aspect = static_cast<float>(frameExtent.width) /
-                                                   static_cast<float>(frameExtent.height);
-                              vendorUpscaled = c.commands().tryRayReconstruction(
-                                  frame, {.diffuseAlbedo = c.texture(ids.signals[2]),
-                                          .specularAlbedo = c.texture(ids.signals[3]),
-                                          .normalRoughness = c.texture(ids.gbuffer[1]),
-                                          .worldToView = std::bit_cast<std::array<float, 16>>(
-                                              makeViewMatrix(camera.rotation, {})),
-                                          .viewToClip = std::bit_cast<std::array<float, 16>>(
-                                              makeInfiniteReverseZPerspective(
-                                                  camera.verticalFov, aspect, camera.nearPlane))});
-                          });
+        auto pass = graph.addPass(
+            "vendor_upscale", rhi::QueueType::Graphics,
+            [this, color, depth, motion, result, valid, &camera](rg::PassContext& c) {
+                const rhi::CommandList::Upscale frame{
+                    .color = c.texture(color),
+                    .depth = c.texture(depth),
+                    .motion = c.texture(motion),
+                    .reactive = c.texture(ids.reactive),
+                    .output = c.texture(result),
+                    .extent = frameExtent,
+                    .jitter = {jitter.x, jitter.y},
+                    .exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100)),
+                    .nearPlane = camera.nearPlane,
+                    .verticalFov = camera.verticalFov,
+                    .reset = !valid};
+                if (!reconstructs) {
+                    vendorUpscaled = c.commands().tryUpscale(*vendorOf(upscaler), frame);
+                    return;
+                }
+                const float aspect =
+                    static_cast<float>(frameExtent.width) / static_cast<float>(frameExtent.height);
+                vendorUpscaled = c.commands().tryRayReconstruction(
+                    frame, {.diffuseAlbedo = c.texture(ids.signals[2]),
+                            .specularAlbedo = c.texture(ids.signals[3]),
+                            .normalRoughness = c.texture(ids.gbuffer[1]),
+                            .worldToView = std::bit_cast<std::array<float, 16>>(
+                                makeViewMatrix(camera.rotation, {})),
+                            .viewToClip = std::bit_cast<std::array<float, 16>>(
+                                makeInfiniteReverseZPerspective(camera.verticalFov, aspect,
+                                                                camera.nearPlane))});
+            });
         for (const auto input : {color, depth, motion, ids.reactive}) {
             pass.read(input, Access::SampledRead, kCompute);
         }

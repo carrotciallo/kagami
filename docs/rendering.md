@@ -18,8 +18,8 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5) and DLSS Ray Reconstruction (§7.6) have
-  landed since.
+- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6) and FSR 4
+  (§7.7) have landed since.
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -1807,7 +1807,7 @@ static bound + 0.03.
 | 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
 | 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
-FSR 3.1 (§7.4) and DLSS (§7.5) have the same bounds. Ray reconstruction (§7.6) has 0.035 static and
+FSR 3.1 (§7.4), DLSS (§7.5) and FSR 4 (§7.7) have the same bounds. Ray reconstruction (§7.6) has 0.035 static and
 0.047 in the dolly at every scale. On an NVIDIA L4, 2026-12-25, DLSS 310.4.0 (static, dolly p95):
 
 | Scale | TAAU | FSR 3.1 | DLSS | DLSS Ray Reconstruction |
@@ -1817,7 +1817,8 @@ FSR 3.1 (§7.4) and DLSS (§7.5) have the same bounds. Ray reconstruction (§7.6
 | 0.67 | 0.033, 0.065 | 0.043, 0.062 | 0.031, 0.061 | 0.027, 0.032 |
 | 0.5 | 0.049, 0.082 | 0.060, 0.076 | 0.045, 0.073 | 0.032, 0.042 |
 
-TAAU and FSR measure within 0.001 of this on the RX 7900 XT (RADV).
+TAAU and FSR 3.1 measure within 0.001 of this on the RX 7900 XT (RADV). FSR 4.1.2 measures 0.030,
+0.043 there at scale 1.0; 0.036, 0.057 at 0.75; 0.036, 0.058 at 0.67; 0.049, 0.067 at 0.5.
 
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
@@ -1843,7 +1844,7 @@ libraries are not used. What the engine supplies instead is `shaders/common/fsr3
 the access to constants and textures, and the two pyramids.
 
 **Why not a newer SDK.** Releases 2.x ship the upscaler as signed Windows libraries without source.
-They can become an optional adapter that is loaded at run time.
+FSR 4 (§7.7) is that kind of library.
 
 **What it shares with TAAU**: the jitter sequence, the native color history, the dynamic resolution
 and the memory fit of §7.3, and the resets. A switch between the two restarts the history. FSR's
@@ -1875,7 +1876,7 @@ FSR costs more. On the A4 scene, 1080p → 1440p on an NVIDIA L4: 1.9 ms for the
 against 0.27 ms.
 
 A player picks it in `runtime::Settings::upscaler`, an agent with `render_settings`, and the
-samples take `--upscaler taau|fsr3|dlss|dlss-rr`.
+samples take `--upscaler taau|fsr3|dlss|dlss-rr|fsr4`.
 
 ### 7.5 DLSS (`Upscaler::Dlss`, `vendor_upscale.cpp`, `rhi/src/dlss.cpp`)
 
@@ -1898,12 +1899,12 @@ to follow NVIDIA's license.
 | Pass | Work |
 | :--- | :--- |
 | `vendor_inputs` | Pre-exposed color, reversed depth, and motion with that of the sky |
-| `vendor_upscale` | `CommandList::tryDlss()` |
-| `vendor_output` | Removes the exposure, or takes this frame's nearest samples if DLSS failed |
+| `vendor_upscale` | `CommandList::tryUpscale()` |
+| `vendor_output` | Removes the exposure, or takes this frame's nearest samples if the upscaler failed |
 
 **Interface.** `CommandList::Upscale` names no vendor: it holds what the temporal upscalers of all
-vendors read. FSR 4 and XeSS can each add their own call next to `tryDlss()` and reuse the outer
-two passes.
+vendors read. `vendor_upscalers.cpp` keeps what they share: extents and failures. A build
+contains the `VendorBackend` of a vendor only with its SDK.
 
 **Conventions**:
 - NGX wants the offset of the image, the negated `jitter` of §7.1. With the other sign, the static
@@ -1926,7 +1927,7 @@ smaller than with TAAU, but the driver reports 142 MiB more in total: NGX alloca
 
 One network denoises and upscales, in place of the engine denoiser (§6) and TAAU. Build, driver,
 license, fallback, tests and the three passes are those of §7.5; `CommandList::tryRayReconstruction()`
-takes the place of `tryDlss()`. Its model is a second library (`nvngx_dlssd`) with its own
+takes the place of `tryUpscale()`. Its model is a second library (`nvngx_dlssd`) with its own
 availability.
 
 **What still runs of §6**:
@@ -1953,6 +1954,47 @@ motion. It also costs the most. On the A4 scene, 1080p → 1440p on an NVIDIA L4
 23.8 ms, against 20.1 ms with the engine denoiser and TAAU and 22.6 ms with the engine denoiser and
 DLSS. The network alone takes 8.6 ms. The engine's targets are 296 MiB smaller than with TAAU, and
 the driver reports 71 MiB more in total.
+
+### 7.7 FSR 4 (`Upscaler::Fsr4`, `rhi/src/fsr4.cpp`)
+
+AMD's neural upscaler, on Radeon GPUs. Interface, passes and fallback are those of §7.5. AMD ships
+it with Vulkan support since FSR SDK 2.4.0, only as a signed Windows library.
+
+**Build.** Get the [FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), accept its
+license, and configure a Windows target (MSVC or MinGW-w64) with `-DKAGAMI_FSR_SDK_ROOT=<SDK>`. The
+library, `amd_fidelityfx_upscaler_vk.dll`, is loaded at run time from the directory of the
+executable, else from `KAGAMI_FSR_RUNTIME_DIR`, by default the SDK's `signedbin`. Shipping builds
+look only next to the executable and in the system directory. Packages of `kagami_export` do not
+contain it.
+
+**Availability.** The library also holds FSR 3.1 and 2 and falls back to them. `Upscaler::Fsr4` is
+available only if it offers a version 4 for the GPU. The engine has FSR 3.1 on every GPU (§7.4).
+
+**Linux.** The Windows build runs it under Proton. Checked with Proton-CachyOS on an RX 7900 XT with
+RADV 26.3.3, the only configuration tested so far: neither Windows nor an RX 6000 or 9000 has been.
+Plain Wine 11.23 offers no version 4.
+
+**Conventions**:
+- The library cannot see which features the device was created with. Builds with the SDK enable what
+  its shaders use on RDNA 3: 8-bit integers, integer dot products and linear compute derivatives.
+- `robustBufferAccess` is on as well: GPU-assisted validation finds stores beyond the end of a
+  buffer, which are undefined without it.
+- `jitter` is negated as for DLSS. With the other sign, the static FLIP of gate T at scale 0.5 rises
+  from 0.049 to 0.082.
+- It needs an exposure, from a texture or its own. The engine uses the library's automatic one, on
+  colors whose pre-exposure it is told.
+
+**Tests.** With the SDK, a cross build also has the GPU test programs, to be run by hand under
+Proton; `KAGAMI_REQUIRE_FSR4=1` fails a run without FSR 4. Synchronization validation finds no
+hazard. Validation does report defects inside AMD's shaders, which the engine cannot fix:
+three-component writes to four-component images (`OpImageWrite-08795`), an image declared `rgba32f`
+but bound as `rgba8`, and a race on shared memory in the automatic exposure.
+
+**Choice.** Gate T puts it ahead of FSR 3.1 below native resolution, except at 0.75 in motion, and
+ahead of TAAU in motion; TAAU stays better on static views above scale 0.5. On the A4 scene,
+1080p → 1440p on the RX 7900 XT, the three passes take 1.78 ms, 1.54 ms of it FSR 4, against 0.72 ms
+for FSR 3.1 and 0.27 ms for `taau`. The library says it uses 181 MiB; the driver reports 682 MiB
+more in total than with TAAU.
 
 ## 8. Geometry Features
 

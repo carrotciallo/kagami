@@ -262,14 +262,14 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
     if (upscaler != historyUpscaler) {
         taauValid = false; // Another meaning of the same colour textures.
         retireFsr3History();
-        if (const auto feature = dlssFeature(historyUpscaler)) {
-            if (auto released = device->releaseDlss(*feature); !released) {
+        if (const auto vendor = vendorOf(historyUpscaler)) {
+            if (auto released = device->releaseUpscaler(*vendor); !released) {
                 return released;
             }
         }
         historyUpscaler = upscaler;
     }
-    if (dlssFeature(upscaler)) { // Keeps its own.
+    if (vendorOf(upscaler)) { // Keeps its own.
         retireHistoryTextures(*device, taauHistory);
         return {};
     }
@@ -289,8 +289,8 @@ Result<void> Renderer::Impl::prepareUpscaler(Readback readbacks) {
     if (upscaler == Upscaler::DlssRr && has(readbacks, Readback::Denoiser)) {
         upscaler = Upscaler::Taau;
     }
-    if (const auto feature = dlssFeature(upscaler)) {
-        const auto prepared = device->prepareDlss(*feature, allocExtent, nativeExtent);
+    if (const auto vendor = vendorOf(upscaler)) {
+        const auto prepared = device->prepareUpscaler(*vendor, allocExtent, nativeExtent);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
@@ -371,7 +371,7 @@ void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset) {
     ids.output = createNativeTarget(rhi::Format::Rgba32Float,
                                     rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                     "radiance_native");
-    if (dlssFeature(upscaler)) {
+    if (vendorOf(upscaler)) {
         declareVendorUpscale(camera, valid);
         return;
     }

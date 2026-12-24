@@ -421,16 +421,18 @@ struct HistoryTexture {
     bool written = false;
 };
 
-/// The NGX feature that runs `upscaler`, if one does.
-[[nodiscard]] constexpr std::optional<rhi::DlssFeature> dlssFeature(Upscaler upscaler) noexcept {
+/// The vendor's library that runs `upscaler`, if one does.
+[[nodiscard]] constexpr std::optional<rhi::VendorUpscaler> vendorOf(Upscaler upscaler) noexcept {
     switch (upscaler) {
     case Upscaler::Taau:
     case Upscaler::Fsr3:
         return std::nullopt;
     case Upscaler::Dlss:
-        return rhi::DlssFeature::SuperResolution;
+        return rhi::VendorUpscaler::Dlss;
     case Upscaler::DlssRr:
-        return rhi::DlssFeature::RayReconstruction;
+        return rhi::VendorUpscaler::DlssRayReconstruction;
+    case Upscaler::Fsr4:
+        return rhi::VendorUpscaler::Fsr4;
     }
     return std::nullopt; // Unreachable: GCC warns without a return after an exhaustive switch.
 }

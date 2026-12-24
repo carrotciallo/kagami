@@ -188,8 +188,8 @@ namespace detail {
 struct CommandListState;
 } // namespace detail
 
-/// NVIDIA NGX features; each has its own model and history.
-enum class DlssFeature : std::uint8_t { SuperResolution, RayReconstruction };
+/// Upscalers from optional libraries of GPU vendors; each keeps its own history.
+enum class VendorUpscaler : std::uint8_t { Dlss, DlssRayReconstruction, Fsr4 };
 
 /// Records commands for one queue within the current frame. Obtained from
 /// Device::beginCommandList(); valid until it is submitted or the frame ends. Barriers follow
@@ -256,12 +256,14 @@ public:
         platform::Extent extent;
         std::array<float, 2> jitter{}; ///< Input pixels, from a pixel's centre to its sample.
         float exposure = 1.0F;
+        float nearPlane = 0.1F;   ///< Meters.
+        float verticalFov = 1.0F; ///< Radians.
         bool reset = false;
     };
-    /// After a Device::prepareDlss() that returned true for this frame. False leaves `output`
-    /// undefined, and prepareDlss() returns false until the extents change. Record outside
-    /// rendering; rebind state after it.
-    [[nodiscard]] bool tryDlss(const Upscale& frame);
+    /// After a Device::prepareUpscaler() that returned true for this frame. False leaves `output`
+    /// undefined, and prepareUpscaler() returns false until the extents change. Record outside
+    /// rendering; rebind state after it. Not for DlssRayReconstruction.
+    [[nodiscard]] bool tryUpscale(VendorUpscaler upscaler, const Upscale& frame);
 
     /// The surfaces of a noisy `Upscale::color`. Textures like its inputs.
     struct ReconstructionGuides {
@@ -271,7 +273,7 @@ public:
         std::array<float, 16> worldToView{};
         std::array<float, 16> viewToClip{};
     };
-    /// Denoises and upscales; otherwise like tryDlss(), with DlssFeature::RayReconstruction.
+    /// Denoises and upscales; otherwise like tryUpscale(), with DlssRayReconstruction.
     [[nodiscard]] bool tryRayReconstruction(const Upscale& frame,
                                             const ReconstructionGuides& guides);
 
@@ -366,15 +368,15 @@ public:
     /// Drains every queue and retires everything pending. Not for use inside the frame loop.
     Result<void> waitIdle();
 
-    /// Whether this build, GPU and driver run `feature`. The first call starts NGX.
-    [[nodiscard]] bool dlssAvailable(DlssFeature feature);
-    /// Before recording a frame with `feature`: the largest input and the output extent. Other
-    /// extents than before drain the device and restart the history. False where the feature is
+    /// Whether this build, GPU and driver run `upscaler`. The first call loads its library.
+    [[nodiscard]] bool upscalerAvailable(VendorUpscaler upscaler);
+    /// Before recording a frame with `upscaler`: the largest input and the output extent. Other
+    /// extents than before drain the device and restart the history. False where the upscaler is
     /// not available or failed at these extents.
-    [[nodiscard]] Result<bool> prepareDlss(DlssFeature feature, platform::Extent input,
-                                           platform::Extent output);
-    /// Drains the device and frees what `feature` holds. No-op without it.
-    [[nodiscard]] Result<void> releaseDlss(DlssFeature feature);
+    [[nodiscard]] Result<bool> prepareUpscaler(VendorUpscaler upscaler, platform::Extent input,
+                                               platform::Extent output);
+    /// Drains the device and frees what `upscaler` holds. No-op without it.
+    [[nodiscard]] Result<void> releaseUpscaler(VendorUpscaler upscaler);
 
     // --- Resources ---
 
