@@ -96,13 +96,14 @@ void readWindowSize(const Group& display, std::array<std::uint32_t, 2>& out) {
 
 void readQuality(const Group& graphics, renderer::QualityTier& out) {
     yyjson_val const* value = graphics.find("quality");
-    const auto* const name =
-        std::ranges::find(kQualities, yyjson_is_str(value) ? stringOf(value) : "");
-    if (name != kQualities.end()) {
-        out = static_cast<renderer::QualityTier>(name - kQualities.begin());
-    } else {
-        graphics.warn("quality", value, "low, medium, high or ultra");
+    const std::string_view name = yyjson_is_str(value) ? stringOf(value) : std::string_view{};
+    for (std::size_t tier = 0; tier < kQualities.size(); ++tier) {
+        if (kQualities.at(tier) == name) {
+            out = static_cast<renderer::QualityTier>(tier);
+            return;
+        }
     }
+    graphics.warn("quality", value, "low, medium, high or ultra");
 }
 
 void readValues(const Group& game, std::map<std::string, double, std::less<>>& out) {
