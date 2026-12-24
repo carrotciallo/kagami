@@ -32,8 +32,6 @@ constexpr std::uint64_t kWantFrames = 8;
 /// Staging handed out per frame (docs/geometry.md §6.1, *calibrate*). One level larger than
 /// this still goes out alone.
 constexpr std::uint64_t kFrameStagingBytes = std::uint64_t{64} << 20U;
-/// shaders/common/material.slang writes level + kFeedbackBias, relative to the resident mip 0.
-constexpr std::int64_t kFeedbackBias = 16;
 constexpr std::uint32_t kNoFeedback = ~0U;
 constexpr std::uint64_t kFeedbackBytes = std::uint64_t{gpu::kMaxSampledTextures} * 4;
 /// Feedback hits decay by this factor per frame (the fit's priority).
@@ -82,7 +80,7 @@ void readFeedback(Renderer::Impl& r, std::span<const std::byte> bytes, std::uint
             continue; // a slot reused for a fixed image since
         }
         const std::int64_t level =
-            std::clamp<std::int64_t>(std::int64_t{owners[slot].top} + word - kFeedbackBias, 0,
+            std::clamp<std::int64_t>(std::int64_t{owners[slot].top} + word - gpu::kFeedbackBias, 0,
                                      std::int64_t{image->mipLevels} - 1);
         image->asked.at(static_cast<std::size_t>(level)) = now + 1;
         image->hits += 1.0F;

@@ -4,6 +4,7 @@
 // block size and 4).
 
 #include <kagami/core/binary_io.hpp>
+#include <kagami/core/math.hpp>
 #include <kagami/runtime/ktx2.hpp>
 
 #include <algorithm>
@@ -65,10 +66,6 @@ std::optional<TextureFormat> fromVkFormat(std::uint32_t vkFormat) {
         }
     }
     return std::nullopt;
-}
-
-std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
 }
 
 void writeDfd(BinaryWriter& out, const FormatInfo& info) {

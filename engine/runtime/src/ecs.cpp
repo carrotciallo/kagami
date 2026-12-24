@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <kagami/core/hash.hpp>
+#include <kagami/core/math.hpp>
 #include <kagami/runtime/ecs.hpp>
 
 #include <algorithm>
@@ -8,11 +9,6 @@
 
 namespace kagami::runtime {
 namespace {
-
-[[nodiscard]] constexpr std::uint32_t alignUp(std::uint32_t value,
-                                              std::uint32_t alignment) noexcept {
-    return (value + alignment - 1) / alignment * alignment;
-}
 
 [[nodiscard]] bool has(ComponentMask mask, std::uint32_t id) noexcept {
     return ((mask >> id) & 1U) != 0;

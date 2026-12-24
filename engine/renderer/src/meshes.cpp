@@ -6,6 +6,7 @@
 #include "renderer_impl.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,10 +24,6 @@ namespace {
 
 constexpr std::uint64_t kSectionAlignment = 16;
 constexpr float kFloatMax = std::numeric_limits<float>::max();
-
-[[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
-    return (value + alignment - 1) / alignment * alignment;
-}
 
 [[nodiscard]] constexpr std::size_t indexOf(MeshSection section) {
     return static_cast<std::size_t>(section);
