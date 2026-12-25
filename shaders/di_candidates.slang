@@ -127,7 +127,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     DiReservoir reservoir = initialReservoir(frame, r, tile, gParams.reuse != 0, random, moving);
     if (moving)
     {
-        markSignal(gParams.emission, id.xy, kSignalDynamic);
+        markSignal(gParams.emission, id.xy, kSignalDynamicDirect);
     }
     if ((gParams.reuse & kDiReuseTemporal) != 0)
     {
@@ -139,7 +139,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
             // occluded would dilute the light uncovered now for kDiMaxConfidence frames: a dark
             // trail behind the shadow. The age comes from earlier frames and the 3x3 neighborhood,
             // not from this sample's own visibility, which would bias penumbrae bright.
-            bool dynamic = gParams.dynamic != kNoDynamicAge && gStorageTextures[gParams.dynamic][p].x > 0.0;
+            bool dynamic = gParams.dynamic != kNoDynamicAge && unpackAges(gStorageTextures[gParams.dynamic][p].x).x > 0;
             reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.prevInternalExtent.x + p.x],
                                       dynamic ? kDiDynamicConfidence : kDiMaxConfidence, random);
         }

@@ -23,6 +23,7 @@ import "common/gbuffer.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/mirror_lights.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
@@ -139,11 +140,18 @@ float3 receiverOrigin(DiReceiver r, float3 direction)
 // Transmittance (common/trace.slang) of the shadow ray from `r` that `direction` and `distance`, seen
 // from r.position, describe.
 float3 receiverTransmittance(FrameConstants* frame, DiReceiver r, float3 direction, float distance,
-                             out bool movingBlocker)
+                             uint mirrorLight, out bool movingBlocker, out float blockerDistance)
 {
     float3 origin = receiverOrigin(r, direction);
     float4 ray = rayToEnd(origin, r.position, direction, distance);
-    return shadowTransmittance(frame, origin, ray.xyz, ray.w, movingBlocker);
+    return shadowTransmittance(frame, origin, ray.xyz, ray.w, mirrorLight, movingBlocker, blockerDistance);
+}
+
+float3 receiverTransmittance(FrameConstants* frame, DiReceiver r, float3 direction, float distance,
+                             out bool movingBlocker)
+{
+    float blockerDistance;
+    return receiverTransmittance(frame, r, direction, distance, kNoMirrorLight, movingBlocker, blockerDistance);
 }
 
 // The lobes DI shades at `r`: every lobe except mirror ones, whose reflections spec_trace traces (§4.3).

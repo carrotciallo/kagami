@@ -46,6 +46,7 @@ import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/mirror_lights.slang";
 import "common/random.slang";
 import "common/sampling.slang";
 import "common/subsurface.slang";
@@ -137,7 +138,7 @@ struct Visibility
 
 // Straight-line visibility of a light sample (§9.5): blended surfaces and cut-out texels pass,
 // transmissive surfaces attenuate (or, with `glassBlocks`, block), anything else blocks.
-Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, float distance, bool glassBlocks)
+Visibility shadowSegment(FrameConstants* frame, float3 origin, float3 direction, float distance, bool glassBlocks)
 {
     Visibility r;
     r.transmittance = float3(1.0);
@@ -187,6 +188,23 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
     return r;
 }
 
+// shadowSegment over the whole way to a light, which leads over the mirrors of `mirrorLight` after `distance`
+// (common/mirror_lights.slang).
+Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, float distance, bool glassBlocks,
+                     uint mirrorLight = kNoMirrorLight)
+{
+    Visibility r = shadowSegment(frame, origin, direction, distance, glassBlocks);
+    for (uint i = mirrorLight == kNoMirrorLight ? 0 : frame.mirrorLights[mirrorLight].mirrorCount;
+         i > 0 && any(r.transmittance > 0.0); --i)
+    {
+        distance = followMirrorLight(frame, frame.mirrorLights[mirrorLight], i - 1, origin, direction);
+        Visibility next = shadowSegment(frame, origin, direction, distance, glassBlocks);
+        r.transmittance *= next.transmittance;
+        r.throughTransmissive = r.throughTransmissive || next.throughTransmissive;
+    }
+    return r;
+}
+
 float maxComponent(float3 c)
 {
     return max(c.x, max(c.y, c.z));
@@ -231,6 +249,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     float previousNeePdf = 0.0;       // Environment NEE pdf of the sampled `direction`; 0 if none ran.
     bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
     bool causticSegment = false;      // Refracted or delta-reflected since that opaque vertex: lights are NEE's.
+    bool sampledLights = false;       // An opaque vertex took NEE.
+    bool mirrorSegment = false;       // Only flat mirrors since then: its NEE has their directional light (§4.7).
     uint channel = kAllChannels;      // The one channel a dispersed path carries (§9.2).
 
     uint bounces = 0;    // Vertices on non-transmissive surfaces.
@@ -250,12 +270,14 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             {
                 uint i = frame.rayLights[j];
                 LightHit lh;
-                if (intersectLight(frame.lights[i], origin, direction, lh) &&
+                if (!(mirrorSegment && i < frame.directionalCount) &&
+                    intersectLight(frame.lights[i], origin, direction, lh) &&
                     (!found || lh.distance <= hit.distance * 1.001 + 1e-4) && (!scatters || lh.distance <= scatter))
                 {
                     float w = previousUnsampled
                                   ? 1.0
-                                  : powerHeuristic(previousPdf, lightSelectionPdf(frame, frameMix(frame), i) * lh.pdf);
+                                  : powerHeuristic(previousPdf,
+                                                   lightSelectionPdf(frame, frameMix(frame), origin, i) * lh.pdf);
                     radiance += throughput * lh.radiance * w;
                 }
             }
@@ -269,6 +291,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             ++bounces;
             scatteredOpaque = true;
             causticSegment = false;
+            sampledLights = true;
+            mirrorSegment = false;
             bool continues = indirectOn && bounces < kMaxBounces && interfaces < kMaxInterfaceEvents;
             if (lightsOn)
             {
@@ -277,7 +301,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 if (ls.valid)
                 {
                     float phase = hgPhase(frame.fogG, dot(direction, ls.direction));
-                    Visibility vis = shadowRay(frame, p, ls.direction, ls.distance, false);
+                    Visibility vis = shadowRay(frame, p, ls.direction, ls.distance, false, ls.mirrorLight);
                     float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive ? powerHeuristic(ls.pdf, phase)
                                                                                      : 1.0;
                     radiance += throughput * ls.value * vis.transmittance * (phase * w);
@@ -370,6 +394,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             ++bounces;
             scatteredOpaque = true;
             causticSegment = false;
+            mirrorSegment = sampledLights && isMirrorSide(frame, hit.instance, s.geometricNormal);
+            sampledLights = sampledLights || !isMirrorSide(frame, hit.instance, s.geometricNormal);
         }
         else
         {
@@ -393,6 +419,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         {
             uint kind;
             LightSample ls = sampleEmitters(frame, s.position, float3(random.next(), random.next2()), kind);
+            ls.valid = ls.valid && !(mirrorSegment && ls.directional);
             // Light from behind the surface reaches a diffuse transmitter (§3.1) and, refracted, a
             // dielectric volume's interface, unless an opaque vertex came first (a caustic).
             bool behind = dot(ls.direction, s.geometricNormal) <= 0.0;
@@ -405,7 +432,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 if (any(contribution > 0.0))
                 {
                     float4 ray = rayToEnd(shadowOrigin, s.position, ls.direction, ls.distance);
-                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, !opaqueVertex);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, !opaqueVertex, ls.mirrorLight);
                     float w = 1.0;
                     if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
                     {
@@ -463,7 +490,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 {
                     float3 shadowOrigin = leaveSurface(x, x.geometricNormal);
                     float4 ray = rayToEnd(shadowOrigin, x.position, ls.direction, ls.distance);
-                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, false);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, false, ls.mirrorLight);
                     float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive
                                   ? powerHeuristic(ls.pdf, cosine / kPi)
                                   : 1.0;

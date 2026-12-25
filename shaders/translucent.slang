@@ -21,6 +21,7 @@ import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/mirror_lights.slang";
 import "common/path.slang";
 import "common/random.slang";
 import "common/trace.slang";
@@ -89,7 +90,7 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, fl
     bool behind = dot(ris.direction, geometric) <= 0.0;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
     float4 ray = rayToEnd(origin, p, ris.direction, ris.distance);
-    return ris.unshadowed() * shadowTransmittance(frame, origin, ray.xyz, ray.w);
+    return ris.unshadowed() * shadowTransmittance(frame, origin, ray.xyz, ray.w, ris.mirrorLight);
 }
 
 // NEE at a dielectric interface `y` of the refracted path (§9.2): one emitter sample, through the
@@ -112,7 +113,7 @@ float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, boo
     float3 origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
     float4 ray = rayToEnd(origin, y.position, ls.direction, ls.distance);
     if (!any(contribution > 0.0) ||
-        !segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive))
+        !segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive, ls.mirrorLight))
     {
         return float3(0.0);
     }
@@ -259,6 +260,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             bool terminal = chain >= kChainRefraction && interfaces == kMaxRefractionInterfaces;
             uint mask = terminal ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
             bool found = traceVertex(frame, origin, direction, 0.0, mask, y);
+            y.mirrorSide = y.mirrorSide && bsdfPdf > 0.0;
             sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
             if (anchoring && !found)
             {
