@@ -3,6 +3,7 @@
 
 #include "arguments.hpp"
 #include "capture.hpp"
+#include "exr.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/json.hpp>
@@ -350,10 +351,14 @@ Result<void> prepareSequenceOutput(const std::filesystem::path& dir) {
     return makeError(ErrorCode::Io, "sequence output must be a new or empty directory");
 }
 
-Result<void> playSequence(const Sequence& sequence, const std::filesystem::path& dir,
+Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output,
                           agent_mcp::Session& session, renderer::Renderer& renderer,
                           rhi::Device& device) {
-    const bool write = !dir.empty();
+    const bool write = !output.dir.empty();
+    renderer::Readback readbacks = write ? renderer::Readback::Display : renderer::Readback::None;
+    if (output.exr) {
+        readbacks = readbacks | renderer::Readback::Radiance;
+    }
     session.setExtent(kCaptureExtent);
     session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
     const auto start = std::chrono::steady_clock::now();
@@ -377,13 +382,20 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
         }
         session.setViewCameras(f.camera, prev.camera);
         const auto image =
-            session.renderView(write ? renderer::Readback::Display : renderer::Readback::None, {},
-                               renderer::Accumulation::Temporal, f.cut);
+            session.renderView(readbacks, {}, renderer::Accumulation::Temporal, f.cut);
         if (!image) {
             return std::unexpected(image.error());
         }
         if (write) {
-            const auto result = writeDisplay(dir / std::format("{:06}.png", i + 1), *image);
+            const auto result = writeDisplay(output.dir / std::format("{:06}.png", i + 1), *image);
+            if (!result) {
+                return result;
+            }
+        }
+        if (output.exr) {
+            const auto exr = app::encodeExr(image->width, image->height, image->radiance);
+            const auto result =
+                platform::writeFileAtomic(output.dir / std::format("{:06}.exr", i + 1), exr);
             if (!result) {
                 return result;
             }
@@ -401,7 +413,7 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
     if (auto idle = device.waitIdle(); !idle) {
         return idle;
     }
-    return reportTimings(times, sequence.fps, dir, start);
+    return reportTimings(times, sequence.fps, output.dir, start);
 }
 
 } // namespace kagami::mirror0

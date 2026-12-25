@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "exr.hpp"
 #include "sequence.hpp"
+
+#include <kagami/core/binary_io.hpp>
 
 #include <doctest/doctest.h>
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <format>
+#include <limits>
+#include <span>
 #include <string_view>
 
 namespace {
@@ -134,4 +142,31 @@ TEST_CASE("Sequence rejects invalid shot settings with their path") {
         message(R"("sun":{"rotation":[0,0,0,1],"intensity":1,"color":[1,-1,1],"angularRadius":0})")
             .contains("shots[0].sun.color"));
 }
+TEST_CASE("an EXR holds the header, the row offsets and the rows of R, G and B as floats") {
+    constexpr float kInfinity = std::numeric_limits<float>::infinity();
+    const std::array<float, 16> rgba{1.0F, 2.0F,  3.0F, 0.5F, 4.0F,  5.0F,  6.0F,      0.5F,
+                                     7.0F, 80.0F, 9e5F, 0.5F, 10.0F, 11.0F, kInfinity, 0.5F};
+    const auto bytes = kagami::app::encodeExr(2, 2, rgba);
+    kagami::BinaryReader in(bytes);
+    CHECK(in.u32() == 0x01312F76);
+    CHECK(in.u32() == 2);
+    // The file ends with two rows of an index, a size and 2 x 3 floats, after their offsets.
+    constexpr std::size_t kRow = 8 + (6 * sizeof(float));
+    const std::size_t rows = bytes.size() - (2 * kRow);
+    kagami::BinaryReader tail(std::span(bytes).subspan(rows - 17));
+    CHECK(tail.u8() == 0); // The end of the header.
+    CHECK(tail.u64() == rows);
+    CHECK(tail.u64() == rows + kRow);
+    constexpr std::array<std::array<float, 6>, 2> kRows{
+        {{3.0F, 6.0F, 2.0F, 5.0F, 1.0F, 4.0F}, {9e5F, 0.0F, 80.0F, 11.0F, 7.0F, 10.0F}}};
+    for (std::int32_t y = 0; y < 2; ++y) {
+        CHECK(tail.i32() == y);
+        CHECK(tail.u32() == 24);
+        for (const float value : kRows.at(static_cast<std::size_t>(y))) {
+            CHECK(tail.f32() == value);
+        }
+    }
+    CHECK(tail.ok());
+}
+
 } // namespace

@@ -46,6 +46,8 @@ def main():
             assert result.returncode and "other playback or capture option" in result.stderr, (
                 result.stderr
             )
+        result = run(track, "--benchmark", "--exr", "--assets", "/path-that-does-not-exist")
+        assert result.returncode and "--exr requires --out" in result.stderr, result.stderr
         occupied = root / "occupied"
         occupied.mkdir()
         (occupied / "keep").write_text("untouched")

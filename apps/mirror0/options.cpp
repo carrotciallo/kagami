@@ -43,6 +43,9 @@ namespace {
     if (arg == "--benchmark") {
         return &options.benchmark;
     }
+    if (arg == "--exr") {
+        return &options.exr;
+    }
     if (arg == "--offscreen") {
         return &options.offscreen;
     }
@@ -165,6 +168,9 @@ constexpr float kMaxPanRate = 6.2831853F;
 }
 
 [[nodiscard]] Result<Options> validatePlayback(Options options) {
+    if (options.exr && options.sequenceOutput.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "--exr requires --out");
+    }
     if (options.sequence.empty()) {
         if (options.benchmark || !options.sequenceOutput.empty()) {
             return makeError(ErrorCode::InvalidArgument,

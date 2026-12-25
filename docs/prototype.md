@@ -185,6 +185,8 @@ A shot can also hold settings for all of its frames:
   required, as in the scene's `Light`. Without `sun` the shot uses the scene's light.
 
 Export writes `000001.png`, etc., and `timings.csv` to a new or empty directory.
+With `--exr` it also writes `000001.exr`, etc.: the scene radiance before the DRT in linear
+Rec.2020 nits, as uncompressed 32-bit float R, G and B (24 MB per 1080p frame).
 CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
 assigned by device submission frame and missing observations have blank cells.
 Benchmark mode uses the same track without any pixel readback or PNG encoding.
