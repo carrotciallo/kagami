@@ -136,6 +136,16 @@ float3 receiverOrigin(DiReceiver r, float3 direction)
     return offsetRayOrigin(gbufferBackPosition(r.position, r.geometric, r.lodOffset), -r.geometric);
 }
 
+// Transmittance (common/trace.slang) of the shadow ray from `r` that `direction` and `distance`, seen
+// from r.position, describe.
+float3 receiverTransmittance(FrameConstants* frame, DiReceiver r, float3 direction, float distance,
+                             out bool movingBlocker)
+{
+    float3 origin = receiverOrigin(r, direction);
+    float4 ray = rayToEnd(origin, r.position, direction, distance);
+    return shadowTransmittance(frame, origin, ray.xyz, ray.w, movingBlocker);
+}
+
 // The lobes DI shades at `r`: every lobe except mirror ones, whose reflections spec_trace traces (§4.3).
 BsdfLobes directLobes(DiReceiver r)
 {
@@ -347,7 +357,8 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
     // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
     // occluders unscaled. Scaling by the transmittance here would shrink the receiver's domain below
     // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
-    float3 t = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance);
+    bool moving;
+    float3 t = receiverTransmittance(frame, r, e.direction, e.distance, moving);
     return any(t > 0.0) ? target : 0.0;
 }
 

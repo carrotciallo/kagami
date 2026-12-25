@@ -88,7 +88,8 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, fl
     }
     bool behind = dot(ris.direction, geometric) <= 0.0;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
-    return ris.unshadowed() * shadowTransmittance(frame, origin, ris.direction, ris.distance);
+    float4 ray = rayToEnd(origin, p, ris.direction, ris.distance);
+    return ris.unshadowed() * shadowTransmittance(frame, origin, ray.xyz, ray.w);
 }
 
 // NEE at a dielectric interface `y` of the refracted path (§9.2): one emitter sample, through the
@@ -109,8 +110,9 @@ float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, boo
     BsdfValue f = evaluateLobes(lobes, n, y.v, ls.direction);
     float3 contribution = (f.diffuse + f.specular) * ls.value;
     float3 origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
+    float4 ray = rayToEnd(origin, y.position, ls.direction, ls.distance);
     if (!any(contribution > 0.0) ||
-        !segmentClear(frame, origin, ls.direction, ls.distance, kTlasMaskOpaque | kTlasMaskTransmissive))
+        !segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive))
     {
         return float3(0.0);
     }

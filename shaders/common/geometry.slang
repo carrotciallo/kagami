@@ -306,6 +306,21 @@ float3 offsetRayOrigin(float3 p, float3 n)
                   abs(p.z) < origin ? p.z + floatScale * n.z : pi.z);
 }
 
+// The ray from `origin` to where one along `direction` from `p` ends after `distance`: direction in xyz,
+// length in w. The offset above grows with the distance from the camera, to 0.5 mm at 30 m. A shadow
+// ray that only moves its start by that ends inside the lamp it was sent to, or beside it where the
+// lamp's surface turns away, and surfaces close to a lamp stayed dark.
+float4 rayToEnd(float3 origin, float3 p, float3 direction, float distance)
+{
+    if (distance >= 1e15) // Directional light and sky: their squared distance has no float32.
+    {
+        return float4(direction, distance);
+    }
+    float3 path = p - origin + direction * distance;
+    float pathLength = length(path);
+    return float4(path / max(pathLength, 1e-12), pathLength);
+}
+
 // offsetRayOrigin from `s`, pushed a further kSelfHitUlps float32 ulps of the triangle's largest
 // vertex coordinate along `n`. Hardware triangle tests round at the scale of the vertices, not of
 // the hit point, so a ray leaving a large triangle can hit it again past the offset above: shadow

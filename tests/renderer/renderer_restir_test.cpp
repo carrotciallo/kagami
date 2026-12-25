@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -227,6 +228,49 @@ TEST_CASE("R-GI: indirect lighting in a Cornell box with a thin dividing wall") 
         CHECK(m.flip <= 0.06F);
         CHECK(shadedRealtime <= shadedReference * 1.02);
     }
+}
+
+TEST_CASE("a lamp close to a surface lights it when the camera is far away") {
+    // Shadow rays start off the surface by an amount that grows with the camera's distance. Those
+    // of unchanged length ran into the lamp, and the floor below it was black.
+    const RendererFixture f;
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MeshId sphere = f.addMesh(makeSphere(24, 48));
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.7F});
+    const renderer::MaterialId glow = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {40.0F, 40.0F, 40.0F}});
+    const renderer::Placement floor = placeAt({0.0, -0.25, 0.0}, {9.0F, 0.5F, 9.0F});
+    const renderer::Placement lamp = placeAt({0.0, 0.3, 0.0}, {0.15F, 0.15F, 0.15F});
+    const std::array instances{
+        renderer::InstanceDesc{.mesh = box, .material = gray, .current = floor, .previous = floor},
+        renderer::InstanceDesc{
+            .mesh = sphere, .material = glow, .current = lamp, .previous = lamp}};
+    // The view axis meets the floor below the lamp, which stands 14 pixels above that.
+    renderer::CameraDesc camera = cameraAt({20.0, 24.0, 20.0}, 0.06F);
+    camera.rotation = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.25F * kPi) *
+                      quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -std::atan(24.0F / std::sqrt(800.0F)));
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = {.width = 128, .height = 128},
+                                       .readbacks = renderer::Readback::Radiance};
+    const auto below = [](const renderer::FrameReadback& r) {
+        double sum = 0.0;
+        for (std::size_t y = 62; y < 70; ++y) {
+            for (std::size_t x = 60; x < 68; ++x) {
+                sum += r.radiance[((y * 128) + x) * 4];
+            }
+        }
+        return sum / 64.0;
+    };
+    const double reference = below(f.render(frame, target, 256));
+    frame.accumulation = renderer::Accumulation::Temporal;
+    const double realtime = below(f.render(frame, target, 64));
+    MESSAGE("below the lamp: real-time " << realtime << ", reference " << reference);
+    CHECK(reference > 0.5);
+    CHECK(realtime == doctest::Approx(reference).epsilon(0.05));
 }
 
 } // namespace kagami::test

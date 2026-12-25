@@ -7,6 +7,7 @@
 #include "input_track.hpp"
 #include "loading_screen.hpp"
 #include "menu.hpp"
+#include "physics_tick.hpp"
 #include "sound.hpp"
 
 #include <kagami/core/jobs.hpp>
@@ -80,6 +81,7 @@ struct Game {
     app::LevelLoader levels;
     runtime::Settings applied; ///< What the window, the renderer and the sound have.
     std::optional<Arrival> arrival;
+    app::PhysicsStop physicsStop;
     bool playing = false; ///< There is a game to save.
     double seconds = 0.0; ///< Played.
     // Of the window.

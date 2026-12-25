@@ -56,6 +56,10 @@ constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 }
 
 void save(Game& game, std::string_view slot) {
+    if (game.physicsStop.stopped()) {
+        game.menu->report("save.failed");
+        return;
+    }
     if (const auto file = present(game)) {
         game.menu->save(slot, *file);
     } else {
@@ -86,6 +90,9 @@ void arrive(Game& game) {
             logError("load: {}", restored.error().message);
             game.playing = false;
         }
+    }
+    if (game.playing) {
+        game.physicsStop.reset();
     }
     game.menu->show(game.playing ? MenuPage::None : MenuPage::Title);
     if (arrival->play && !game.playing) {
@@ -208,7 +215,7 @@ void noteWindowSize(Game& game, const platform::ResizeEvent& size) {
 /// Loads the level that was asked for, and shows the loading screen until it and the pipelines are
 /// there. The first start builds the pipelines, which takes seconds.
 [[nodiscard]] Result<void> load(Game& game) {
-    if (updateLevel(game, kLoadPerFrame)) {
+    if ((!game.physicsStop.stopped() || game.arrival) && updateLevel(game, kLoadPerFrame)) {
         arrive(game);
     }
     game.progress = game.levels.progress();
@@ -232,6 +239,25 @@ void noteWindowSize(Game& game, const platform::ResizeEvent& size) {
         std::min(game.progress.value_or(1.0F),
                  static_cast<float>(pipelines->ready) / static_cast<float>(pipelines->total));
     return {};
+}
+
+/// Advances gameplay without letting the menu clear a physics stop.
+void advanceGame(Game& game, std::uint64_t now, std::uint64_t sinceLastFrame) {
+    if (game.progress) {
+        return;
+    }
+    if (game.physicsStop.advance(
+            *game.world, game.menu->open(), sinceLastFrame,
+            [&](std::uint64_t untilNow) { applyInput(game, now - untilNow); })) {
+        // Neither a script-requested level nor a save may publish the failed tick.
+        (void)game.world->takeLevelRequest();
+        game.playing = false;
+        game.menu->show(MenuPage::Title);
+        game.menu->report("physics.failed");
+    }
+    if (game.playing && !game.menu->open()) {
+        game.seconds += static_cast<double>(sinceLastFrame) * 1e-9;
+    }
 }
 
 /// Keeps audio advancing and yields the CPU while the window has a zero extent (minimized).
@@ -346,14 +372,7 @@ Result<void> play(Game& game) {
         if (auto loaded = load(game); !loaded) {
             return loaded;
         }
-        if (!game.progress) {
-            game.world->setPaused(game.menu->open());
-            game.world->advance(sinceLastFrame,
-                                [&](std::uint64_t untilNow) { applyInput(game, now - untilNow); });
-            if (game.playing && !game.menu->open()) {
-                game.seconds += static_cast<double>(sinceLastFrame) * 1e-9;
-            }
-        }
+        advanceGame(game, now, sinceLastFrame);
         if (auto frame = windowFrame(game, sinceLastFrame); !frame) {
             return frame;
         }
