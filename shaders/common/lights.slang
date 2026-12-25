@@ -121,6 +121,13 @@ float3 diskRadiance(LightRecord light, float cosAngle)
     return light.color * light.intensity * l0 * pow(float3(mu), kLimbDarkening);
 }
 
+// Turns a uniform number into the first one of sampleLight, so that a disk's directions follow its
+// luminance, by the green channel's profile, instead of being uniform over it.
+float diskImportance(float u)
+{
+    return 1.0 - pow(u, 2.0 / (kLimbDarkening.g + 2.0));
+}
+
 // 1 - cos(R) of a directional light's disk, stable for small R.
 float diskCapHeight(LightRecord light)
 {

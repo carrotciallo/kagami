@@ -7,7 +7,9 @@
 //   2. History: motion of the closest sample in the 3x3 (sky pixels reproject their view
 //      direction), then a 5-tap Catmull-Rom history fetch.
 //   3. Rectification: YCoCg variance clip, gamma 1.0, 1.25 once the history exceeds 8 frames.
-//   4. Blend: alpha = max(1 / historyLength, 0.8 * reactive) with the anti-flicker weight
+//   4. Lighting that moved: where the mean of the history differs from that of the 3x3 samples, in units
+//      of their deviation, the history is dropped, and a wider Gaussian makes up for it (movedLighting).
+//   5. Blend: alpha = max(1 / historyLength, 0.8 * max(reactive, moved)) with the anti-flicker weight
 //      1 / (1 + Y) on each side, Y the pre-exposed luminance.
 // The history holds pre-exposed rgb and the history length; a pixel whose history falls off-screen
 // restarts.
@@ -21,6 +23,8 @@ import "common/geometry.slang";
 [[vk::push_constant]] ConstantBuffer<TaauParams> gParams;
 
 static const float kSigma = 0.4; // Native pixels.
+// One frame alone needs a wider reconstruction, or the pixels follow the nearest internal sample.
+static const float kSingleSigma = 0.5; // Internal pixels.
 
 float3 toYCoCg(float3 c)
 {
@@ -67,6 +71,26 @@ float3 catmullRom(float2 p, float2 size)
     return max(sum / weight, float3(0.0));
 }
 
+// How far, in [0, 1], the lighting has moved over a surface since the history was made: a shadow edge,
+// which motion vectors know nothing of. The variance clip does not notice, as both sides of the edge
+// are within its box: it kept the old edge until the box had left it, and the edge followed blocks of
+// 3x3 internal pixels. `mean` and `deviation` are those of Y over the 3x3 samples, and `centre` is
+// where the middle one was in the previous image. A still edge under jitter stays below 0.5 deviations.
+float movedLighting(float2 centre, float2 internalSize, float exposureRatio, float mean, float deviation)
+{
+    float contrast = saturate(deviation / (0.05 * mean + 1e-6) - 1.0);
+    if (contrast == 0.0)
+    {
+        return 0.0;
+    }
+    // Four bilinear taps for the mean of three internal pixels squared.
+    float2 o = 0.75 / internalSize;
+    float3 sum = historyTap(centre + o) + historyTap(centre - o) + historyTap(centre + float2(o.x, -o.y)) +
+                 historyTap(centre + float2(-o.x, o.y));
+    float before = 0.25 * exposureRatio * toYCoCg(sum).x;
+    return contrast * smoothstep(0.5, 0.9, abs(mean - before) / deviation);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void taauMain(uint3 id : SV_DispatchThreadID)
@@ -85,6 +109,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
 
     float3 sum = float3(0.0);
     float weights = 0.0;
+    float3 singleSum = float3(0.0);
+    float singleWeights = 0.0;
     float3 m1 = float3(0.0);
     float3 m2 = float3(0.0);
     float closest = 1e30;
@@ -99,6 +125,9 @@ void taauMain(uint3 id : SV_DispatchThreadID)
             float w = exp(-dot(d, d) / (2.0 * sigma * sigma));
             sum += c * w;
             weights += w;
+            float single = exp(-dot(d, d) / (2.0 * kSingleSigma * kSingleSigma));
+            singleSum += c * single;
+            singleWeights += single;
             float3 y = toYCoCg(c);
             m1 += y;
             m2 += y * y;
@@ -133,16 +162,20 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         historyLength = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
         history = catmullRom(previous, nativeSize) * frame.exposureRatio;
     }
+    float moved = 0.0;
     if (historyLength > 0.0)
     {
         float3 mean = m1 / 9.0;
         float3 deviation = sqrt(max(m2 / 9.0 - mean * mean, float3(0.0)));
         float gamma = historyLength > 8.0 ? 1.25 : 1.0;
         history = fromYCoCg(clipToBox(toYCoCg(history), mean, gamma * deviation));
+        float2 centre = (float2(nearest) + 0.5 + frame.jitter + motion) / internalSize;
+        moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
+        current = lerp(current, singleSum / singleWeights, moved);
     }
     historyLength = min(historyLength + 1.0, gParams.maxHistory);
     float reactive = gStorageTextures[gParams.reactive][clamp(int2(q), int2(0), int2(frame.extent) - 1)].r;
-    float alpha = max(1.0 / historyLength, 0.8 * reactive);
+    float alpha = max(1.0 / historyLength, 0.8 * max(reactive, moved));
     float currentWeight = alpha / (1.0 + luminance(current));
     float historyWeight = (1.0 - alpha) / (1.0 + luminance(history));
     float3 result = (current * currentWeight + history * historyWeight) / (currentWeight + historyWeight);

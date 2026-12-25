@@ -15,6 +15,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
+import "common/bsdf.slang";
 import "common/environment.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
@@ -117,19 +118,33 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
 }
 
 // The directional lights: one sample and one shadow ray each. They are few, and each is small in the
-// sky, so outside its penumbra one sample is exact.
+// sky. Directions follow the luminance of the disk, and each brings the light of the whole disk: outside
+// the penumbra one sample is exact. Weighing uniform directions by the limb darkening instead left 20 %
+// of noise on every sunlit surface. What is lost is the slight difference of the darkening between the
+// channels, within the penumbra.
 float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random)
 {
     float3 direct = float3(0.0);
     for (uint i = 0; i < frame.directionalCount; ++i)
     {
         LightRecord light = frame.lights[i];
-        LightSample ls = sampleLight(light, r.position, random.next2());
-        DiSample s = noSample();
-        s.light = i;
-        s.point = ls.direction;
-        DiEval e = evaluateSample(frame, s, r);
-        if (!ls.valid || all(e.value <= 0.0))
+        float2 u = random.next2();
+        LightSample ls = sampleLight(light, r.position, float2(diskImportance(u.x), u.y));
+        // The toon passes shade their key light, and a surface needs diffuse transmission to take light
+        // from behind, as in evaluateSample.
+        if ((r.toon && i == frame.toonKey) ||
+            (dot(ls.direction, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)))
+        {
+            continue;
+        }
+        BsdfValue f = evaluateLobes(directLobes(r), r.material.normal, r.v, ls.direction);
+        DiEval e;
+        e.direction = ls.direction;
+        e.distance = ls.distance;
+        e.diffuse = f.diffuse * light.color * light.intensity;
+        e.specular = f.specular * light.color * light.intensity;
+        e.value = e.diffuse + e.specular;
+        if (all(e.value <= 0.0))
         {
             continue;
         }
@@ -139,8 +154,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         {
             markSignal(gParams.signals.emission, pixel, kSignalDynamic);
         }
-        float solidAngle = light.radius > 0.0 ? 2.0 * kPi * diskCapHeight(light) : 1.0;
-        direct += shadeDirect(frame, pixel, r, e, transmittance * solidAngle);
+        direct += shadeDirect(frame, pixel, r, e, transmittance);
     }
     return direct;
 }
