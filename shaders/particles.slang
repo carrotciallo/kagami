@@ -14,6 +14,7 @@ import "common/color.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
+import "common/mirror_lights.slang";
 import "common/path.slang";
 import "common/random.slang";
 import "common/sampling.slang";
@@ -62,6 +63,7 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
     float3 kept = float3(0.0);
     float3 keptDirection = float3(0.0);
     float keptDistance = 0.0;
+    uint keptMirrors = kNoMirrorLight;
     float wSum = 0.0;
     for (uint i = 0; i < kRisCandidates; ++i)
     {
@@ -83,13 +85,15 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
             kept = contribution / w;
             keptDirection = ls.direction;
             keptDistance = ls.distance;
+            keptMirrors = ls.mirrorLight;
         }
     }
     if (!(wSum > 0.0))
     {
         return float3(0.0);
     }
-    return kept * (wSum / float(kRisCandidates)) * shadowTransmittance(frame, p, keptDirection, keptDistance);
+    return kept * (wSum / float(kRisCandidates)) *
+           shadowTransmittance(frame, p, keptDirection, keptDistance, keptMirrors);
 }
 
 // One indirect estimate: a cosine-distributed ray from a random face, whose pdf cancels the card's

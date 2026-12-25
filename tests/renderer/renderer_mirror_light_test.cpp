@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+// Sunlight thrown by flat mirrors (docs/rendering.md §4.7) against its closed form: a patch lit
+// over mirrors receives E * cos * R, R the reflectances of the mirrors.
+
+#include "renderer_fixtures.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <vector>
+
+namespace kagami::test {
+namespace {
+
+constexpr float kIlluminance = 1000.0F;
+constexpr float kAlbedo = 0.5F;
+constexpr float kMetal = 0.8F;
+constexpr platform::Extent kViewExtent{.width = 128, .height = 128};
+
+/// Schlick's reflectance of the mirrors at cos 0.8.
+double reflectance() {
+    return kMetal + ((1.0 - kMetal) * std::pow(0.2, 5.0));
+}
+
+/// Sun along (-0.6, -0.8, 0). A mirror on the ground at the origin throws it up to x = -1.5 at y =
+/// 2: onto the underside of a slab, or there onto a second mirror and down to a floor at x = -3, in
+/// the shadow of that mirror.
+struct MirrorScene {
+    std::vector<renderer::InstanceDesc> instances;
+    std::vector<renderer::MirrorDesc> mirrors;
+    renderer::LightDesc sun;
+    renderer::CameraDesc camera;
+
+    MirrorScene(const RendererFixture& f, bool twoMirrors) {
+        const renderer::MeshId box = f.addMesh(makeBox());
+        const renderer::MaterialId gray =
+            f.addMaterial({.baseColorFactor = {kAlbedo, kAlbedo, kAlbedo, 1.0F},
+                           .metallic = 0.0F,
+                           .roughness = 1.0F,
+                           .specular = 0.0F});
+        const renderer::MaterialId metal =
+            f.addMaterial({.baseColorFactor = {kMetal, kMetal, kMetal, 1.0F},
+                           .metallic = 1.0F,
+                           .roughness = 0.0F});
+        const auto add = [&](renderer::MaterialId material, const renderer::Placement& p) {
+            instances.push_back({.mesh = box, .material = material, .current = p, .previous = p});
+        };
+        add(metal, placeAt({0.0, -0.05, 0.0}, {0.6F, 0.1F, 0.6F}));
+        // The top side of the box.
+        mirrors.push_back({.instance = 0,
+                           .center = {0.0F, 0.5F, 0.0F},
+                           .halfU = {0.0F, 0.0F, 0.5F},
+                           .halfV = {0.5F, 0.0F, 0.0F}});
+        if (twoMirrors) {
+            add(metal, placeAt({-1.5, 2.05, 0.0}, {0.8F, 0.1F, 0.8F}));
+            mirrors.push_back({.instance = 1,
+                               .center = {0.0F, -0.5F, 0.0F},
+                               .halfU = {0.5F, 0.0F, 0.0F},
+                               .halfV = {0.0F, 0.0F, 0.5F}});
+            add(gray, placeAt({-3.0, -0.05, 0.0}, {2.0F, 0.1F, 2.0F}));
+            camera = cameraAt({-3.0, 1.5, 0.0}, 1.0F);
+            camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+        } else {
+            add(gray, placeAt({-1.5, 2.05, 0.0}, {2.0F, 0.1F, 2.0F}));
+            camera = cameraAt({-1.5, 0.5, 0.0}, 1.0F);
+            camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.5F * kPi);
+        }
+        // From -Z to the direction of the light.
+        sun = {.type = renderer::LightType::Directional,
+               .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                                    quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.5F * kPi) *
+                                        quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -std::asin(0.8F))),
+               .intensity = kIlluminance,
+               .angularRadius = 0.004654F};
+    }
+
+    [[nodiscard]] renderer::FrameDesc frame(renderer::Accumulation accumulation) const {
+        return {.camera = camera,
+                .previousCamera = camera,
+                .instances = instances,
+                .lights = std::span(&sun, 1),
+                .mirrors = mirrors,
+                .accumulation = accumulation};
+    }
+};
+
+/// The mean radiance of a square of `size` pixels around the center of the view.
+double centerRadiance(const renderer::FrameReadback& r, std::size_t size) {
+    const std::size_t from = (kViewExtent.width - size) / 2;
+    double sum = 0.0;
+    for (std::size_t y = from; y < from + size; ++y) {
+        for (std::size_t x = from; x < from + size; ++x) {
+            sum += r.radiance[((y * kViewExtent.width) + x) * 4];
+        }
+    }
+    return sum / static_cast<double>(size * size);
+}
+
+double cornerRadiance(const renderer::FrameReadback& r) {
+    return r.radiance[((8 * kViewExtent.width) + 64) * 4];
+}
+
+} // namespace
+
+TEST_CASE("a flat mirror throws the sun onto a surface") {
+    const RendererFixture f;
+    for (const bool twoMirrors : {false, true}) {
+        CAPTURE(twoMirrors);
+        const MirrorScene scene(f, twoMirrors);
+        const double expected = kIlluminance * 0.8 * kAlbedo / std::numbers::pi *
+                                (twoMirrors ? reflectance() * reflectance() : reflectance());
+        for (const renderer::Accumulation accumulation :
+             {renderer::Accumulation::Converge, renderer::Accumulation::Temporal}) {
+            CAPTURE(static_cast<int>(accumulation));
+            renderer::FrameDesc frame = scene.frame(accumulation);
+            const auto r = f.render(
+                frame, {.extent = kViewExtent, .readbacks = renderer::Readback::Radiance}, 64);
+            const double lit = centerRadiance(r, 16);
+            MESSAGE("lit " << lit / expected << " of the closed form, beside it "
+                           << cornerRadiance(r) / expected);
+            CHECK(lit == doctest::Approx(expected).epsilon(0.02));
+            if (!twoMirrors) {
+                CHECK(cornerRadiance(r) < 0.02 * expected);
+            }
+        }
+    }
+}
+
+TEST_CASE("what stands between the sun and a mirror darkens its image") {
+    const RendererFixture f;
+    MirrorScene scene(f, false);
+    // Where the light to the mirror passes at y = 1, 0.75 m beside the way up.
+    renderer::InstanceDesc blocker = scene.instances.back();
+    blocker.current = placeAt({0.75, 1.0, 0.0}, {0.8F, 0.05F, 0.8F});
+    blocker.previous = blocker.current;
+    scene.instances.push_back(blocker);
+    const double expected = kIlluminance * 0.8 * kAlbedo / std::numbers::pi * reflectance();
+    for (const renderer::Accumulation accumulation :
+         {renderer::Accumulation::Converge, renderer::Accumulation::Temporal}) {
+        const auto r =
+            f.render(scene.frame(accumulation),
+                     {.extent = kViewExtent, .readbacks = renderer::Readback::Radiance}, 64);
+        CHECK(centerRadiance(r, 16) < 0.05 * expected);
+    }
+}
+
+TEST_CASE("mirrors need a rectangle of smooth metal") {
+    const RendererFixture f;
+    MirrorScene scene(f, false);
+    const auto renders = [&] {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        return f.renderer
+            ->renderFrame(scene.frame(renderer::Accumulation::Temporal), {.extent = kViewExtent})
+            .has_value();
+    };
+    CHECK(renders());
+    scene.mirrors[0].instance = 1; // The gray slab.
+    CHECK_FALSE(renders());
+    scene.mirrors[0] = {.instance = 7};
+    CHECK_FALSE(renders());
+    scene.mirrors[0] = {.instance = 0, .halfU = {0.5F, 0.5F, 0.0F}};
+    CHECK_FALSE(renders());
+}
+
+} // namespace kagami::test

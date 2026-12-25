@@ -45,8 +45,6 @@ static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
 // Frames a pixel stays dynamic after its last ray that met a moving instance or changed emitter.
 static const float kDynamicFrames = 8.0;
-// Penumbrae up to this width in pixels take their raw samples, those of three times the width none.
-static const float kSharpPenumbra = 1.5;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -333,13 +331,16 @@ float4 fetchMoments(uint texture, DnTaps t)
 }
 
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
-// occluded sample within 2 px, and a penumbra below kSharpPenumbra. The history of the direct signal
-// there is a blur of the edge, as wide as the jitter and the resampling under motion make it, while
-// TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise.
+// occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
+// direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
+// while TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise.
 float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
 {
-    float widest = 0.0;
-    bool lit = false;
+    const uint kLow = 0x155; // The lower bit of each code.
+    uint lit = 0;
+    uint occluded = 0;
+    uint wide = 0;
+    uint medium = 0;
     for (int dy = -2; dy <= 2; ++dy)
     {
         for (int dx = -2; dx <= 2; ++dx)
@@ -350,12 +351,16 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
             {
                 continue;
             }
-            float penumbra = gStorageTextures[p.input.direct][uint2(q)].w;
-            widest = max(widest, penumbra);
-            lit = lit || penumbra == 0.0;
+            uint codes = uint(gStorageTextures[p.input.direct][uint2(q)].w);
+            uint high = codes >> 1;
+            lit |= ~(codes | high);
+            occluded |= codes | high;
+            wide |= codes & ~high;
+            medium |= high & ~codes;
         }
     }
-    return lit && widest > 0.0 ? 1.0 - smoothstep(kSharpPenumbra, 3.0 * kSharpPenumbra, widest) : 0.0;
+    uint edges = lit & occluded & ~wide & kLow;
+    return (edges & ~medium) != 0 ? 1.0 : edges != 0 ? 0.5 : 0.0;
 }
 
 [shader("compute")]

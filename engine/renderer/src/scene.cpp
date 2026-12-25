@@ -574,6 +574,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(built.error());
     }
     const std::optional<gpu::LightRecord>& sun = *built;
+    if (auto gathered = gatherMirrors(frame, origin, lights); !gathered) {
+        return gathered;
+    }
     gpu::FrameConstants constants{};
     const bool sky = atmosphereMode && sun && sun->intensity > 0.0F;
     buildEmitters(instances, frame.instances, lights, sky, constants);
@@ -583,8 +586,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | ray lights | tasks | sky |
-    // particles | decals | toon materials. The emitter table has a buffer of its own
-    // (FrameSlot::emitters).
+    // particles | decals | toon materials | mirrors | mirror lights. The emitter table has a buffer
+    // of its own (FrameSlot::emitters).
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -604,6 +607,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.particles = section(scratchParticles.size() * sizeof(gpu::ParticleRecord));
     const std::uint64_t decalsAt = section(scratchDecals.size() * sizeof(gpu::DecalRecord));
     const std::uint64_t toonAt = section(scratchToonMaterials.size() * sizeof(gpu::ToonRecord));
+    const std::uint64_t mirrorsAt = section(scratchMirrors.size() * sizeof(gpu::MirrorRecord));
+    const std::uint64_t mirrorLightsAt =
+        section(scratchMirrorLights.size() * sizeof(gpu::MirrorLight));
     layout.size = offset;
 
     if (auto r = reserveBuffer(
@@ -700,6 +706,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.sky = base + layout.sky;
     constants.decals = base + decalsAt;
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
+    constants.mirrors = base + mirrorsAt;
+    constants.mirrorCount = static_cast<std::uint32_t>(scratchMirrors.size());
+    constants.mirrorLights = base + mirrorLightsAt;
+    constants.mirrorLightCount = static_cast<std::uint32_t>(scratchMirrorLights.size());
     const auto& environment = frame.environment.radiance;
     constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
@@ -756,6 +766,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
     writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));
     writeSection(bytes, toonAt, std::span<const gpu::ToonRecord>(scratchToonMaterials));
+    writeSection(bytes, mirrorsAt, std::span<const gpu::MirrorRecord>(scratchMirrors));
+    writeSection(bytes, mirrorLightsAt, std::span<const gpu::MirrorLight>(scratchMirrorLights));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 
