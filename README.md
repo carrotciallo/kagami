@@ -39,8 +39,8 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb & limiter, PipeWire/ALSA/WASAPI outputs, PCM & Opus sounds, `AudioSource` for Luau, MCP & replay, ray-traced occlusion & reflections ([docs/audio.md](./docs/audio.md)) | Done |
 | **9c — Gameplay Foundations** | Prefabs, script events, timers, levels, saved state, animation graphs, root motion, IK, cameras, sequences, gameplay audio, application UI, navigation & a playable gray-box sample ([docs/gameplay.md](./docs/gameplay.md)) | Done |
 | **10a — Vendor Adapters & Windows Parity** | FSR 3.1 and optional DLSS super-resolution, DLSS Ray Reconstruction, FSR 4 & XeSS, FSR frame generation, low latency, Windows HDR & TSF text input ([docs/rendering.md](./docs/rendering.md)) | Done (Windows builds run under Proton, not yet on physical Windows; NVIDIA low latency and DLSS frame generation deferred) |
-| **10b — Export** | Standalone Windows & Linux packages ([docs/shipping.md](./docs/shipping.md)) | In progress: settings, save files, the pipeline cache and packages with notices, menus and unloading are done |
-| **10c — Lighting & Denoising in Motion** | Clean direct and sky light, shadows that follow moving characters, lower lighting and denoiser cost | Planned (after 10b) |
+| **10b — Export** | Standalone Windows & Linux packages ([docs/shipping.md](./docs/shipping.md)) | Done (the Windows package runs under Proton, not yet on physical Windows) |
+| **10c — Lighting & Denoising in Motion** | Clean direct and sky light, shadows that follow moving characters, lower lighting and denoiser cost | In progress |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 

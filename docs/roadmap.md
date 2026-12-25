@@ -489,6 +489,10 @@ What was built and checked:
 - Binary symbol and manifest checks confirm no Dear ImGui, Tracy, or Slang compiler runtime ships in Release packages, and `THIRD_PARTY_NOTICES` + asset credits match every packaged dependency and `assets/LICENSES.md` entry.
 - Save/load round-trip (including schema version migration) and settings persistence pass automated tests.
 
+**Outcome (2026-12-25)**: Phase 10b is closed. All stages of [shipping.md](./shipping.md) are in. CI builds and checks the Linux and Windows packages; the packaged diorama plays its recorded minute through both levels from a read-only directory without source or build trees, with the state hash of the development build. The Windows package, built by MSVC, did so under Proton, as the owner accepted in place of a physical Windows machine (shipping.md §9).
+
+**Unverified**: the packages on physical Windows, where a tester's Arc B580 still crashes in its first real GPU work ([#231](https://github.com/carrotciallo/kagami/issues/231)).
+
 ---
 
 ## Phase 10c — Lighting & Denoising in Motion
