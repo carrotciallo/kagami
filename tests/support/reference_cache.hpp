@@ -102,6 +102,7 @@ public:
         add(c.position);
         add(c.rotation);
         add(c.verticalFov);
+        add(c.orthographicHeight);
         add(c.nearPlane);
         add(c.ev100);
         add(c.exposure);

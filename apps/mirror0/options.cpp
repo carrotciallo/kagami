@@ -179,6 +179,12 @@ constexpr float kMaxPanRate = 6.2831853F;
                              "--sequence requires exactly one of --out or --benchmark, and no "
                              "other playback or capture option");
         }
+        // The vendor paths can fall back during dispatch; a deterministic comparison must not
+        // report their fallback as a successful run of the selected upscaler.
+        if (options.upscaler != renderer::Upscaler::Taau &&
+            options.upscaler != renderer::Upscaler::Fsr3) {
+            return makeError(ErrorCode::Unsupported, "--sequence supports --upscaler taau or fsr3");
+        }
         options.offscreen = true;
     }
     return options;

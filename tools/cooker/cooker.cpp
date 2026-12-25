@@ -147,16 +147,14 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
     out.u32(static_cast<std::uint32_t>(records.size()));
     for (const auto& [source, record] : records) {
         out.string(source);
-        out.u64(record.key.high);
-        out.u64(record.key.low);
+        out.hash128(record.key);
         out.string(record.file);
         out.u32(static_cast<std::uint32_t>(record.entries.size()));
         for (std::size_t i = 0; i < record.entries.size(); ++i) {
             runtime::cooked::write(out, record.entries[i]);
             out.u32(static_cast<std::uint32_t>(record.dependencies[i].size()));
             for (const Guid& guid : record.dependencies[i]) {
-                out.u64(guid.high);
-                out.u64(guid.low);
+                out.guid(guid);
             }
         }
     }
@@ -175,8 +173,7 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
     for (std::uint32_t r = 0; r < count && in.ok(); ++r) {
         std::string source(in.string());
         CookRecord record;
-        record.key.high = in.u64();
-        record.key.low = in.u64();
+        record.key = in.hash128();
         record.file = in.string();
         const std::uint32_t entries = in.u32();
         for (std::uint32_t e = 0; e < entries && in.ok(); ++e) {
@@ -188,8 +185,7 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
             }
             std::vector<Guid> dependencies(dependencyCount);
             for (Guid& guid : dependencies) {
-                guid.high = in.u64();
-                guid.low = in.u64();
+                guid = in.guid();
             }
             record.entries.push_back(entry);
             record.dependencies.push_back(std::move(dependencies));

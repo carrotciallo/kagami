@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 26U;
+inline constexpr std::uint32_t kSchemaVersion = 27U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -987,10 +987,11 @@ struct VirtualCamera {
     float shutterAngle{0.0F};
     std::uint32_t bladeCount{0U};
     Vec2 tiltShift{Vec2{0.0F, 0.0F}};
+    float orthographicHeight{0.0F};
 };
 
 static_assert(std::is_trivially_copyable_v<VirtualCamera> && std::is_standard_layout_v<VirtualCamera>);
-static_assert(sizeof(VirtualCamera) == 48 && alignof(VirtualCamera) == 4);
+static_assert(sizeof(VirtualCamera) == 52 && alignof(VirtualCamera) == 4);
 static_assert(offsetof(VirtualCamera, priority) == 0);
 static_assert(offsetof(VirtualCamera, active) == 4);
 static_assert(offsetof(VirtualCamera, blendSeconds) == 8);
@@ -1002,6 +1003,7 @@ static_assert(offsetof(VirtualCamera, focusDistance) == 28);
 static_assert(offsetof(VirtualCamera, shutterAngle) == 32);
 static_assert(offsetof(VirtualCamera, bladeCount) == 36);
 static_assert(offsetof(VirtualCamera, tiltShift) == 40);
+static_assert(offsetof(VirtualCamera, orthographicHeight) == 48);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const VirtualCamera& value) {
     out.u32(value.priority);
@@ -1015,6 +1017,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Vir
     out.f32(value.shutterAngle);
     out.u32(value.bladeCount);
     out.f32(value.tiltShift.x); out.f32(value.tiltShift.y);
+    out.f32(value.orthographicHeight);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] VirtualCamera& value) {
@@ -1029,6 +1032,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] VirtualCame
     value.shutterAngle = in.f32();
     value.bladeCount = in.u32();
     value.tiltShift.x = in.f32(); value.tiltShift.y = in.f32();
+    value.orthographicHeight = in.f32();
 }
 
 /// Moves the entity, usually a VirtualCamera without physics, with a target
@@ -1235,7 +1239,7 @@ struct Camera {
     float shutterAngle{0.0F}; ///< Share of the frame period the shutter is open, radians in [0, 2pi]; 0 disables motion blur.
     std::uint32_t bladeCount{0U}; ///< Aperture blades for bokeh and glare: 0 (round) or 3..16.
     Vec2 tiltShift{Vec2{0.0F, 0.0F}}; ///< Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2).
-    std::uint32_t padding{};
+    float orthographicHeight{0.0F}; ///< Meters the view is high, in [0.01, 1000]; 0 for a perspective view. An orthographic view uses no verticalFov and has no depth of field (docs/orthographic.md).
 };
 
 static_assert(std::is_trivially_copyable_v<Camera> && std::is_standard_layout_v<Camera>);
@@ -1250,7 +1254,7 @@ static_assert(offsetof(Camera, focusDistance) == 56);
 static_assert(offsetof(Camera, shutterAngle) == 60);
 static_assert(offsetof(Camera, bladeCount) == 64);
 static_assert(offsetof(Camera, tiltShift) == 68);
-static_assert(offsetof(Camera, padding) == 76);
+static_assert(offsetof(Camera, orthographicHeight) == 76);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Camera& value) {
     out.f64(value.position.x); out.f64(value.position.y); out.f64(value.position.z);
@@ -1263,6 +1267,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Cam
     out.f32(value.shutterAngle);
     out.u32(value.bladeCount);
     out.f32(value.tiltShift.x); out.f32(value.tiltShift.y);
+    out.f32(value.orthographicHeight);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Camera& value) {
@@ -1276,6 +1281,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Camera& val
     value.shutterAngle = in.f32();
     value.bladeCount = in.u32();
     value.tiltShift.x = in.f32(); value.tiltShift.y = in.f32();
+    value.orthographicHeight = in.f32();
 }
 
 /// Sky: uniform radiance or the physical atmosphere.
@@ -1844,7 +1850,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kFootIkFields{{
 }};
 inline constexpr reflect::TypeInfo kFootIkInfo{.name = "FootIk", .size = 8, .alignment = 4, .fields = kFootIkFields};
 
-inline constexpr std::array<reflect::FieldInfo, 11> kVirtualCameraFields{{
+inline constexpr std::array<reflect::FieldInfo, 12> kVirtualCameraFields{{
     {.name = "priority", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
     {.name = "blendSeconds", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
@@ -1856,8 +1862,9 @@ inline constexpr std::array<reflect::FieldInfo, 11> kVirtualCameraFields{{
     {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
     {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 40, .size = 8, .count = 0},
+    {.name = "orthographicHeight", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kVirtualCameraInfo{.name = "VirtualCamera", .size = 48, .alignment = 4, .fields = kVirtualCameraFields};
+inline constexpr reflect::TypeInfo kVirtualCameraInfo{.name = "VirtualCamera", .size = 52, .alignment = 4, .fields = kVirtualCameraFields};
 
 inline constexpr std::array<reflect::FieldInfo, 18> kCameraRigFields{{
     {.name = "target", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
@@ -1920,7 +1927,7 @@ inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
     {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
     {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 68, .size = 8, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+    {.name = "orthographicHeight", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kCameraInfo{.name = "Camera", .size = 80, .alignment = 8, .fields = kCameraFields};
 

@@ -224,8 +224,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     bool lightsOn = (frame.flags & kFrameDirectLighting) != 0;
     bool indirectOn = (frame.flags & kFrameIndirectLighting) != 0;
     Random random = Random(id.xy, frame.frameIndex, kRandomReference);
-    float3 origin = float3(0.0);
-    float3 direction = cameraRay(frame, float2(id.xy) + random.next2());
+    float2 pixel = float2(id.xy) + random.next2();
+    float3 origin = cameraRayOrigin(frame, pixel);
+    float3 direction = cameraRay(frame, pixel);
     float3 throughput = float3(1.0);
     float3 radiance = float3(0.0);
     float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.
@@ -407,7 +408,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 float3 contribution = (f.diffuse + f.specular) * ls.value;
                 if (any(contribution > 0.0))
                 {
-                    Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance, !opaqueVertex);
+                    float4 ray = rayToEnd(shadowOrigin, s.position, ls.direction, ls.distance);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, !opaqueVertex);
                     float w = 1.0;
                     if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
                     {
@@ -466,8 +468,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 float cosine = dot(n, ls.direction);
                 if (ls.valid && cosine > 0.0 && dot(ls.direction, x.geometricNormal) > 0.0)
                 {
-                    Visibility vis = shadowRay(frame, leaveSurface(x, x.geometricNormal), ls.direction,
-                                               ls.distance, false);
+                    float3 shadowOrigin = leaveSurface(x, x.geometricNormal);
+                    float4 ray = rayToEnd(shadowOrigin, x.position, ls.direction, ls.distance);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, false);
                     float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive
                                   ? powerHeuristic(ls.pdf, cosine / kPi)
                                   : 1.0;

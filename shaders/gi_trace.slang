@@ -113,7 +113,7 @@ GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes 
     {
         // Next to a crease many pixels' rays end in the same few cells of the adjacent wall, and one
         // bright cell showed as a bright spot there: such paths go on.
-        float reach = kCacheMinReach * kCacheCellSize * float(1u << cacheBaseLevel(x.position));
+        float reach = kCacheMinReach * kCacheCellSize * float(1u << cacheBaseLevel(frame, x.position));
         float3 direct = vertexDirect(frame, x, random, true);
         ray.radiance += throughput * (direct + vertexIndirect(frame, x, kGiTextureLod,
                                                               x.distance < reach ? kSkipLookup : 0.0, random, true,

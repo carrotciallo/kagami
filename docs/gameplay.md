@@ -241,6 +241,9 @@ bend from the pose.
   `priority`, `active` and `blendSeconds`. The active one with the highest priority, the lowest index among
   equals, is the view. When another becomes the view, position, rotation and lens blend over its
   `blendSeconds` with a smooth step, from what was shown at that moment; 0 is a cut.
+- `orthographicHeight` above 0 makes the view orthographic, that many meters high
+  ([orthographic.md](./orthographic.md)). Two such heights blend; between a perspective and an orthographic
+  camera the projection changes at the start of the blend.
 - The resource `CameraView` holds the state of this: the entity that is the view, the pose and lens that the
   blend started from, its elapsed time, and `cuts`, a counter. When `cuts` changed since the last frame,
   `FrameBuilder` resets the temporal history, but not the particles. The first view of a world and a

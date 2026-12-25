@@ -46,19 +46,21 @@ static const float kMaxMeanLength = 1024.0;
 float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightSample ls, bool ownShadowPainted)
 {
     float3 origin = offsetRayOrigin(g.position, g.geometricNormal);
-    float distance = ls.distance;
     bool away = dot(ls.direction, g.geometricNormal) <= 0.0;
     if (away)
     {
         origin = offsetRayOrigin(gbufferBackPosition(g.position, g.geometricNormal, g.lodOffset), -g.geometricNormal);
     }
+    float4 path = rayToEnd(origin, g.position, ls.direction, ls.distance);
+    float3 direction = path.xyz;
+    float distance = path.w;
     if (away || ownShadowPainted)
     {
         for (uint i = 0; i < kMaxExits; ++i)
         {
             RayDesc ray;
             ray.Origin = origin;
-            ray.Direction = ls.direction;
+            ray.Direction = direction;
             ray.TMin = 0.0;
             ray.TMax = distance;
             TraceHit hit;
@@ -70,7 +72,7 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
             float2 b = hit.barycentrics;
             Surface s = interpolateSurface(frame, instance,
                                            primitiveIndices(frame.meshes[record.mesh], record.blasLod, hit.primitive),
-                                           float3(1.0 - b.x - b.y, b.x, b.y), ls.direction);
+                                           float3(1.0 - b.x - b.y, b.x, b.y), direction);
             if (s.frontFace && !ownShadowPainted)
             {
                 return 0.0;
@@ -79,8 +81,8 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
             distance -= hit.distance;
         }
     }
-    float fog = fogTransmittance(frame, origin, ls.direction, distance);
-    float3 transmittance = shadowTransmittance(frame, origin, ls.direction, distance);
+    float fog = fogTransmittance(frame, origin, direction, distance);
+    float3 transmittance = shadowTransmittance(frame, origin, direction, distance);
     return fog > 0.0 ? saturate(luminance(transmittance) / fog) : 0.0;
 }
 
@@ -276,7 +278,7 @@ float filterVisibility(ToonParams p, uint2 pixel)
         return center.x; // No shadow edge within the 5x5 pixels its error comes from.
     }
     DnSurface surface = currentGeometry(p.gbuffer, pixel);
-    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * length(surface.position));
+    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(p.frame, surface.position));
     float sum = 0.0;
     float weights = 0.0;
     for (int dy = -3; dy <= 3; ++dy)

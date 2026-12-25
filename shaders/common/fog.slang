@@ -7,6 +7,7 @@
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/bindless.slang";
 import "common/color.slang";
+import "common/geometry.slang";
 import "common/radiance_cache.slang";
 import "common/sampling.slang";
 
@@ -124,6 +125,7 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
     {
         return radiance;
     }
+    float3 rayOrigin = cameraRayOrigin(frame, uv * float2(frame.extent));
     uv = froxelScreenUv(frame, uv);
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float w = froxelSlice(min(distance, kFroxelRange));
@@ -134,7 +136,8 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
     float transmittance = fog.a;
     if (distance > kFroxelRange)
     {
-        float far = fogTransmittance(frame, direction * kFroxelRange, direction, distance - kFroxelRange);
+        float3 end = rayOrigin + direction * kFroxelRange;
+        float far = fogTransmittance(frame, end, direction, distance - kFroxelRange);
         float3 source = gSampledTextures3D[NonUniformResourceIndex(frame.fogSource)].SampleLevel(
             s, float3(uv, 1.0 - 0.5 / float(kFroxelDepth)), 0.0).rgb;
         inScattered += transmittance * source * (1.0 - far);
@@ -200,7 +203,8 @@ bool fogCellToward(FrameConstants* frame, float3 q, float3 u, out float3 radianc
 bool insideFroxels(FrameConstants* frame, float3 q)
 {
     float4 clip = mul(frame.viewProjection, float4(q, 1.0));
-    return clip.w > 0.0 && all(abs(clip.xy) <= clip.w) && length(q) <= kFroxelRange;
+    float distance = viewDistance(frame, q);
+    return clip.w > 0.0 && all(abs(clip.xy) <= clip.w) && distance >= 0.0 && distance <= kFroxelRange;
 }
 
 // The source (nits) at the camera-relative point q towards ray direction `u`: that of the froxel
@@ -227,7 +231,8 @@ float3 froxelUvw(FrameConstants* frame, float3 q)
 {
     float4 clip = mul(frame.viewProjection, float4(q, 1.0));
     float2 ndc = clip.w > 0.0 ? clip.xy / clip.w : clip.xy * 1e6;
-    return saturate(float3(froxelScreenUv(frame, ndc * 0.5 + 0.5), froxelSlice(length(q)) / float(kFroxelDepth)));
+    float slice = froxelSlice(max(viewDistance(frame, q), 0.0));
+    return saturate(float3(froxelScreenUv(frame, ndc * 0.5 + 0.5), slice / float(kFroxelDepth)));
 }
 
 // Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky) that

@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 26,
+  "version": 27,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -336,7 +336,8 @@
       {"name": "focusDistance", "type": "float", "default": 10},
       {"name": "shutterAngle", "type": "float", "default": 0},
       {"name": "bladeCount", "type": "uint32", "default": 0},
-      {"name": "tiltShift", "type": "float2", "default": [0, 0]}
+      {"name": "tiltShift", "type": "float2", "default": [0, 0]},
+      {"name": "orthographicHeight", "type": "float", "default": 0}
     ]},
     {"name": "CameraRig", "component": true,
      "doc": ["Moves the entity, usually a VirtualCamera without physics, with a target",
@@ -403,7 +404,8 @@
       {"name": "focusDistance", "type": "float", "default": 10, "doc": "Distance to the focus plane along the view axis, meters."},
       {"name": "shutterAngle", "type": "float", "default": 0, "doc": "Share of the frame period the shutter is open, radians in [0, 2pi]; 0 disables motion blur."},
       {"name": "bladeCount", "type": "uint32", "default": 0, "doc": "Aperture blades for bokeh and glare: 0 (round) or 3..16."},
-      {"name": "tiltShift", "type": "float2", "default": [0, 0], "doc": "Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2)."}
+      {"name": "tiltShift", "type": "float2", "default": [0, 0], "doc": "Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2)."},
+      {"name": "orthographicHeight", "type": "float", "default": 0, "doc": "Meters the view is high, in [0.01, 1000]; 0 for a perspective view. An orthographic view uses no verticalFov and has no depth of field (docs/orthographic.md)."}
     ]},
     {"name": "Environment", "resource": true, "doc": "Sky: uniform radiance or the physical atmosphere.",
      "fields": [

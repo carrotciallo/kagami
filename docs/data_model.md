@@ -109,7 +109,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   resources `PreviousCamera` and `CameraView`, which loading sets, v24 the `Sequence` component
   ([gameplay.md §7](./gameplay.md#7-cameras-and-sequences-g3)), v25 `AudioSource.bus` and the resources
   `AudioMix` and `Music` ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)), v26 the `NavBlocker` and
-  `NavAgent` components and the `Navigation` resource ([gameplay.md §9.1](./gameplay.md#91-navigation-g6)).
+  `NavAgent` components and the `Navigation` resource ([gameplay.md §9.1](./gameplay.md#91-navigation-g6)),
+  v27 `orthographicHeight` in `Camera` and `VirtualCamera` ([orthographic.md](./orthographic.md)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.

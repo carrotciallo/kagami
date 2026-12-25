@@ -140,7 +140,8 @@ void stepRig(Registry& registry, const EntityPhysics& physics, Entity entity, fl
             .focusDistance = lens.focusDistance,
             .shutterAngle = lens.shutterAngle,
             .bladeCount = lens.bladeCount,
-            .tiltShift = lens.tiltShift};
+            .tiltShift = lens.tiltShift,
+            .orthographicHeight = lens.orthographicHeight};
 }
 
 /// The active camera of the highest priority, the lowest index among equals; invalid without one.
@@ -208,6 +209,10 @@ Camera blend(const Camera& from, const Camera& to, double t) {
     const float open = std::lerp(aperture(from.fNumber), aperture(to.fNumber), f);
     const float fNumber = open > 0.0F ? 1.0F / open : 0.0F;
     const float focalLength = std::lerp(from.focalLength, to.focalLength, f);
+    // No view lies between a perspective and an orthographic one: the projection changes at once.
+    const float height = from.orthographicHeight > 0.0F && to.orthographicHeight > 0.0F
+                             ? std::lerp(from.orthographicHeight, to.orthographicHeight, f)
+                             : to.orthographicHeight;
     const float focus = 1.0F / std::lerp(1.0F / from.focusDistance, 1.0F / to.focusDistance, f);
     return {.position = lerp(from.position, to.position, t),
             .rotation = nlerp(from.rotation, to.rotation, f),
@@ -219,7 +224,8 @@ Camera blend(const Camera& from, const Camera& to, double t) {
             .shutterAngle = std::lerp(from.shutterAngle, to.shutterAngle, f),
             .bladeCount = to.bladeCount,
             .tiltShift = {std::lerp(from.tiltShift.x, to.tiltShift.x, f),
-                          std::lerp(from.tiltShift.y, to.tiltShift.y, f)}};
+                          std::lerp(from.tiltShift.y, to.tiltShift.y, f)},
+            .orthographicHeight = height};
 }
 
 void placeCamera(Registry& registry, const Camera& camera) {

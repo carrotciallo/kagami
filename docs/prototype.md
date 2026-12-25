@@ -164,6 +164,7 @@ Run a sample two-shot, 1080p SDR sequence from the repository root:
 ```sh
 kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --out capture
 kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark
+kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark --upscaler fsr3
 ```
 
 Sequence JSON version 1 has `version: 1`, optional `fps` (24 by default), and
@@ -187,7 +188,12 @@ A shot can also hold settings for all of its frames:
 Export writes `000001.png`, etc., and `timings.csv` to a new or empty directory.
 CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
 assigned by device submission frame and missing observations have blank cells.
+Both modes use native render scale and honor `--upscaler taau|fsr3` (default TAAU).
+Vendor upscalers are rejected here until their runtime fallbacks can be distinguished
+from successful dispatches. The log identifies the observed GPU upscaler pass and
+whether pixel readback was present in the first timed frame.
 Benchmark mode uses the same track without any pixel readback or PNG encoding.
 It reports GPU span p50/p95 separately from export throughput. Use
 `python3 tests/support/mirror0_sequence.py PATH_TO_BINARY` for CPU-side CLI
-validation, and add `--gpu` for the Mirror-0 capture/history smoke.
+validation, add `--gpu` for the Mirror-0 capture/history smoke, or `--upscalers`
+for both export and benchmark of each supported upscaler.

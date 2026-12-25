@@ -54,9 +54,15 @@ uint normalAxis(float3 n)
     return n.z < 0.0 ? 5 : 4;
 }
 
-uint cacheBaseLevel(float3 p)
+// An orthographic view sees everything in it as large as at orthographicDistance: levels follow the
+// distance from its axis instead (docs/orthographic.md).
+uint cacheBaseLevel(FrameConstants* frame, float3 p)
 {
     float distance = max(length(p), 1e-6);
+    if (frame.eye.w == 0.0)
+    {
+        distance = max(length(p - frame.eye.xyz * dot(p, frame.eye.xyz)), frame.orthographicDistance);
+    }
     return uint(clamp(floor(log2(distance / kCacheLodDistance)), 0.0, float(kCacheMaxLevel)));
 }
 
@@ -83,7 +89,7 @@ CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
 
 CacheKey cacheFogKey(FrameConstants* frame, float3 p, uint part)
 {
-    return cacheKeyOnAxis(frame, p, kCacheFogAxis + part, cacheBaseLevel(p) + kCacheFogLevel);
+    return cacheKeyOnAxis(frame, p, kCacheFogAxis + part, cacheBaseLevel(frame, p) + kCacheFogLevel);
 }
 
 uint cacheIndex(CacheKey k, uint probe)
@@ -129,7 +135,7 @@ uint cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
 // ending in it repeats, so the coarser cells around it make up for the missing samples.
 bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
 {
-    uint base = cacheBaseLevel(p);
+    uint base = cacheBaseLevel(frame, p);
     float3 sum = float3(0.0);
     uint samples = 0;
     for (uint i = 0; i < kCacheLevels && samples < kCacheYoungSamples; ++i)
@@ -246,7 +252,7 @@ void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, 
         return;
     }
     uint3 fixed = cacheFixed(radiance * exposure);
-    uint base = cacheBaseLevel(p);
+    uint base = cacheBaseLevel(frame, p);
     for (uint i = 0; i < kCacheLevels; ++i)
     {
         cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, base + i), fixed);

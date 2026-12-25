@@ -146,13 +146,79 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
     return s;
 }
 
-// Camera ray through pixel coordinate `pixel` (in pixels, +0.5 for centers): direction from the
-// camera-relative origin (the camera itself) through the near plane.
+// --- The view (docs/orthographic.md) ---
+//
+// Positions are relative to the camera. A perspective view looks from the origin; an orthographic one
+// looks along -eye.xyz from the plane through the camera. Passes take rays, view directions and
+// distances from these functions, never from a position's length or direction.
+
+bool orthographic(FrameConstants* frame)
+{
+    return frame.eye.w == 0.0;
+}
+
+// Direction of the camera ray through pixel coordinate `pixel` (in pixels, +0.5 for centers).
 float3 cameraRay(FrameConstants* frame, float2 pixel)
 {
+    if (orthographic(frame))
+    {
+        return -frame.eye.xyz;
+    }
     float2 ndc = pixel / float2(frame.extent) * 2.0 - 1.0;
     float4 target = mul(frame.inverseViewProjection, float4(ndc, 1.0, 1.0));
     return normalize(target.xyz / target.w);
+}
+
+// Origin of the camera ray through `pixel`.
+float3 cameraRayOrigin(FrameConstants* frame, float2 pixel)
+{
+    if (!orthographic(frame))
+    {
+        return float3(0.0);
+    }
+    float2 ndc = pixel / float2(frame.extent) * 2.0 - 1.0;
+    float3 near = mul(frame.inverseViewProjection, float4(ndc, 1.0, 1.0)).xyz;
+    return near - frame.eye.xyz * dot(near, frame.eye.xyz);
+}
+
+// Unit direction from `p` towards the viewer.
+float3 directionToViewer(FrameConstants* frame, float3 p)
+{
+    return orthographic(frame) ? frame.eye.xyz : -normalize(p);
+}
+
+// Length of the camera ray that ends at `p`; positive in front of the camera.
+float viewDistance(FrameConstants* frame, float3 p)
+{
+    return orthographic(frame) ? -dot(p, frame.eye.xyz) : length(p);
+}
+
+// Distance at which a perspective view sees a pixel as large as this one does at `p`: the measure
+// for tolerances that follow the pixel size.
+float footprintDistance(FrameConstants* frame, float3 p)
+{
+    return orthographic(frame) ? frame.orthographicDistance : length(p);
+}
+
+// World size of a pixel at `p`, per axis x.
+float pixelSizeAt(FrameConstants* frame, float2 pixel, float3 p)
+{
+    if (orthographic(frame))
+    {
+        return 2.0 / (length(frame.viewProjection[0].xyz) * float(frame.extent.x));
+    }
+    return length(p) * length(cameraRay(frame, pixel + float2(1.0, 0.0)) - cameraRay(frame, pixel));
+}
+
+// Previous clip position of the sky (a point at infinity) seen through raster position `pixel`. In an
+// orthographic view every pixel sees the same point: it stays where it is.
+float4 previousSkyClip(FrameConstants* frame, float2 pixel)
+{
+    if (orthographic(frame))
+    {
+        return float4((pixel + frame.jitter) / float2(frame.extent) * 2.0 - 1.0, 0.0, 1.0);
+    }
+    return mul(frame.prevViewProjection, float4(cameraRay(frame, pixel), 0.0));
 }
 
 // Continuous pixel position in the previous frame's internal grid of the screen point `uv` (in
@@ -192,10 +258,12 @@ Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
     float3 p1 = transformPoint(instance.objectToWorld, mesh.vertices[indices.y].position);
     float3 p2 = transformPoint(instance.objectToWorld, mesh.vertices[indices.z].position);
     float2 center = float2(pixel) + 0.5;
+    float2 right = center + float2(1.0, 0.0);
+    float2 down = center + float2(0.0, 1.0);
     float3 direction = cameraRay(frame, center);
-    float3 w = rayBarycentrics(float3(0.0), direction, p0, p1, p2);
-    float3 wx = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(1.0, 0.0)), p0, p1, p2, w);
-    float3 wy = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(0.0, 1.0)), p0, p1, p2, w);
+    float3 w = rayBarycentrics(cameraRayOrigin(frame, center), direction, p0, p1, p2);
+    float3 wx = rayBarycentrics(cameraRayOrigin(frame, right), cameraRay(frame, right), p0, p1, p2, w);
+    float3 wy = rayBarycentrics(cameraRayOrigin(frame, down), cameraRay(frame, down), p0, p1, p2, w);
     Surface s = interpolateSurface(frame, vis.x, indices, w, direction);
     float2 uv0 = mesh.vertices[indices.x].uv;
     float2 uv1 = mesh.vertices[indices.y].uv;
@@ -219,6 +287,21 @@ float3 offsetRayOrigin(float3 p, float3 n)
     return float3(abs(p.x) < origin ? p.x + floatScale * n.x : pi.x,
                   abs(p.y) < origin ? p.y + floatScale * n.y : pi.y,
                   abs(p.z) < origin ? p.z + floatScale * n.z : pi.z);
+}
+
+// The ray from `origin` to where one along `direction` from `p` ends after `distance`: direction in xyz,
+// length in w. The offset above grows with the distance from the camera, to 0.5 mm at 30 m. A shadow
+// ray that only moves its start by that ends inside the lamp it was sent to, or beside it where the
+// lamp's surface turns away, and surfaces close to a lamp stayed dark.
+float4 rayToEnd(float3 origin, float3 p, float3 direction, float distance)
+{
+    if (distance >= 1e15) // Directional light and sky: their squared distance has no float32.
+    {
+        return float4(direction, distance);
+    }
+    float3 path = p - origin + direction * distance;
+    float pathLength = length(path);
+    return float4(path / max(pathLength, 1e-12), pathLength);
 }
 
 // offsetRayOrigin from `s`, pushed a further kSelfHitUlps float32 ulps of the triangle's largest

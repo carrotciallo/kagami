@@ -36,7 +36,7 @@ constexpr std::array kBindings{
 
 [[nodiscard]] bool sameCamera(const runtime::Camera& a, const runtime::Camera& b) {
     return a.position == b.position && a.rotation == b.rotation && a.verticalFov == b.verticalFov &&
-           a.ev100 == b.ev100;
+           a.orthographicHeight == b.orthographicHeight && a.ev100 == b.ev100;
 }
 
 } // namespace
@@ -83,6 +83,7 @@ void FlyCamera::resetTo(const runtime::Camera& scene) {
     view_ = renderer::CameraDesc{.position = scene.position,
                                  .rotation = scene.rotation,
                                  .verticalFov = scene.verticalFov,
+                                 .orthographicHeight = scene.orthographicHeight,
                                  .ev100 = scene.ev100};
     const Vec3 forward = rotate(scene.rotation, Vec3{0.0F, 0.0F, -1.0F});
     yaw_ = std::atan2(-static_cast<double>(forward.x), -static_cast<double>(forward.z));

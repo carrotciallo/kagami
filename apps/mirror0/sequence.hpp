@@ -46,6 +46,6 @@ struct Sequence {
 [[nodiscard]] Result<void> prepareSequenceOutput(const std::filesystem::path& dir);
 [[nodiscard]] Result<void> playSequence(const Sequence& sequence, const std::filesystem::path& dir,
                                         agent_mcp::Session& session, renderer::Renderer& renderer,
-                                        rhi::Device& device);
+                                        rhi::Device& device, renderer::Upscaler upscaler);
 
 } // namespace kagami::mirror0
