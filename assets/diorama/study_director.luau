@@ -6,13 +6,30 @@
 local RESTART = 4 -- Button slot of apps/diorama.
 local GARDEN = "9564f170-623a-5180-8cb9-b7c8d317760f"
 local ENTRANCE = { -1.5, 0, 3.2 }
-local BRIGHT = 420 -- Candela.
+local DIM, BRIGHT = 14, 420 -- Candela. The lamps start DIM.
+local RATE = 6 -- How fast they brighten, per second and as a part of what they have: 0.6 s to BRIGHT.
 
 --- Shows how the lamps go on.
 local function finish(self, values)
     kagami.set(self, "Sequence", { time = 0, playing = 1 })
     kagami.mix({ music = 1 })
     values[3], values[4], values[5], values[8] = 0, 1, 0, 0
+end
+
+--- The intensity of a lamp one tick later. No powers: they differ in the last bit between systems.
+local function brighter(intensity)
+    return math.min(intensity * (1 + RATE * kagami.dt), BRIGHT)
+end
+
+--- Takes the lamps that have left DIM further. Their intensity is all there is to save.
+local function fade()
+    for i = 1, 3 do
+        local lamp = kagami.find("lamp " .. i)
+        local intensity = kagami.get(lamp, "Light").intensity
+        if intensity > DIM and intensity < BRIGHT then
+            kagami.set(lamp, "Light", { intensity = brighter(intensity) })
+        end
+    end
 end
 
 local function lit()
@@ -26,7 +43,7 @@ function event(self, event)
     elseif event.name == "rung" and values[8] == 1 then
         finish(self, values)
     elseif event.name == "light" then
-        kagami.set(kagami.find("lamp " .. event.value), "Light", { intensity = BRIGHT })
+        kagami.set(kagami.find("lamp " .. event.value), "Light", { intensity = brighter(DIM) })
     elseif event.name == "ended" then
         values[4], values[5] = 0, 1
     elseif event.name == "fell" then
@@ -36,6 +53,7 @@ function event(self, event)
 end
 
 function tick(self)
+    fade()
     local values = kagami.get(self, "ScriptState").values
     if values[2] == 0 then
         kagami.set(self, "ScriptState", { values = { 3, 3, 1, 0, 0, 0, 0, 1 } })
