@@ -441,10 +441,11 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                  .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
                  .distance2 = squaredDistance(desc.current, geometry->boundsCenter, origin)});
         } else {
-            bucketItems[routing.bucket].push_back(
-                gpu::CullItem{.instance = index,
-                              .slot = addToChunk(scratchBucketChunks[routing.bucket],
-                                                 taskItems(mesh->meshletCount))});
+            const std::uint32_t tasks = taskItems(mesh->meshletCount);
+            bucketItems[routing.bucket].push_back(gpu::CullItem{
+                .instance = index,
+                .slot = addToChunk(scratchBucketChunks[routing.bucket], tasks),
+                .visibility = 1 + tasks}); // prepareCulling replaces the word count with its base.
         }
         // Transmissive instances go last, so that tlasTransmissive builds from that range.
         if (blasLod) {
@@ -575,12 +576,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const auto& meshRecords = scratchMeshes;
     auto& materialRecords = scratchMaterials;
     auto& materialExtensions = scratchMaterialExtensions;
-    materialRecords.assign(materialCount, gpu::MaterialRecord{});
-    materialExtensions.assign(materialCount, gpu::MaterialExtension{});
-    materials.forEach([&](MaterialId id, const MaterialGpu& m) {
-        materialRecords[id.index()] = m.record;
-        materialExtensions[id.index()] = m.extension;
-    });
     const auto toonKey = gatherToon(frame);
     if (!toonKey) {
         return std::unexpected(toonKey.error());

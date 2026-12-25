@@ -248,6 +248,10 @@ Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
     auto id = impl_->materials.emplace(*material);
     if (id) {
         impl_->materialCount = std::max(impl_->materialCount, id->index() + 1);
+        impl_->scratchMaterials.resize(impl_->materialCount);
+        impl_->scratchMaterialExtensions.resize(impl_->materialCount);
+        impl_->scratchMaterials[id->index()] = material->record;
+        impl_->scratchMaterialExtensions[id->index()] = material->extension;
     }
     return id;
 }
@@ -262,6 +266,8 @@ Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
         return std::unexpected(material.error());
     }
     *existing = *material;
+    impl_->scratchMaterials[id.index()] = material->record;
+    impl_->scratchMaterialExtensions[id.index()] = material->extension;
     return {};
 }
 
@@ -270,6 +276,8 @@ Result<void> Renderer::removeMaterial(MaterialId id) {
     if (!impl_->materials.remove(id)) {
         return makeError(ErrorCode::NotFound, "unknown material");
     }
+    impl_->scratchMaterials[id.index()] = {};
+    impl_->scratchMaterialExtensions[id.index()] = {};
     return {};
 }
 
