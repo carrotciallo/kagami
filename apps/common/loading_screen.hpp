@@ -46,6 +46,7 @@ private:
 
     std::optional<runtime::LoadLevel> request_;
     std::optional<float> progress_;
+    bool wasPaused_ = false;
 };
 
 /// A progress bar on black.

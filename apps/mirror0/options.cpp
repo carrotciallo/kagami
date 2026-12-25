@@ -191,6 +191,11 @@ constexpr float kMaxPanRate = 6.2831853F;
     return options;
 }
 
+[[nodiscard]] std::optional<double> parseFiniteDouble(std::string_view text) {
+    const auto value = app::parseNumber<double>(text);
+    return value && std::isfinite(*value) ? value : std::nullopt;
+}
+
 } // namespace
 
 Result<Options> parseOptions(std::span<const char* const> args) {
@@ -212,7 +217,7 @@ Result<Options> parseOptions(std::span<const char* const> args) {
             valid = n.has_value();
             options.frames = n.value_or(0);
         } else if (arg == "--origin-km") {
-            const auto km = app::parseNumber<double>(next);
+            const auto km = parseFiniteDouble(next);
             valid = km.has_value();
             options.originKm = km.value_or(0.0);
         } else if (arg == "--validation") {

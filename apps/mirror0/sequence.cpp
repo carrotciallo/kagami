@@ -252,10 +252,10 @@ Result<void> prepareSequenceOutput(const std::filesystem::path& dir) {
 
 Result<void> playSequence(const Sequence& sequence, const std::filesystem::path& dir,
                           agent_mcp::Session& session, renderer::Renderer& renderer,
-                          rhi::Device& device) {
+                          rhi::Device& device, renderer::Upscaler upscaler) {
     const bool write = !dir.empty();
     session.setExtent(kCaptureExtent);
-    session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
+    session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = upscaler});
     const auto start = std::chrono::steady_clock::now();
     const auto first = device.frameIndex() + 1;
     std::vector<std::optional<double>> times(sequence.frames.size());

@@ -40,8 +40,13 @@ bool LevelLoader::update(const Holders& holders, double budgetSeconds) {
     if (!request_ || holders.world.transactionOpen()) {
         return false; // An open transaction could roll the new level back.
     }
+    if (!started) {
+        wasPaused_ = !holders.world.ticking();
+    }
     holders.world.setPaused(true);
+    bool released = started;
     const auto loaded = (started ? Result<void>{} : release(holders, *request_)).and_then([&] {
+        released = true;
         return load(holders, *request_, budgetSeconds);
     });
     if (loaded && !loaded->done()) {
@@ -51,7 +56,9 @@ bool LevelLoader::update(const Holders& holders, double budgetSeconds) {
     if (!loaded) {
         logError("level {}: {}", toString(request_->scene), loaded.error().message);
     }
-    holders.world.setPaused(false);
+    if (loaded || !released) {
+        holders.world.setPaused(wasPaused_);
+    }
     request_.reset();
     progress_.reset();
     return loaded.has_value();

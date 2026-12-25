@@ -90,10 +90,14 @@ struct Options {
     }
     diorama::updateLevel(game, diorama::kLoadAtOnce);
     game.menu->show(diorama::menuPageNamed(options.page).value_or(diorama::MenuPage::None));
+    constexpr std::uint64_t kTickNanoseconds = 1'000'000'000 / runtime::World::kTicksPerSecond;
     std::uint64_t tick = 0;
     for (const double seconds : options.at) {
         const auto last =
             static_cast<std::uint64_t>(std::llround(seconds * runtime::World::kTicksPerSecond));
+        if (tick > last) {
+            continue;
+        }
         for (; tick <= last; ++tick) {
             diorama::applyInput(game, 0);
             game.world->tick();
@@ -111,7 +115,7 @@ struct Options {
                                                .readbacks = shown ? renderer::Readback::Display
                                                                   : renderer::Readback::None};
             auto rendered = game.device->beginFrame().and_then(
-                [&] { return diorama::renderWorld(game, target, 1.0, 0); });
+                [&] { return diorama::renderWorld(game, target, 1.0, kTickNanoseconds); });
             if (!rendered) {
                 return rendered;
             }
@@ -181,7 +185,8 @@ struct Options {
     std::vector<double> times;
     for (const auto part : std::views::split(text, ',')) {
         const auto seconds = app::parseNumber<double>(std::string_view(part.begin(), part.end()));
-        if (!seconds || !(*seconds >= (times.empty() ? 0.0 : times.back())) || *seconds > 3600.0) {
+        if (!seconds || !(times.empty() ? *seconds >= 0.0 : *seconds > times.back()) ||
+            *seconds > 3600.0) {
             return makeError(ErrorCode::InvalidArgument, "--at needs ascending seconds");
         }
         times.push_back(*seconds);
