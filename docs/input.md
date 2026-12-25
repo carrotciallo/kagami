@@ -132,5 +132,7 @@ its registry and `actions()`, re-derives its commands on replay. The gate below 
 **Unverified.** Real controllers (no gamepad is attached to the development machine; only
 recorded data and uinput ran), DualSense over hidraw on hardware (the feature-report switch and
 report layouts follow the public protocol and are tested with constructed reports), hidraw/evdev
-de-duplication on hardware, and the XInput runtime. XInput compiles and links under MinGW, and
-`platform.gamepad` runs under Wine. No controller was polled on Windows.
+de-duplication on hardware, and XInput on Windows. Under Proton the XInput backend was checked by hand
+on 2026-12-25 with a virtual uinput pad (Xbox 360 layout): all buttons except Guide, which XInput does
+not report, both sticks, triggers and the D-pad arrive with the right index and sign. A pad unplugged
+with a button held disconnects, and comes back with a new id.
