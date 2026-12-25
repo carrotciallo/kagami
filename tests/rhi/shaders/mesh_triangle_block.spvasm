@@ -1,0 +1,73 @@
+; SPDX-License-Identifier: Apache-2.0
+; Diagnostic for issue #231: the mesh stage of mesh_triangle.slang as Slang 2026.22.1 emits it,
+; except that Position is a member of a Block struct (as glslang and naga emit it) instead of a
+; standalone array variable.
+OpCapability MeshShadingEXT
+OpCapability Shader
+OpExtension "SPV_EXT_mesh_shader"
+OpMemoryModel Logical GLSL450
+OpEntryPoint MeshEXT %meshMain "meshMain" %indices %per_vertex %color
+OpExecutionMode %meshMain OutputVertices 3
+OpExecutionMode %meshMain OutputPrimitivesEXT 1
+OpExecutionMode %meshMain OutputTrianglesEXT
+OpExecutionMode %meshMain LocalSize 1 1 1
+OpDecorate %PerVertex Block
+OpMemberDecorate %PerVertex 0 BuiltIn Position
+OpDecorate %color Location 0
+OpDecorate %indices BuiltIn PrimitiveTriangleIndicesEXT
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+%int = OpTypeInt 32 1
+%float = OpTypeFloat 32
+%v4float = OpTypeVector %float 4
+%v3uint = OpTypeVector %uint 3
+%uint_0 = OpConstant %uint 0
+%uint_1 = OpConstant %uint 1
+%uint_2 = OpConstant %uint 2
+%uint_3 = OpConstant %uint 3
+%int_0 = OpConstant %int 0
+%int_1 = OpConstant %int 1
+%int_3 = OpConstant %int 3
+%float_n0_5 = OpConstant %float -0.5
+%float_0 = OpConstant %float 0
+%float_0_5 = OpConstant %float 0.5
+%float_1 = OpConstant %float 1
+%left = OpConstantComposite %v4float %float_n0_5 %float_0_5 %float_0_5 %float_1
+%right = OpConstantComposite %v4float %float_0_5 %float_0_5 %float_0_5 %float_1
+%apex = OpConstantComposite %v4float %float_0 %float_n0_5 %float_0_5 %float_1
+%triangle = OpConstantComposite %v3uint %uint_0 %uint_1 %uint_2
+%PerVertex = OpTypeStruct %v4float
+%arr_PerVertex = OpTypeArray %PerVertex %int_3
+%ptr_arr_PerVertex = OpTypePointer Output %arr_PerVertex
+%ptr_v4float = OpTypePointer Output %v4float
+%arr_v3uint = OpTypeArray %v3uint %int_1
+%ptr_arr_v3uint = OpTypePointer Output %arr_v3uint
+%ptr_v3uint = OpTypePointer Output %v3uint
+%per_vertex = OpVariable %ptr_arr_PerVertex Output
+%indices = OpVariable %ptr_arr_v3uint Output
+%v3float = OpTypeVector %float 3
+%red = OpConstantComposite %v3float %float_1 %float_0 %float_0
+%arr_v3float = OpTypeArray %v3float %int_3
+%ptr_arr_v3float = OpTypePointer Output %arr_v3float
+%ptr_v3float = OpTypePointer Output %v3float
+%color = OpVariable %ptr_arr_v3float Output
+%meshMain = OpFunction %void None %fn
+%entry = OpLabel
+OpSetMeshOutputsEXT %uint_3 %uint_1
+%p0 = OpAccessChain %ptr_v4float %per_vertex %uint_0 %int_0
+OpStore %p0 %left
+%p1 = OpAccessChain %ptr_v4float %per_vertex %uint_1 %int_0
+OpStore %p1 %right
+%p2 = OpAccessChain %ptr_v4float %per_vertex %uint_2 %int_0
+OpStore %p2 %apex
+%c0 = OpAccessChain %ptr_v3float %color %uint_0
+OpStore %c0 %red
+%c1 = OpAccessChain %ptr_v3float %color %uint_1
+OpStore %c1 %red
+%c2 = OpAccessChain %ptr_v3float %color %uint_2
+OpStore %c2 %red
+%i0 = OpAccessChain %ptr_v3uint %indices %uint_0
+OpStore %i0 %triangle
+OpReturn
+OpFunctionEnd

@@ -2,6 +2,7 @@
 // Headless RHI rendering GPU tests: mesh-shader triangle, compute RayQuery against a
 // batched BLAS/TLAS builds and refits, and bindless texture sampling.
 
+#include "environment.hpp"
 #include "gpu_test_support.hpp"
 
 #include <kagami/render_graph/render_graph.hpp>
@@ -15,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
+#include <vector>
 
 namespace rhi = kagami::rhi;
 namespace rg = kagami::rg;
@@ -32,16 +35,19 @@ struct RayQueryParams {
 
 } // namespace
 
-TEST_CASE("mesh-shader triangle renders the expected pixels") {
+namespace {
+
+void checkTriangle(std::string_view meshModule, std::string_view fragmentModule) {
     auto device = test::createDevice();
-    const auto spirv = test::loadSpirv("rhi/shaders/mesh_triangle");
+    const auto meshSpirv = test::loadSpirv(meshModule);
+    const auto fragmentSpirv = test::loadSpirv(fragmentModule);
     const std::array formats{rhi::Format::Rgba8Unorm};
-    const auto pipeline = test::value(
-        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
-                                                         .fragment = {spirv, "fragmentMain"},
-                                                         .colorFormats = formats,
-                                                         .debugName = "triangle"}),
-        "createMeshPipeline");
+    const auto pipeline = test::value(device->createMeshPipeline(rhi::MeshPipelineDesc{
+                                          .mesh = {meshSpirv, "meshMain"},
+                                          .fragment = {fragmentSpirv, "fragmentMain"},
+                                          .colorFormats = formats,
+                                          .debugName = "triangle"}),
+                                      "createMeshPipeline");
     constexpr std::uint32_t kSize = 64;
     const auto pixels =
         test::hostBuffer(*device, std::uint64_t{kSize} * kSize * 4, rhi::MemoryLocation::Readback,
@@ -101,6 +107,29 @@ TEST_CASE("mesh-shader triangle renders the expected pixels") {
 
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
+}
+
+} // namespace
+
+TEST_CASE("mesh-shader triangle renders the expected pixels") {
+    checkTriangle("rhi/shaders/mesh_triangle", "rhi/shaders/mesh_triangle");
+}
+
+// Issue #231: which property of the mesh stage crashes Intel's Windows compiler. "loose" is
+// Slang's output (Position is a standalone array); "block" differs only in Position.
+TEST_CASE("diag231 mesh loose varying") {
+    checkTriangle("rhi/shaders/mesh_triangle_meshMain", "rhi/shaders/mesh_triangle_fragmentMain");
+}
+TEST_CASE("diag231 mesh block varying") {
+    checkTriangle("rhi/shaders/mesh_triangle_block", "rhi/shaders/mesh_triangle_fragmentMain");
+}
+TEST_CASE("diag231 mesh loose plain") {
+    checkTriangle("rhi/shaders/mesh_triangle_plain_meshMain",
+                  "rhi/shaders/mesh_triangle_plain_fragmentMain");
+}
+TEST_CASE("diag231 mesh block plain") {
+    checkTriangle("rhi/shaders/mesh_triangle_plain_block",
+                  "rhi/shaders/mesh_triangle_plain_fragmentMain");
 }
 
 TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
@@ -247,12 +276,26 @@ TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
         test::exportToHost(g, out);
         return out;
     };
+    // Issue #231: the shader writes 0 or 1 to every word, so a word that still holds the fill
+    // was read back stale, while a 0 is a real miss.
+    constexpr std::uint32_t kStale = 0x7F7F7F7FU;
+    const auto fillStale = [&] {
+        test::upload(*device, hits,
+                     std::span<const std::uint32_t>(
+                         std::vector<std::uint32_t>(std::size_t{kGrid} * kGrid, kStale)));
+    };
     rg::RenderGraph graph(device.get());
+    MESSAGE("diag231 KAGAMI_DIAG_SHADER_WRITE='"
+            << test::environmentValue("KAGAMI_DIAG_SHADER_WRITE") << "'");
+    fillStale();
     test::runFrame(*device, graph, [&](rg::RenderGraph& g) { return declare(g, true); });
 
     // Compares every ray against a CPU point-in-triangle test for both translated instances.
     const auto checkHits = [&](float offsetX) {
         const auto result = test::readback<std::uint32_t>(*device, hits);
+        MESSAGE("diag231 words: hit "
+                << std::ranges::count(result, 1U) << ", miss " << std::ranges::count(result, 0U)
+                << ", stale " << std::ranges::count(result, kStale) << ", total " << result.size());
         std::uint32_t hitCount = 0;
         std::uint32_t mismatches = 0;
         for (std::uint32_t y = 0; y < kGrid; ++y) {
@@ -272,7 +315,7 @@ TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
                 }
                 const bool inside = margin > 0.0F;
                 const std::uint32_t hit = result[(std::size_t{y} * kGrid) + x];
-                hitCount += hit;
+                hitCount += hit == 1 ? 1U : 0U;
                 mismatches += (hit == 1) != inside ? 1U : 0U;
             }
         }
@@ -293,6 +336,7 @@ TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
         item.transform.rows[0].w += kInstanceOffset;
     }
     test::upload(*device, instances, std::span<const rhi::AccelerationStructureInstance>(instance));
+    fillStale();
     test::runFrame(*device, graph, [&](rg::RenderGraph& g) { return declare(g, false); });
     checkHits(kVertexOffset + kInstanceOffset);
 

@@ -4,7 +4,37 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <cstdlib>
+#include <string_view>
+
 namespace kagami::rhi {
+
+namespace {
+
+/// Diagnostic for issue #231, not for merging: KAGAMI_DIAG_SHADER_WRITE=1 widens
+/// SHADER_STORAGE_WRITE to SHADER_WRITE. Intel's Windows driver is reported to skip the flush for
+/// the narrow mask when the shader contains a RayQuery (IGCIT issue 1588).
+bool broadShaderWrite() {
+    static const bool enabled = [] {
+        constexpr auto kName = "KAGAMI_DIAG_SHADER_WRITE";
+#ifdef _WIN32
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, kName) != 0 || value == nullptr) {
+            return false;
+        }
+        const bool requested = std::string_view(value) == "1";
+        std::free(value); // NOLINT(cppcoreguidelines-no-malloc): _dupenv_s allocates with malloc.
+        return requested;
+#else
+        const char* value = std::getenv(kName); // NOLINT(concurrency-mt-unsafe): read once.
+        return value != nullptr && std::string_view(value) == "1";
+#endif
+    }();
+    return enabled;
+}
+
+} // namespace
 
 std::string_view toString(QueueType queue) noexcept {
     switch (queue) {
@@ -199,6 +229,9 @@ VkAccessFlags2 toVk(Access access) noexcept {
         if (hasAny(access, entry.access)) {
             flags |= entry.flags;
         }
+    }
+    if (hasAny(access, Access::ShaderStorageWrite) && broadShaderWrite()) {
+        flags |= VK_ACCESS_2_SHADER_WRITE_BIT;
     }
     return flags;
 }

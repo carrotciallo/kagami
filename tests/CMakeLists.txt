@@ -510,6 +510,27 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
     kagami_configure_target(kagami_rhi_gpu_tests)
     target_include_directories(kagami_rhi_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders kagami_rhi_coop_matrix_shaders)
+
+    # Diagnostics for issue #231: single-entry Slang modules, and the same mesh stages with
+    # Position in a Block struct. spirv-as comes with the Vulkan SDK.
+    find_program(KAGAMI_SPIRV_AS spirv-as HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+    foreach(_stage IN ITEMS meshMain fragmentMain)
+        kagami_add_slang_spirv(kagami_diag_${_stage} ENTRY ${_stage} SOURCES
+            rhi/shaders/mesh_triangle.slang rhi/shaders/mesh_triangle_plain.slang)
+        add_dependencies(kagami_rhi_gpu_tests kagami_diag_${_stage})
+    endforeach()
+    set(_diag_outputs)
+    foreach(_name IN ITEMS mesh_triangle_block mesh_triangle_plain_block)
+        set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rhi/shaders/${_name}.spvasm")
+        set(_output "${CMAKE_CURRENT_BINARY_DIR}/spirv/rhi/shaders/${_name}.spv")
+        add_custom_command(OUTPUT "${_output}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/spirv/rhi/shaders"
+            COMMAND "${KAGAMI_SPIRV_AS}" --target-env spv1.6 "${_source}" -o "${_output}"
+            DEPENDS "${_source}" VERBATIM)
+        list(APPEND _diag_outputs "${_output}")
+    endforeach()
+    add_custom_target(kagami_diag_block DEPENDS ${_diag_outputs})
+    add_dependencies(kagami_rhi_gpu_tests kagami_diag_block)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
         set_tests_properties(rhi.gpu.${_pass} PROPERTIES
