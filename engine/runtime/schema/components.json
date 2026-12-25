@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 27,
+  "version": 28,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -237,6 +237,16 @@
       {"name": "angleFade", "type": "float", "default": 1, "doc": "Radians from the projection axis up to which the decal is opaque, 0..pi/2; it fades to 0 at pi/2."},
       {"name": "texture", "type": "guid", "doc": "Manifest GUID of an sRGB RGBA texture multiplying color and opacity; null is none."},
       {"name": "normalTexture", "type": "guid", "doc": "Manifest GUID of a tangent-space normal map; null is none."}
+    ]},
+    {"name": "Mirror", "component": true,
+     "doc": ["A flat mirror that throws sunlight onto other surfaces (docs/rendering.md §4.7): a rectangle",
+             "in the entity frame, with Transform.scale, on the first part of the entity's Model whose",
+             "material is a smooth metal (metallic 1, roughness below 0.035, no texture). It reflects on",
+             "the side of cross(halfU, halfV). At most 16 per world."],
+     "fields": [
+      {"name": "center", "type": "float3", "default": [0, 0, 0.5]},
+      {"name": "halfU", "type": "float3", "default": [0.5, 0, 0], "doc": "From the center to the middle of a side."},
+      {"name": "halfV", "type": "float3", "default": [0, 0.5, 0], "doc": "To the middle of the next side, at right angles to halfU."}
     ]},
     {"name": "Joint", "component": true,
      "doc": ["Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6).",

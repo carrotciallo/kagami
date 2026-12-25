@@ -262,7 +262,8 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
             LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
             if (ls.valid)
             {
-                light = frame.fogAlbedo * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
+                light = frame.fogAlbedo * ls.value *
+                        shadowTransmittance(frame, p, ls.direction, ls.distance, ls.mirrorLight);
                 lightFrom = ls.direction;
             }
         }
@@ -391,7 +392,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
             if (ls.valid)
             {
-                float3 estimate = 0.5 * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
+                float3 estimate =
+                    0.5 * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance, ls.mirrorLight);
                 camera += hgPhase(frame.fogG, dot(direction, ls.direction)) * estimate;
                 nee += luminance(frame.fogAlbedo * estimate) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
             }

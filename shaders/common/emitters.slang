@@ -18,6 +18,7 @@ import "common/atmosphere.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/mirror_lights.slang";
 import "common/sampling.slang";
 
 static const uint kEmitterNone = 0;
@@ -161,12 +162,7 @@ float3 surfaceEmission(FrameConstants* frame, Surface s, MaterialSample m)
 
 LightSample sampleEmissiveTriangle(FrameConstants* frame, EmissiveTriangle record, float3 p, float2 u)
 {
-    LightSample ls;
-    ls.direction = float3(0.0, 0.0, 1.0);
-    ls.distance = 0.0;
-    ls.value = float3(0.0);
-    ls.pdf = 0.0;
-    ls.valid = false;
+    LightSample ls = noLightSample();
     EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
     float3 direction;
     if (useSphericalSampling(t, p))
@@ -282,12 +278,28 @@ SelectedEmitter selectFiniteEmitter(FrameConstants* frame, float finite, float x
     return result;
 }
 
-// Selection probability of lights[index].
-float lightSelectionPdf(FrameConstants* frame, EmitterMix mix, uint index)
+// The mirror lights that can reach `p`, a bit each.
+uint mirrorLightsAt(FrameConstants* frame, float3 p)
+{
+    uint reaching = 0;
+    for (uint i = 0; i < frame.mirrorLightCount; ++i)
+    {
+        MirrorLight m = frame.mirrorLights[i];
+        float distance;
+        float total;
+        reaching |= reachesMirrorLight(frame, m, p, -m.direction, 1.01 * frame.lights[m.light].radius, distance, total)
+                        ? 1u << i
+                        : 0u;
+    }
+    return reaching;
+}
+
+// Selection probability of lights[index] at `p`.
+float lightSelectionPdf(FrameConstants* frame, EmitterMix mix, float3 p, uint index)
 {
     if (index < frame.directionalCount)
     {
-        return mix.directional / float(frame.directionalCount);
+        return mix.directional / float(frame.directionalCount + countbits(mirrorLightsAt(frame, p)));
     }
     return mix.finite * frame.emitters[index].pdf;
 }
@@ -311,19 +323,27 @@ bool isEmitterInstance(FrameConstants* frame, uint instance)
 // value and pdf include the selection probability; `kind` reports what was selected.
 LightSample sampleEmitters(FrameConstants* frame, EmitterMix mix, float3 p, float3 u, out uint kind)
 {
-    LightSample none;
-    none.direction = float3(0.0, 0.0, 1.0);
-    none.distance = 0.0;
-    none.value = float3(0.0);
-    none.pdf = 0.0;
-    none.valid = false;
+    LightSample none = noLightSample();
     kind = kEmitterNone;
     float x = u.x;
     uint index;
     if (x < mix.directional)
     {
-        index = min(uint(x / mix.directional * float(frame.directionalCount)),
-                    frame.directionalCount - 1);
+        // Uniformly among the directional lights and those of their images that `p` sees.
+        uint images = mirrorLightsAt(frame, p);
+        uint choices = frame.directionalCount + countbits(images);
+        index = min(uint(x / mix.directional * float(choices)), choices - 1);
+        if (index >= frame.directionalCount)
+        {
+            for (uint skip = index - frame.directionalCount; skip > 0; --skip)
+            {
+                images &= images - 1;
+            }
+            kind = kEmitterLight;
+            LightSample ls = sampleMirrorLight(frame, firstbitlow(images), p, u.yz);
+            ls.value *= float(choices) / mix.directional;
+            return ls;
+        }
     }
     else
     {
@@ -337,7 +357,7 @@ LightSample sampleEmitters(FrameConstants* frame, EmitterMix mix, float3 p, floa
             {
                 return none;
             }
-            LightSample ls;
+            LightSample ls = none;
             ls.direction = d;
             ls.distance = 1e30;
             ls.pdf = pdf;
@@ -362,7 +382,7 @@ LightSample sampleEmitters(FrameConstants* frame, EmitterMix mix, float3 p, floa
         }
     }
     kind = kEmitterLight;
-    float selection = lightSelectionPdf(frame, mix, index);
+    float selection = lightSelectionPdf(frame, mix, p, index);
     LightSample ls = sampleLight(frame.lights[index], p, u.yz);
     ls.value /= selection;
     ls.pdf *= selection;

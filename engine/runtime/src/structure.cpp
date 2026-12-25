@@ -91,6 +91,7 @@ PrefabLoad& PrefabLoad::operator+=(const PrefabLoad& other) noexcept {
     bodies += other.bodies;
     characters += other.characters;
     decals += other.decals;
+    mirrors += other.mirrors;
     suns += other.suns;
     return *this;
 }
@@ -102,6 +103,7 @@ PrefabLoad loadOf(const Registry& registry, std::span<const Entity> entities) {
         load.characters += character;
         load.bodies += character + (registry.get<RigidBody>(entity) != nullptr ? 1 : 0);
         load.decals += registry.get<Decal>(entity) != nullptr ? 1U : 0U;
+        load.mirrors += registry.get<Mirror>(entity) != nullptr ? 1U : 0U;
         const auto* light = registry.get<Light>(entity);
         load.suns += light != nullptr && light->kind == LightKind::Sun ? 1 : 0;
     }
@@ -116,11 +118,7 @@ Result<void> validateLights(const PrefabLoad& load) {
     if (load.suns > 1) {
         return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
     }
-    if (load.decals > kMaxDecals) {
-        return makeError(ErrorCode::InvalidArgument,
-                         std::format("a world holds at most {} decals", kMaxDecals));
-    }
-    return {};
+    return validateCounts(load.decals, load.mirrors);
 }
 
 Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physics,
@@ -155,7 +153,10 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
             }));
     }
     if (load.decals != 0) {
-        load.decals += decalCount(registry);
+        load.decals += countOf<Decal>(registry);
+    }
+    if (load.mirrors != 0) {
+        load.mirrors += countOf<Mirror>(registry);
     }
     load += pending;
     if (auto valid = validateLights(load); !valid) {
