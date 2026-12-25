@@ -357,7 +357,8 @@ static const float kMaxFootprintAlpha2 = 0.18;
 // pixel has |change|^2 / (2 pi) (Tokuyoshi and Kaplanyan 2019).
 float3 keySpecular(FrameConstants* frame, ToonRecord t, ToonInputs i, MaterialSample m, float lightRadius)
 {
-    if (t.model == kToonHair || t.specularStrength == 0.0)
+    if (t.model == kToonHair || t.specularStrength == 0.0 ||
+        dot(i.normal, i.l) <= kBsdfMinCos || dot(m.normal, i.v) <= kBsdfMinCos)
     {
         return float3(0.0);
     }

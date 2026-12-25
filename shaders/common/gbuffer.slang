@@ -37,11 +37,15 @@ float3 gbufferBackPosition(float3 position, float3 geometric, float lodOffset)
 GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
 {
     float4 position = gStorageTextures[slots.position][pixel];
+    GBufferPixel g = {};
+    if (position.w <= 0.0)
+    {
+        return g;
+    }
     float4 normal = gStorageTextures[slots.normal][pixel];
     float4 geometric = gStorageTextures[slots.geometric][pixel];
     float4 albedo = gStorageTextures[slots.albedo][pixel];
-    GBufferPixel g;
-    g.valid = position.w > 0.0;
+    g.valid = true;
     // Raster coverage snaps vertices to the subpixel grid while the position is interpolated at the
     // exact pixel centre, so at a crease the visible point can lie micrometres behind the surface
     // meeting it there, and every ray leaving it starts occluded. Pulling it towards the camera by
@@ -57,12 +61,12 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     g.material.roughness = normal.w;
     // The stored f16 normal is up to 5e-4 too long or short. A narrow GGX lobe turns that into noise:
     // its peak depends on 1 - (n.h)^2 at the scale of alpha^2.
-    g.material.normal = g.valid ? normalize(normal.xyz) : float3(0.0);
+    g.material.normal = normalize(normal.xyz);
     setExtensionDefaults(g.material);
     g.material.emission = float3(0.0);
     uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
-    g.toon = g.valid && toonShaded(frame, vis.x);
-    if (!kExtendedMaterials || !g.valid)
+    g.toon = toonShaded(frame, vis.x);
+    if (!kExtendedMaterials)
     {
         return g;
     }

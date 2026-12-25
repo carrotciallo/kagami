@@ -57,8 +57,9 @@ static const float kSmoothLuminanceEdge = 0.6;
 // brightest traced neighbor on its instance. What it loses goes back as a per-instance gain
 // (translucentGainMain), so the instance keeps its energy without the blots.
 static const float kFireflyRatio = 4.0;
-static const float kEnergyScale = 256.0;   // Fixed point of the per-instance luminance sums.
-static const float kMaxEnergy = 65536.0;   // Per sample, so the sums cannot overflow.
+// Fixed point of per-instance luminance sums: at most 512 per pixel so 4K (8.3M px) stays < 2^32.
+static const float kEnergyScale = 16.0;
+static const float kMaxEnergy = 32.0;
 static const float kGainBlend = 1.0 / 16.0;
 
 float roughShare(float roughness)

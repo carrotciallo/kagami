@@ -69,8 +69,8 @@ void Renderer::Impl::declareVendorUpscale(const CameraDesc& camera, bool valid) 
                     vendorUpscaled = c.commands().tryUpscale(*vendorOf(upscaler), frame);
                     return;
                 }
-                const float aspect =
-                    static_cast<float>(frameExtent.width) / static_cast<float>(frameExtent.height);
+                const float aspect = static_cast<float>(nativeExtent.width) /
+                                     static_cast<float>(nativeExtent.height);
                 vendorUpscaled = c.commands().tryRayReconstruction(
                     frame, {.diffuseAlbedo = c.texture(ids.signals[2]),
                             .specularAlbedo = c.texture(ids.signals[3]),

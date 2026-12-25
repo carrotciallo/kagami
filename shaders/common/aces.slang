@@ -21,7 +21,11 @@ static const float kAcesCompressionThreshold = 0.75;
 float acesWrapTo360(float hue)
 {
     float y = fmod(hue, 360.0);
-    return y < 0.0 ? y + 360.0 : y;
+    if (y < 0.0)
+    {
+        y += 360.0;
+    }
+    return y >= 360.0 ? 0.0 : y;
 }
 
 int acesHuePosition(float hue, int tableSize)
@@ -195,7 +199,7 @@ float2 acesCusp(float hue, AcesParams* p)
 
 float acesUpperHullGammaInv(float hue, AcesParams* p)
 {
-    int i = kAcesBaseIndex + acesHuePosition(hue, int(kAcesTableSize));
+    int i = min(kAcesBaseIndex + acesHuePosition(hue, int(kAcesTableSize)), int(kAcesTableSize) - 1);
     int lo = max(kAcesBaseIndex, i + p.hueSearchLower);
     int hi = min(kAcesBaseIndex + kAcesUniformSize, i + p.hueSearchUpper);
     while (lo + 1 < hi)
