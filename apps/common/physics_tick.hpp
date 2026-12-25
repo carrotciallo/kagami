@@ -3,6 +3,9 @@
 
 #include <kagami/runtime/world.hpp>
 
+#include <cstdint>
+#include <functional>
+
 namespace kagami::app {
 
 /// Unattended playback stops at the first failed tick, even if the world was manually paused.
