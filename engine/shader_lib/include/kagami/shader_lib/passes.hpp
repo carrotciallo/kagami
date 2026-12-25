@@ -665,7 +665,7 @@ struct DenoiseDynamicParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t emission; ///< SignalSlots::emission: w marks lighting that changes through a moving instance (read).
-    std::uint32_t ageIn; ///< R8Unorm: the previous frame's dynamic-lighting age, 1 when marked and falling to 0 over kDynamicFrames.
+    std::uint32_t ageIn; ///< R8Unorm: the previous frame's ages of dynamic light (shaders/common/signals.slang packAges).
     std::uint32_t ageOut; ///< This frame's dynamic-lighting age (written).
     std::uint32_t reset; ///< 1 when there is no usable history.
     std::uint32_t padding;

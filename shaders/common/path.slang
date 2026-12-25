@@ -20,6 +20,7 @@ import "common/light_mix.slang";
 import "common/lighting.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/mirror_lights.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/sampling.slang";
@@ -48,6 +49,9 @@ struct PathVertex
     uint primitive; // traceVertex hits only.
     EmitterMix mix; // Of its last NEE sample (vertexDirect).
     float3 displacement; // Previous minus current position; traceVertex hits only.
+    // A flat mirror whose reflections of the directional lights the NEE of the vertex before samples
+    // (common/mirror_lights.slang). Rays from vertices without NEE clear it.
+    bool mirrorSide;
 };
 
 // Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
@@ -90,6 +94,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.displacement = hasMoved(record, mesh)
                          ? pointDisplacement(record, mesh, indices, float3(1.0 - b.x - b.y, b.x, b.y))
                          : float3(0.0);
+    x.mirrorSide = isMirrorSide(frame, hit.instance, s.geometricNormal);
     return true;
 }
 
@@ -127,7 +132,7 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
         if (intersectLight(frame.lights[i], origin, direction, hit) &&
             (!found || hit.distance <= x.distance * 1.001 + 1e-4))
         {
-            float lightPdf = lightSelectionPdf(frame, frameMix(frame), i) * hit.pdf;
+            float lightPdf = lightSelectionPdf(frame, frameMix(frame), origin, i) * hit.pdf;
             float w = bsdfPdf > 0.0 ? powerHeuristic(bsdfPdf, lightPdf) : 1.0;
             radiance += hit.radiance * w;
         }
@@ -154,7 +159,7 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
     uint cell = mixCell(frame, x.position, x.geometric);
     x.mix = learnedMix(frame, cell);
     return sampleDirect(frame, x.mix, cell, x.position, x.vertexScale, x.geometric, x.material.normal, x.v, x.lobes,
-                        random, false, specularShare);
+                        random, false, specularShare, x.mirrorSide);
 }
 
 // Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian

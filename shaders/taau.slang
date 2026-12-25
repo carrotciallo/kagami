@@ -6,7 +6,8 @@
 //      pixels blurs low scales and aliases at 1.0).
 //   2. History: motion of the closest sample in the 3x3 (sky pixels reproject their view
 //      direction), then a 5-tap Catmull-Rom history fetch.
-//   3. Rectification: YCoCg variance clip, gamma 1.0, 1.25 once the history exceeds 8 frames.
+//   3. Rectification: YCoCg variance clip, gamma 1.0, 1.25 once the history exceeds 8 frames, within the
+//      range of the samples.
 //   4. Lighting that moved: where the mean of the history differs from that of the 3x3 samples, in units
 //      of their deviation, the history is dropped, and a wider Gaussian makes up for it (movedLighting).
 //   5. Blend: alpha = max(1 / historyLength, 0.8 * max(reactive, moved)) with the anti-flicker weight
@@ -113,6 +114,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     float singleWeights = 0.0;
     float3 m1 = float3(0.0);
     float3 m2 = float3(0.0);
+    float3 lowest = float3(1e30);
+    float3 highest = float3(-1e30);
     float closest = 1e30;
     int2 closestPixel = int2(-1);
     for (int dy = -1; dy <= 1; ++dy)
@@ -131,6 +134,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
             float3 y = toYCoCg(c);
             m1 += y;
             m2 += y * y;
+            lowest = min(lowest, y);
+            highest = max(highest, y);
             float4 position = gStorageTextures[gParams.position][p];
             float depth = position.w;
             if (depth > 0.0 && depth < closest)
@@ -168,7 +173,11 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         float3 mean = m1 / 9.0;
         float3 deviation = sqrt(max(m2 / 9.0 - mean * mean, float3(0.0)));
         float gamma = historyLength > 8.0 ? 1.25 : 1.0;
-        history = fromYCoCg(clipToBox(toYCoCg(history), mean, gamma * deviation));
+        // Within the samples' range too: beside a hard edge the box reaches past both of its sides, and
+        // kept the overshoot of the Catmull-Rom history as a line of dark dots.
+        float3 low = max(mean - gamma * deviation, lowest);
+        float3 high = min(mean + gamma * deviation, highest);
+        history = fromYCoCg(clipToBox(toYCoCg(history), 0.5 * (low + high), 0.5 * (high - low)));
         float2 centre = (float2(nearest) + 0.5 + frame.jitter + motion) / internalSize;
         moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
         current = lerp(current, singleSum / singleWeights, moved);

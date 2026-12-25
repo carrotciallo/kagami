@@ -144,6 +144,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         }
         PathVertex x;
         bool found = traceVertex(frame, origin, direction, kSpecTextureLod, kRayMaskAll, x);
+        x.mirrorSide = x.mirrorSide && !mirror; // DI left the mirror lobe out.
         bool mirrored = found && !mirror && showsMirror(x.lobes);
         if (i > 0 && !mirrored)
         {
