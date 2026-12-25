@@ -43,7 +43,7 @@ namespace kagami::app {
     };
     out.u32(0x01312F76); // Magic.
     out.u32(2);          // Version 2, one part of scanlines.
-    attribute("channels", "chlist", (kChannels.size() * 18) + 1);
+    attribute("channels", "chlist", std::uint32_t{(kChannels.size() * 18) + 1});
     for (const Channel& channel : kChannels) {
         text(channel.name);
         out.i32(kFloatPixels);

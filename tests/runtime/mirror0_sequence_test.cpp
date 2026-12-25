@@ -153,7 +153,7 @@ TEST_CASE("an EXR holds the header, the row offsets and the rows of R, G and B a
     // The file ends with two rows of an index, a size and 2 x 3 floats, after their offsets.
     constexpr std::size_t kRow = 8 + (6 * sizeof(float));
     const std::size_t rows = bytes.size() - (2 * kRow);
-    kagami::BinaryReader tail(std::span(bytes).subspan(rows - 17));
+    kagami::BinaryReader tail{std::span(bytes).subspan(rows - 17)};
     CHECK(tail.u8() == 0); // The end of the header.
     CHECK(tail.u64() == rows);
     CHECK(tail.u64() == rows + kRow);
