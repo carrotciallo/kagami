@@ -137,6 +137,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
+        renderer/renderer_mirror_light_test.cpp
         renderer/renderer_motion_test.cpp
         renderer/renderer_orthographic_test.cpp
         renderer/renderer_specular_test.cpp
@@ -247,7 +248,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/environment_gpu_test.cpp
         runtime/asset_lifetime_gpu_test.cpp
         runtime/acoustics_gpu_test.cpp
-        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp
+        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp runtime/mirror_gpu_test.cpp
         runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE

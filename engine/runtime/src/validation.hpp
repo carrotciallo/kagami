@@ -7,6 +7,8 @@
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ecs.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -37,15 +39,20 @@ inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
 /// Decals per world: the renderer's flat list (docs/rendering.md §14).
 inline constexpr std::size_t kMaxDecals = 64;
 [[nodiscard]] Result<void> validateDecal(const Decal& decal);
-[[nodiscard]] std::size_t decalCount(const Registry& registry);
+/// Mirrors per world: gpu::kMaxMirrors (docs/rendering.md §4.7).
+inline constexpr std::size_t kMaxMirrors = 16;
+[[nodiscard]] Result<void> validateMirror(const Mirror& mirror);
 /// Fog volumes per world: the renderer's flat list (docs/rendering.md §4.5).
 inline constexpr std::size_t kMaxFogVolumes = 32;
 [[nodiscard]] Result<void> validateFogVolume(const FogVolume& volume);
-[[nodiscard]] std::size_t fogVolumeCount(const Registry& registry);
-/// validateFogVolume plus room for one more volume in `registry`.
-[[nodiscard]] Result<void> validateNewFogVolume(const Registry& registry, const FogVolume& volume);
-/// validateDecal plus room for one more decal in `registry`.
-[[nodiscard]] Result<void> validateNewDecal(const Registry& registry, const Decal& decal);
+/// At most kMaxDecals, kMaxMirrors and kMaxFogVolumes.
+[[nodiscard]] Result<void> validateCounts(std::size_t decals, std::size_t mirrors,
+                                          std::size_t fogVolumes);
+template <typename T>
+[[nodiscard]] std::size_t countOf(const Registry& registry) {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        registry.entities(), [&](Entity e) { return registry.get<T>(e) != nullptr; }));
+}
 /// `animator` with a valid clip name, time and speed. Its previousTime becomes its time when the
 /// clip or the time differ from `current` (null: a new component), else that of `current`.
 [[nodiscard]] Result<Animator> validated(const Animator& animator, const Animator* current);

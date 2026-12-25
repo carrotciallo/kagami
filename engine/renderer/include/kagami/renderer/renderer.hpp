@@ -313,6 +313,17 @@ struct DecalDesc {
     float angleFade = 1.0F;
 };
 
+/// A flat mirror that throws the light of the directional lights onto other surfaces
+/// (docs/rendering.md §4.7): a rectangle on an instance, in its object space, that reflects on the
+/// side of cross(halfU, halfV). The material there is a smooth metal: metallic 1, roughness below
+/// 0.035, and neither of them, nor the base color, from a texture.
+struct MirrorDesc {
+    std::uint32_t instance = 0; ///< FrameDesc::instances index.
+    Vec3 center{0.0F, 0.0F, 0.5F};
+    Vec3 halfU{0.5F, 0.0F, 0.0F}; ///< From the center to the middle of a side.
+    Vec3 halfV{0.0F, 0.5F, 0.0F}; ///< To that of the next; both at right angles in the world.
+};
+
 enum class LightType : std::uint8_t { Directional, Spot, Rect };
 
 /// Lights point along their local -Z (Charter §4 forward). Rect lights span local X/Y.
@@ -521,7 +532,8 @@ struct FrameDesc {
     /// Drawn in Temporal and Mean frames only; Converge frames ignore them. At most
     /// rhi::kMaxMeshTaskGroupsX * gpu::kParticlesPerGroup.
     std::span<const ParticleDesc> particles;
-    std::span<const DecalDesc> decals; ///< At most gpu::kMaxDecals, applied in order.
+    std::span<const DecalDesc> decals;   ///< At most gpu::kMaxDecals, applied in order.
+    std::span<const MirrorDesc> mirrors; ///< At most gpu::kMaxMirrors.
     EnvironmentDesc environment;
     FogDesc fog;
     std::span<const FogVolumeDesc> fogVolumes; ///< At most gpu::kMaxFogVolumes.
@@ -794,6 +806,8 @@ public:
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
     /// Instances and decals that still name it fail the next frame. NotFound for unknown ids.
     [[nodiscard]] Result<void> removeMaterial(MaterialId id);
+    /// Whether an instance with this material can hold a MirrorDesc.
+    [[nodiscard]] bool isMirror(MaterialId id) const;
     /// Between frames: the next one makes fog volumes of this size and starts their history anew.
     void setFogGrid(FogGrid grid);
     /// Fine pages, then image levels, wanted but not yet loaded, each highest priority first;

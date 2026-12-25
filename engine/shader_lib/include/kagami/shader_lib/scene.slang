@@ -6,6 +6,9 @@ static const uint kMaxDecals = 64u;
 static const uint kMaxFogVolumes = 32u;
 static const uint kFogVolumeBox = 0u;
 static const uint kFogVolumeEllipsoid = 1u;
+static const uint kMaxMirrors = 16u;
+static const uint kMaxMirrorLights = 32u;
+static const uint kMaxMirrorBounces = 3u;
 static const uint kMeshletMaxVertices = 64u;
 static const uint kMeshletMaxTriangles = 124u;
 static const uint kTaskMeshlets = 32u;
@@ -272,6 +275,25 @@ struct LightRecord
     uint changed;
 };
 
+struct MirrorRecord
+{
+    float3 center;
+    uint instance;
+    float3 normal;
+    float3 axisU;
+    float3 axisV;
+};
+
+struct MirrorLight
+{
+    float3 direction;
+    uint light;
+    float3 reflectance;
+    uint mirrorCount;
+    uint mirrors[3];
+    uint changed;
+};
+
 struct DecalRecord
 {
     float4 rows[3];
@@ -417,6 +439,12 @@ struct FrameConstants
     uint* rayLights;
     float4 eye;
     float orthographicDistance;
+    uint padding2;
+    MirrorRecord* mirrors;
+    MirrorLight* mirrorLights;
+    uint mirrorCount;
+    uint mirrorLightCount;
+    uint formerMirrorLightCount;
     uint environmentMap;
     uint environmentTable;
     float environmentRotation;

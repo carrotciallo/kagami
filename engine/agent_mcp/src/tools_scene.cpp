@@ -259,6 +259,8 @@ constexpr std::array<SpawnComponentEntry, 22> kSpawnComponents{{
      &readOptionalComponent<runtime::ParticleEmitter, &runtime::SpawnEntity::particleEmitter>},
     {"Decal", &runtime::reflection::kDecalInfo,
      &readOptionalComponent<runtime::Decal, &runtime::SpawnEntity::decal>},
+    {"Mirror", &runtime::reflection::kMirrorInfo,
+     &readOptionalComponent<runtime::Mirror, &runtime::SpawnEntity::mirror>},
     {"FogVolume", &runtime::reflection::kFogVolumeInfo,
      &readOptionalComponent<runtime::FogVolume, &runtime::SpawnEntity::fogVolume>},
     {"Animator", &runtime::reflection::kAnimatorInfo,

@@ -56,8 +56,17 @@ private:
     [[nodiscard]] Result<void> addDecal(Entity entity, const Decal& decal,
                                         const renderer::Placement& placement, AssetLibrary& assets,
                                         renderer::Renderer& renderer);
+    /// Appends `mirror` on the first part of the entity's model that can hold it; the parts are the
+    /// instances from `firstPart` on.
+    [[nodiscard]] Result<void> addMirror(Entity entity, const Mirror& mirror, std::size_t firstPart,
+                                         const renderer::Renderer& renderer);
     /// Appends the parts of the entity's model, with its poses when it has a skeleton.
     [[nodiscard]] Result<void> addModel(const World& world, Entity entity, const Model& model,
+                                        const renderer::Placement& current,
+                                        const renderer::Placement& previous, AssetLibrary& assets,
+                                        renderer::Renderer& renderer);
+    /// Appends the entity's model and mirror, if it has them.
+    [[nodiscard]] Result<void> addParts(const World& world, Entity entity,
                                         const renderer::Placement& current,
                                         const renderer::Placement& previous, AssetLibrary& assets,
                                         renderer::Renderer& renderer);
@@ -121,6 +130,7 @@ private:
     /// One material per decal entity (docs/rendering.md §14).
     std::map<std::uint64_t, DecalMaterial> decalMaterials_;
     std::vector<renderer::DecalDesc> decals_;
+    std::vector<renderer::MirrorDesc> mirrors_;
     std::vector<renderer::FogVolumeDesc> fogVolumes_;
     std::optional<std::uint64_t> revision_;
     struct Skeleton {

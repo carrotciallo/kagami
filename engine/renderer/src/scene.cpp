@@ -280,6 +280,19 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
     return dot(p, p);
 }
 
+/// The left, right, bottom, top and near planes of `vp` with normals of length 1.
+[[nodiscard]] std::array<gpu::Float4, 5> frustumPlanes(const Mat4& vp) {
+    // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
+    const auto& m = vp.rows;
+    const auto plane = [&](const Vec4& row, float sign) -> gpu::Float4 {
+        const Vec3 n{m[3].x + (sign * row.x), m[3].y + (sign * row.y), m[3].z + (sign * row.z)};
+        const float inv = 1.0F / length(n);
+        return {n.x * inv, n.y * inv, n.z * inv, (m[3].w + (sign * row.w)) * inv};
+    };
+    return {plane(m[0], 1.0F), plane(m[0], -1.0F), plane(m[1], 1.0F), plane(m[1], -1.0F),
+            plane(m[2], -1.0F)};
+}
+
 } // namespace
 
 Result<void> Renderer::Impl::reserveTlas(FrameSlot& slot, std::uint32_t count) const {
@@ -607,6 +620,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
     const std::optional<gpu::LightRecord>& sun = *built;
     gpu::FrameConstants constants{};
+    if (auto gathered = gatherMirrors(frame, origin, lights, constants); !gathered) {
+        return gathered;
+    }
     if (auto mapped = writeEnvironment(frame.environment, constants); !mapped) {
         return mapped;
     }
@@ -619,8 +635,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | ray lights | tasks | sky |
-    // particles | decals | fog volumes | toon materials. The emitter table has a buffer of its own
-    // (FrameSlot::emitters).
+    // particles | decals | fog volumes | toon materials | mirrors | mirror lights. The emitter
+    // table has a buffer of its own (FrameSlot::emitters).
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -642,6 +658,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const std::uint64_t fogVolumesAt =
         section(scratchFogVolumes.size() * sizeof(gpu::FogVolumeRecord));
     const std::uint64_t toonAt = section(scratchToonMaterials.size() * sizeof(gpu::ToonRecord));
+    const std::uint64_t mirrorsAt = section(scratchMirrors.size() * sizeof(gpu::MirrorRecord));
+    const std::uint64_t mirrorLightsAt =
+        section(scratchMirrorLights.size() * sizeof(gpu::MirrorLight));
     layout.size = offset;
 
     if (auto r = reserveBuffer(
@@ -704,20 +723,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     constants.eye = homogeneousEye(frame.camera);
     constants.orthographicDistance = orthographicDistance(frame.camera);
-    // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
-    const auto& m = vp.rows;
-    const std::array<Vec4, 5> planes{
-        Vec4{m[3].x + m[0].x, m[3].y + m[0].y, m[3].z + m[0].z, m[3].w + m[0].w},
-        Vec4{m[3].x - m[0].x, m[3].y - m[0].y, m[3].z - m[0].z, m[3].w - m[0].w},
-        Vec4{m[3].x + m[1].x, m[3].y + m[1].y, m[3].z + m[1].z, m[3].w + m[1].w},
-        Vec4{m[3].x - m[1].x, m[3].y - m[1].y, m[3].z - m[1].z, m[3].w - m[1].w},
-        Vec4{m[3].x - m[2].x, m[3].y - m[2].y, m[3].z - m[2].z, m[3].w - m[2].w},
-    };
-    for (std::size_t i = 0; i < planes.size(); ++i) {
-        const Vec4& p = planes[i];
-        const float inv = 1.0F / length(Vec3{p.x, p.y, p.z});
-        constants.frustumPlanes[i] = {p.x * inv, p.y * inv, p.z * inv, p.w * inv};
-    }
+    constants.frustumPlanes = frustumPlanes(vp);
     const std::uint64_t base = device->bufferAddress(slot.scene);
     constants.instances = base + layout.instances;
     constants.meshes = base + layout.meshes;
@@ -734,6 +740,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.sky = base + layout.sky;
     constants.decals = base + decalsAt;
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
+    constants.mirrors = base + mirrorsAt;
+    constants.mirrorLights = base + mirrorLightsAt;
     constants.fogVolumes = base + fogVolumesAt;
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
     // Pre-exposed histories hold the previous frame's exposure (Manual EV100 edits, Auto).
@@ -782,6 +790,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));
     writeSection(bytes, fogVolumesAt, std::span<const gpu::FogVolumeRecord>(scratchFogVolumes));
     writeSection(bytes, toonAt, std::span<const gpu::ToonRecord>(scratchToonMaterials));
+    writeSection(bytes, mirrorsAt, std::span<const gpu::MirrorRecord>(scratchMirrors));
+    writeSection(bytes, mirrorLightsAt, std::span<const gpu::MirrorLight>(scratchMirrorLights));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 
