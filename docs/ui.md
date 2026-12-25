@@ -16,8 +16,8 @@ are set from the first measurement of the milestone that builds them and then fr
 - Color emoji (COLR/CBDT/SVG glyphs). MSDF is monochrome; emoji render as their outline glyph or
   as tofu.
 - Vertical CJK layout, ruby and text along paths.
-- Windows TSF and hardware IME verification (Phase 10a). §5.3 builds IMM32 and runs it under
-  `mingw-cross`.
+- Typing through an installed Windows input method. Tests drive the TSF document and the IMM32
+  messages themselves (§5.3).
 - Settings, save and pause menus, which are content for Phase 10b. Phase 8 builds the widgets
   they use.
 - Additional locales' fonts (Japanese, Korean). The fallback chain takes them as assets later.
@@ -270,7 +270,28 @@ for the mock compositor. Then
   one `commit` after the next `done` with a matching serial. `DeleteSurrounding` offsets are
   clamped to the field's current contents.
 
-### 5.3 Win32 (IMM32)
+### 5.3 Win32 (TSF and IMM32)
+
+**TSF** (`win32_tsf.cpp`): when text input first turns on, the window gets a document in the Text
+Services Framework. Input methods, the emoji panel and dictation edit it directly.
+
+- The document is transitory. It holds the composition, or text inserted without one, and is emptied
+  once the text is final. It does not contain the surrounding text, so text services cannot reconvert
+  or correct what is already committed.
+- Nothing is reported while a text service holds a lock. When the last lock ends, text before the
+  composition → Commit, and the composition → Preedit with the selection as its cursor. An input method
+  that makes the first part of a composition final therefore gives a Commit and a shorter Preedit.
+- The document belongs to the window only while a field is active that is no password. Turning text
+  input off drops an unfinished composition and reports an empty Preedit.
+- Candidate windows go to the cursor rectangle, and follow it and the window. The application does
+  its own layout, so every range of the text has that rectangle.
+- A key that an input method takes arrives as `VK_PROCESSKEY` and is no key press: the Enter that ends
+  a composition must not submit the field. Its release still arrives.
+- `TextInputPurpose::Number` has no effect: no input scope is reported.
+
+**IMM32** stays connected for input methods without TSF. It also does all the work where TSF is not
+available, for example when the application made the thread a multithreaded apartment. An input method
+uses one of the two, so nothing arrives twice. Wine's own input methods use IMM32.
 
 - `WM_IME_STARTCOMPOSITION`: start; returns 0 so no system composition window opens.
 - `WM_IME_COMPOSITION`: `GCS_RESULTSTR` → Commit, then `GCS_COMPSTR` → Preedit, with
@@ -283,7 +304,11 @@ for the mock compositor. Then
 
 The message handler reads composition strings through one function pointer that defaults to
 `ImmGetCompositionStringW`. Tests under Wine, which has no active IME, replace it and send the
-`WM_IME_*` messages directly. TSF is Phase 10a.
+`WM_IME_*` messages directly.
+
+The TSF tests act as a text service on the window's thread. On Windows they cover inserted text,
+positions and compositions; Wine's framework has neither views nor compositions, so there they cover
+inserted text and focus. No test types through an installed input method.
 
 ## 6. Retained UI
 
@@ -441,6 +466,6 @@ Signed off by the owner on 2026-12-16. Each can still be reversed before its mil
 3. Mesh shaders draw UI and ImGui geometry. The RHI gains no vertex-input draw (§3.2).
 4. Layout is an in-house flexbox subset, with no Yoga dependency (§6.2).
 5. UI interactions enter replay as the actions they produce (§6.4).
-6. IMM32 on Windows in Phase 8, TSF in Phase 10a (§5.3).
+6. IMM32 on Windows in Phase 8, TSF next to it in Phase 10a (§5.3).
 
 **Dependency**: libunibreak (zlib) for UAX #14 line breaking, approved by the owner 2026-12-16 (§4.3).

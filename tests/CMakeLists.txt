@@ -1030,6 +1030,7 @@ endif()
 if(TARGET kagami_win32_window_tests)
     target_include_directories(kagami_win32_window_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/engine/platform/src")
+    target_link_libraries(kagami_win32_window_tests PRIVATE ole32 uuid)
 endif()
 
 # Paragraph layout is CPU-only. Run upstream Unicode conformance using its exact pinned data.
