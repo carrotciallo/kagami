@@ -478,7 +478,11 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
     if (options.sequence.empty()) {
         return mirror0::Sequence{};
     }
-    auto sequence = mirror0::loadSequence(options.sequence);
+    auto sequence = mirror0::loadSequence(options.sequence, {.bloom = options.bloom,
+                                                             .flare = options.flare,
+                                                             .glare = options.glare,
+                                                             .vignette = options.vignette,
+                                                             .look = options.look});
     if (sequence && !options.benchmark) {
         if (auto prepared = mirror0::prepareSequenceOutput(options.sequenceOutput); !prepared) {
             return std::unexpected(prepared.error());

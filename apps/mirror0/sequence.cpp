@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sequence.hpp"
 
+#include "arguments.hpp"
 #include "capture.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
@@ -20,6 +21,7 @@
 #include <locale>
 #include <numbers>
 #include <sstream>
+#include <utility>
 
 namespace kagami::mirror0 {
 namespace {
@@ -57,6 +59,19 @@ template <std::size_t N>
     return a;
 }
 
+[[nodiscard]] Result<Quat> rotation(const yyjson_val* val, const std::string& path) {
+    const auto q = array<4>(val, 1.001, path);
+    if (!q) {
+        return std::unexpected(q.error());
+    }
+    const double len = std::hypot(std::hypot((*q)[0], (*q)[1]), std::hypot((*q)[2], (*q)[3]));
+    if (std::abs(len - 1.0) > 1e-3) {
+        return makeError(ErrorCode::InvalidArgument, path + ": expected a unit quaternion");
+    }
+    return Quat{static_cast<float>((*q)[0] / len), static_cast<float>((*q)[1] / len),
+                static_cast<float>((*q)[2] / len), static_cast<float>((*q)[3] / len)};
+}
+
 [[nodiscard]] Result<renderer::CameraDesc> camera(const yyjson_val* v, const std::string& path) {
     if (!yyjson_is_obj(v)) {
         return makeError(ErrorCode::InvalidArgument,
@@ -64,22 +79,14 @@ template <std::size_t N>
     }
     const auto p = array<3>(yyjson_obj_get(v, "position"), std::numeric_limits<double>::max(),
                             path + ".position");
-    const auto q = array<4>(yyjson_obj_get(v, "rotation"), 1.001, path + ".rotation");
+    const auto q = rotation(yyjson_obj_get(v, "rotation"), path + ".rotation");
     if (!p) {
         return std::unexpected(p.error());
     }
     if (!q) {
         return std::unexpected(q.error());
     }
-    const double len = std::hypot(std::hypot((*q)[0], (*q)[1]), std::hypot((*q)[2], (*q)[3]));
-    if (std::abs(len - 1.0) > 1e-3) {
-        return makeError(ErrorCode::InvalidArgument,
-                         path + ".rotation: expected a unit quaternion");
-    }
-    renderer::CameraDesc c{
-        .position = {(*p)[0], (*p)[1], (*p)[2]},
-        .rotation = {static_cast<float>((*q)[0] / len), static_cast<float>((*q)[1] / len),
-                     static_cast<float>((*q)[2] / len), static_cast<float>((*q)[3] / len)}};
+    renderer::CameraDesc c{.position = {(*p)[0], (*p)[1], (*p)[2]}, .rotation = *q};
     struct Field {
         const char* name;
         float renderer::CameraDesc::* member;
@@ -126,6 +133,93 @@ template <std::size_t N>
         c.tiltShift = {static_cast<float>((*a)[0]), static_cast<float>((*a)[1])};
     }
     return c;
+}
+
+[[nodiscard]] Result<agent_mcp::Session::ViewSun> sun(const yyjson_val* v,
+                                                      const std::string& path) {
+    const auto q = rotation(yyjson_obj_get(v, "rotation"), path + ".rotation");
+    if (!q) {
+        return std::unexpected(q.error());
+    }
+    constexpr double kMaxFloat = std::numeric_limits<float>::max();
+    const auto intensity =
+        number(yyjson_obj_get(v, "intensity"), 0.0, kMaxFloat, path + ".intensity");
+    if (!intensity) {
+        return std::unexpected(intensity.error());
+    }
+    const auto color = array<3>(yyjson_obj_get(v, "color"), kMaxFloat, path + ".color");
+    if (!color) {
+        return std::unexpected(color.error());
+    }
+    if (std::ranges::min(*color) < 0.0) {
+        return makeError(ErrorCode::InvalidArgument, path + ".color: out of range");
+    }
+    const auto radius = number(yyjson_obj_get(v, "angularRadius"), 0.0, (kPi / 2.0) - 1e-5,
+                               path + ".angularRadius");
+    if (!radius) {
+        return std::unexpected(radius.error());
+    }
+    return agent_mcp::Session::ViewSun{.rotation = *q,
+                                       .intensity = static_cast<float>(*intensity),
+                                       .color = {static_cast<float>((*color)[0]),
+                                                 static_cast<float>((*color)[1]),
+                                                 static_cast<float>((*color)[2])},
+                                       .angularRadius = static_cast<float>(*radius)};
+}
+
+[[nodiscard]] Result<SequencePost> post(const yyjson_val* v, SequencePost p,
+                                        const std::string& path) {
+    if (!yyjson_is_obj(v)) {
+        return makeError(ErrorCode::InvalidArgument, path + ": expected an object");
+    }
+    // Every field is optional, so only this check catches a misspelled one.
+    if (const auto key = json::unknownKey(v, {"bloom", "flare", "glare", "vignette", "look"})) {
+        return makeError(ErrorCode::InvalidArgument, std::format("{}.{}: unknown", path, *key));
+    }
+    constexpr std::array kFields{
+        std::pair{"bloom", &SequencePost::bloom},
+        std::pair{"flare", &SequencePost::flare},
+        std::pair{"glare", &SequencePost::glare},
+        std::pair{"vignette", &SequencePost::vignette},
+    };
+    for (const auto& [name, member] : kFields) {
+        if (const auto* value = yyjson_obj_get(v, name)) {
+            const auto n = number(value, 0.0, 1.0, path + "." + name);
+            if (!n) {
+                return std::unexpected(n.error());
+            }
+            p.*member = static_cast<float>(*n);
+        }
+    }
+    if (const auto* value = yyjson_obj_get(v, "look")) {
+        const auto look =
+            app::parseLook(yyjson_is_str(value) ? yyjson_get_str(value) : std::string_view{});
+        if (!look) {
+            return makeError(ErrorCode::InvalidArgument, path + ".look: expected aces or agx");
+        }
+        p.look = *look;
+    }
+    return p;
+}
+
+[[nodiscard]] Result<SequenceShot> shotSettings(const yyjson_val* v, const SequencePost& defaults,
+                                                const std::string& path) {
+    SequenceShot shot{.post = defaults};
+    if (const auto* value = yyjson_obj_get(v, "post")) {
+        const auto parsed = post(value, defaults, path + ".post");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        shot.post = *parsed;
+    }
+    if (const auto* value = yyjson_obj_get(v, "sun")) {
+        const auto parsed = sun(value, path + ".sun");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        shot.sun = *parsed;
+    }
+    return shot;
 }
 
 [[nodiscard]] Result<void> writeDisplay(const std::filesystem::path& path,
@@ -193,7 +287,7 @@ Result<void> reportTimings(std::span<const std::optional<double>> times, double 
 
 } // namespace
 
-Result<Sequence> parseSequence(std::string_view json) {
+Result<Sequence> parseSequence(std::string_view json, const SequencePost& defaults) {
     const auto doc = kagami::json::read(json);
     if (!doc) {
         return std::unexpected(doc.error());
@@ -216,7 +310,13 @@ Result<Sequence> parseSequence(std::string_view json) {
         return makeError(ErrorCode::InvalidArgument, "sequence.shots: expected a nonempty array");
     }
     for (std::size_t shot = 0; shot < yyjson_arr_size(shots); ++shot) {
-        const auto* frames = yyjson_obj_get(yyjson_arr_get(shots, shot), "frames");
+        const auto* entry = yyjson_arr_get(shots, shot);
+        const auto settings = shotSettings(entry, defaults, std::format("shots[{}]", shot));
+        if (!settings) {
+            return std::unexpected(settings.error());
+        }
+        sequence.shots.push_back(*settings);
+        const auto* frames = yyjson_obj_get(entry, "frames");
         const auto path = std::format("shots[{}].frames", shot);
         if (!yyjson_is_arr(frames) || yyjson_arr_size(frames) == 0) {
             return makeError(ErrorCode::InvalidArgument, path + ": expected a nonempty array");
@@ -226,19 +326,19 @@ Result<Sequence> parseSequence(std::string_view json) {
             if (!view) {
                 return std::unexpected(view.error());
             }
-            sequence.frames.push_back({.camera = *view, .cut = i == 0});
+            sequence.frames.push_back({.camera = *view, .shot = shot, .cut = i == 0});
         }
     }
     return sequence;
 }
 
-Result<Sequence> loadSequence(const std::filesystem::path& path) {
+Result<Sequence> loadSequence(const std::filesystem::path& path, const SequencePost& defaults) {
     const auto input = platform::readFile(path);
     if (!input) {
         return std::unexpected(input.error());
     }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): view the file bytes as UTF-8.
-    return parseSequence({reinterpret_cast<const char*>(input->data()), input->size()});
+    return parseSequence({reinterpret_cast<const char*>(input->data()), input->size()}, defaults);
 }
 
 Result<void> prepareSequenceOutput(const std::filesystem::path& dir) {
@@ -269,6 +369,12 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
     for (std::size_t i = 0; i < sequence.frames.size(); ++i) {
         const auto& f = sequence.frames[i];
         const auto& prev = sequence.frames[f.cut ? i : i - 1];
+        if (f.cut) {
+            const auto& [post, sun] = sequence.shots[f.shot];
+            session.setPost(post.bloom, post.flare, post.glare, post.vignette);
+            session.setLook(post.look);
+            session.setViewSun(sun);
+        }
         session.setViewCameras(f.camera, prev.camera);
         const auto image =
             session.renderView(write ? renderer::Readback::Display : renderer::Readback::None, {},

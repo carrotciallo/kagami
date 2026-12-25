@@ -176,6 +176,14 @@ entire track before initializing Vulkan. Each record drives exactly one rendered
 frame, with simulation held fixed. At the start of each shot the previous view
 equals the current view and temporal history resets.
 
+A shot can also hold settings for all of its frames:
+
+- `post`: any of `bloom`, `flare`, `glare` and `vignette` (0 to 1) and `look` (`aces` or `agx`).
+  Missing fields keep the value of the command line option of the same name.
+- `sun`: replaces the scene's Sun light, and needs one. All of `rotation` (it shines along its
+  local -Z), `intensity` (lx), `color` (linear Rec.2020) and `angularRadius` (radians) are
+  required, as in the scene's `Light`. Without `sun` the shot uses the scene's light.
+
 Export writes `000001.png`, etc., and `timings.csv` to a new or empty directory.
 CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
 assigned by device submission frame and missing observations have blank cells.
