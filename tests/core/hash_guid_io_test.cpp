@@ -85,6 +85,21 @@ TEST_CASE("binary streams round-trip scalars and fail sticky on overrun") {
     CHECK_FALSE(truncated.ok());
 }
 
+TEST_CASE("binary writer can reuse storage without retaining previous bytes") {
+    BinaryWriter out;
+    out.string("previous record");
+    out.u64(0x0123456789ABCDEFULL);
+    out.clear();
+    CHECK(out.size() == 0);
+    CHECK(out.view().empty());
+    out.u32(0xDEADBEEFU);
+    out.f64(-2.25);
+    BinaryWriter expected;
+    expected.u32(0xDEADBEEFU);
+    expected.f64(-2.25);
+    CHECK(std::ranges::equal(out.view(), expected.view()));
+}
+
 TEST_CASE("binary streams round-trip GUIDs, hashes and vectors") {
     const Guid guid{.high = 0x0123456789ABCDEFULL, .low = 0xFEDCBA9876543210ULL};
     const kagami::Hash128 hash{.high = 0x1122334455667788ULL, .low = 0x99AABBCCDDEEFF00ULL};

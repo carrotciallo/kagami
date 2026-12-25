@@ -91,7 +91,7 @@ of display modes: the size of the image is set by the render scale, and the UI s
 {"save_version": 1, "game": "dev.kagami.diorama",
  "about": {"level": "The Garden", "seconds": 312, "saved_at": "2026-12-24T14:00:00Z"},
  "level": "<guid>", "removed": [7],
- "scene": {"schema_version": 27, "resources": {},
+ "scene": {"schema_version": 28, "resources": {},
            "entities": [{"id": 1, "components": {"Transform": {}, "ScriptState": {}, "Persistent": {"key": 3}}}]}}
 ```
 

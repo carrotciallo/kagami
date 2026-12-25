@@ -41,17 +41,30 @@ void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, fl
     addSignal(s.specular, s.specularAlbedo, pixel, value, hitDistance, exposure);
 }
 
+// The directional lights and mirror lights whose narrow shadow edges dn_temporal keeps sharp: as many codes
+// of two bits as a float16 holds.
+static const uint kShadowLights = 5;
+
+// The shadow of light `index`: 0 where it shines, else 1 to 3, for a penumbra `width` pixels wide there: 3 where
+// the edge is sharper than the denoiser would keep it.
+uint shadowCode(uint index, float width)
+{
+    uint code = width < 2.25 ? 3 : width < 3.75 ? 2 : 1;
+    return index < kShadowLights ? code << (2 * index) : 0;
+}
+
 // Direct lighting (di_reuse, the signal's only writer): the lobes share one signal over the sum of
-// their demodulation factors.
-void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure)
+// their demodulation factors. Its w holds `shadows`, the shadowCode of the first kShadowLights lights.
+void addDirect(SignalSlots s, uint2 pixel, float3 value, uint shadows, float exposure)
 {
     float3 albedo = gStorageTextures[s.diffuseAlbedo][pixel].rgb + gStorageTextures[s.specularAlbedo][pixel].rgb;
-    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), 0.0);
+    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), float(shadows));
 }
 
 // Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::emission w.
-static const uint kSignalDynamic = 1;  // A ray met a moving instance: histories stay responsive.
+static const uint kSignalDynamicIndirect = 1; // A GI ray met a moving instance: histories stay responsive.
 static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, whose own image is noisy.
+static const uint kSignalDynamicDirect = 4; // A shadow ray did, or an emitter changed.
 
 void markSignal(uint emission, uint2 pixel, uint mark)
 {
@@ -62,6 +75,21 @@ void markSignal(uint emission, uint2 pixel, uint mark)
 bool signalMarked(uint emission, uint2 pixel, uint mark)
 {
     return (uint(gStorageTextures[emission][pixel].a) & mark) != 0;
+}
+
+// The ages that dn_dynamic keeps in an R8Unorm texture: how many more frames the direct (x) and the indirect
+// light (y) of a pixel count as dynamic, 0 to kDynamicFrames, four bits each. The texel is 0 when both are.
+static const uint kDynamicFrames = 8; // After the last mark.
+
+float packAges(uint2 ages)
+{
+    return float(ages.x | (ages.y << 4)) / 255.0;
+}
+
+uint2 unpackAges(float texel)
+{
+    uint ages = uint(round(texel * 255.0));
+    return uint2(ages & 15, ages >> 4);
 }
 
 // Remodulated radiance (not exposed back): diffuse * diffuseAlbedo + specular * specularAlbedo +
