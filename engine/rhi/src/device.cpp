@@ -260,7 +260,7 @@ void Device::Impl::destroyLiveObjects() {
 
 void Device::Impl::destroy() {
     if (device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(device);
+        (void)waitDevice();
         releaseUpscalers();
         destroyLiveObjects();
         for (RetiredObject& object : retired) {

@@ -15,45 +15,48 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 
 } // namespace
 
+rg::TextureId Renderer::Impl::declareVendorInputs(rg::TextureId color) {
+    using rg::Access;
+    const auto usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled;
+    const auto depth = createTarget(rhi::Format::R32Float, usage, "vendor_depth");
+    const auto motion = createTarget(rhi::Format::Rg16Float, usage, "vendor_motion");
+    auto pass = graph.addPass("vendor_inputs", rhi::QueueType::Graphics,
+                              [this, color, depth, motion](rg::PassContext& c) {
+                                  c.commands().bindPipeline(pipelines.vendorInputs);
+                                  c.commands().pushConstants(gpu::VendorUpscaleParams{
+                                      .frame = frameAddress,
+                                      .radiance = storageSlot(c, ids.radiance),
+                                      .motion = storageSlot(c, ids.motion),
+                                      .position = storageSlot(c, ids.gbuffer[0]),
+                                      .color = color.isValid() ? storageSlot(c, color) : 0,
+                                      .depth = storageSlot(c, depth),
+                                      .vendorMotion = storageSlot(c, motion)});
+                                  c.commands().dispatch(groups[0], groups[1], 1);
+                              });
+    pass.read(ids.scene, Access::StorageRead, kCompute);
+    for (const auto input : {ids.radiance, ids.motion, ids.gbuffer[0]}) {
+        pass.read(input, Access::StorageRead, kCompute);
+    }
+    ids.vendorDepth = pass.write(depth, Access::StorageWrite, kCompute);
+    ids.vendorMotion = pass.write(motion, Access::StorageWrite, kCompute);
+    return color.isValid() ? pass.write(color, Access::StorageWrite, kCompute) : color;
+}
+
 void Renderer::Impl::declareVendorUpscale(const CameraDesc& camera, bool valid) {
     using U = rhi::TextureUsage;
     using rg::Access;
-    const auto usage = U::Storage | U::Sampled;
-    auto color = createTarget(rhi::Format::Rgba16Float, usage, "vendor_color");
-    auto depth = createTarget(rhi::Format::R32Float, usage, "vendor_depth");
-    auto motion = createTarget(rhi::Format::Rg16Float, usage, "vendor_motion");
+    const auto color = declareVendorInputs(
+        createTarget(rhi::Format::Rgba16Float, U::Storage | U::Sampled, "vendor_color"));
     auto result =
         createNativeTarget(rhi::Format::Rgba16Float, U::Storage | U::TransferDst, "vendor_result");
     {
-        auto pass = graph.addPass("vendor_inputs", rhi::QueueType::Graphics,
-                                  [this, color, depth, motion](rg::PassContext& c) {
-                                      c.commands().bindPipeline(pipelines.vendorInputs);
-                                      c.commands().pushConstants(gpu::VendorUpscaleParams{
-                                          .frame = frameAddress,
-                                          .radiance = storageSlot(c, ids.radiance),
-                                          .motion = storageSlot(c, ids.motion),
-                                          .position = storageSlot(c, ids.gbuffer[0]),
-                                          .color = storageSlot(c, color),
-                                          .depth = storageSlot(c, depth),
-                                          .vendorMotion = storageSlot(c, motion)});
-                                      c.commands().dispatch(groups[0], groups[1], 1);
-                                  });
-        pass.read(ids.scene, Access::StorageRead, kCompute);
-        for (const auto input : {ids.radiance, ids.motion, ids.gbuffer[0]}) {
-            pass.read(input, Access::StorageRead, kCompute);
-        }
-        for (auto* target : {&color, &depth, &motion}) {
-            *target = pass.write(*target, Access::StorageWrite, kCompute);
-        }
-    }
-    {
         auto pass = graph.addPass(
             "vendor_upscale", rhi::QueueType::Graphics,
-            [this, color, depth, motion, result, valid, &camera](rg::PassContext& c) {
+            [this, color, result, valid, &camera](rg::PassContext& c) {
                 const rhi::CommandList::Upscale frame{
                     .color = c.texture(color),
-                    .depth = c.texture(depth),
-                    .motion = c.texture(motion),
+                    .depth = c.texture(ids.vendorDepth),
+                    .motion = c.texture(ids.vendorMotion),
                     .reactive = c.texture(ids.reactive),
                     .output = c.texture(result),
                     .extent = frameExtent,
@@ -78,7 +81,7 @@ void Renderer::Impl::declareVendorUpscale(const CameraDesc& camera, bool valid) 
                                 makeInfiniteReverseZPerspective(camera.verticalFov, aspect,
                                                                 camera.nearPlane))});
             });
-        for (const auto input : {color, depth, motion, ids.reactive}) {
+        for (const auto input : {color, ids.vendorDepth, ids.vendorMotion, ids.reactive}) {
             pass.read(input, Access::SampledRead, kCompute);
         }
         if (reconstructs) {

@@ -2,14 +2,12 @@
 // AMD FSR 4 through the signed library of the FSR SDK (docs/rendering.md §7.7).
 
 #ifdef KAGAMI_HAS_FSR4
-#include "vendor_library.hpp"
+#include "fsr.hpp"
 #include "vendor_upscalers.hpp"
 
 #include <kagami/core/log.hpp>
 
-#include <ffx_api.h>
 #include <ffx_upscale.h>
-#include <vk/ffx_api_vk.h>
 
 #include <algorithm>
 #include <array>
@@ -22,11 +20,7 @@
 namespace kagami::rhi {
 
 struct Device::Impl::Fsr4State {
-    HMODULE library = nullptr;
-    PfnFfxCreateContext createContext = nullptr;
-    PfnFfxDestroyContext destroyContext = nullptr;
-    PfnFfxQuery query = nullptr;
-    PfnFfxDispatch dispatch = nullptr;
+    FsrLibrary library;
     VkDeviceContext device{}; ///< The library keeps pointers to it.
     ffxContext context = nullptr;
     bool supported = false;
@@ -53,7 +47,7 @@ using Fsr4State = Impl::Fsr4State;
     versions.outputCount = &count;
     versions.versionIds = ids.data();
     versions.versionNames = names.data();
-    return state.query(nullptr, &versions.header) == FFX_API_RETURN_OK &&
+    return state.library.query(nullptr, &versions.header) == FFX_API_RETURN_OK &&
            std::ranges::any_of(names, isFsr4);
 }
 
@@ -63,23 +57,13 @@ using Fsr4State = Impl::Fsr4State;
         logInfo("rhi: FSR 4 is off, the device lacks features that it needs");
         return state;
     }
-    state->library = loadVendorLibrary(L"amd_fidelityfx_upscaler_vk.dll", KAGAMI_FSR_RUNTIME_DIR);
-    if (state->library == nullptr) {
+    const auto library = openFsrLibrary(L"amd_fidelityfx_upscaler_vk.dll");
+    if (!library) {
         logInfo("rhi: FSR 4 is off, its library did not load");
         return state;
     }
-    state->createContext = entryPoint<PfnFfxCreateContext>(state->library, "ffxCreateContext");
-    state->destroyContext = entryPoint<PfnFfxDestroyContext>(state->library, "ffxDestroyContext");
-    state->query = entryPoint<PfnFfxQuery>(state->library, "ffxQuery");
-    state->dispatch = entryPoint<PfnFfxDispatch>(state->library, "ffxDispatch");
-    if (state->createContext == nullptr || state->destroyContext == nullptr ||
-        state->query == nullptr || state->dispatch == nullptr) {
-        logWarn("rhi: FSR 4 is off, its library lacks entry points");
-        return state;
-    }
-    state->device = {.vkDevice = d.device,
-                     .vkPhysicalDevice = d.physicalDevice,
-                     .vkDeviceProcAddr = vkGetDeviceProcAddr};
+    state->library = *library;
+    state->device = fsrDevice(d);
     state->supported = offersFsr4(*state);
     if (!state->supported) {
         logInfo("rhi: the FSR library offers no FSR 4 for this GPU and driver");
@@ -124,7 +108,7 @@ void logMessage(std::uint32_t type, const wchar_t* message) {
     create.flags |= FFX_UPSCALE_ENABLE_DEBUG_CHECKING;
     create.fpMessage = logMessage;
 #endif
-    if (const auto code = state.createContext(&state.context, &create.header, nullptr);
+    if (const auto code = state.library.createContext(&state.context, &create.header, nullptr);
         code != FFX_API_RETURN_OK) {
         logWarn("rhi: creating an FSR 4 context failed with {}", code);
         state.context = nullptr;
@@ -132,33 +116,16 @@ void logMessage(std::uint32_t type, const wchar_t* message) {
     }
     ffxQueryGetProviderVersion provider{};
     provider.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
-    if (state.query(&state.context, &provider.header) != FFX_API_RETURN_OK ||
+    if (state.library.query(&state.context, &provider.header) != FFX_API_RETURN_OK ||
         !isFsr4(provider.versionName)) {
         logWarn("rhi: the FSR library chose a version before 4");
-        state.destroyContext(&state.context, nullptr);
+        state.library.destroyContext(&state.context, nullptr);
         state.context = nullptr;
         return false;
     }
     logInfo("rhi: FSR {}, {}x{} to {}x{}", provider.versionName, feature.input.width,
             feature.input.height, feature.output.width, feature.output.height);
     return true;
-}
-
-[[nodiscard]] FfxApiResource resource(const TextureRecord& texture, std::uint32_t state) {
-    const bool storage = state == FFX_API_RESOURCE_STATE_UNORDERED_ACCESS;
-    // Vulkan images are pointers here on every 64-bit target.
-    return ffxApiGetResourceVK(
-        texture.image,
-        {.type = FFX_API_RESOURCE_TYPE_TEXTURE2D,
-         .format = ffxApiGetSurfaceFormatVK(vk::toVk(texture.format)),
-         .width = texture.width,
-         .height = texture.height,
-         .depth = 1,
-         .mipCount = 1,
-         .flags = FFX_API_RESOURCE_FLAGS_NONE,
-         .usage = storage ? static_cast<std::uint32_t>(FFX_API_RESOURCE_USAGE_UAV)
-                          : static_cast<std::uint32_t>(FFX_API_RESOURCE_USAGE_READ_ONLY)},
-        state);
 }
 
 [[nodiscard]] bool upscale(Impl& d, VkCommandBuffer commandBuffer, VendorUpscaler upscaler,
@@ -174,7 +141,7 @@ void logMessage(std::uint32_t type, const wchar_t* message) {
         }
     }
     const auto input = [&d](TextureHandle texture) {
-        return resource(d.texture(texture), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        return fsrResource(d.texture(texture), FFX_API_RESOURCE_STATE_COMPUTE_READ);
     };
     ffxDispatchDescUpscale dispatch{};
     dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
@@ -183,7 +150,7 @@ void logMessage(std::uint32_t type, const wchar_t* message) {
     dispatch.depth = input(frame.depth);
     dispatch.motionVectors = input(frame.motion);
     dispatch.reactive = input(frame.reactive);
-    dispatch.output = resource(d.texture(frame.output), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    dispatch.output = fsrResource(d.texture(frame.output), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     // The offset of the image, the opposite of that of the sample.
     dispatch.jitterOffset = {.x = -frame.jitter[0], .y = -frame.jitter[1]};
     dispatch.motionVectorScale = {.x = 1.0F, .y = 1.0F};
@@ -197,7 +164,7 @@ void logMessage(std::uint32_t type, const wchar_t* message) {
     dispatch.cameraFar = frame.nearPlane;
     dispatch.cameraFovAngleVertical = frame.verticalFov;
     dispatch.viewSpaceToMetersFactor = 1.0F;
-    if (const auto code = state.dispatch(&state.context, &dispatch.header);
+    if (const auto code = state.library.dispatch(&state.context, &dispatch.header);
         code != FFX_API_RETURN_OK) {
         logWarn("rhi: evaluating FSR 4 failed with {}", code);
         return false;
@@ -206,7 +173,7 @@ void logMessage(std::uint32_t type, const wchar_t* message) {
 }
 
 void release(const Impl& d, VendorUpscaler /*upscaler*/) {
-    d.fsr4->destroyContext(&d.fsr4->context, nullptr);
+    d.fsr4->library.destroyContext(&d.fsr4->context, nullptr);
     d.fsr4->context = nullptr;
 }
 

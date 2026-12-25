@@ -168,6 +168,9 @@ struct SwapchainDesc {
     /// Use preferredEncoding or fail with Unsupported, without falling back.
     bool forceEncoding = false;
     bool vsync = true;
+    /// Present a generated frame before each one that CommandList::prepareFrameGeneration() was
+    /// recorded for. SwapchainInfo::frameGeneration tells the outcome.
+    bool frameGeneration = false;
     std::uint32_t minImageCount = 3;
     std::string_view debugName;
 };
@@ -179,6 +182,16 @@ struct SwapchainInfo {
     platform::Extent extent;
     std::uint32_t imageCount = 0;
     bool storageUsage = false; ///< Images also have a gStorageTextures slot.
+    /// The images take the frame without its UI, and present() needs a setPresentOverlay().
+    bool frameGeneration = false;
+};
+
+/// The UI of one frame, which its generated frame repeats (docs/rendering.md §7.10).
+struct PresentOverlay {
+    /// Reads gpu::EncodeParams: the encoded `hudless` with `ui` over it, encoded into `target`.
+    PipelineHandle compose;
+    TextureHandle ui; ///< Storage and TransferSrc usage, general layout. Invalid: no UI.
+    float paperWhiteNits = 100.0F;
 };
 
 struct AcquiredImage {
@@ -277,6 +290,24 @@ public:
     /// Denoises and upscales; otherwise like tryUpscale(), with DlssRayReconstruction.
     [[nodiscard]] bool tryRayReconstruction(const Upscale& frame,
                                             const ReconstructionGuides& guides);
+
+    struct FrameGeneration {
+        TextureHandle depth;  ///< Like Upscale::depth.
+        TextureHandle motion; ///< Like Upscale::motion.
+        platform::Extent extent;
+        std::array<float, 2> jitter{};   ///< Like Upscale::jitter.
+        float nearPlane = 0.1F;          ///< Meters.
+        float verticalFov = 1.0F;        ///< Radians.
+        std::array<float, 3> position{}; ///< World space, like the axes.
+        std::array<float, 3> right{};
+        std::array<float, 3> up{};
+        std::array<float, 3> forward{};
+        bool reset = false; ///< The camera jumped.
+    };
+    /// Makes the next present() of `swapchain`, whose SwapchainInfo::frameGeneration must be set,
+    /// also present a frame between the previous one and this one. Record outside rendering;
+    /// rebind state after it.
+    void prepareFrameGeneration(SwapchainHandle swapchain, const FrameGeneration& frame);
 
     void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
     /// Issues min(count, maxDraws) draws. Each record is three uint32 task-group counts, packed
@@ -466,6 +497,8 @@ public:
 
     // --- Presentation ---
 
+    /// Whether this build, GPU and driver can generate frames. The first call loads the library.
+    [[nodiscard]] bool frameGenerationAvailable();
     Result<SwapchainHandle> createSwapchain(const SwapchainDesc& desc);
     void destroySwapchain(SwapchainHandle handle);
     [[nodiscard]] SwapchainInfo swapchainInfo(SwapchainHandle handle) const;
@@ -474,6 +507,8 @@ public:
     /// the caller skips presentation for this frame.
     Result<std::optional<AcquiredImage>> acquireNextImage(SwapchainHandle handle,
                                                           platform::Extent extent);
+    /// Before every present() of a swapchain whose SwapchainInfo::frameGeneration is set.
+    void setPresentOverlay(SwapchainHandle handle, const PresentOverlay& overlay);
     /// Presents the acquired image on the graphics queue after the submission that named it.
     Result<void> present(SwapchainHandle handle);
     /// Describes the content to the display, a hint: it reaches the display while the swapchain is
@@ -496,6 +531,10 @@ public:
     /// Fault injection for tests: the next rebuild of `swapchain` fails at `fault` with
     /// OutOfMemory, once. The swapchain stays unacquirable until a later rebuild succeeds.
     void injectSwapchainFault(SwapchainHandle swapchain, SwapchainFault fault);
+    /// For tests: the next present() of `swapchain` with a generated frame also copies that frame
+    /// and the rendered one after it, as displayed. Tightly packed, valid after waitIdle().
+    void captureGeneration(SwapchainHandle swapchain, BufferHandle generated,
+                           BufferHandle rendered);
 
     struct Impl;
 

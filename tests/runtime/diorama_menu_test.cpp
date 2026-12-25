@@ -54,12 +54,13 @@ runtime::UiFonts cookedFonts() {
 }
 
 struct Fixture {
-    explicit Fixture(runtime::Settings settings = {})
+    explicit Fixture(runtime::Settings settings = {}, bool offersFrameGeneration = false)
         : slots(scratch.path(), "dev.kagami.diorama"),
           menu(must(Menu::create({.document = menuJson(),
                                   .settings = std::move(settings),
                                   .slots = slots,
-                                  .systemLocale = "en-US"},
+                                  .systemLocale = "en-US",
+                                  .offersFrameGeneration = offersFrameGeneration},
                                  fonts, mapper))) {}
 
     /// Shows the page as it is now.
@@ -165,6 +166,15 @@ TEST_CASE("every button of the menu does something, in both languages") {
     }
 }
 
+TEST_CASE("frame generation has a switch where the device offers it") {
+    Fixture f({}, true);
+    f.menu->show(MenuPage::Settings);
+    f.sync();
+    CHECK(f.node("settings.frame_generation.row").shown);
+    f.press("settings.frame_generation");
+    CHECK(f.menu->settings().frameGeneration);
+}
+
 TEST_CASE("the settings follow the menu") {
     Fixture f({.renderScale = 1.0F});
     f.menu->show(MenuPage::Settings);
@@ -185,6 +195,7 @@ TEST_CASE("the settings follow the menu") {
     f.press("settings.fullscreen");
     CHECK_FALSE(f.menu->settings().fullscreen);
     CHECK(f.node("settings.fullscreen").value == 0.0F);
+    CHECK_FALSE(f.node("settings.frame_generation.row").shown);
 
     // The first control has the focus of a new page.
     f.menu->show(MenuPage::Settings);

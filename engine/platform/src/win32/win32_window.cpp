@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Win32 backend: per-monitor DPI v2, scancode-based keys, UTF-16 -> UTF-8 text, raw-input mouse
-// deltas with a clipped, hidden cursor for pointer lock. Build-verified in hosted CI; runtime
-// behaviour is unverified until a Windows test machine exists (roadmap Phase 1).
+// deltas with a clipped, hidden cursor for pointer lock. Built in hosted CI; runs
+// under Wine and Proton, not yet verified on Windows (roadmap Phase 10a).
 
 // Wide-character Win32 API throughout; also makes resource macros such as IDC_ARROW LPCWSTR.
 #ifndef UNICODE
 #define UNICODE
 #endif
 #include "backends.hpp"
+#include "win32_display_color.hpp"
 #include "win32_ime.hpp"
 
 #include <kagami/platform/system.hpp>
@@ -136,6 +137,7 @@ public:
         ImmAssociateContextEx(window->hwnd_, nullptr, 0);
         ShowWindow(window->hwnd_, SW_SHOW);
         window->updateClientSize();
+        window->updateDisplayColor();
         return std::unique_ptr<Window>(std::move(window));
     }
 
@@ -158,6 +160,7 @@ public:
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        updateDisplayColor();
         out.insert(out.end(), pending_.begin(), pending_.end());
         pending_.clear();
         return {};
@@ -190,6 +193,7 @@ public:
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
     [[nodiscard]] bool fullscreen() const override { return fullscreen_; }
+    [[nodiscard]] DisplayColorInfo displayColorInfo() const override { return displayColor_; }
 
     void setTextInput(const TextInputState& state) override {
         // Passwords arrive through WM_CHAR and never pass an input method.
@@ -302,6 +306,7 @@ private:
             return 0;
         }
         case WM_DISPLAYCHANGE:
+            colorMonitor_ = nullptr; // HDR may have been switched on or off.
             if (fullscreen_) {
                 coverMonitor();
             }
@@ -479,6 +484,20 @@ private:
         }
     }
 
+    /// Follows the window to another monitor, and the monitor to another mode.
+    void updateDisplayColor() {
+        HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+        if (monitor == colorMonitor_) {
+            return;
+        }
+        colorMonitor_ = monitor;
+        const DisplayColorInfo color = queryDisplayColor(monitor);
+        if (color != displayColor_) {
+            displayColor_ = color;
+            push(DisplayColorChanged{});
+        }
+    }
+
     void applyClip() {
         RECT client{};
         GetClientRect(hwnd_, &client);
@@ -554,6 +573,8 @@ private:
     HWND hwnd_ = nullptr;
     Extent extent_{};
     double scale_ = 1.0;
+    HMONITOR colorMonitor_ = nullptr; ///< The one of displayColor_; null: to be queried.
+    DisplayColorInfo displayColor_;
     bool fullscreen_ = false;
     WINDOWPLACEMENT windowed_{}; ///< Valid while fullscreen.
     bool lockRequested_ = false;

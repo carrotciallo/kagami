@@ -2,7 +2,7 @@
 // Mirror-0 viewer (docs/prototype.md): the test room in a window (SDR or HDR10) or offscreen,
 // optionally driven by an MCP client over stdio.
 //
-//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr]
+//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--frame-generation]
 //                  [--perf [--camera-path NAME] [--fixed-scale]]
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
@@ -220,6 +220,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         .window = v.window->nativeHandle(),
         .extent = v.window->framebufferExtent(),
         .preferredEncoding = options.hdr ? rhi::DisplayEncoding::Hdr10 : rhi::DisplayEncoding::Sdr,
+        .frameGeneration = options.frameGeneration,
         .debugName = "mirror0"});
     if (!swapchain) {
         return std::unexpected(swapchain.error());
@@ -246,6 +247,9 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         }
     } else if (options.hdr) {
         logWarn("HDR10 unavailable on this surface; presenting SDR");
+    }
+    if (options.frameGeneration && !v.device->swapchainInfo(v.swapchain).frameGeneration) {
+        logWarn("frame generation is unavailable; see docs/rendering.md §7.10");
     }
     return {};
 }

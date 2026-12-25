@@ -18,8 +18,8 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6) FSR 4 (§7.7)
-  and XeSS (§7.8) have landed since.
+- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6), FSR 4 (§7.7),
+  XeSS (§7.8) and FSR frame generation (§7.10) have landed since.
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -1840,6 +1840,36 @@ GPU. It must make ≤ 6 scale changes per 60 frames. The p95 frame time must be 
 excluding frames pinned at 0.5. Phase 7b B6 measured at most 1 change per 60 frames and a p95 of
 5.61 ms against a 5.65 ms budget on the RX 7900 XT.
 
+**Image review** (roadmap VLM gate, 2026-12-25). A multimodal model compared the Temporal captures of
+the upscalers at scale 0.5, 960×544 → 1920×1080, with Converge (1024 frames): Mirror-0 with
+`--pan 1`, and `gallery_foliage`, `gallery_glass`, `gallery_animation` and `gallery_night`. It looked at the
+three regions of each view that differ most from Converge.
+- None of them leaves a trail behind moving objects or a wrong color.
+- FSR 4 has the cleanest edges, then XeSS. TAAU shows steps on moving shadow edges. FSR 3.1 leaves
+  ragged edges and bright dots on thin rims.
+- FSR 4 and XeSS keep small dark specks of the denoised image that TAAU and FSR 3.1 mostly remove.
+- At half resolution all four lose links of the thin lantern chain under the pan. Blur of thin shadows, and
+  noise in glass and in reflections of small lights, are in their common input.
+
+DLSS and Ray Reconstruction were reviewed the same way on an NVIDIA L4 with DLSS 310.4.0, next to TAAU
+on the same GPU. RMS error of the 8-bit sRGB image against Converge, whose own noise is included:
+
+| View | TAAU | DLSS | Ray Reconstruction |
+| :--- | ---: | ---: | ---: |
+| Mirror-0 | 6.72 | 6.68 | 6.44 |
+| `gallery_foliage` | 7.78 | 6.99 | 6.08 |
+| `gallery_animation` | 10.81 | 9.96 | 7.33 |
+| `gallery_glass` | 8.94 | 8.97 | 7.42 |
+| `gallery_night` | 18.56 | 19.02 | 20.03 |
+
+- Neither leaves a trail behind moving objects. Both lose links of the lantern chain as well.
+- DLSS has cleaner object edges than TAAU. It sharpens what the denoiser leaves: grain in shadows, small
+  dark specks, ragged edges in glass, and a rough fringe in the area that a moving leg uncovers.
+- Ray Reconstruction is clearly the best in the first four views: sharp shadow edges and rims, smooth edges
+  in glass, and no fringe behind the leg. Dark areas show a faint regular grid when brightened.
+- It is the worst in `gallery_night`. Reflections of the many small lights stay grainy, the lights turn into
+  small crosses, and the reflections in the metal balls lose their color.
+
 ### 7.4 FSR 3.1 (`Upscaler::Fsr3`, `fsr3.cpp`)
 
 `Taau` and `FitMemory` name the upscaler. TAAU is the default. This one is the super-resolution of
@@ -1959,7 +1989,8 @@ resolution does. Its own barriers do not order these copies after those of earli
 `dlss.cpp` does.
 
 **Choice.** Gate T (§7.3) puts it closest to the reference at every scale, by the widest margin in
-motion. It also costs the most. On the A4 scene, 1080p → 1440p on an NVIDIA L4, the whole frame takes
+motion. The image review (§7.3) agrees, except for a night scene with many small lights, where it is
+the worst. It also costs the most. On the A4 scene, 1080p → 1440p on an NVIDIA L4, the whole frame takes
 23.8 ms, against 20.1 ms with the engine denoiser and TAAU and 22.6 ms with the engine denoiser and
 DLSS. The network alone takes 8.6 ms. The engine's targets are 296 MiB smaller than with TAAU, and
 the driver reports 71 MiB more in total.
@@ -2063,6 +2094,86 @@ Captures and performance runs do not call it.
 
 `VK_NV_low_latency2` is not implemented. It works on a swapchain, and the NVIDIA GPU at hand, a cloud
 L4, cannot present.
+
+### 7.10 FSR frame generation (`rhi/src/fsr_frame_generation.cpp`)
+
+AMD's frame generation puts one generated frame before each rendered one. It works with every upscaler
+and is off by default. `SwapchainDesc::frameGeneration` asks for it, `SwapchainInfo::frameGeneration`
+tells the outcome, and without it the swapchain is an ordinary one. Players find it in the settings of
+the diorama, where `Device::frameGenerationAvailable()` holds; the Mirror-0 viewer takes
+`--frame-generation`.
+
+**Build.** As in §7.7, with the same option and SDK. The library is
+`amd_fidelityfx_framegeneration_vk.dll`. The device needs the features of §7.7 and two queues that the
+engine leaves free (`detail::selectPresentQueues()`): one presents, the other signals acquired images.
+
+**Frame.**
+1. `generation_inputs` gives the library depth, motion and camera. They are the depth and motion of
+   §7.5, which are written for this even if the upscaler does not need them.
+2. `encodeMain` writes the image without the UI. The UI goes to `present_ui`, native, Rgba16F, which
+   lives as long as the renderer because `present()` reads it.
+3. `present()` runs the library: it generates the frame in between from two images without UI. For both
+   frames it calls back into the engine, and `composeMain` decodes the image, puts the UI over it in
+   linear light, and encodes the result. The UI is therefore never warped, and it is as old in the
+   generated frame as in the rendered one.
+4. A thread of the library presents the two frames half a frame time apart.
+
+Menu-only frames, and those after a cut or a reset of the history, have no generated frame. SDR and
+HDR10 are tested; scRGB is implemented, not tested.
+
+**Pace.** `waitForInput()` holds rendered frames to half the refresh rate of the monitor, as more could
+not be shown. It does not use `VK_AMD_anti_lag` meanwhile, since a frame of the engine is then not a
+frame of the driver. Generation shows a rendered frame later than it could be shown without, by about
+half a frame time; this delay is not measured.
+
+**Cost.** Viewer of Mirror-0 on the RX 7900 XT under Proton, mean time per rendered frame:
+
+| Output | Without | With | Memory (library's figure) |
+| :--- | :--- | :--- | :--- |
+| 2560×1440 | 8.8 ms | 9.7 ms | 273 MiB |
+| 3840×2160 | 9.1 ms | 11.2 ms | 586 MiB |
+
+The work in `present()` is not part of the render graph, so neither its timings nor the controller
+of §7.3 see it. A frame rate target that leaves no room for it is missed by that much.
+
+**Tests.** "a generated frame moves the scene halfway and keeps the UI" captures both frames: a moving
+box is halfway, and the FLIP error of the UI regions stays under its bound, in SDR and HDR10. It runs
+with `KAGAMI_REQUIRE_FRAME_GENERATION=1`, by hand, under Proton in a headless gamescope. HDR10 needs `--hdr-enabled --hdr-debug-force-support
+--hdr-debug-force-output` for gamescope, and `DXVK_HDR=1 ENABLE_HDR_WSI=1`. The only configuration tested
+is version 3.1.6 of the provider on the RX 7900 XT with RADV 26.3.3.
+
+**Image review** (roadmap VLM gate, 2026-12-25). A multimodal model compared generated frames with the
+rendered frames around them and with the true frame in between, which a second run at twice the frame
+rate rendered. SDR, 1920×1080, TAAU, 60 and 30 rendered frames per second. RMSE in 8-bit steps; two
+runs of the same frame differ by the last column, because their noise differs:
+
+| Capture | Generated to true | Previous frame to true | Same frame, two runs |
+| :--- | :--- | :--- | :--- |
+| Diorama with HUD, 60 per second, 7 frames | 1.1–1.5 | 1.4–7.5 | 1.1–1.5 |
+| Diorama with HUD, 30 per second, 7 frames | 1.2–2.0 | 2.2–10.6 | 1.2–1.6 |
+| Mirror-0, pan 1 rad/s, 60 per second | 1.8 | 10.1 | 1.2 |
+| Mirror-0, 2 m/s sideways, 30 per second | 1.7 | 10.3 | 1.2 |
+| `gallery_glass`, `gallery_metals`, `gallery_foliage`, moving sideways, 60 per second | 4.1–5.7 | 6.7–23.5 | 4.0–4.5 |
+| `gallery_animation`, 30 per second | 5.1–5.2 | 9.1–10.8 | 3.9 |
+| `gallery_particles`, 60 per second | 4.4 | 7.2 | 4.6 |
+
+- **UI**: no warping. HUD text over a moving scene is the same in the generated and the rendered frame.
+- **Cut**: the generated frame is a copy of the new one, not a blend of both.
+- **Defects** of the generated frame, most visible at 30 rendered frames per second:
+  - moving images in mirrors, and particles, show twice and fainter: the motion vectors are those of the
+    surface behind them;
+  - small parts that move fast or come into view, such as feet and hands, are partly transparent;
+  - thin dotted lines run along the edges of moving objects. The sign of `jitter` does not change them.
+- Not reviewed: HDR10, and generation from the output of other upscalers than TAAU.
+
+**Validation.** No hazard, and nothing from the shaders of the engine. These remain, all outside it:
+- `OpImageWrite-08795`, as in §7.7.
+- `vkDestroyDevice-05137`: the library leaks one semaphore per image of each swapchain. A minimal
+  program without the engine shows the same.
+- `presentMode-02839` and messages about extensions, from Wine and gamescope.
+- GPU-assisted validation cannot instrument the shaders of the library: RADV crashes on the result.
+  The run therefore selected the modules of the engine (`gpuav_select_instrumented_shaders`, with
+  `VkValidationFeaturesEXT` in a local change of `pipelines.cpp`).
 
 ## 8. Geometry Features
 
@@ -2573,7 +2684,10 @@ color space, Mesa's Vulkan WSI owns the surface's description, and a second `get
 `surface_exists` protocol error.
 
 **Windows**: `IDXGIOutput6::GetDesc1` for the output that contains the window. `MaxLuminance` is
-used only when `ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`.
+used only when `ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`; otherwise the defaults
+stay. The window asks again when it moves to another monitor and on `WM_DISPLAYCHANGE`. Checked
+under Proton with DXVK in gamescope: a peak of 1499 nits and the primaries with HDR on, the
+defaults with HDR off. Not checked on Windows.
 
 The renderer feeds `peakNits` into the DRT parameters. The applications pass the active transform's
 peak and limiting primaries on to `VK_EXT_hdr_metadata`, which is outbound only
@@ -2635,7 +2749,7 @@ functions within one code in 8-bit sRGB and 10-bit PQ. AgX ignores the limiting 
 - **scRGB swapchain**: created where the surface exposes the color space; otherwise skipped with
   the reason.
 - **Unverified in 7a**: physical HDR display output (deferred to Phase 11 sign-off, per the
-  roadmap), KDE and GNOME Wayland HDR, and Windows `IDXGIOutput6`.
+  roadmap), KDE and GNOME Wayland HDR, and Windows `IDXGIOutput6` (added in Phase 10a, §10.2).
 
 ## 11. Linear Post-Processing (Stage 6, Charter §10.1)
 

@@ -478,6 +478,9 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
         return r;
     }
     declareUpscaler(frame.camera, resetFilters);
+    if (temporal) {
+        declareFrameGeneration(frame, target);
+    }
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
     declarePost(frame);

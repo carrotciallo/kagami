@@ -18,7 +18,7 @@ frozen in this file, as in docs/rendering.md.
   list; §11 names the trigger for revisiting it.
 - Sparse (tiled) texture residency, GDeflate/GPU decompression, `VK_EXT_descriptor_heap`.
 - Neural texture compression (Research Tracks, TSNC).
-- Windows `IoRing` verification on hardware (Phase 10a). 7b builds the Windows backend and runs it
+- A Windows `IoRing` backend. The Windows reader uses overlapped `ReadFile` (§6), which 7b runs
   under the `mingw-cross` preset.
 
 **Starting point** (main at 80398e3):
@@ -578,9 +578,9 @@ completions through a polled queue. Each backend uses an OS I/O completion threa
   sources under `src/`, which carry the MIT option. The upstream tests and examples are not built.
   When `io_uring_queue_init` fails (seccomp in containers, old kernels), it falls back to two
   `pread` threads. Both paths run in CI. The fallback is forced with `KAGAMI_IO=pread`.
-- **Windows**: `IoRing` when `QueryIoRingCapabilities` succeeds, otherwise overlapped `ReadFile`
-  with an IOCP. Under the `mingw-cross` preset only the overlapped path is tested (Wine), and
-  `IoRing` stays unverified until Phase 10a.
+- **Windows**: overlapped `ReadFile` with an IOCP, tested under the `mingw-cross` preset (Wine).
+  There is no `IoRing` backend. The Charter allows either one, and nothing has shown yet that
+  overlapped reads limit streaming on Windows.
 
 Reads go straight into the renderer's persistently mapped staging ring (Staging category), so data
 is never copied on the host. Cooked textures stay uncompressed KTX2 (supercompression scheme 0).

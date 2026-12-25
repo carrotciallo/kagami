@@ -3,6 +3,7 @@
 // command-list allocation, queue submission and timeline waits.
 
 #include "device_impl.hpp"
+#include "frame_generation.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/profile.hpp>
@@ -140,7 +141,15 @@ Result<void> Device::waitForInput() {
     if (auto waited = d.waitForFrame(d.frames[next % kFramesInFlight]); !waited) {
         return waited;
     }
-    if (d.optional.antiLag && d.antiLagFrame != next) {
+    bool generates = false;
+    d.swapchains.forEach([&](SwapchainHandle, const SwapchainRecord& record) {
+        if (record.generator != nullptr) {
+            paceGeneration(*record.generator);
+            generates = true;
+        }
+    });
+    // The driver cannot match its frames to the ones that the library presents.
+    if (d.optional.antiLag && !generates && d.antiLagFrame != next) {
         d.updateAntiLag(VK_ANTI_LAG_STAGE_INPUT_AMD, next);
         d.antiLagFrame = next;
     }
@@ -415,7 +424,7 @@ Result<void> Device::waitIdle() {
     if (auto waited = d.waitTimelines(semaphores, values, "vkWaitSemaphores(idle)"); !waited) {
         return waited;
     }
-    if (const VkResult result = vkDeviceWaitIdle(d.device); result != VK_SUCCESS) {
+    if (const VkResult result = d.waitDevice(); result != VK_SUCCESS) {
         return std::unexpected(d.fail(result, "vkDeviceWaitIdle"));
     }
     d.refreshCompleted();

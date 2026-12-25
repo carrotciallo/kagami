@@ -113,6 +113,7 @@ Renderer::Impl::~Impl() {
     device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
     device->destroySampler(clampSampler);
+    device->destroyTexture(presentUi.texture);
     destroyAtmosphere();
     destroyFog();
     destroyAcoustics();
@@ -122,17 +123,20 @@ Renderer::Impl::~Impl() {
 }
 
 Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
-    // The one that a loading screen needs, before the others occupy every worker.
-    auto encodePipeline =
-        rhi::loadSpirv(shaderDirectory, "output").and_then([&](const auto& spirv) {
-            return device->createComputePipeline(
-                {.compute = {.spirv = spirv, .entryPoint = "encodeMain"},
-                 .debugName = "encodeMain"});
-        });
-    if (!encodePipeline) {
-        return std::unexpected(encodePipeline.error());
+    // The ones that a loading screen needs, before the others occupy every worker.
+    const auto output = rhi::loadSpirv(shaderDirectory, "output");
+    if (!output) {
+        return std::unexpected(output.error());
     }
-    pipelines.encode = *encodePipeline;
+    for (const auto& [entry, pipeline] : {std::pair{"encodeMain", &pipelines.encode},
+                                          std::pair{"composeMain", &pipelines.compose}}) {
+        auto created = device->createComputePipeline(
+            {.compute = {.spirv = *output, .entryPoint = entry}, .debugName = entry});
+        if (!created) {
+            return std::unexpected(created.error());
+        }
+        *pipeline = *created;
+    }
     auto visbuffer = rhi::loadSpirv(shaderDirectory, "visbuffer");
     if (!visbuffer) {
         return std::unexpected(visbuffer.error());

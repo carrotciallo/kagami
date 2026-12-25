@@ -25,6 +25,7 @@ struct Settings {
     bool hdr = true;                                    ///< If the display has it.
     float paperWhiteNits = 203.0F;                      ///< In [80, 500].
     bool vsync = true;
+    bool frameGeneration = false; ///< Where the GPU and the build have it.
 
     renderer::QualityTier quality = renderer::QualityTier::High;
     float renderScale = 0.0F; ///< In [0.5, 1], or 0: what holds `frameRate`.

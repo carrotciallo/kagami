@@ -213,6 +213,7 @@ Settings unusual() {
             .hdr = false,
             .paperWhiteNits = 180.5F,
             .vsync = false,
+            .frameGeneration = true,
             .quality = kagami::renderer::QualityTier::Low,
             .renderScale = 0.7F,
             .frameRate = 120.0F,
