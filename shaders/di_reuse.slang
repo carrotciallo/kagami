@@ -156,6 +156,8 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         {
             continue;
         }
+        // Light that grazes the surface is on both sides of it at random, and too faint to show an edge.
+        bool grazing = abs(dot(ls.direction, r.geometric)) < 0.05;
         if (mirrored)
         {
             float total;
@@ -163,7 +165,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
                                     total))
             {
                 // Beside the image in the mirror, whose outline throws a penumbra like a blocker there.
-                shadows |= shadowCode(i, 2.0 * light.radius * total / pixelSize);
+                shadows |= grazing ? 0 : shadowCode(i, 2.0 * light.radius * total / pixelSize);
                 continue;
             }
             e.distance *= 0.999;
@@ -171,7 +173,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         bool moving;
         float blocker;
         float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, mirrorLight, moving, blocker);
-        shadows |= blocker >= 0.0 ? shadowCode(i, 2.0 * light.radius * blocker / pixelSize) : 0;
+        shadows |= blocker >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blocker / pixelSize) : 0;
         if (moving || light.changed != 0)
         {
             markSignal(gParams.signals.emission, pixel, kSignalDynamic);

@@ -333,34 +333,45 @@ float4 fetchMoments(uint texture, DnTaps t)
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
 // occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
 // direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
-// while TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise.
+// while TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise,
+// unless another light has a wide penumbra there.
 float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
 {
-    const uint kLow = 0x155; // The lower bit of each code.
+    const uint kLights = 0x155; // The lower bit of each code.
+    int2 last = int2(p.frame.extent) - 1;
+    uint codes[25];
     uint lit = 0;
     uint occluded = 0;
+    for (uint i = 0; i < 25; ++i)
+    {
+        int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
+        codes[i] = uint(gStorageTextures[p.input.direct][uint2(q)].w);
+        lit |= ~(codes[i] | (codes[i] >> 1));
+        occluded |= codes[i] | (codes[i] >> 1);
+    }
+    if ((lit & occluded & kLights) == 0)
+    {
+        return 0.0; // Nearly everywhere, so that the instances are seldom read.
+    }
+    lit = 0;
     uint wide = 0;
     uint medium = 0;
-    for (int dy = -2; dy <= 2; ++dy)
+    uint narrow = 0;
+    for (uint i = 0; i < 25; ++i)
     {
-        for (int dx = -2; dx <= 2; ++dx)
+        int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
+        if (gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x == instance)
         {
-            int2 q = pixel + int2(dx, dy);
-            if (any(q < 0) || any(q >= int2(p.frame.extent)) ||
-                gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x != instance)
-            {
-                continue;
-            }
-            uint codes = uint(gStorageTextures[p.input.direct][uint2(q)].w);
-            uint high = codes >> 1;
-            lit |= ~(codes | high);
-            occluded |= codes | high;
-            wide |= codes & ~high;
-            medium |= high & ~codes;
+            uint low = codes[i];
+            uint high = low >> 1;
+            lit |= ~(low | high);
+            wide |= low & ~high;
+            medium |= high & ~low;
+            narrow |= high & low;
         }
     }
-    uint edges = lit & occluded & ~wide & kLow;
-    return (edges & ~medium) != 0 ? 1.0 : edges != 0 ? 0.5 : 0.0;
+    lit &= kLights;
+    return (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
 }
 
 [shader("compute")]

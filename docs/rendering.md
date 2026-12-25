@@ -1516,9 +1516,12 @@ from cancelling two rounded values.
        TAAU averages the samples that the jitter spreads over it. So where the 5×5 pixels of the instance
        hold both a lit and an occluded sample of the same light and its penumbra is narrow, `dn_temporal`
        passes on this frame's signal with variance 0, which À-Trous leaves alone: all of it below
-       2.25 px, half of it below 3.75 px, and none above, where the penumbra needs the filter. Edges are now 2.1–2.7 px wide, and the
-       RMS error around them fell from 8.7 to 5.5 % (still) and from 11.4 to 9.0 % (moving). Without
-       jitter nothing averages the samples, and the history stays.
+       2.25 px, half of it below 3.75 px, and none above, where the penumbra needs the filter. The
+       widest edge among the lights decides, as the signal holds the noise of all of them. A light that
+       grazes the surface by less than 3° does not count: its samples are on both sides of the surface at
+       random. Edges are now 2.1–2.7 px wide, and the RMS error around them fell from 8.7 to 5.5 %
+       (still) and from 11.4 to 9.0 % (moving). Without jitter nothing averages the samples, and the
+       history stays.
      - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
        reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
        the energy at frame 2, now 98 %.
