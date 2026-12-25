@@ -1840,6 +1840,18 @@ GPU. It must make ≤ 6 scale changes per 60 frames. The p95 frame time must be 
 excluding frames pinned at 0.5. Phase 7b B6 measured at most 1 change per 60 frames and a p95 of
 5.61 ms against a 5.65 ms budget on the RX 7900 XT.
 
+**Image review** (roadmap VLM gate, 2026-12-25). A multimodal model compared the Temporal captures of
+the upscalers at scale 0.5, 960×544 → 1920×1080, with Converge (1024 frames): Mirror-0 with
+`--pan 1`, and `gallery_foliage`, `gallery_glass`, `gallery_animation` and `gallery_night`. It looked at the
+three regions of each view that differ most from Converge.
+- None of them leaves a trail behind moving objects or a wrong color.
+- FSR 4 has the cleanest edges, then XeSS. TAAU shows steps on moving shadow edges. FSR 3.1 leaves
+  ragged edges and bright dots on thin rims.
+- FSR 4 and XeSS keep small dark specks of the denoised image that TAAU and FSR 3.1 mostly remove.
+- At half resolution all four lose links of the thin lantern chain under the pan. Blur of thin shadows, and
+  noise in glass and in reflections of small lights, are in their common input.
+- DLSS and Ray Reconstruction were not reviewed: they need an NVIDIA GPU.
+
 ### 7.4 FSR 3.1 (`Upscaler::Fsr3`, `fsr3.cpp`)
 
 `Taau` and `FitMemory` name the upscaler. TAAU is the default. This one is the super-resolution of
@@ -2110,6 +2122,30 @@ box is halfway, and the FLIP error of the UI regions stays under its bound, in S
 with `KAGAMI_REQUIRE_FRAME_GENERATION=1`, by hand, under Proton in a headless gamescope. HDR10 needs `--hdr-enabled --hdr-debug-force-support
 --hdr-debug-force-output` for gamescope, and `DXVK_HDR=1 ENABLE_HDR_WSI=1`. The only configuration tested
 is version 3.1.6 of the provider on the RX 7900 XT with RADV 26.3.3.
+
+**Image review** (roadmap VLM gate, 2026-12-25). A multimodal model compared generated frames with the
+rendered frames around them and with the true frame in between, which a second run at twice the frame
+rate rendered. SDR, 1920×1080, TAAU, 60 and 30 rendered frames per second. RMSE in 8-bit steps; two
+runs of the same frame differ by the last column, because their noise differs:
+
+| Capture | Generated to true | Previous frame to true | Same frame, two runs |
+| :--- | :--- | :--- | :--- |
+| Diorama with HUD, 60 per second, 7 frames | 1.1–1.5 | 1.4–7.5 | 1.1–1.5 |
+| Diorama with HUD, 30 per second, 7 frames | 1.2–2.0 | 2.2–10.6 | 1.2–1.6 |
+| Mirror-0, pan 1 rad/s, 60 per second | 1.8 | 10.1 | 1.2 |
+| Mirror-0, 2 m/s sideways, 30 per second | 1.7 | 10.3 | 1.2 |
+| `gallery_glass`, `gallery_metals`, `gallery_foliage`, moving sideways, 60 per second | 4.1–5.7 | 6.7–23.5 | 4.0–4.5 |
+| `gallery_animation`, 30 per second | 5.1–5.2 | 9.1–10.8 | 3.9 |
+| `gallery_particles`, 60 per second | 4.4 | 7.2 | 4.6 |
+
+- **UI**: no warping. HUD text over a moving scene is the same in the generated and the rendered frame.
+- **Cut**: the generated frame is a copy of the new one, not a blend of both.
+- **Defects** of the generated frame, most visible at 30 rendered frames per second:
+  - moving images in mirrors, and particles, show twice and fainter: the motion vectors are those of the
+    surface behind them;
+  - small parts that move fast or come into view, such as feet and hands, are partly transparent;
+  - thin dotted lines run along the edges of moving objects. The sign of `jitter` does not change them.
+- Not reviewed: HDR10, and generation from the output of other upscalers than TAAU.
 
 **Validation.** No hazard, and nothing from the shaders of the engine. These remain, all outside it:
 - `OpImageWrite-08795`, as in §7.7.
