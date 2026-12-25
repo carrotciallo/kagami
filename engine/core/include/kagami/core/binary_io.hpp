@@ -33,6 +33,9 @@ public:
         bytes(std::as_bytes(std::span(text.data(), text.size())));
     }
 
+    /// Discard the current stream while retaining capacity for the next one.
+    void clear() noexcept { bytes_.clear(); }
+
     [[nodiscard]] std::span<const std::byte> view() const noexcept { return bytes_; }
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
     [[nodiscard]] std::vector<std::byte> take() noexcept { return std::move(bytes_); }
