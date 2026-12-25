@@ -25,6 +25,7 @@ import "common/lights.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/indirect.slang";
+import "common/mirror_lights.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
@@ -122,16 +123,21 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
 // the penumbra one sample is exact. Weighing uniform directions by the limb darkening instead left 20 %
 // of noise on every sunlit surface. What is lost is the slight difference of the darkening between the
 // channels, within the penumbra.
-// `penumbra` is the width in pixels that the widest penumbra of the occluded lights has here, 0 if all shine.
-float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random, out float penumbra)
+// So do the lights that flat mirrors reflect here (common/mirror_lights.slang). `shadows` gets their shadowCodes.
+float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random, out uint shadows)
 {
     float3 direct = float3(0.0);
-    penumbra = 0.0;
-    for (uint i = 0; i < frame.directionalCount; ++i)
+    shadows = 0;
+    float pixelSize = pixelSizeAt(frame, float2(pixel), r.position);
+    [loop]
+    for (uint i = 0; i < frame.directionalCount + frame.mirrorLightCount; ++i)
     {
-        LightRecord light = frame.lights[i];
+        bool mirrored = i >= frame.directionalCount;
+        uint mirrorLight = mirrored ? i - frame.directionalCount : kNoMirrorLight;
+        LightRecord light = mirrored ? mirroredLight(frame, frame.mirrorLights[mirrorLight]) : frame.lights[i];
         float2 u = random.next2();
-        LightSample ls = sampleLight(light, r.position, float2(diskImportance(u.x), u.y));
+        u.x = diskImportance(u.x);
+        LightSample ls = sampleLight(light, r.position, u);
         // The toon passes shade their key light, and a surface needs diffuse transmission to take light
         // from behind, as in evaluateSample.
         if ((r.toon && i == frame.toonKey) ||
@@ -150,19 +156,41 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         {
             continue;
         }
+        // Light that grazes the surface is on both sides of it at random, and too faint to show an edge.
+        bool grazing = abs(dot(ls.direction, r.geometric)) < 0.05;
+        if (mirrored)
+        {
+            float total;
+            if (!reachesMirrorLight(frame, frame.mirrorLights[mirrorLight], r.position, ls.direction, 0.0, e.distance,
+                                    total))
+            {
+                // Beside the image in the mirror, whose outline throws a penumbra like a blocker there.
+                shadows |= grazing ? 0 : shadowCode(i, 2.0 * light.radius * total / pixelSize);
+                continue;
+            }
+            e.distance *= 0.999;
+        }
         bool moving;
         float blocker;
-        float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving, blocker);
-        if (blocker >= 0.0)
-        {
-            float width = 2.0 * light.radius * blocker / pixelSizeAt(frame, float2(pixel), r.position);
-            penumbra = max(penumbra, max(width, kHardPenumbra));
-        }
+        float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, mirrorLight, moving, blocker);
+        shadows |= blocker >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blocker / pixelSize) : 0;
         if (moving || light.changed != 0)
         {
             markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
         }
         direct += shadeDirect(frame, pixel, r, e, transmittance);
+    }
+    // Where a mirror light shone until it moved away, no ray meets anything that changed.
+    for (uint i = 0; i < frame.formerMirrorLightCount; ++i)
+    {
+        MirrorLight m = frame.mirrorLights[frame.mirrorLightCount + i];
+        const float kSpread = 0.01; // Radians; twice the radius of the sun.
+        float distance;
+        float total;
+        if (reachesMirrorLight(frame, m, r.position, -m.direction, kSpread, distance, total))
+        {
+            markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
+        }
     }
     return direct;
 }
@@ -233,8 +261,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
             markSignal(gParams.signals.emission, id.xy, kSignalDynamicDirect);
         }
     }
-    float penumbra;
-    float3 direct = shadeDirectional(frame, id.xy, r, random, penumbra);
+    uint shadows;
+    float3 direct = shadeDirectional(frame, id.xy, r, random, shadows);
     shadeSky(frame, id.xy, r, random);
     if (any(transmittance > 0.0))
     {
@@ -246,9 +274,9 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         reservoir.sample = noSample();
         reservoir.weight = 0.0;
     }
-    if (any(direct > 0.0) || penumbra > 0.0)
+    if (any(direct > 0.0) || shadows != 0)
     {
-        addDirect(gParams.signals, id.xy, direct, penumbra, frame.exposure);
+        addDirect(gParams.signals, id.xy, direct, shadows, frame.exposure);
     }
     history.reservoir = reservoir;
     gParams.history[index] = history;

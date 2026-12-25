@@ -172,6 +172,7 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
+        checkComponent<Mirror>(registry, entity, "Mirror", validateMirror),
         checkComponent<Joint>(
             registry, entity, "Joint",
             [&](const Joint& joint) -> Result<void> {
@@ -223,8 +224,8 @@ Result<void> validateLoaded(const Registry& registry) {
             return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
         }
     }
-    if (decalCount(registry) > kMaxDecals) {
-        return makeError(ErrorCode::InvalidArgument, "a world holds at most 64 decals");
+    if (auto few = validateCounts(countOf<Decal>(registry), countOf<Mirror>(registry)); !few) {
+        return few;
     }
     std::vector<std::uint32_t> keys;
     registry.each<const Persistent>(
@@ -244,19 +245,16 @@ Result<void> validateKeys(std::vector<std::uint32_t> keys) {
     return {};
 }
 
-Result<void> validateNewDecal(const Registry& registry, const Decal& decal) {
-    if (auto valid = validateDecal(decal); !valid) {
-        return valid;
+Result<void> validateCounts(std::size_t decals, std::size_t mirrors) {
+    if (decals > kMaxDecals) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a world holds at most {} decals", kMaxDecals));
     }
-    if (decalCount(registry) >= kMaxDecals) {
-        return makeError(ErrorCode::InvalidArgument, "a world holds at most 64 decals");
+    if (mirrors > kMaxMirrors) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a world holds at most {} mirrors", kMaxMirrors));
     }
     return {};
-}
-
-std::size_t decalCount(const Registry& registry) {
-    return static_cast<std::size_t>(std::ranges::count_if(
-        registry.entities(), [&](Entity e) { return registry.get<Decal>(e) != nullptr; }));
 }
 
 Result<void> validateSpinBody(const RigidBody* body, const Character* character) {
@@ -380,6 +378,22 @@ Result<void> validateDecal(const Decal& decal) {
         return makeError(ErrorCode::InvalidArgument,
                          "decal needs color, opacity, roughness and metallic in [0, 1] and "
                          "angleFade in [0, pi / 2]");
+    }
+    return {};
+}
+
+Result<void> validateMirror(const Mirror& mirror) {
+    const auto finite = [](const Vec3& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    };
+    const float u = length(mirror.halfU);
+    const float v = length(mirror.halfV);
+    // Written so NaN fails.
+    const bool valid = finite(mirror.center) && u > 0.0F && v > 0.0F && std::isfinite(u * v) &&
+                       std::abs(dot(mirror.halfU, mirror.halfV)) <= 1e-3F * u * v;
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mirror needs a finite center and halfU and halfV at right angles");
     }
     return {};
 }

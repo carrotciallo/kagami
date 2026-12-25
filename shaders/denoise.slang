@@ -43,8 +43,6 @@ static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
 static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
-// Penumbrae up to this width in pixels take their raw samples, those of three times the width none.
-static const float kSharpPenumbra = 1.5;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -331,29 +329,47 @@ float4 fetchMoments(uint texture, DnTaps t)
 }
 
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
-// occluded sample within 2 px, and a penumbra below kSharpPenumbra. The history of the direct signal
-// there is a blur of the edge, as wide as the jitter and the resampling under motion make it, while
-// TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise.
+// occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
+// direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
+// while TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise,
+// unless another light has a wide penumbra there.
 float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
 {
-    float widest = 0.0;
-    bool lit = false;
-    for (int dy = -2; dy <= 2; ++dy)
+    const uint kLights = 0x155; // The lower bit of each code.
+    int2 last = int2(p.frame.extent) - 1;
+    uint codes[25];
+    uint lit = 0;
+    uint occluded = 0;
+    for (uint i = 0; i < 25; ++i)
     {
-        for (int dx = -2; dx <= 2; ++dx)
+        int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
+        codes[i] = uint(gStorageTextures[p.input.direct][uint2(q)].w);
+        lit |= ~(codes[i] | (codes[i] >> 1));
+        occluded |= codes[i] | (codes[i] >> 1);
+    }
+    if ((lit & occluded & kLights) == 0)
+    {
+        return 0.0; // Nearly everywhere, so that the instances are seldom read.
+    }
+    lit = 0;
+    uint wide = 0;
+    uint medium = 0;
+    uint narrow = 0;
+    for (uint i = 0; i < 25; ++i)
+    {
+        int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
+        if (gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x == instance)
         {
-            int2 q = pixel + int2(dx, dy);
-            if (any(q < 0) || any(q >= int2(p.frame.extent)) ||
-                gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x != instance)
-            {
-                continue;
-            }
-            float penumbra = gStorageTextures[p.input.direct][uint2(q)].w;
-            widest = max(widest, penumbra);
-            lit = lit || penumbra == 0.0;
+            uint low = codes[i];
+            uint high = low >> 1;
+            lit |= ~(low | high);
+            wide |= low & ~high;
+            medium |= high & ~low;
+            narrow |= high & low;
         }
     }
-    return lit && widest > 0.0 ? 1.0 - smoothstep(kSharpPenumbra, 3.0 * kSharpPenumbra, widest) : 0.0;
+    lit &= kLights;
+    return (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
 }
 
 [shader("compute")]

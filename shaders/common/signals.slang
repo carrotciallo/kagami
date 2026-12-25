@@ -41,15 +41,24 @@ void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, fl
     addSignal(s.specular, s.specularAlbedo, pixel, value, hitDistance, exposure);
 }
 
-// Direct lighting (di_reuse, the signal's only writer): the lobes share one signal over the sum of
-// their demodulation factors. Its w is `penumbra`: 0 where every directional light shines, otherwise the
-// width in pixels of the penumbra there, at least kHardPenumbra (dn_temporal's shadowEdge).
-static const float kHardPenumbra = 1e-3;
+// The directional lights and mirror lights whose narrow shadow edges dn_temporal keeps sharp: as many codes
+// of two bits as a float16 holds.
+static const uint kShadowLights = 5;
 
-void addDirect(SignalSlots s, uint2 pixel, float3 value, float penumbra, float exposure)
+// The shadow of light `index`: 0 where it shines, else 1 to 3, for a penumbra `width` pixels wide there: 3 where
+// the edge is sharper than the denoiser would keep it.
+uint shadowCode(uint index, float width)
+{
+    uint code = width < 2.25 ? 3 : width < 3.75 ? 2 : 1;
+    return index < kShadowLights ? code << (2 * index) : 0;
+}
+
+// Direct lighting (di_reuse, the signal's only writer): the lobes share one signal over the sum of
+// their demodulation factors. Its w holds `shadows`, the shadowCode of the first kShadowLights lights.
+void addDirect(SignalSlots s, uint2 pixel, float3 value, uint shadows, float exposure)
 {
     float3 albedo = gStorageTextures[s.diffuseAlbedo][pixel].rgb + gStorageTextures[s.specularAlbedo][pixel].rgb;
-    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), min(penumbra, kMaxSignal));
+    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), float(shadows));
 }
 
 // Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::emission w.

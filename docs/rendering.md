@@ -943,6 +943,49 @@ the instance and, in a model whose meta names a `"head"` joint, the turn of that
 A full screen of Face adds 0.19 ms to `toon_visibility`: one more ray per pixel finds what the shadow
 ray may skip. The Hair model costs the same as Generic. The specular term adds 0.02 ms to `toon_shade`.
 
+### 4.7 Directional light over flat mirrors
+
+Sunlight that a mirror throws onto a wall is a caustic, which neither path finds by chance: the sun
+has a radius of 0.27°, so the reference met it in rare fireflies, and real time has no path for it.
+Over *flat* mirrors it has a closed form. Light that comes from one direction still does after a
+mirror, so a chain of mirrors turns a directional light into another one that shines only where the way
+back meets every mirror of the chain.
+
+**Input**: `FrameDesc::mirrors`, or the `Mirror` component of an entity with a model: a rectangle on an
+instance, at most 16. Its material must be an opaque smooth metal (metallic 1, roughness below 0.035)
+without textures or extensions, because one reflectance has to hold for the whole mirror.
+`renderFrame` refuses anything else.
+
+**`gatherMirrors`** (`mirror_lights.cpp`) builds one `MirrorLight` for each chain of up to three mirrors
+that some light takes, at most 32 per frame. It follows the lit part of each mirror along the light into
+the plane of the next one and clips it there, so chains that no light takes cost nothing. The short
+ones come first, so those past 32, which are dropped, are the faintest. The reflectance is the product
+of Schlick's of each mirror.
+
+**Sampling**:
+- `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each. All
+  other next-event estimation (GI and cache rays, fog, subsurface, translucents, particles, the
+  reference) draws uniformly among the directional lights and the mirror lights that reach the point.
+- `reachesMirrorLight` tests the way back against each rectangle in turn. The outline of a mirror
+  has the penumbra of the sun over the whole length of the way.
+- The shadow ray follows the same way: from the surface to the last mirror, and from mirror to mirror to
+  the light. A blocker anywhere darkens it.
+- While a mirror or a light moves, the mirrors and mirror lights of the previous frame follow those of
+  this one in the same arrays, and `di_reuse` marks the pixels that they reached as dynamic (§6.2). No
+  ray from there meets anything that moved, and without the mark half of the light was still there
+  8 frames later.
+- A flat mirror is the *only* path for this light. So a path that leaves a surface with next-event
+  estimation and then meets only flat mirrors skips directional lights (`mirrorSegment` in
+  `reference_pt`, `PathVertex::mirrorSide`), else it would count them twice.
+
+**Not covered**: chains of more than three mirrors, curved or rough mirrors, and lights other than
+directional ones. Their caustics stay out of the image as before (§9.5).
+
+**Gates** (`renderer_mirror_light_test.cpp`): over one and two mirrors, Converge and Temporal match
+`E · cos · R · albedo / π` within 2 % (1.008 and 0.999 at 64 frames), nothing arrives beside the
+image, a blocker between the sun and the mirror darkens it, and 8 frames after the mirror turned less
+than 2 % of its light is left where it was.
+
 ## 5. Indirect Lighting
 
 ### 5.1 World-space radiance cache
@@ -1313,8 +1356,10 @@ them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F wit
 rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
 histories share one Rgba16F target (luminance and hit distance per signal); the direct signal has
 its own statistics target (antilag reference, its slow mean, first moment, deviation). It has no hit
-distance; its w holds the width in pixels of the widest penumbra of the directional lights occluded
-there, `2 · angularRadius · blocker distance / pixel size`, and 0 where all of them shine (§6.2).
+distance; its w holds two bits for each of the first five directional lights and mirror lights (§4.7),
+as many as an f16 can hold: 0 where the light shines, else 3, 2 or 1 for a penumbra that is there
+narrower than 2.25 px, than 3.75 px, or wider. Its width is `2 · angularRadius · blocker distance /
+pixel size` (§6.2).
 
 **Exposure changes**: every pre-exposed history (the denoiser's slow, fast and moment
 histories, the translucent temporal history, the froxel fog source and TAAU history) holds the
@@ -1478,11 +1523,14 @@ from cancelling two rounded values.
        it: a still shadow's edge was 3.8–4.1 px wide at 4K from scale 0.65, against 1.7–3.1 px in the
        reference. Away from the edge one sample per directional light has no noise (§4.2), and at the edge
        TAAU averages the samples that the jitter spreads over it. So where the 5×5 pixels of the instance
-       hold both a lit and an occluded sample and the penumbra is narrow, `dn_temporal` passes on this
-       frame's signal with variance 0, which À-Trous leaves alone. The share falls from 1 to 0 for
-       penumbrae of 1.5 to 4.5 px; wider ones need the filter. Edges are now 2.1–2.7 px wide, and the
-       RMS error around them fell from 8.7 to 5.5 % (still) and from 11.4 to 9.0 % (moving). Without
-       jitter nothing averages the samples, and the history stays.
+       hold both a lit and an occluded sample of the same light and its penumbra is narrow, `dn_temporal`
+       passes on this frame's signal with variance 0, which À-Trous leaves alone: all of it below
+       2.25 px, half of it below 3.75 px, and none above, where the penumbra needs the filter. The
+       widest edge among the lights decides, as the signal holds the noise of all of them. A light that
+       grazes the surface by less than 3° does not count: its samples are on both sides of the surface at
+       random. Edges are now 2.1–2.7 px wide, and the RMS error around them fell from 8.7 to 5.5 %
+       (still) and from 11.4 to 9.0 % (moving). Without jitter nothing averages the samples, and the
+       history stays.
      - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
        reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
        the energy at frame 2, now 98 %.
@@ -2404,7 +2452,8 @@ All run in Converge mode against analytic expectations or the reference.
 
 ### 9.5 Caustics rule
 
-Caustics are out of scope in 7a.
+Caustics are out of scope in 7a. Since 2026-12-26 directional light over flat mirrors is the exception
+(§4.7).
 
 In **both** the real-time path and the reference:
 - shadow rays treat transmissive occluders as straight-line attenuators, using transmission,
