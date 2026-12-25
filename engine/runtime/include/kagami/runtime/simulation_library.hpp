@@ -27,6 +27,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kagami::runtime {
@@ -107,7 +108,8 @@ private:
     std::map<Guid, cooked::PhysicsMaterial> materials_;
     std::map<Guid, Registry> prefabs_;
     std::map<Guid, std::string> scripts_;
-    std::map<Guid, animation::AnimationSet> animations_; ///< By .kanim.
+    std::vector<std::pair<Guid, Guid>> animationByModel_; ///< Model GUID -> .kanim, sorted.
+    std::map<Guid, animation::AnimationSet> animations_;  ///< By .kanim.
     std::map<Guid, MotionGraph> graphs_;
     std::map<Guid, Timeline> timelines_;
     NavTiles navTiles_;

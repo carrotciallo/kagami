@@ -285,8 +285,10 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
     return upscaler == Upscaler::Fsr3 ? ensureFsr3History() : Result<void>{};
 }
 
-Result<void> Renderer::Impl::prepareUpscaler(Readback readbacks) {
-    if (upscaler == Upscaler::DlssRr && has(readbacks, Readback::Denoiser)) {
+Result<void> Renderer::Impl::prepareUpscaler(const FrameDesc& frame, Readback readbacks) {
+    // Ray Reconstruction derives positions from the depth of a perspective view.
+    if (upscaler == Upscaler::DlssRr &&
+        (has(readbacks, Readback::Denoiser) || frame.camera.orthographicHeight > 0.0F)) {
         upscaler = Upscaler::Taau;
     }
     if (const auto vendor = vendorOf(upscaler)) {
@@ -331,7 +333,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         }
         allocExtent = {internalSize(target.width, taau.renderScale),
                        internalSize(target.height, taau.renderScale)};
-        if (auto r = prepareUpscaler(frameTarget.readbacks); !r) {
+        if (auto r = prepareUpscaler(frame, frameTarget.readbacks); !r) {
             return r;
         }
         const float scale = controlScale(taau);

@@ -351,12 +351,6 @@ constexpr std::string_view kRotation =
     return text;
 }
 
-/// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 18> kSettable{
-    "Navigation", "NavBlocker", "NavAgent",       "AudioMix",    "Sequence",  "VirtualCamera",
-    "CameraRig",  "IkTarget",   "FootIk",         "AudioSource", "Transform", "Light",
-    "RigidBody",  "Character",  "CharacterInput", "Joint",       "Animator",  "Camera"};
-
 [[nodiscard]] json::Doc parseSchema(std::string_view text) {
     auto parsed = json::read(text);
     KAGAMI_ASSERT(parsed.has_value(), "tool input schema must be valid JSON");
@@ -376,7 +370,7 @@ constexpr std::array<std::string_view, 18> kSettable{
                            .inputSchema = std::move(schema),
                            .schemaDoc = std::move(doc)});
     }
-    for (const std::string_view name : kSettable) {
+    for (const std::string_view name : settableStructs()) {
         // An index, not an iterator: std::array iterators are pointers in libstdc++ but classes
         // in MSVC's STL.
         const auto& schemas = generated::kStructSchemas;

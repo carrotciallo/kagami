@@ -30,7 +30,7 @@ static const float kCenterWeight = 0.25; // B3 3×3 kernel center
 // lobe half-angle is taken as atan(α).
 float filterRadius(DnSurface s, float hd, bool specular)
 {
-    float depth = length(s.position);
+    float depth = footprintDistance(gAtrous.frame, s.position);
     if (!specular)
     {
         return projectedPixels(gAtrous.frame, hd, depth);
@@ -166,7 +166,7 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
     }
     if (kWide ? d.active || s.active : center.valid)
     {
-        float invPlaneLimit = 1.0 / (kDnPlaneThreshold * length(center.position));
+        float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(frame, center.position));
         for (int i = 0; i < 8; ++i)
         {
             int2 qi = int2(pixel) + kTapOffsets[i] * step;

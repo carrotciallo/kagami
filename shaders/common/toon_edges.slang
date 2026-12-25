@@ -83,8 +83,7 @@ float outlineCoverage(FrameConstants* frame, uint2 pixel, float width)
     int window = kGroupSize + 2 * int(gOutlineRadius);
     int2 center = int2(pixel % uint(kGroupSize)) + int(gOutlineRadius);
     float distance = gDistances[center.y * window + center.x];
-    float3 ray = cameraRay(frame, float2(pixel) + 0.5);
-    float pixelSize = distance * length(cameraRay(frame, float2(pixel) + float2(0.5, 1.5)) - ray);
+    float pixelSize = pixelSizeAt(frame, float2(pixel) + 0.5, cameraRay(frame, float2(pixel) + 0.5) * distance);
     if (asfloat(gFarthest) - distance <= kOutlineSlope * pixelSize)
     {
         return 0.0; // Most of a surface has no edge nearby.

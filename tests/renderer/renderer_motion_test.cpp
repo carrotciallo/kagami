@@ -131,11 +131,11 @@ double rootMeanSquare(const std::vector<double>& values) {
     return std::sqrt(sum / static_cast<double>(values.size()));
 }
 
-} // namespace
-
-TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
+/// Runs the gate, in a view `orthographicHeight` meters high (0: perspective).
+void runGate(float orthographicHeight) {
     RendererFixture f;
     RunScene scene(f);
+    scene.camera.orthographicHeight = orthographicHeight;
     const renderer::FrameTarget target{.extent = kGateExtent};
     const auto reference = [&](std::uint32_t frame) {
         return renderConverge(*f.device, *f.renderer, scene.at(frame), target,
@@ -201,6 +201,16 @@ TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
     CHECK(blotch <= 0.015);
     CHECK(dark <= 0.02);
     CHECK(lag <= 0.05);
+}
+
+} // namespace
+
+TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
+    runGate(0.0F);
+}
+
+TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
+    runGate(5.0F);
 }
 
 } // namespace kagami::test

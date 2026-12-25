@@ -51,6 +51,7 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     }
     float3 contribution = (f.diffuse + f.specular * specularWeight) * ls.value;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
+    float4 ray = rayToEnd(origin, p, ls.direction, ls.distance);
     float unshadowed = luminance(contribution);
     if (!(unshadowed > 0.0))
     {
@@ -70,10 +71,10 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     // Interface NEE stops at further glass (§9.5); only opaque vertices see through it.
     if (interfaceOnly)
     {
-        return segmentClear(frame, origin, ls.direction, ls.distance, kTlasMaskOpaque | kTlasMaskTransmissive)
+        return segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive)
                    ? contribution : float3(0.0);
     }
-    float3 transmittance = shadowTransmittance(frame, origin, ls.direction, ls.distance);
+    float3 transmittance = shadowTransmittance(frame, origin, ray.xyz, ray.w);
     learnMix(frame, cell, group, unshadowed * share * luminance(transmittance), unshadowed * share);
     return contribution * transmittance;
 }

@@ -62,7 +62,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
     if (test && reservoir.weight > 0.0 && !bsdfWinner)
     {
         DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (all(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving) <= 0.0))
+        if (all(receiverTransmittance(frame, r, e.direction, e.distance, moving) <= 0.0))
         {
             reservoir = emptyReservoir();
         }
@@ -75,8 +75,8 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
 DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver r, DiHistory history,
                           float maxConfidence, inout Random random)
 {
-    DiReceiver previous = unpackSurface(frame.bsdfLuts, history.surface, frame.prevOriginDelta);
-    if (!similarSurfaces(r, previous) || history.reservoir.confidence <= 0.0)
+    DiReceiver previous = unpackSurface(frame, frame.bsdfLuts, history.surface, frame.prevOriginDelta);
+    if (!similarSurfaces(frame, r, previous) || history.reservoir.confidence <= 0.0)
     {
         return current;
     }

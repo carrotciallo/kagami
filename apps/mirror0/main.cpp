@@ -584,7 +584,7 @@ void hotReload(Viewer& v) {
     session.setLook(options.look);
     if (!options.sequence.empty()) {
         return mirror0::playSequence(*sequence, {.dir = options.sequenceOutput, .exr = options.exr},
-                                     session, *v.renderer, *v.device);
+                                     session, *v.renderer, *v.device, options.upscaler);
     }
     return runLoop(v, session, policy, options);
 }

@@ -44,23 +44,6 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
     return {v.x, v.y, v.z};
 }
 
-[[nodiscard]] Mat4 viewProjection(const CameraDesc& camera, const Vec3d& origin, float aspect) {
-    const Mat4 view = makeViewMatrix(camera.rotation, toCameraRelative(camera.position, origin));
-    return makeInfiniteReverseZPerspective(camera.verticalFov, aspect, camera.nearPlane) * view;
-}
-
-/// Inverse of the camera-at-origin view-projection: inverse(view) * inverse(projection).
-[[nodiscard]] Mat4 inverseViewProjection(const CameraDesc& camera, float aspect) {
-    const float f = 1.0F / std::tan(camera.verticalFov * 0.5F);
-    const Mat4 inverseProjection{{{
-        {aspect / f, 0, 0, 0},
-        {0, -1.0F / f, 0, 0},
-        {0, 0, 0, -1},
-        {0, 0, 1.0F / camera.nearPlane, 0},
-    }}};
-    return makeRigidTransform(camera.rotation, {}) * inverseProjection;
-}
-
 /// Object -> camera-relative world, rotation * scale then translation.
 [[nodiscard]] gpu::Float3x4 objectToWorld(const Placement& p, const Vec3d& origin) {
     const Vec3 t = toCameraRelative(p.position, origin);
@@ -685,6 +668,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.lightMix =
         constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
+    constants.eye = homogeneousEye(frame.camera);
+    constants.orthographicDistance = orthographicDistance(frame.camera);
     // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
     const auto& m = vp.rows;
     const std::array<Vec4, 5> planes{

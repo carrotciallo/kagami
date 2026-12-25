@@ -103,8 +103,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
             m1 += y;
             m2 += y * y;
             float4 position = gStorageTextures[gParams.position][p];
-            float depth = length(position.xyz);
-            if (position.w > 0.0 && depth < closest)
+            float depth = position.w;
+            if (depth > 0.0 && depth < closest)
             {
                 closest = depth;
                 closestPixel = p;
@@ -121,7 +121,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     else
     {
         // Sky: reproject the view direction (a point at infinity).
-        float4 clip = mul(frame.prevViewProjection, float4(cameraRay(frame, q - frame.jitter), 0.0));
+        float4 clip = previousSkyClip(frame, q - frame.jitter);
         motion = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * internalSize - q : float2(-1e6);
     }
     float2 previous = (q + motion) / internalSize * nativeSize;

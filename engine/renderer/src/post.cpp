@@ -29,7 +29,7 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 } // namespace
 
 void Renderer::Impl::declareDof(const CameraDesc& camera) {
-    if (camera.fNumber <= 0.0F) {
+    if (camera.fNumber <= 0.0F || camera.orthographicHeight > 0.0F) {
         return;
     }
     const Vec3 forward = rotate(camera.rotation, Vec3{0.0F, 0.0F, -1.0F});

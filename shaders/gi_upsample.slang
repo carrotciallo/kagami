@@ -64,7 +64,8 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
     }
     BsdfLobes gi = indirectLobes(r);
     Random random = Random(id.xy, frame.frameIndex, kRandomGiUpsample);
-    float depth = length(r.position);
+    float depth = viewDistance(frame, r.position);
+    float tolerance = kDiDepthThreshold * footprintDistance(frame, r.position);
     float3 diffuse = float3(0.0);
     float3 specular = float3(0.0);
     float weights = 0.0;
@@ -86,7 +87,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
         float3 there = position.xyz * (1.0 - kGBufferPullback);
         float3 normal = gStorageTextures[gSparse.gbuffer.normal][at].xyz;
         float2 d = float2(at) - float2(id.xy);
-        bool similar = abs(length(there) - depth) < kDiDepthThreshold * depth &&
+        bool similar = abs(viewDistance(frame, there) - depth) < tolerance &&
                        dot(r.material.normal, normal) > kDiNormalThreshold;
         float w = (similar ? 1.0 : kGiDissimilarWeight) / (1.0 + dot(d, d));
         uint c = uint(cell.y) * cells.x + uint(cell.x);

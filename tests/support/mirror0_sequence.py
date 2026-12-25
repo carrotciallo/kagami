@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CLI regressions for #235; pass --gpu for bounded Mirror-0 export and parity."""
+"""CLI regressions for #235; --gpu checks cuts, --upscalers checks mode selection."""
 import argparse
 import csv
 import json
@@ -12,7 +12,11 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mirror0", type=Path)
     cli.add_argument("--assets", type=Path)
-    cli.add_argument("--gpu", action="store_true")
+    gpu_modes = cli.add_mutually_exclusive_group()
+    gpu_modes.add_argument("--gpu", action="store_true")
+    gpu_modes.add_argument("--upscalers", action="store_true")
+    cli.add_argument("--validation", choices=("core", "sync", "gpuav"), default="core")
+    cli.add_argument("--quality", choices=("low", "medium", "high", "ultra"), default="high")
     cli.add_argument("--artifacts", type=Path, help="Preserve the first PNG sequence and timings")
     args = cli.parse_args()
     track = Path(__file__).resolve().parents[1] / "fixtures/camera-sequence.json"
@@ -20,6 +24,7 @@ def main():
 
     def run(p, *options):
         cmd = [str(args.mirror0.resolve()), "--sequence", str(p), *map(str, options)]
+        cmd += ["--quality", args.quality]
         if args.assets:
             cmd += ["--assets", str(args.assets)]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
@@ -48,18 +53,53 @@ def main():
             )
         result = run(track, "--benchmark", "--exr", "--assets", "/path-that-does-not-exist")
         assert result.returncode and "--exr requires --out" in result.stderr, result.stderr
+        for vendor in ("dlss", "dlss-rr", "fsr4", "xess"):
+            for playback in ("--benchmark", "--out"):
+                mode = [playback] if playback == "--benchmark" else [playback, root / vendor]
+                result = run(track, *mode, "--upscaler", vendor,
+                             "--assets", "/path-that-does-not-exist")
+                assert result.returncode and "--sequence supports --upscaler" in result.stderr, (
+                    result.stderr
+                )
         occupied = root / "occupied"
         occupied.mkdir()
         (occupied / "keep").write_text("untouched")
         result = run(track, "--out", occupied)
         assert result.returncode and "new or empty directory" in result.stderr, result.stderr
+        if args.upscalers:
+            for name, pass_name in ((None, "taau"), ("taau", "taau"), ("fsr3", "fsr3_accumulate")):
+                selection = [] if name is None else ["--upscaler", name]
+                target = (args.artifacts if name is None and args.artifacts else
+                          root / (name or "default"))
+                result = run(track, "--out", target, *selection, "--validation", args.validation)
+                assert not result.returncode, result.stderr
+                assert f"sequence observed {pass_name} pass, pixel readback: yes" in result.stderr, (
+                    result.stderr
+                )
+                assert sorted(p.name for p in target.glob("*.png")) == [
+                    f"{n:06}.png" for n in range(1, 5)
+                ]
+                with (target / "timings.csv").open() as src:
+                    rows = list(csv.DictReader(src))
+                assert [r["frame"] for r in rows] == ["1", "2", "3", "4"], rows
+                assert all(float(r["gpu_span_ms"]) > 0 for r in rows), rows
+                print(result.stderr)
+                result = run(track, "--benchmark", *selection, "--validation", args.validation)
+                assert not result.returncode, result.stderr
+                assert f"sequence observed {pass_name} pass, pixel readback: no" in result.stderr, (
+                    result.stderr
+                )
+                assert "0 of 4 frames missing" in result.stderr, result.stderr
+                print(result.stderr)
+            return
         if not args.gpu:
             return
 
         normal = args.artifacts or root / "normal"
-        result = run(track, "--out", normal, "--validation", "core")
+        result = run(track, "--out", normal, "--validation", args.validation)
         assert not result.returncode, result.stderr
         print(result.stderr)
+        assert "sequence observed taau pass, pixel readback: yes" in result.stderr, result.stderr
         assert sorted(p.name for p in normal.glob("*.png")) == [
             f"{n:06}.png" for n in range(1, 5)
         ]
@@ -77,7 +117,7 @@ def main():
         alt["shots"][1]["frames"] = original["shots"][1]["frames"][:1]
         cut.write_text(json.dumps(alt))
         second = root / "cut"
-        result = run(cut, "--out", second, "--validation", "core")
+        result = run(cut, "--out", second, "--validation", args.validation)
         assert not result.returncode, result.stderr
         assert (normal / "000003.png").read_bytes() == (second / "000003.png").read_bytes(), (
             "same-index cut pixels depend on the previous shot"
@@ -89,14 +129,15 @@ def main():
         alt["shots"].append({"frames": [alt["shots"][1]["frames"].pop()]})
         cut.write_text(json.dumps(alt))
         third = root / "reset-four"
-        result = run(cut, "--out", third, "--validation", "core")
+        result = run(cut, "--out", third, "--validation", args.validation)
         assert not result.returncode, result.stderr
         assert (normal / "000004.png").read_bytes() != (third / "000004.png").read_bytes(), (
             "continuous frame did not retain history"
         )
-        result = run(track, "--benchmark", "--validation", "core")
+        result = run(track, "--benchmark", "--validation", args.validation)
         assert not result.returncode, result.stderr
         assert "0 of 4 frames missing" in result.stderr, result.stderr
+        assert "sequence observed taau pass, pixel readback: no" in result.stderr, result.stderr
         print(result.stderr)
 
 

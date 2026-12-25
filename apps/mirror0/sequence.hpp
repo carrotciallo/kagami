@@ -51,6 +51,6 @@ struct SequenceOutput {
 };
 [[nodiscard]] Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output,
                                         agent_mcp::Session& session, renderer::Renderer& renderer,
-                                        rhi::Device& device);
+                                        rhi::Device& device, renderer::Upscaler upscaler);
 
 } // namespace kagami::mirror0

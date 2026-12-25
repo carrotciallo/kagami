@@ -52,7 +52,7 @@ DiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, DiReservoir canonic
             continue;
         }
         DiReservoir n = gParams.reservoirs[uint(p.y) * frame.extent.x + uint(p.x)];
-        if (n.confidence <= 0.0 || !similarSurfaces(r, receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, uint2(p)))))
+        if (n.confidence <= 0.0 || !similarSurfaces(frame, r, receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, uint2(p)))))
         {
             continue;
         }
@@ -134,7 +134,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
             continue;
         }
         bool moving;
-        float3 transmittance = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving);
+        float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving);
         if (moving || light.changed != 0)
         {
             markSignal(gParams.signals.emission, pixel, kSignalDynamic);
@@ -205,7 +205,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     if (reservoir.weight > 0.0 && any(e.value > 0.0))
     {
         bool moving;
-        transmittance = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving);
+        transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving);
         if (moving || dynamicEmitter(frame, reservoir.sample))
         {
             markSignal(gParams.signals.emission, id.xy, kSignalDynamic);

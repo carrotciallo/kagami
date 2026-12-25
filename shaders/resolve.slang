@@ -54,11 +54,12 @@ float2 analyticMotion(FrameConstants* frame, uint2 vis, uint2 pixel, Surface s)
     float3 o0 = mesh.vertices[indices.x].position;
     float3 p0 = transformPoint(instance.objectToWorld, o0);
     float2 center = float2(pixel) + 0.5;
+    float3 origin = cameraRayOrigin(frame, center);
     float3 direction = cameraRay(frame, center);
     // The ray-plane distance stays exact for vertices far from the camera, where interpolating
     // them by barycentrics (s.position) cancels.
-    float t = dot(p0, s.geometricNormal) / dot(direction, s.geometricNormal);
-    float3 previous = isfinite(t) ? direction * t : s.position;
+    float t = dot(p0 - origin, s.geometricNormal) / dot(direction, s.geometricNormal);
+    float3 previous = isfinite(t) ? origin + direction * t : s.position;
     // The object's own motion is the transform difference: exactly zero for a still object. A
     // skinned surface adds the motion of its vertices.
     float3x4 delta = instance.prevObjectToWorld - instance.objectToWorld;
@@ -66,7 +67,7 @@ float2 analyticMotion(FrameConstants* frame, uint2 vis, uint2 pixel, Surface s)
     {
         float3 o1 = mesh.vertices[indices.y].position;
         float3 o2 = mesh.vertices[indices.z].position;
-        float3 w = rayBarycentrics(float3(0.0), direction, p0, transformPoint(instance.objectToWorld, o1),
+        float3 w = rayBarycentrics(origin, direction, p0, transformPoint(instance.objectToWorld, o1),
                                    transformPoint(instance.objectToWorld, o2));
         previous += transformPoint(delta, o0 * w.x + o1 * w.y + o2 * w.z);
         if (skinned(mesh))
@@ -114,7 +115,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
     MaterialSample m = evaluateMaterial(frame, s, 0.0);
     writeTextureFeedback(frame, gParams.feedback, s, id.xy);
-    float3 v = -normalize(s.position);
+    float3 v = directionToViewer(frame, s.position);
     if (dot(m.normal, v) <= kBsdfMinCos)
     {
         // A normal map tilted away from a grazing viewer leaves no lobe facing the camera, so every
@@ -122,7 +123,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         // vertices do (#216).
         m.normal = s.geometricNormal;
     }
-    gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, length(s.position));
+    gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, viewDistance(frame, s.position));
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
     // docs/geometry.md §4.4: the raster cluster and the BLAS LOD the instance's rays hit each lie

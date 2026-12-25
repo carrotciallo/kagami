@@ -35,8 +35,8 @@ uint2 lodRange(FrameConstants* frame, MeshRecord mesh, float3x4 m, float3 center
     float zNear = -frame.frustumPlanes[4].w;
     float distance = length(center);
     float reach = mesh.lodRadius * scale;
-    float farthest = max(distance + reach, zNear);
-    float nearest = max(distance - reach, zNear);
+    float farthest = orthographic(frame) ? frame.orthographicDistance : max(distance + reach, zNear);
+    float nearest = orthographic(frame) ? frame.orthographicDistance : max(distance - reach, zNear);
     float k = lodScale * scale;
     uint2 range = uint2(mesh.meshletCount, 0);
     for (uint i = 0; i < mesh.lodLevelCount; ++i)

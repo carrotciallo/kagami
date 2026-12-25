@@ -139,15 +139,18 @@ constexpr float kPriorityDecay = 0.98F;
 Renderer::Impl::RtView Renderer::Impl::rtView(const FrameDesc& frame) const {
     // The allocated extent, so that dynamic resolution never changes a tier. The reference
     // rasterizes and traces LOD0.
-    const float pixels =
-        static_cast<float>(allocExtent.height) / (2.0F * std::tan(0.5F * frame.camera.verticalFov));
+    const float pixels = static_cast<float>(allocExtent.height) /
+                         (2.0F * std::tan(0.5F * equivalentFov(frame.camera)));
     const auto scale = [&](float threshold) {
         return threshold > 0.0F && frame.accumulation != Accumulation::Converge ? pixels / threshold
                                                                                 : 0.0F;
     };
+    const bool orthographic = frame.camera.orthographicHeight > 0.0F;
     return RtView{.lodScale = scale(frame.rtLodPixels),
                   .rasterScale = scale(frame.lodPixels),
-                  .nearPlane = frame.camera.nearPlane,
+                  .nearest =
+                      orthographic ? orthographicDistance(frame.camera) : frame.camera.nearPlane,
+                  .axis = orthographic ? rotate(frame.camera.rotation, {0.0F, 0.0F, 1.0F}) : Vec3{},
                   .dropAngle = frame.rtDropAngle,
                   .budget = kBlasLodTrianglesPerFrame};
 }
@@ -176,15 +179,18 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
         rotate(desc.current.rotation, {c.x * desc.current.scale.x, c.y * desc.current.scale.y,
                                        c.z * desc.current.scale.z});
     const Vec3 t = toCameraRelative(desc.current.position, origin);
-    const float distance = length(Vec3{offset.x + t.x, offset.y + t.y, offset.z + t.z});
+    const Vec3 at{offset.x + t.x, offset.y + t.y, offset.z + t.z};
+    const float along = dot(at, rt.axis);
+    const float distance = length(
+        Vec3{at.x - (along * rt.axis.x), at.y - (along * rt.axis.y), at.z - (along * rt.axis.z)});
 
     // Drop: the bounding sphere's angular radius.
-    const float angle = radius / std::max(distance, rt.nearPlane);
+    const float angle = radius / std::max(distance, rt.nearest);
     bool resident = pinned || angle * (tier.resident ? kHysteresis : 1.0F) >= rt.dropAngle;
     if (!resident && tier.resident && tier.held < kMinHold) {
         resident = true;
     }
-    const float nearest = std::max(distance - radius, rt.nearPlane);
+    const float nearest = std::max(distance - radius, rt.nearest);
     std::uint32_t lod = pinned ? 0 : coarsestLod(mesh, scale * rt.lodScale, nearest, tier.lod);
     if (lod > tier.lod && tier.held < kMinHold) {
         lod = tier.lod;
@@ -192,7 +198,7 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
     if (mesh.paging) {
         // docs/geometry.md §6.2: the raster cut needs the fine page while the parent of some fine
         // cluster can project to more than the threshold, wherever the camera looks.
-        const float cut = std::max(distance - (mesh.paging->fineRadius * scale), rt.nearPlane);
+        const float cut = std::max(distance - (mesh.paging->fineRadius * scale), rt.nearest);
         const bool raster = level0 || rt.rasterScale == 0.0F ||
                             mesh.paging->maxFineParentError * scale * rt.rasterScale > cut;
         if (raster || (resident && lod < kFineBlasLods)) {

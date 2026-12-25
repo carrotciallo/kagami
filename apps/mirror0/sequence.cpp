@@ -246,6 +246,23 @@ template <std::size_t N>
     return result;
 }
 
+// Both built-in upscalers always run. Identify the actual submitted pass once; avoid
+// copying all pass and resource statistics during each benchmark frame.
+[[nodiscard]] bool observePasses(const renderer::Renderer& renderer, renderer::Upscaler upscaler,
+                                 bool write) {
+    const auto stats = renderer.stats();
+    const auto hasPass = [&](std::string_view name) {
+        return std::ranges::any_of(stats.passes,
+                                   [name](const auto& pass) { return pass.name == name; });
+    };
+    const std::string_view pass = upscaler == renderer::Upscaler::Fsr3 ? "fsr3_accumulate" : "taau";
+    if (!hasPass(pass) || hasPass("readback") != write) {
+        return false;
+    }
+    logInfo("sequence observed {} pass, pixel readback: {}", pass, write ? "yes" : "no");
+    return true;
+}
+
 Result<void> reportTimings(std::span<const std::optional<double>> times, double fps,
                            const std::filesystem::path& dir,
                            std::chrono::steady_clock::time_point start) {
@@ -365,22 +382,27 @@ Result<void> prepareSequenceOutput(const std::filesystem::path& dir) {
 
 Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output,
                           agent_mcp::Session& session, renderer::Renderer& renderer,
-                          rhi::Device& device) {
+                          rhi::Device& device, renderer::Upscaler upscaler) {
     const bool write = !output.dir.empty();
     renderer::Readback readbacks = write ? renderer::Readback::Display : renderer::Readback::None;
     if (output.exr) {
         readbacks = readbacks | renderer::Readback::Radiance;
     }
     session.setExtent(kCaptureExtent);
-    session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
+    session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = upscaler});
     const auto start = std::chrono::steady_clock::now();
     const auto first = device.frameIndex() + 1;
     std::vector<std::optional<double>> times(sequence.frames.size());
+    std::optional<bool> observed;
     const auto collect = [&] {
         const auto sample = renderer.frameSpan();
-        if (sample && sample->frame >= first && sample->frame - first < times.size()) {
-            times[sample->frame - first] =
-                static_cast<double>(sample->ticks) * device.timestampPeriod() / 1e6;
+        if (!sample || sample->frame < first || sample->frame - first >= times.size()) {
+            return;
+        }
+        times[sample->frame - first] =
+            static_cast<double>(sample->ticks) * device.timestampPeriod() / 1e6;
+        if (!observed) {
+            observed = observePasses(renderer, upscaler, write);
         }
     };
     for (std::size_t i = 0; i < sequence.frames.size(); ++i) {
@@ -416,6 +438,12 @@ Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output
     }
     if (auto idle = device.waitIdle(); !idle) {
         return idle;
+    }
+    if (observed == false) {
+        return makeError(ErrorCode::Internal, "sequence rendered unexpected passes");
+    }
+    if (!observed) {
+        logInfo("sequence GPU passes unobserved (no timing samples)");
     }
     return reportTimings(times, sequence.fps, output.dir, start);
 }

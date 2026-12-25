@@ -104,12 +104,12 @@ DiSurface packSurface(DiReceiver r)
 
 // A previous-frame surface, rebased to the current camera. Only the shading normal is kept, so it
 // also stands in for the geometric normal.
-DiReceiver unpackSurface(float* luts, DiSurface s, float3 originDelta)
+DiReceiver unpackSurface(FrameConstants* frame, float* luts, DiSurface s, float3 originDelta)
 {
     DiReceiver r;
     r.valid = (s.material & (1u << 24)) != 0;
     r.position = s.position + originDelta;
-    r.v = -normalize(r.position);
+    r.v = directionToViewer(frame, r.position);
     r.material.baseColor = float3(s.baseColor & 0xFF, (s.baseColor >> 8) & 0xFF, (s.baseColor >> 16) & 0xFF) / 255.0;
     r.material.specular = float(s.baseColor >> 24) / 255.0;
     r.material.roughness = float(s.material & 0xFFFF) / 65535.0;
@@ -136,6 +136,16 @@ float3 receiverOrigin(DiReceiver r, float3 direction)
     return offsetRayOrigin(gbufferBackPosition(r.position, r.geometric, r.lodOffset), -r.geometric);
 }
 
+// Transmittance (common/trace.slang) of the shadow ray from `r` that `direction` and `distance`, seen
+// from r.position, describe.
+float3 receiverTransmittance(FrameConstants* frame, DiReceiver r, float3 direction, float distance,
+                             out bool movingBlocker)
+{
+    float3 origin = receiverOrigin(r, direction);
+    float4 ray = rayToEnd(origin, r.position, direction, distance);
+    return shadowTransmittance(frame, origin, ray.xyz, ray.w, movingBlocker);
+}
+
 // The lobes DI shades at `r`: every lobe except mirror ones, whose reflections spec_trace traces (§4.3).
 BsdfLobes directLobes(DiReceiver r)
 {
@@ -143,10 +153,10 @@ BsdfLobes directLobes(DiReceiver r)
 }
 
 // The §4.2 similarity test shared by temporal and spatial reuse.
-bool similarSurfaces(DiReceiver a, DiReceiver b)
+bool similarSurfaces(FrameConstants* frame, DiReceiver a, DiReceiver b)
 {
-    float depth = length(a.position);
-    return b.valid && abs(length(b.position) - depth) < kDiDepthThreshold * depth &&
+    float gap = viewDistance(frame, b.position) - viewDistance(frame, a.position);
+    return b.valid && abs(gap) < kDiDepthThreshold * footprintDistance(frame, a.position) &&
            dot(a.material.normal, b.material.normal) > kDiNormalThreshold;
 }
 
@@ -347,7 +357,8 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
     // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
     // occluders unscaled. Scaling by the transmittance here would shrink the receiver's domain below
     // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
-    float3 t = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance);
+    bool moving;
+    float3 t = receiverTransmittance(frame, r, e.direction, e.distance, moving);
     return any(t > 0.0) ? target : 0.0;
 }
 
