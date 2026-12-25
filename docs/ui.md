@@ -104,8 +104,9 @@ temporal history is reprojected.
 
 ### 2.4 Frame generation
 
-Invariant 2 already holds: UI never enters `HUDless`. Phase 10a's FG adapter receives `HUDless`
-and `UIColorAndAlpha` separately.
+UI never enters `HUDless` (Invariant 2). For a swapchain with generated frames, `encodeMain` writes
+`HUDless` alone, and `composeMain` puts the UI over the generated and the rendered frame in `present()`
+([rendering.md](./rendering.md) §7.10).
 
 ## 3. Quad Batcher (`render_2d`)
 

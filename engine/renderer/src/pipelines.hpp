@@ -77,6 +77,7 @@ struct Pipelines {
     rhi::PipelineHandle vendorOutput;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
+    rhi::PipelineHandle compose; ///< The UI over a presented frame (frame_generation.cpp).
     rhi::PipelineHandle exposure;
     rhi::PipelineHandle acousticsDirect; ///< docs/audio.md §7.
     rhi::PipelineHandle acousticsPaths;
@@ -106,7 +107,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 85> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 86> all() const {
         return {visbuffer,
                 visbufferMasked,
                 skin,
@@ -155,6 +156,7 @@ struct Pipelines {
                 spatial,
                 drt,
                 encode,
+                compose,
                 exposure,
                 acousticsDirect,
                 acousticsPaths,

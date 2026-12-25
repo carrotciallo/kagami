@@ -196,6 +196,7 @@ std::string settingsJson(const Settings& s) {
     yyjson_mut_obj_add_bool(d, display, "hdr", s.hdr);
     yyjson_mut_obj_add_float(d, display, "paper_white_nits", s.paperWhiteNits);
     yyjson_mut_obj_add_bool(d, display, "vsync", s.vsync);
+    yyjson_mut_obj_add_bool(d, display, "frame_generation", s.frameGeneration);
 
     yyjson_mut_val* graphics = yyjson_mut_obj_add_obj(d, root, "graphics");
     const std::string_view quality = kQualities.at(static_cast<std::size_t>(s.quality));
@@ -255,6 +256,7 @@ Result<Settings> parseSettings(std::string_view text) {
     display.read("hdr", out.hdr);
     display.read("paper_white_nits", out.paperWhiteNits, 80.0F, 500.0F);
     display.read("vsync", out.vsync);
+    display.read("frame_generation", out.frameGeneration);
 
     const Group graphics(root, "graphics");
     readName(graphics, "quality", kQualities, "low, medium, high or ultra", out.quality);

@@ -23,6 +23,7 @@
       "fullscreen": "Fullscreen",
       "hdr": "HDR, if the display has it",
       "vsync": "Vertical sync",
+      "frame_generation": "Frame generation",
       "paper_white": "HDR white",
       "graphics": "Graphics",
       "quality": "Quality",
@@ -102,6 +103,7 @@
       "fullscreen": "全屏",
       "hdr": "HDR（需要显示器支持）",
       "vsync": "垂直同步",
+      "frame_generation": "帧生成",
       "paper_white": "HDR 界面亮度",
       "graphics": "画面",
       "quality": "画质",
@@ -677,6 +679,35 @@
                       {
                         "kind": "toggle",
                         "id": "settings.vsync",
+                        "width": 48,
+                        "height": 24,
+                        "paint": {"fill": "#2C3440", "accent": "#C85A18"}
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "box",
+                    "id": "settings.frame_generation.row",
+                    "paint": {"fill": "#00000000", "border": "#00000000"},
+                    "style": {"direction": "row", "gap": 12, "crossAlign": "center"},
+                    "children": [
+                      {
+                        "kind": "box",
+                        "id": "settings.frame_generation.cell",
+                        "paint": {"fill": "#00000000", "border": "#00000000"},
+                        "style": {"direction": "row", "grow": 1, "crossAlign": "center"},
+                        "children": [
+                          {
+                            "kind": "text",
+                            "id": "settings.frame_generation.label",
+                            "textKey": "frame_generation",
+                            "textSize": 18
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "toggle",
+                        "id": "settings.frame_generation",
                         "width": 48,
                         "height": 24,
                         "paint": {"fill": "#2C3440", "accent": "#C85A18"}
@@ -1427,6 +1458,18 @@
     {"node": "settings.frame_rate", "property": "text", "source": "app", "key": "text.frame_rate"},
     {"node": "settings.fullscreen", "property": "value", "source": "app", "key": "fullscreen"},
     {"node": "settings.vsync", "property": "value", "source": "app", "key": "vsync"},
+    {
+      "node": "settings.frame_generation",
+      "property": "value",
+      "source": "app",
+      "key": "frame_generation"
+    },
+    {
+      "node": "settings.frame_generation.row",
+      "property": "shown",
+      "source": "app",
+      "key": "can.generate_frames"
+    },
     {"node": "settings.hdr", "property": "value", "source": "app", "key": "hdr"},
     {"node": "settings.paper_white", "property": "value", "source": "app", "key": "paper_white"},
     {

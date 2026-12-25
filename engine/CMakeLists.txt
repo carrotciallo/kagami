@@ -46,7 +46,7 @@ if(KAGAMI_NGX_ROOT)
         "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlssd.so.*")
     kagami_vendor_runtime(DLSS FILES ${kagami_ngx_runtimes} LICENSES "${KAGAMI_NGX_ROOT}/LICENSE.txt")
 endif()
-# External SDK only, like the one above. AMD ships FSR 4 as a signed Windows DLL.
+# External SDK only, like the one above. AMD ships FSR as signed Windows DLLs.
 set(KAGAMI_FSR_SDK_ROOT "" CACHE PATH "Optional AMD FSR SDK root, 2.4.0 or later (Windows x86-64)")
 if(KAGAMI_FSR_SDK_ROOT)
     if(NOT WIN32)
@@ -54,12 +54,13 @@ if(KAGAMI_FSR_SDK_ROOT)
     endif()
     set(kagami_fsr_kit "${KAGAMI_FSR_SDK_ROOT}/Kits/FidelityFX")
     target_include_directories(kagami_rhi SYSTEM PRIVATE "${kagami_fsr_kit}/api/include"
-        "${kagami_fsr_kit}/upscalers/include")
+        "${kagami_fsr_kit}/upscalers/include" "${kagami_fsr_kit}/framegeneration/include")
     set(KAGAMI_FSR_RUNTIME_DIR "${kagami_fsr_kit}/signedbin" CACHE PATH
-        "Directory containing amd_fidelityfx_upscaler_vk.dll")
+        "Directory containing amd_fidelityfx_upscaler_vk.dll and amd_fidelityfx_framegeneration_vk.dll")
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_FSR4=1
         "KAGAMI_FSR_RUNTIME_DIR=L\"${KAGAMI_FSR_RUNTIME_DIR}\"")
     kagami_vendor_runtime(FSR FILES "${KAGAMI_FSR_RUNTIME_DIR}/amd_fidelityfx_upscaler_vk.dll"
+        "${KAGAMI_FSR_RUNTIME_DIR}/amd_fidelityfx_framegeneration_vk.dll"
         LICENSES "${kagami_fsr_kit}/docs/license.md")
 endif()
 # External SDK only, like the ones above.

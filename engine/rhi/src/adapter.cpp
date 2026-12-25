@@ -331,6 +331,35 @@ int adapterScore(VkPhysicalDeviceType type) {
     }
 }
 
+/// One entry per family with the queues of the engine and of frame generation.
+[[nodiscard]] std::vector<VkDeviceQueueCreateInfo>
+queueCreateInfos(std::uint32_t familyCount, const detail::QueueMapping& mapping,
+                 const std::optional<detail::PresentQueues>& presentQueues) {
+    static constexpr std::array<float, 16> kPriorities{1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
+                                                       1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
+                                                       1.0F, 1.0F, 1.0F, 1.0F};
+    std::vector<VkDeviceQueueCreateInfo> infos;
+    for (std::uint32_t family = 0; family < familyCount; ++family) {
+        std::uint32_t used = detail::queuesUsedInFamily(mapping, family);
+        if (presentQueues) {
+            for (const auto& queue : {presentQueues->present, presentQueues->acquire}) {
+                if (queue.family == family) {
+                    used = std::max(used, queue.index + 1);
+                }
+            }
+        }
+        if (used > 0) {
+            infos.push_back(VkDeviceQueueCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = family,
+                .queueCount = used,
+                .pQueuePriorities = kPriorities.data(),
+            });
+        }
+    }
+    return infos;
+}
+
 } // namespace
 
 Result<void> Device::Impl::selectAdapter() {
@@ -449,21 +478,20 @@ Result<void> Device::Impl::createDevice() {
     }
     queueMapping = *mapping;
 
-    static constexpr std::array<float, 16> kPriorities{1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
-                                                       1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
-                                                       1.0F, 1.0F, 1.0F, 1.0F};
-    std::vector<VkDeviceQueueCreateInfo> queueInfos;
-    for (std::uint32_t family = 0; family < familyCount; ++family) {
-        const std::uint32_t used = detail::queuesUsedInFamily(queueMapping, family);
-        if (used > 0) {
-            queueInfos.push_back(VkDeviceQueueCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-                .queueFamilyIndex = family,
-                .queueCount = used,
-                .pQueuePriorities = kPriorities.data(),
-            });
+#ifdef KAGAMI_HAS_FSR4
+    if (desc.presentation && fsr4Features) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): Vulkan proc pointer
+        const auto presents = reinterpret_cast<PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR>(
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceWin32PresentationSupportKHR"));
+        for (std::uint32_t family = 0; family < familyCount; ++family) {
+            families[family].present =
+                presents != nullptr && presents(physicalDevice, family) != VK_FALSE;
         }
+        presentQueues = detail::selectPresentQueues(families, queueMapping);
     }
+#endif
+
+    const auto queueInfos = queueCreateInfos(familyCount, queueMapping, presentQueues);
 
     std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
                                         kRequiredDeviceExtensions.end());

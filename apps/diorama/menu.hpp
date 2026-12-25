@@ -63,6 +63,7 @@ public:
         /// What the settings offer, in this order.
         std::vector<renderer::Upscaler> upscalers{renderer::Upscaler::Taau,
                                                   renderer::Upscaler::Fsr3};
+        bool offersFrameGeneration = false;
     };
     /// `fonts` and `mapper` outlive the menu. The mapper has the default bindings, and gets those
     /// of the settings.
@@ -124,6 +125,7 @@ private:
     std::optional<runtime::SaveSlots> slots_;
     std::string systemLocale_;
     std::vector<renderer::Upscaler> upscalers_;
+    bool offersFrameGeneration_;
     runtime::UiRuntime ui_;
     runtime::ActionMapper* mapper_;
     runtime::ActionMap defaults_;

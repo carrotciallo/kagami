@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <optional>
 #include <ranges>
+#include <vector>
 
 namespace kagami::rhi::detail {
 namespace {
@@ -67,6 +68,37 @@ std::uint32_t queuesUsedInFamily(const QueueMapping& mapping, std::uint32_t fami
         }
     }
     return count;
+}
+
+std::optional<PresentQueues> selectPresentQueues(std::span<const QueueFamilyDesc> families,
+                                                 const QueueMapping& mapping) {
+    std::vector<QueueFamilyDesc> left(families.begin(), families.end());
+    const auto used = [&](std::uint32_t family) {
+        return families[family].queueCount - left[family].queueCount;
+    };
+    for (std::uint32_t family = 0; family < left.size(); ++family) {
+        left[family].queueCount -= queuesUsedInFamily(mapping, family);
+    }
+    const auto take = [&](auto suits) -> std::optional<QueueAssignment> {
+        auto family =
+            findFamily(left, [&](const QueueFamilyDesc& f) { return !f.graphics && suits(f); });
+        if (!family) {
+            family = findFamily(left, suits);
+        }
+        if (!family) {
+            return std::nullopt;
+        }
+        const QueueAssignment queue{.family = *family, .index = used(*family)};
+        --left[*family].queueCount;
+        return queue;
+    };
+    const auto present = take([](const QueueFamilyDesc& f) { return f.compute && f.present; });
+    const auto acquire =
+        take([](const QueueFamilyDesc& f) { return f.transfer || f.compute || f.graphics; });
+    if (!present || !acquire) {
+        return std::nullopt;
+    }
+    return PresentQueues{.present = *present, .acquire = *acquire};
 }
 
 std::string describeMissing(std::string_view adapter, std::span<const CapabilityCheck> checks) {

@@ -440,8 +440,8 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Exit criteria**
 - Full test suite passes with every vendor adapter absent.
-- On the Linux development machine (RX 7900 XT / RADV): **FSR-SR** and **`VK_AMD_anti_lag`** (in RADV since Mesa 26.3) are verified with zero validation messages; **FSR-FG** is verified on Linux/Wayland if the FidelityFX Vulkan proxy swapchain functions there, or listed as unverified with the exact reason. Local Proton runs may be used as opt-in smoke tests for Windows builds, standalone packages, and XeSS-SR (Vulkan DP4a), but do not replace physical Windows verification.
-- On the Windows RT-GPU test machine: full GPU validation suite (both Sync and GPU-AV passes, zero messages), WASAPI audio, HDR (`IDXGIOutput6` + swapchain), gamepad input, **FSR-SR/FG**, and **XeSS-SR** (Vulkan DP4a path on AMD, or XMX on Intel) pass; NVIDIA/Intel-exclusive adapters are validated on their respective hardware or listed as unverified with the exact reason.
+- On the Linux development machine (RX 7900 XT / RADV): **FSR-SR** and **`VK_AMD_anti_lag`** (in RADV since Mesa 26.3) are verified with zero validation messages; **FSR-FG** is verified on Linux/Wayland if the FidelityFX Vulkan proxy swapchain functions there, or listed as unverified with the exact reason.
+- With the Windows build, under Proton and gamescope (accepted by the owner on 2026-12-25) or on a Windows RT-GPU machine: full GPU validation suite (both Sync and GPU-AV passes, zero messages), WASAPI audio, HDR (`IDXGIOutput6` + swapchain), gamepad input, **FSR-SR/FG**, and **XeSS-SR** (Vulkan DP4a path on AMD, or XMX on Intel) pass; NVIDIA/Intel-exclusive adapters are validated on their respective hardware or listed as unverified with the exact reason.
 - Frame generation: automated FLIP on UI regions shows no UI warping.
 - **VLM self-verification gate**: multimodal model inspects upscaler/FG comparison captures for UI warping or disocclusion artifacts.
 
@@ -451,9 +451,10 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - DLSS Ray Reconstruction denoises and upscales in one step, in place of the engine denoiser ([rendering.md](./rendering.md) §7.6). It is the closest to the reference of all paths and costs the most. Checked on the same L4.
 - FSR 4 is an optional build option for Windows targets ([rendering.md](./rendering.md) §7.7). Checked with version 4.1.2 under Proton on the RX 7900 XT, not on Windows.
 - XeSS is an optional build option for Windows targets ([rendering.md](./rendering.md) §7.8). Checked with version 2.0.2 under Wine on the RX 7900 XT, not on Windows or an Intel GPU.
+- FSR frame generation comes with the same SDK ([rendering.md](./rendering.md) §7.10). The UI is composed after generation; a test checks its regions with FLIP in SDR and HDR10. Checked with version 3.1.6 under Proton in gamescope on the RX 7900 XT. The VLM gate on comparison captures is still to do.
 - Packages carry the runtimes of these SDKs only on request ([shipping.md](./shipping.md) §7). Checked with a Linux package that has the DLSS libraries: it plays its self-test on the RX 7900 XT, which has no DLSS. Loading them from a package is not verified on an NVIDIA GPU, and no Windows package has been built with vendor runtimes.
 - `VK_AMD_anti_lag` and a wait before the input is read shorten the way from input to image on every GPU ([rendering.md](./rendering.md) §7.9): 26.7 to 12.4 ms at 9.3 ms per frame on the RX 7900 XT (RADV), with zero validation messages. `VK_NV_low_latency2` needs an NVIDIA GPU with a display.
-- The rest needs a Windows machine or a display.
+- On 2026-12-25 the owner accepted runs under Proton and gamescope in place of the physical Windows machine. These do not show GPU drivers for Windows, WASAPI on real hardware, `IoRing` or TSF, which stay listed as unverified.
 
 **Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.
 
@@ -529,7 +530,7 @@ Charter §23 items proceed only as isolated experiments with baseline fallbacks 
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
 | Only one GPU (RDNA 3, 20 GB) available | Baseline claims for RDNA 2 / Turing / Arc unverified; large VRAM hides 8 GB overruns | Enforce 8 GB memory gates via VMA budget caps; acquire or rent RDNA 2, NVIDIA and Intel GPUs before Phase 7b budgets are frozen; label numbers "RDNA 3 only" until then |
-| No Windows test machine | Win32/WASAPI/MSVC/Windows-HDR runtime paths unverified; blocks closing Phase 10a, 10b, and 11 | MSVC build in hosted CI from Phase 0; physical Windows RT-GPU machine required before Phase 10a/10b/11 exit gates |
+| No Windows test machine | Windows GPU drivers, WASAPI on real hardware, `IoRing` and TSF unverified | MSVC build in hosted CI from Phase 0; Windows builds run under Proton and gamescope (accepted for Phase 10a on 2026-12-25); Windows users report the rest |
 | HDR verified on one display/compositor (Hyprland + RADV) | Other compositors and Windows HDR may behave differently | Test other compositors when installed; Windows HDR (`IDXGIOutput6`) in Phase 10a |
 | RADV has no default transfer-only queue | Transfer-queue ownership paths less exercised | Logical-queue fallbacks; optional `RADV_PERFTEST=transfer_queue` runs; NVIDIA/Intel tests when hardware exists |
 | Solo developer + agents | Scope creep | Strict phase gates, YAGNI, split phases, Phase 4 go/no-go review |
