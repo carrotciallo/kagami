@@ -489,4 +489,74 @@ TEST_CASE("a mirror shows a 1 km floor in full sunlight") {
     CHECK(std::abs(ratio - 1.0) <= 0.02);
 }
 
+// The mirror image of a moving object moves with it: the history of the image follows the object,
+// not only the camera (docs/rendering.md §6.2). Glowing and black stripes slide past a mirror by a
+// fifth of their width per frame.
+TEST_CASE("D-c: a mirror shows moving stripes sharply") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId mirror = f.addMaterial(
+        {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+    const std::array stripes{
+        f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F}),
+        f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                       .emissive = {1.0F, 1.0F, 1.0F},
+                       .metallic = 0.0F})};
+    constexpr double kWidth = 0.1;
+    constexpr double kStep = 0.02; // Per frame.
+    constexpr std::uint32_t kLast = 31;
+    const renderer::CameraDesc camera = [] {
+        renderer::CameraDesc c = cameraAt({0.0, 1.8, 1.0}, 0.5F);
+        c.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.22F);
+        return c;
+    }();
+    std::vector<renderer::InstanceDesc> instances;
+    const auto sceneAt = [&](std::uint32_t i, bool animated) {
+        const renderer::Placement panel = placeAt({0.0, 1.0, -2.0}, {4.0F, 2.0F, 1.0F});
+        instances = {{.mesh = quad, .material = mirror, .current = panel, .previous = panel}};
+        // They face the mirror; the camera sees their backs below their image.
+        const auto stripeAt = [&](std::size_t n, std::uint32_t frame) {
+            return placeAt({(kWidth * (static_cast<double>(n) - 6.0)) + (kStep * frame), 0.9, -1.0},
+                           {static_cast<float>(kWidth), 0.3F, 1.0F},
+                           quatFromAxisAngle({0.0F, 1.0F, 0.0F}, kPi));
+        };
+        for (std::size_t n = 0; n < 12; ++n) {
+            instances.push_back({.mesh = quad,
+                                 .material = stripes.at(n % 2),
+                                 .current = stripeAt(n, i),
+                                 .previous = stripeAt(n, animated && i > 0 ? i - 1 : i)});
+        }
+        return renderer::FrameDesc{.camera = camera,
+                                   .previousCamera = camera,
+                                   .instances = instances,
+                                   .environment = {.radiance = {0.2F, 0.2F, 0.2F}}};
+    };
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    renderer::FrameReadback realtime;
+    runTemporal(
+        *f.device, *f.renderer, target, kLast + 1,
+        [&](std::uint32_t i) { return sceneAt(i, true); },
+        [&](std::uint32_t i) {
+            return i == kLast ? renderer::Readback::Radiance | renderer::Readback::Visibility
+                              : renderer::Readback::None;
+        },
+        [&](std::uint32_t, const renderer::FrameReadback& r) { realtime = r; });
+    const renderer::FrameReadback reference =
+        renderConverge(*f.device, *f.renderer, sceneAt(kLast, false), target, 64);
+    const std::vector<double> a = radianceLuminance(realtime);
+    const std::vector<double> b = radianceLuminance(reference);
+    const std::vector<bool> mask = instanceMask(realtime, 0);
+    // The swing of the glowing stripes about the mean that the image keeps: 1 when they are sharp.
+    std::vector<bool> glowing(b.size());
+    std::vector<bool> black(b.size());
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        glowing[i] = mask[i] && b[i] > 0.6;
+        black[i] = mask[i] && b[i] < 0.1;
+    }
+    const double contrast = (maskedMean(a, glowing) - maskedMean(a, black)) /
+                            (maskedMean(b, glowing) - maskedMean(b, black));
+    MESSAGE("Moving stripes in a mirror keep " << contrast << " of their contrast");
+    CHECK(contrast >= 0.9);
+}
+
 } // namespace kagami::test

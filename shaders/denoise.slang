@@ -384,7 +384,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
             specularInput.value.a = clampHitDistance(depth * f / max(1.0 - f, 1e-6));
         }
         float2 specularPixel = specularPrevPixel(frame, p.gbuffer, id.xy, p.surfaces, surfacePixel, unjitter,
-                                                 p.fastIn, current, specularInput.value.a, specularMaxLength);
+                                                 p.fastIn, current, specularInput.value.a,
+                                                 gStorageTextures[p.imageMotion][id.xy].xyz, specularMaxLength);
         bool shared = all(specularPixel == surfacePixel);
         specularTaps = shared ? diffuseTaps : historyTaps(frame, p.surfaces, p.guide, current, specularPixel);
         if (!shared)

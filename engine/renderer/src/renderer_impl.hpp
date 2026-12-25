@@ -60,6 +60,7 @@ struct FrameIds {
     rg::TextureId visibility;
     rg::TextureId depth;
     rg::TextureId motion;
+    rg::TextureId imageMotion;
     rg::TextureId reactive;
     std::array<rg::TextureId, 5> gbuffer; ///< position, normal, geometric, albedo, lodOffset
     /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission, direct (gpu::SignalSlots).

@@ -294,11 +294,13 @@ void Renderer::Impl::declareFilters(bool reset) {
                     .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .dynamic = storageSlot(c, out[kDnDynamic]),
                     .directIn = storageSlot(c, in[kDnDirect]),
-                    .directOut = storageSlot(c, out[kDnDirect])});
+                    .directOut = storageSlot(c, out[kDnDirect]),
+                    .imageMotion = storageSlot(c, ids.imageMotion)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
-        read(pass, std::array{ids.visibility, ids.motion, next[kDnDynamic]});
+        read(pass,
+             std::array{ids.visibility, ids.motion, ids.imageMotion, next[kDnDynamic]});
         read(pass, inputOf(ids));
         read(pass, std::span(previous).first(kDnDynamic));
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);

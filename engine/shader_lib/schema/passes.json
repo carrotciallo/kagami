@@ -975,6 +975,11 @@
         {
           "name": "signals",
           "type": "SignalSlots"
+        },
+        {
+          "name": "imageMotion",
+          "type": "uint32",
+          "doc": "Rgba16Float, meters: previous minus current position of the image a mirror pixel shows; 0 elsewhere (written)."
         }
       ]
     },
@@ -1198,6 +1203,11 @@
         {
           "name": "directOut",
           "type": "uint32"
+        },
+        {
+          "name": "imageMotion",
+          "type": "uint32",
+          "doc": "SpecTraceParams::imageMotion (read)."
         }
       ]
     },

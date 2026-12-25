@@ -60,22 +60,13 @@ float2 analyticMotion(FrameConstants* frame, uint2 vis, uint2 pixel, Surface s)
     // them by barycentrics (s.position) cancels.
     float t = dot(p0 - origin, s.geometricNormal) / dot(direction, s.geometricNormal);
     float3 previous = isfinite(t) ? origin + direction * t : s.position;
-    // The object's own motion is the transform difference: exactly zero for a still object. A
-    // skinned surface adds the motion of its vertices.
-    float3x4 delta = instance.prevObjectToWorld - instance.objectToWorld;
-    if (skinned(mesh) || any(delta[0] != 0.0) || any(delta[1] != 0.0) || any(delta[2] != 0.0))
+    // Exactly zero for a still object.
+    if (hasMoved(instance, mesh))
     {
-        float3 o1 = mesh.vertices[indices.y].position;
-        float3 o2 = mesh.vertices[indices.z].position;
-        float3 w = rayBarycentrics(origin, direction, p0, transformPoint(instance.objectToWorld, o1),
-                                   transformPoint(instance.objectToWorld, o2));
-        previous += transformPoint(delta, o0 * w.x + o1 * w.y + o2 * w.z);
-        if (skinned(mesh))
-        {
-            float3 moved = (mesh.prevPositions[indices.x] - o0) * w.x + (mesh.prevPositions[indices.y] - o1) * w.y +
-                           (mesh.prevPositions[indices.z] - o2) * w.z;
-            previous += transformDirection(instance.prevObjectToWorld, moved);
-        }
+        float3 w = rayBarycentrics(origin, direction, p0,
+                                   transformPoint(instance.objectToWorld, mesh.vertices[indices.y].position),
+                                   transformPoint(instance.objectToWorld, mesh.vertices[indices.z].position));
+        previous += pointDisplacement(instance, mesh, indices, w);
     }
     float4 prevClip = mul(frame.prevViewProjection, float4(previous, 1.0));
     if (prevClip.w <= 0.0)
