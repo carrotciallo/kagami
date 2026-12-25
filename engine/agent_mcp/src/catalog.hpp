@@ -10,6 +10,7 @@
 #include <kagami/core/json.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,8 @@ struct Tool {
     json::Doc schemaDoc;     ///< Parsed `inputSchema`, built once for call validation.
 };
 
+/// Structs with a `<key>_set` tool, in listing order (defined beside dispatch in tools_scene.cpp).
+[[nodiscard]] std::span<const std::string_view> settableStructs() noexcept;
 /// Every tool, in listing order (built once).
 [[nodiscard]] const std::vector<Tool>& tools();
 /// The tool named `name` (dotted aliases accepted), or null.
