@@ -47,7 +47,7 @@ function(kagami_package_game program)
         set(_program "$<TARGET_FILE:${program}>")
         set(_file "${_name}.exe")
         set(_dump "${CMAKE_LINKER};/dump;/dependents")
-        set(_libraries advapi32.dll api-ms-win-core-synch-l1-2-0.dll avrt.dll gdi32.dll imm32.dll
+        set(_libraries advapi32.dll api-ms-win-core-synch-l1-2-0.dll avrt.dll dxgi.dll gdi32.dll imm32.dll
             kernel32.dll ole32.dll shell32.dll user32.dll)
         set(_split COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_PDB_FILE:${program}>"
                    "${_packages}/${_name}-${_version}-windows-x86_64.pdb")
