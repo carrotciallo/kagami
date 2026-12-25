@@ -6,14 +6,11 @@ distance. `CameraDesc::orthographicHeight`, and the fields of the same name in t
 
 ## 1. Projection and depth
 
-Charter §4 prescribes infinite reverse-Z for 3D. An infinite range does not exist with parallel rays,
-because depth is linear in the distance. The view therefore has a **finite reverse-Z range**: 1 at
+Charter §4 prescribes infinite reverse-Z for 3D, with a finite range for orthographic views: an infinite
+one does not exist with parallel rays, because depth is linear in the distance. The view has a **finite reverse-Z range**: 1 at
 `nearPlane`, 0 at 1 km (`makeReverseZOrthographic`). `D32_SFLOAT` resolves 0.06 mm at the near end of
 that and more finely at the far end. Depth tests, the Hi-Z pyramid and its reductions keep their
 direction.
-
-> **Proposed to the owner, not yet part of the Charter:** §4 "Clip Space & Depth" gains "orthographic
-> views use a finite reverse-Z range".
 
 The camera must stand in front of everything it is to show; how far away does not change the image,
 except through fog and aerial perspective, which count the distance from the camera's plane.
