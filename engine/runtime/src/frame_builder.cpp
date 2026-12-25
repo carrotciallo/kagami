@@ -251,6 +251,21 @@ Result<void> FrameBuilder::addMirror(Entity entity, const Mirror& mirror, std::s
     return {};
 }
 
+Result<void> FrameBuilder::addParts(const World& world, Entity entity,
+                                    const renderer::Placement& current,
+                                    const renderer::Placement& previous, AssetLibrary& assets,
+                                    renderer::Renderer& renderer) {
+    const std::size_t firstPart = instances_.size();
+    if (const auto* model = world.registry().get<Model>(entity); model != nullptr) {
+        if (auto added = addModel(world, entity, *model, current, previous, assets, renderer);
+            !added) {
+            return added;
+        }
+    }
+    const auto* mirror = world.registry().get<Mirror>(entity);
+    return mirror == nullptr ? Result<void>{} : addMirror(entity, *mirror, firstPart, renderer);
+}
+
 Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                     const renderer::Placement& current,
                                     const renderer::Placement& previous, AssetLibrary& assets,
@@ -415,17 +430,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
                 return std::unexpected(added.error());
             }
         }
-        const std::size_t firstPart = instances_.size();
-        if (const auto* model = registry.get<Model>(entity); model != nullptr) {
-            if (auto added = addModel(world, entity, *model, current, previous, assets, renderer);
-                !added) {
-                return std::unexpected(added.error());
-            }
-        }
-        if (const auto* mirror = registry.get<Mirror>(entity); mirror != nullptr) {
-            if (auto added = addMirror(entity, *mirror, firstPart, renderer); !added) {
-                return std::unexpected(added.error());
-            }
+        if (auto added = addParts(world, entity, current, previous, assets, renderer); !added) {
+            return std::unexpected(added.error());
         }
         const auto* light = registry.get<Light>(entity);
         if (light == nullptr) {

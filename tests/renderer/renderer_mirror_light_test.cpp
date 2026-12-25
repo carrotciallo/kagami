@@ -101,7 +101,7 @@ double centerRadiance(const renderer::FrameReadback& r, std::size_t size) {
 }
 
 double cornerRadiance(const renderer::FrameReadback& r) {
-    return r.radiance[((8 * kViewExtent.width) + 64) * 4];
+    return r.radiance[((std::size_t{8} * kViewExtent.width) + 64) * 4];
 }
 
 } // namespace
@@ -116,7 +116,7 @@ TEST_CASE("a flat mirror throws the sun onto a surface") {
         for (const renderer::Accumulation accumulation :
              {renderer::Accumulation::Converge, renderer::Accumulation::Temporal}) {
             CAPTURE(static_cast<int>(accumulation));
-            renderer::FrameDesc frame = scene.frame(accumulation);
+            const renderer::FrameDesc frame = scene.frame(accumulation);
             const auto r = f.render(
                 frame, {.extent = kViewExtent, .readbacks = renderer::Readback::Radiance}, 64);
             const double lit = centerRadiance(r, 16);

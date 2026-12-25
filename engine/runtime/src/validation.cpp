@@ -389,8 +389,9 @@ Result<void> validateMirror(const Mirror& mirror) {
     const float u = length(mirror.halfU);
     const float v = length(mirror.halfV);
     // Written so NaN fails.
-    if (!finite(mirror.center) || !(u > 0.0F && v > 0.0F && std::isfinite(u * v)) ||
-        !(std::abs(dot(mirror.halfU, mirror.halfV)) <= 1e-3F * u * v)) {
+    const bool valid = finite(mirror.center) && u > 0.0F && v > 0.0F && std::isfinite(u * v) &&
+                       std::abs(dot(mirror.halfU, mirror.halfV)) <= 1e-3F * u * v;
+    if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          "mirror needs a finite center and halfU and halfV at right angles");
     }

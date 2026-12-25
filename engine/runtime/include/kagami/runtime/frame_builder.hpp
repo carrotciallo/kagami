@@ -65,6 +65,11 @@ private:
                                         const renderer::Placement& current,
                                         const renderer::Placement& previous, AssetLibrary& assets,
                                         renderer::Renderer& renderer);
+    /// Appends the entity's model and mirror, if it has them.
+    [[nodiscard]] Result<void> addParts(const World& world, Entity entity,
+                                        const renderer::Placement& current,
+                                        const renderer::Placement& previous, AssetLibrary& assets,
+                                        renderer::Renderer& renderer);
     /// Puts what the entity plays from `set` into pose_; returns a clip that `set` lacks, if any.
     std::optional<std::string_view> evaluatePose(const World& world, Entity entity,
                                                  const animation::AnimationSet& set);

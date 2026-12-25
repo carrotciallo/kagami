@@ -49,7 +49,7 @@ struct Polygon {
 };
 
 struct Mirror {
-    gpu::MirrorRecord record;
+    gpu::MirrorRecord record{};
     Polygon outline; ///< Camera-relative.
     Vec3 f0;         ///< Linear Rec.2020.
     bool moved = false;
@@ -101,38 +101,101 @@ struct Mirror {
     return f0 + ((Vec3{1.0F, 1.0F, 1.0F} - f0) * grazing);
 }
 
-/// Adds the ways of a light that `way` begins, whose last mirror is lit on `lit`, over further
-/// mirrors.
-void follow(std::span<const Mirror> mirrors, const gpu::MirrorLight& way, const Polygon& lit,
-            float spread, std::vector<gpu::MirrorLight>& out) {
-    if (out.size() == gpu::kMaxMirrorLights) {
-        return;
-    }
-    out.push_back(way);
-    if (way.mirrorCount == gpu::kMaxMirrorBounces) {
-        return;
-    }
-    const Vec3 direction = vec3(way.direction);
-    const std::uint32_t last = way.mirrors.at(way.mirrorCount - 1);
-    for (std::uint32_t i = 0; i < mirrors.size(); ++i) {
-        const Vec3 normal = vec3(mirrors[i].record.normal);
-        const float cosine = -dot(direction, normal);
-        if (i == last || cosine <= 1e-3F) {
-            continue;
+/// A way of some light over mirrors, with the part of the last one that it lights.
+struct Way {
+    gpu::MirrorLight light{};
+    Polygon lit;
+};
+
+/// `way` with one more bounce, from mirrors[i]; a light with a direction and no mirrors begins one.
+[[nodiscard]] Way over(const Way& way, std::span<const Mirror> mirrors, std::uint32_t i,
+                       float cosine, const Polygon& lit) {
+    const Mirror& mirror = mirrors[i];
+    const Vec3 r = reflectance(mirror.f0, cosine);
+    Way next{.light = way.light, .lit = lit};
+    next.light.direction =
+        float3(normalize(reflect(vec3(way.light.direction), vec3(mirror.record.normal))));
+    next.light.reflectance = {way.light.reflectance.x * r.x, way.light.reflectance.y * r.y,
+                              way.light.reflectance.z * r.z};
+    next.light.mirrors.at(next.light.mirrorCount++) = i;
+    next.light.changed |= mirror.moved ? 1U : 0U;
+    return next;
+}
+
+/// The ways of the directional lights over the mirrors, the short ones first: they carry more light
+/// when there are more than kMaxMirrorLights.
+void findWays(std::span<const gpu::LightRecord> lights, std::span<const Mirror> mirrors,
+              std::vector<gpu::MirrorLight>& out) {
+    std::array<Way, gpu::kMaxMirrorLights> ways;
+    std::size_t count = 0;
+    const auto extend = [&](const Way& way, float spread) {
+        for (std::uint32_t i = 0; i < mirrors.size() && count < ways.size(); ++i) {
+            const Vec3 direction = vec3(way.light.direction);
+            const float cosine = -dot(direction, vec3(mirrors[i].record.normal));
+            if (cosine <= 1e-3F) {
+                continue; // The mirror that the light comes from, too.
+            }
+            const Polygon lit = way.light.mirrorCount == 0
+                                    ? mirrors[i].outline
+                                    : throwOnto(mirrors[i], way.lit, direction, spread);
+            if (lit.count >= 3) {
+                ways.at(count++) = over(way, mirrors, i, cosine, lit);
+            }
         }
-        const Polygon part = throwOnto(mirrors[i], lit, direction, spread);
-        if (part.count < 3) {
-            continue;
+    };
+    for (std::uint32_t l = 0; l < lights.size(); ++l) {
+        const gpu::LightRecord& light = lights[l];
+        if (light.type != static_cast<std::uint32_t>(gpu::LightType::Directional)) {
+            break;
         }
-        gpu::MirrorLight next = way;
-        next.direction = float3(normalize(reflect(direction, normal)));
-        const Vec3 r = reflectance(mirrors[i].f0, cosine);
-        next.reflectance = {way.reflectance.x * r.x, way.reflectance.y * r.y,
-                            way.reflectance.z * r.z};
-        next.mirrors.at(next.mirrorCount++) = i;
-        next.changed = way.changed | (mirrors[i].moved ? 1U : 0U);
-        follow(mirrors, next, part, spread, out);
+        extend({.light = {.direction = light.direction,
+                          .light = l,
+                          .reflectance = {1.0F, 1.0F, 1.0F},
+                          .changed = light.changed},
+                .lit = {}},
+               light.radius);
     }
+    for (std::size_t w = 0; w < count; ++w) {
+        if (ways.at(w).light.mirrorCount < gpu::kMaxMirrorBounces) {
+            extend(Way(ways.at(w)), lights[ways.at(w).light.light].radius);
+        }
+    }
+    for (const Way& way : std::span(ways).first(count)) {
+        out.push_back(way.light);
+    }
+}
+
+/// `desc` on `instance`, whose material has the linear Rec.709 color `color`; nullopt when it is no
+/// rectangle.
+[[nodiscard]] std::optional<Mirror> placeMirror(const MirrorDesc& desc,
+                                                const InstanceDesc& instance,
+                                                const gpu::Float4& color, const Vec3d& origin) {
+    const Placement& at = instance.current;
+    const auto turned = [&](const Vec3& v) {
+        return rotate(at.rotation, {v.x * at.scale.x, v.y * at.scale.y, v.z * at.scale.z});
+    };
+    const Vec3 center = toCameraRelative(at.position, origin) + turned(desc.center);
+    const Vec3 u = turned(desc.halfU);
+    const Vec3 v = turned(desc.halfV);
+    const float areaU = dot(u, u);
+    const float areaV = dot(v, v);
+    // Written so NaN fails every test.
+    const bool rectangle =
+        areaU > 0.0F && areaV > 0.0F && std::abs(dot(u, v)) <= 1e-3F * std::sqrt(areaU * areaV);
+    if (!rectangle) {
+        return std::nullopt;
+    }
+    const Vec3d f0 = color::kRec709ToRec2020 * Vec3d{color.x, color.y, color.z};
+    return Mirror{
+        .record = {.center = float3(center),
+                   .instance = desc.instance,
+                   .normal = float3(normalize(cross(u, v))),
+                   .axisU = float3(u * (1.0F / areaU)),
+                   .axisV = float3(v * (1.0F / areaV))},
+        .outline = {.corners = {center - u - v, center + u - v, center + u + v, center - u + v},
+                    .count = 4},
+        .f0 = {static_cast<float>(f0.x), static_cast<float>(f0.y), static_cast<float>(f0.z)},
+        .moved = !samePlacement(at, instance.previous)};
 }
 
 } // namespace
@@ -161,59 +224,16 @@ Result<void> Renderer::Impl::gatherMirrors(const FrameDesc& frame, const Vec3d& 
             return makeError(ErrorCode::InvalidArgument,
                              "a mirror needs an instance with an opaque, smooth, untextured metal");
         }
-        const Placement& at = instance->current;
-        const auto turned = [&](const Vec3& v) {
-            return rotate(at.rotation, {v.x * at.scale.x, v.y * at.scale.y, v.z * at.scale.z});
-        };
-        const Vec3 center = toCameraRelative(at.position, origin) + turned(desc.center);
-        const Vec3 u = turned(desc.halfU);
-        const Vec3 v = turned(desc.halfV);
-        const float areaU = dot(u, u);
-        const float areaV = dot(v, v);
-        // Written so NaN fails every test.
-        if (!(areaU > 0.0F && areaV > 0.0F &&
-              std::abs(dot(u, v)) <= 1e-3F * std::sqrt(areaU * areaV))) {
+        const std::optional<Mirror> mirror = placeMirror(
+            desc, *instance, materials.get(instance->material)->record.baseColorFactor, origin);
+        if (!mirror) {
             return makeError(ErrorCode::InvalidArgument, "a mirror needs a rectangle");
         }
-        const gpu::Float4& color = materials.get(instance->material)->record.baseColorFactor;
-        const Vec3d f0 = color::kRec709ToRec2020 * Vec3d{color.x, color.y, color.z};
-        Mirror& mirror = mirrorsOfFrame.at(scratchMirrors.size());
-        mirror = {
-            .record = {.center = float3(center),
-                       .instance = desc.instance,
-                       .normal = float3(normalize(cross(u, v))),
-                       .axisU = float3(u * (1.0F / areaU)),
-                       .axisV = float3(v * (1.0F / areaV))},
-            .outline = {.corners = {center - u - v, center + u - v, center + u + v, center - u + v},
-                        .count = 4},
-            .f0 = {static_cast<float>(f0.x), static_cast<float>(f0.y), static_cast<float>(f0.z)},
-            .moved = !samePlacement(at, instance->previous)};
-        scratchMirrors.push_back(mirror.record);
+        mirrorsOfFrame.at(scratchMirrors.size()) = *mirror;
+        scratchMirrors.push_back(mirror->record);
     }
     const std::span<const Mirror> mirrors = std::span(mirrorsOfFrame).first(scratchMirrors.size());
-    for (std::uint32_t l = 0; l < lights.size(); ++l) {
-        const gpu::LightRecord& light = lights[l];
-        if (light.type != static_cast<std::uint32_t>(gpu::LightType::Directional)) {
-            break;
-        }
-        for (std::uint32_t i = 0; i < mirrors.size(); ++i) {
-            const Mirror& mirror = mirrors[i];
-            const Vec3 direction = vec3(light.direction);
-            const Vec3 normal = vec3(mirror.record.normal);
-            const float cosine = -dot(direction, normal);
-            if (cosine <= 1e-3F) {
-                continue;
-            }
-            follow(mirrors,
-                   {.direction = float3(normalize(reflect(direction, normal))),
-                    .light = l,
-                    .reflectance = float3(reflectance(mirror.f0, cosine)),
-                    .mirrorCount = 1,
-                    .mirrors = {i},
-                    .changed = light.changed | (mirror.moved ? 1U : 0U)},
-                   mirror.outline, light.radius, scratchMirrorLights);
-        }
-    }
+    findWays(lights, mirrors, scratchMirrorLights);
     constants.mirrorCount = static_cast<std::uint32_t>(scratchMirrors.size());
     constants.mirrorLightCount = static_cast<std::uint32_t>(scratchMirrorLights.size());
 

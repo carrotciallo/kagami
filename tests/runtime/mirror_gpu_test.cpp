@@ -72,7 +72,7 @@ TEST_CASE("a Mirror component throws sunlight, and needs a model with a smooth m
     constexpr platform::Extent kExtent{64, 64};
     const renderer::FrameReadback view =
         f.render(desc, {.extent = kExtent, .readbacks = renderer::Readback::Radiance}, 32);
-    const double lit = view.radiance[((32 * kExtent.width) + 32) * 4];
+    const double lit = view.radiance[((std::size_t{32} * kExtent.width) + 32) * 4];
     const double expected =
         1000.0 * std::sin(0.4 * std::numbers::pi) * 0.9 * 0.5 / std::numbers::pi;
     CHECK(lit == doctest::Approx(expected).epsilon(0.05));
