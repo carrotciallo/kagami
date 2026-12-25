@@ -8,6 +8,7 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -35,10 +36,8 @@ public:
         accumulator_ %= kNanosecondsPerSecond;
         const std::uint64_t wholeTicks =
             wholeSeconds > kMax / ticksPerSecond_ ? kMax : wholeSeconds * ticksPerSecond_;
-        ticks = wholeTicks > kMax - ticks ? kMax : ticks + wholeTicks;
-        if (ticks > maxTicksPerAdvance_) {
-            ticks = maxTicksPerAdvance_;
-        }
+        ticks = std::min<std::uint64_t>(wholeTicks > kMax - ticks ? kMax : ticks + wholeTicks,
+                                        maxTicksPerAdvance_);
         tickIndex_ += ticks;
         return static_cast<std::uint32_t>(ticks);
     }
