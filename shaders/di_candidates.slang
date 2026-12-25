@@ -62,7 +62,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
     if (test && reservoir.weight > 0.0 && !bsdfWinner)
     {
         DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (all(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving) <= 0.0))
+        if (all(receiverTransmittance(frame, r, e.direction, e.distance, moving) <= 0.0))
         {
             reservoir = emptyReservoir();
         }

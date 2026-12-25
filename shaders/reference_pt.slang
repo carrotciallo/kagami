@@ -411,7 +411,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 float3 contribution = (f.diffuse + f.specular) * ls.value;
                 if (any(contribution > 0.0))
                 {
-                    Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance, !opaqueVertex);
+                    float4 ray = rayToEnd(shadowOrigin, s.position, ls.direction, ls.distance);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, !opaqueVertex);
                     float w = 1.0;
                     if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
                     {
@@ -470,8 +471,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 float cosine = dot(n, ls.direction);
                 if (ls.valid && cosine > 0.0 && dot(ls.direction, x.geometricNormal) > 0.0)
                 {
-                    Visibility vis = shadowRay(frame, leaveSurface(x, x.geometricNormal), ls.direction,
-                                               ls.distance, false);
+                    float3 shadowOrigin = leaveSurface(x, x.geometricNormal);
+                    float4 ray = rayToEnd(shadowOrigin, x.position, ls.direction, ls.distance);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ray.xyz, ray.w, false);
                     float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive
                                   ? powerHeuristic(ls.pdf, cosine / kPi)
                                   : 1.0;
