@@ -10,6 +10,8 @@
 #include "backends.hpp"
 #include "win32_display_color.hpp"
 #include "win32_ime.hpp"
+#include "win32_text.hpp"
+#include "win32_tsf.hpp"
 
 #include <kagami/platform/system.hpp>
 
@@ -17,6 +19,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -30,30 +33,6 @@ constexpr wchar_t kWindowClass[] = L"KagamiWindow";
 constexpr double kBaseDpi = 96.0;
 CompositionStringReader compositionReader = &ImmGetCompositionStringW;
 
-std::wstring widen(std::string_view text) {
-    if (text.empty()) {
-        return {};
-    }
-    const int length =
-        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring result(static_cast<std::size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(),
-                        length);
-    return result;
-}
-
-std::string narrow(std::wstring_view text) {
-    if (text.empty()) {
-        return {};
-    }
-    const auto count = static_cast<int>(text.size());
-    const int bytes =
-        WideCharToMultiByte(CP_UTF8, 0, text.data(), count, nullptr, 0, nullptr, nullptr);
-    std::string utf8(static_cast<std::size_t>(bytes), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), count, utf8.data(), bytes, nullptr, nullptr);
-    return utf8;
-}
-
 std::optional<std::wstring> readComposition(HIMC context, DWORD index) {
     const LONG bytes = compositionReader(context, index, nullptr, 0);
     if (bytes < 0 || bytes % static_cast<LONG>(sizeof(wchar_t)) != 0) {
@@ -65,17 +44,6 @@ std::optional<std::wstring> readComposition(HIMC context, DWORD index) {
         return std::nullopt;
     }
     return result;
-}
-
-std::int32_t utf8Cursor(std::wstring_view text, LONG position) {
-    if (position < 0) {
-        return -1;
-    }
-    auto index = std::min(text.size(), static_cast<std::size_t>(position));
-    if (index > 0 && index < text.size() && text[index] >= 0xDC00 && text[index] <= 0xDFFF) {
-        --index; // Windows reports UTF-16 code units; do not split the surrogate pair.
-    }
-    return static_cast<std::int32_t>(narrow(text.substr(0, index)).size());
 }
 
 /// Encodes one Unicode code point as UTF-8.
@@ -149,6 +117,7 @@ public:
     ~Win32Window() override {
         if (hwnd_ != nullptr) {
             releaseLock();
+            textServices_.reset();
             SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
             DestroyWindow(hwnd_);
         }
@@ -157,9 +126,11 @@ public:
     Result<void> pollEvents(std::vector<WindowEvent>& out) override {
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
+            takeTextChanges(); // An input method may edit before the message that caused it.
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        takeTextChanges();
         updateDisplayColor();
         out.insert(out.end(), pending_.begin(), pending_.end());
         pending_.clear();
@@ -200,13 +171,25 @@ public:
         const bool ime = state.enabled && state.purpose != TextInputPurpose::Password;
         if (ime != imeActive_) {
             imeActive_ = ime;
+            if (!imeActive_ && textServices_) {
+                textServices_->setActive(false);
+            }
             ImmAssociateContextEx(hwnd_, nullptr, imeActive_ ? IACE_DEFAULT : 0U);
+            if (imeActive_ && !textServices_) {
+                textServices_ = TextServices::create(hwnd_); // Without it, IMM32 does the work.
+            }
+            if (imeActive_ && textServices_) {
+                textServices_->setActive(true);
+            }
             if (!imeActive_ && std::exchange(composing_, false)) {
                 push(TextInputEvent{Preedit{}});
             }
         }
         if (!imeActive_) {
             return;
+        }
+        if (textServices_) {
+            textServices_->setCursorRect(state.cursorRect);
         }
         const HIMC context = ImmGetContext(hwnd_);
         if (context != nullptr) {
@@ -289,6 +272,9 @@ private:
             if (locked_) {
                 applyClip();
             }
+            if (textServices_) {
+                textServices_->windowMoved();
+            }
             return 0;
         case WM_DPICHANGED: {
             const double previousScale = scale_;
@@ -332,6 +318,9 @@ private:
         case WM_KEYUP:
         case WM_SYSKEYUP: {
             const bool pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            if (pressed && wParam == VK_PROCESSKEY) {
+                return std::nullopt; // An input method took it, e.g. Enter to end a composition.
+            }
             const bool repeat = pressed && (lParam & (LPARAM{1} << 30)) != 0;
             std::uint32_t scancode = (static_cast<std::uint32_t>(lParam) >> 16U) & 0xFFU;
             if ((lParam & (LPARAM{1} << 24)) != 0) {
@@ -403,6 +392,14 @@ private:
             return std::nullopt;
         default:
             return std::nullopt;
+        }
+    }
+
+    void takeTextChanges() {
+        if (textServices_) {
+            for (TextInputEvent& change : textServices_->takeChanges()) {
+                push(std::move(change));
+            }
         }
     }
 
@@ -582,6 +579,7 @@ private:
     bool imeActive_ = false;
     bool composing_ = false;
     wchar_t highSurrogate_ = 0;
+    std::unique_ptr<TextServices> textServices_; ///< Made when text input first turns on.
     std::vector<WindowEvent> pending_;
 };
 

@@ -15,11 +15,14 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <msctf.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -294,4 +297,266 @@ TEST_CASE("Win32 password fields take typed characters and no composition") {
     CHECK(std::ranges::count_if(events, [](const auto& event) {
               return std::holds_alternative<TextEvent>(event.payload);
           }) == 1);
+}
+
+TEST_CASE("Win32 keys that an input method took are no key presses") {
+    using namespace kagami::platform;
+    auto window = makeWindow("kagami win32 process key test");
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    constexpr LPARAM kEnter = 0x1C << 16;
+    SendMessageW(hwnd, WM_KEYDOWN, VK_PROCESSKEY, kEnter);
+    SendMessageW(hwnd, WM_KEYUP, VK_RETURN, kEnter);
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    CHECK(std::ranges::none_of(events, [](const auto& event) {
+        const auto* key = std::get_if<KeyEvent>(&event.payload);
+        return key != nullptr && key->pressed;
+    }));
+}
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+// COM interfaces have no virtual destructor by design; nothing deletes this one.
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
+#endif
+/// Runs `edit` as a text service does: with an edit cookie, while the document is locked.
+class EditSession final : public ITfEditSession {
+public:
+    explicit EditSession(std::function<void(TfEditCookie)> edit) : edit_(std::move(edit)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override {
+        if (id != __uuidof(IUnknown) && id != __uuidof(ITfEditSession)) {
+            *object = nullptr;
+            return E_NOINTERFACE;
+        }
+        *object = static_cast<ITfEditSession*>(this);
+        return S_OK;
+    }
+    // Lives on the stack of a synchronous edit.
+    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie cookie) override {
+        edit_(cookie);
+        return S_OK;
+    }
+
+private:
+    std::function<void(TfEditCookie)> edit_;
+};
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif
+
+/// A text service on the thread of the window.
+struct TextService {
+    TextService() {
+        REQUIRE(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)));
+        REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&manager))));
+        REQUIRE(SUCCEEDED(manager->Activate(&client)));
+    }
+    ~TextService() {
+        manager->Deactivate();
+        manager.Reset();
+        CoUninitialize();
+    }
+    TextService(const TextService&) = delete;
+    TextService& operator=(const TextService&) = delete;
+    TextService(TextService&&) = delete;
+    TextService& operator=(TextService&&) = delete;
+
+    /// Of the document that has the focus of the framework; null if there is none.
+    [[nodiscard]] ComPtr<ITfContext> focusedContext() const {
+        ComPtr<ITfDocumentMgr> document;
+        ComPtr<ITfContext> context;
+        if (manager->GetFocus(&document) == S_OK && document) {
+            document->GetTop(&context);
+        }
+        return context;
+    }
+
+    void edit(ITfContext& context, std::function<void(TfEditCookie)> change) const {
+        EditSession session(std::move(change));
+        HRESULT result = E_FAIL;
+        REQUIRE(SUCCEEDED(
+            context.RequestEditSession(client, &session, TF_ES_SYNC | TF_ES_READWRITE, &result)));
+        REQUIRE(SUCCEEDED(result));
+    }
+
+    ComPtr<ITfThreadMgr> manager;
+    TfClientId client = 0;
+};
+
+std::vector<kagami::platform::TextInputEvent> textChanges(Window& window) {
+    std::vector<WindowEvent> events;
+    REQUIRE(window.pollEvents(events).has_value());
+    std::vector<kagami::platform::TextInputEvent> changes;
+    for (const auto& event : events) {
+        if (const auto* change = std::get_if<kagami::platform::TextInputEvent>(&event.payload)) {
+            changes.push_back(*change);
+        }
+    }
+    return changes;
+}
+
+void checkCommit(const kagami::platform::TextInputEvent& event, std::string_view text) {
+    const auto* commit = std::get_if<kagami::platform::Commit>(&event.change);
+    REQUIRE(commit != nullptr);
+    CHECK(commit->utf8 == text);
+}
+
+void checkPreedit(const kagami::platform::TextInputEvent& event, std::string_view text,
+                  int cursor) {
+    const auto* preedit = std::get_if<kagami::platform::Preedit>(&event.change);
+    REQUIRE(preedit != nullptr);
+    CHECK(preedit->utf8 == text);
+    CHECK(preedit->cursorBegin == cursor);
+    CHECK(preedit->cursorEnd == cursor);
+}
+
+bool isWine() {
+    return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+}
+
+const kagami::platform::TextInputState kTextField{
+    .enabled = true, .cursorRect = {12, 16, 8, 20}, .surroundingText = {}};
+
+} // namespace
+
+TEST_CASE("Win32 text services edit the document of an active text field only") {
+    using namespace kagami::platform;
+    auto window = makeWindow("kagami win32 TSF test");
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    SetFocus(hwnd);
+    REQUIRE(GetFocus() == hwnd);
+    const TextService service;
+    window->setTextInput(kTextField);
+    const ComPtr<ITfContext> context = service.focusedContext();
+    REQUIRE(context);
+
+    // Text without a composition, as from the emoji panel or dictation.
+    service.edit(*context.Get(), [&](TfEditCookie cookie) {
+        ComPtr<ITfInsertAtSelection> insert;
+        REQUIRE(SUCCEEDED(context.As(&insert)));
+        ComPtr<ITfRange> range;
+        CHECK(SUCCEEDED(insert->InsertTextAtSelection(cookie, TF_IAS_NO_DEFAULT_COMPOSITION,
+                                                      L"候🦊", 3, &range)));
+    });
+    const auto changes = textChanges(*window);
+    REQUIRE(changes.size() == 1);
+    checkCommit(changes[0], "候🦊");
+
+    // The candidate window goes to the text cursor, in screen coordinates.
+    ComPtr<ITfContextView> view;
+    if (const HRESULT result = context->GetActiveView(&view); FAILED(result)) {
+        CHECK(isWine()); // Its framework has no views yet.
+    } else {
+        HWND viewWindow = nullptr;
+        CHECK(SUCCEEDED(view->GetWnd(&viewWindow)));
+        CHECK(viewWindow == hwnd);
+        service.edit(*context.Get(), [&](TfEditCookie cookie) {
+            ComPtr<ITfRange> start;
+            REQUIRE(SUCCEEDED(context->GetStart(cookie, &start)));
+            RECT rect{};
+            BOOL clipped = TRUE;
+            REQUIRE(SUCCEEDED(view->GetTextExt(cookie, start.Get(), &rect, &clipped)));
+            POINT origin{12, 16};
+            ClientToScreen(hwnd, &origin);
+            CHECK(rect.left == origin.x);
+            CHECK(rect.top == origin.y);
+            CHECK(rect.right == origin.x + 8);
+            CHECK(rect.bottom == origin.y + 20);
+            CHECK(clipped == FALSE);
+        });
+    }
+
+    TextInputState password = kTextField;
+    password.purpose = TextInputPurpose::Password;
+    window->setTextInput(password);
+    CHECK(service.focusedContext() != context);
+    window->setTextInput(kTextField);
+    CHECK(service.focusedContext() == context);
+    window->setTextInput({});
+    CHECK(service.focusedContext() != context);
+    CHECK(textChanges(*window).empty());
+}
+
+TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
+    using namespace kagami::platform;
+    auto window = makeWindow("kagami win32 TSF composition test");
+    SetFocus(static_cast<HWND>(window->nativeHandle().surface));
+    const TextService service;
+    window->setTextInput(kTextField);
+    const ComPtr<ITfContext> context = service.focusedContext();
+    REQUIRE(context);
+    ComPtr<ITfContextComposition> compositions;
+    if (FAILED(context.As(&compositions))) {
+        REQUIRE(isWine()); // Its framework has no compositions yet.
+        return;
+    }
+
+    ComPtr<ITfComposition> composition;
+    const auto compose = [&](const wchar_t* text, LONG length) {
+        service.edit(*context.Get(), [&](TfEditCookie cookie) {
+            ComPtr<ITfInsertAtSelection> insert;
+            REQUIRE(SUCCEEDED(context.As(&insert)));
+            ComPtr<ITfRange> range;
+            REQUIRE(SUCCEEDED(
+                insert->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, &range)));
+            REQUIRE(SUCCEEDED(
+                compositions->StartComposition(cookie, range.Get(), nullptr, &composition)));
+            REQUIRE(composition);
+            CHECK(SUCCEEDED(range->SetText(cookie, 0, text, length)));
+        });
+    };
+    compose(L"ni🦊hao", 7);
+    auto changes = textChanges(*window);
+    REQUIRE(changes.size() == 1);
+    checkPreedit(changes[0], "ni🦊hao", 9);
+
+    // The first part is final, the rest is still composed.
+    service.edit(*context.Get(), [&](TfEditCookie cookie) {
+        ComPtr<ITfRange> rest;
+        REQUIRE(SUCCEEDED(composition->GetRange(&rest)));
+        LONG moved = 0;
+        REQUIRE(SUCCEEDED(rest->ShiftStart(cookie, 4, &moved, nullptr)));
+        REQUIRE(moved == 4);
+        CHECK(SUCCEEDED(composition->ShiftStart(cookie, rest.Get())));
+    });
+    changes = textChanges(*window);
+    REQUIRE(changes.size() == 2);
+    checkCommit(changes[0], "ni🦊");
+    checkPreedit(changes[1], "hao", 3);
+
+    service.edit(*context.Get(), [&](TfEditCookie cookie) {
+        ComPtr<ITfRange> rest;
+        REQUIRE(SUCCEEDED(composition->GetRange(&rest)));
+        CHECK(SUCCEEDED(rest->SetText(cookie, 0, L"好", 1)));
+        CHECK(SUCCEEDED(composition->EndComposition(cookie)));
+    });
+    changes = textChanges(*window);
+    REQUIRE(changes.size() == 2);
+    checkCommit(changes[0], "好");
+    checkPreedit(changes[1], "", -1);
+
+    // Losing the text field drops what is not committed.
+    composition.Reset();
+    compose(L"x", 1);
+    REQUIRE(composition);
+    window->setTextInput({});
+    changes = textChanges(*window);
+    REQUIRE(changes.size() == 2);
+    checkPreedit(changes[0], "x", 1);
+    checkPreedit(changes[1], "", -1);
+
+    // The next field starts with an empty document.
+    composition.Reset();
+    window->setTextInput(kTextField);
+    compose(L"y", 1);
+    changes = textChanges(*window);
+    REQUIRE(changes.size() == 1);
+    checkPreedit(changes[0], "y", 1);
 }
