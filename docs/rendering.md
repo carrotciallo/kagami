@@ -1850,7 +1850,25 @@ three regions of each view that differ most from Converge.
 - FSR 4 and XeSS keep small dark specks of the denoised image that TAAU and FSR 3.1 mostly remove.
 - At half resolution all four lose links of the thin lantern chain under the pan. Blur of thin shadows, and
   noise in glass and in reflections of small lights, are in their common input.
-- DLSS and Ray Reconstruction were not reviewed: they need an NVIDIA GPU.
+
+DLSS and Ray Reconstruction were reviewed the same way on an NVIDIA L4 with DLSS 310.4.0, next to TAAU
+on the same GPU. RMS error of the 8-bit sRGB image against Converge, whose own noise is included:
+
+| View | TAAU | DLSS | Ray Reconstruction |
+| :--- | ---: | ---: | ---: |
+| Mirror-0 | 6.72 | 6.68 | 6.44 |
+| `gallery_foliage` | 7.78 | 6.99 | 6.08 |
+| `gallery_animation` | 10.81 | 9.96 | 7.33 |
+| `gallery_glass` | 8.94 | 8.97 | 7.42 |
+| `gallery_night` | 18.56 | 19.02 | 20.03 |
+
+- Neither leaves a trail behind moving objects. Both lose links of the lantern chain as well.
+- DLSS has cleaner object edges than TAAU. It sharpens what the denoiser leaves: grain in shadows, small
+  dark specks, ragged edges in glass, and a rough fringe in the area that a moving leg uncovers.
+- Ray Reconstruction is clearly the best in the first four views: sharp shadow edges and rims, smooth edges
+  in glass, and no fringe behind the leg. Dark areas show a faint regular grid when brightened.
+- It is the worst in `gallery_night`. Reflections of the many small lights stay grainy, the lights turn into
+  small crosses, and the reflections in the metal balls lose their color.
 
 ### 7.4 FSR 3.1 (`Upscaler::Fsr3`, `fsr3.cpp`)
 
@@ -1971,7 +1989,8 @@ resolution does. Its own barriers do not order these copies after those of earli
 `dlss.cpp` does.
 
 **Choice.** Gate T (§7.3) puts it closest to the reference at every scale, by the widest margin in
-motion. It also costs the most. On the A4 scene, 1080p → 1440p on an NVIDIA L4, the whole frame takes
+motion. The image review (§7.3) agrees, except for a night scene with many small lights, where it is
+the worst. It also costs the most. On the A4 scene, 1080p → 1440p on an NVIDIA L4, the whole frame takes
 23.8 ms, against 20.1 ms with the engine denoiser and TAAU and 22.6 ms with the engine denoiser and
 DLSS. The network alone takes 8.6 ms. The engine's targets are 296 MiB smaller than with TAAU, and
 the driver reports 71 MiB more in total.
