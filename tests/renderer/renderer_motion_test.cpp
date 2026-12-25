@@ -271,7 +271,7 @@ TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
 
 TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
     // Motion vectors do not describe a shadow that runs over a still floor.
-    RendererFixture f;
+    const RendererFixture f;
     RunScene scene(f);
     // 0.15; 0.24 without TAAU's test for lighting that moved, 0.17 with the denoised signal at the
     // edges.
@@ -280,7 +280,7 @@ TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
 
 TEST_CASE("D-d: edges of still shadows upscaled by TAAU under a moving camera") {
     // The denoiser's history of a narrow edge is a blur of it: 0.21, with raw samples there 0.09.
-    RendererFixture f;
+    const RendererFixture f;
     RunScene scene(f);
     const auto at = [&](std::uint32_t i) {
         renderer::FrameDesc frame = scene.at(0);
