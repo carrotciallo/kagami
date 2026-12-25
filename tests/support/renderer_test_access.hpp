@@ -3,9 +3,14 @@
 
 #include "renderer_impl.hpp"
 
+#include <kagami/core/hash.hpp>
+
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace kagami::renderer {
 
@@ -31,6 +36,26 @@ struct RendererTestAccess {
     /// Unchanged from one frame to the next: ReSTIR DI reuses the reservoirs.
     [[nodiscard]] static std::uint64_t emitterKey(const Renderer& renderer) {
         return renderer.impl_->emitterTable.key;
+    }
+
+    [[nodiscard]] static std::pair<std::uint64_t, std::uint64_t>
+    materialHashes(const Renderer& renderer) {
+        const auto& impl = *renderer.impl_;
+        return {hash64(std::as_bytes(std::span(impl.scratchMaterials))),
+                hash64(std::as_bytes(std::span(impl.scratchMaterialExtensions)))};
+    }
+
+    /// The old per-frame material gather, used for reference in the test only.
+    static void rebuildMaterialTables(const Renderer& renderer,
+                                      std::vector<gpu::MaterialRecord>& records,
+                                      std::vector<gpu::MaterialExtension>& extensions) {
+        const auto& impl = *renderer.impl_;
+        records.assign(impl.materialCount, {});
+        extensions.assign(impl.materialCount, {});
+        impl.materials.forEach([&](MaterialId id, const auto& m) {
+            records[id.index()] = m.record;
+            extensions[id.index()] = m.extension;
+        });
     }
 
     [[nodiscard]] static std::uint32_t materialCount(const Renderer& renderer) {

@@ -195,7 +195,7 @@ void rebindMaterials(Renderer::Impl& r, std::span<const PendingImage> resized) {
         stale.resize(std::max<std::size_t>(stale.size(), p.image.index() + 1), 0);
         stale[p.image.index()] = 1;
     }
-    r.materials.forEach([&](MaterialId, Renderer::Impl::MaterialGpu& material) {
+    r.materials.forEach([&](MaterialId materialId, Renderer::Impl::MaterialGpu& material) {
         const bool rebind = std::ranges::any_of(material.images, [&stale](ImageId id) {
             return id.isValid() && id.index() < stale.size() && stale[id.index()] != 0;
         });
@@ -203,6 +203,8 @@ void rebindMaterials(Renderer::Impl& r, std::span<const PendingImage> resized) {
             auto remade = makeMaterial(r, material.desc);
             KAGAMI_ASSERT(remade.has_value(), "a material that was valid stays valid");
             material = *std::move(remade);
+            r.scratchMaterials[materialId.index()] = material.record;
+            r.scratchMaterialExtensions[materialId.index()] = material.extension;
         }
     });
 }

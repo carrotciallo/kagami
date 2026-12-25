@@ -36,13 +36,14 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 9c | Gameplay Foundations | 5a, 6, 8b, 9a, 9b | Navigation, animation state machines, cameras, gameplay framework, gameplay audio |
 | 10a | Vendor Adapters & Windows Parity | 6, 7a, 7b, 8, 9a, 9b | Optional FSR/DLSS/XeSS-SR, FG, low-latency; physical Windows RT-GPU parity |
 | 10b | Shipping Export, Save/Settings & Compliance | 5a, 6, 7b, 8, 9a, 9b, 9c, 10a | Standalone Windows & Linux packaging, Release stripping, notices/credits, save/settings & pipeline warmup |
-| 11 | Showcase Game | 0–10b | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
+| 10c | Lighting & Denoising in Motion | 7a, 9a, 9c | Clean direct and sky light, shadows that follow moving characters, cost of direct lighting and denoising |
+| 11 | Showcase Game | 0–10c | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
 | T2 | Tier 2 GPU Simulation (optional) | 5b, 7b | AVBD / MLS-MPM, benchmark-gated |
 | R | Research Tracks (continuous) | — | Charter §23 items, never blocking |
 
 Pure 2D, HD-2D and Box2D are deferred to engine v2 (see *Engine v2 — Pure 2D, HD-2D & Box2D* below) and are not part of Phases 0–11.
 
-Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. One exception: the stages of 10b start before 10a (see there). Phase 11 closes after all earlier numbered phases (`0–10b`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9).
+Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. One exception: the stages of 10b start before 10a (see there). Phase 11 closes after all earlier numbered phases (`0–10c`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9).
 
 ---
 
@@ -490,12 +491,36 @@ What was built and checked:
 
 ---
 
-## Phase 11 — Showcase Game
+## Phase 10c — Lighting & Denoising in Motion
 
-**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 8b lands.
+**Goal**: Outdoor scenes with moving characters look clean, at a lower cost than today. Added on 2026-12-25 after the owner played the diorama at 4K (High, render scale 0.75, FSR 3) and found blotches and smeared shadows. It starts when 10b closes and comes before the showcase game, which needs it.
+
+**Findings** (diorama, RX 7900 XT). Neither the upscaler, the render scale nor indirect light is the main cause: TAAU, native resolution and direct light alone show the same. The direct light signal has two faults:
+- A sky shadow ray that a moving instance blocks marks its pixel as dynamic, which cuts the history of direct light to 3 frames. That was about 70–78 % of the image in the garden.
+- Sun, sky and lamps are resampled into one sample per pixel, and some pixels draw no sun candidate at all. The denoiser takes this signal for nearly noise-free ([rendering.md](./rendering.md) §6) and filters it narrowly.
+
+A prototype samples every directional light and the sky once per frame, adds them up, filters sky light with indirect light, and lets only the sun and lamps mark direct light as dynamic. RMSE of 16×16 block means around the hero fell from 3.40 to 2.24 SDR levels and the bias from −1.19 to +0.25, for 20.25 ms instead of 19.8 ms per 4K frame.
+
+**Stages**
+1. Tests that see the fault: outdoor scene, running characters and frame rates above the tick rate, against converged references. The present gates mostly use indoor or still views.
+2. The prototype as a real implementation, also with ReSTIR DI reuse, checked against the indoor, night, fog and glass gates.
+3. Remaining defects: ragged edges of moving shadows, faint lamp shadows in the study that the filter erases, and the dark side of the garden platform, whose cause is not known.
+4. Cost: direct lighting (about 4.0 ms at 4K, scale 0.75) and `dn_temporal` (2.35 ms) are the largest parts to reduce.
 
 **Exit criteria**
-- Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
+- The new motion gates pass, with limits set from stage 2, and fail on the renderer before it.
+- No existing lighting or denoiser gate gets a looser limit.
+- The diorama at 4K, High and scale 0.75 takes no more GPU time than before the phase (19.8 ms median).
+- The owner plays the diorama again and accepts the image (manual review gate).
+
+---
+
+## Phase 11 — Showcase Game
+
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10c), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 8b lands.
+
+**Exit criteria**
+- Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10c, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
 - Exported via Phase 10b into standalone Windows and Linux release packages and verified running end to end on both platforms outside the source tree and dev toolchain.
 - A recorded deterministic replay playthrough exercises the game end to end, passing zero-warning builds, sanitizers, both Vulkan validation passes (zero messages), the target real-time frame budget, and the **8 GB GPU memory baseline** (enforced via VMA budget).
 - Confirmed genuinely fun and playable through human playtesting, together with consolidated human visual and physical HDR display sign-off (manual review gate).

@@ -70,9 +70,8 @@ Result<void> Renderer::Impl::prepareCulling(const FrameDesc& frame) {
     o.frameWords = 0;
     for (gpu::CullItem& item : std::span(scratchCullItems).first(visCullItems)) {
         const InstanceDesc& desc = frame.instances[item.instance];
-        // One instance word, then one word per task item (kTaskMeshlets meshlet bits).
-        const std::uint32_t meshlets = meshes.get(desc.mesh)->meshletCount;
-        const std::uint32_t words = 1 + ((meshlets + gpu::kTaskMeshlets - 1) / gpu::kTaskMeshlets);
+        // gatherInstances already counted one instance word and one per task item.
+        const std::uint32_t words = item.visibility;
         VisibilityRange& range =
             o.ranges[(std::uint64_t{desc.entity} << 32U) | o.occurrences[item.instance]];
         if (range.words != words) { // new, or its mesh changed

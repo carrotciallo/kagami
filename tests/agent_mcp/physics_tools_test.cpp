@@ -12,6 +12,7 @@
 #include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace kagami::agent_mcp {
 namespace {
@@ -24,6 +25,40 @@ const runtime::Joint& jointOf(const Room& room, std::uint64_t id) {
     const auto* joint = room.world.registry().get<runtime::Joint>(runtime::entityFromPacked(id));
     REQUIRE(joint != nullptr);
     return *joint;
+}
+
+TEST_CASE("sim_step reports a physics overflow and stops at the failing tick") {
+    Room room;
+    // 270 overlapping dynamic boxes exceed the default 32,768 contact constraints.
+    std::vector<std::uint64_t> crates;
+    for (int i = 0; i < 270; ++i) {
+        const int layer = i / 90;
+        crates.push_back(room.spawnBox(std::format("crate{}", i), (i % 9) * 0.01,
+                                       ((i / 9) % 10) * 0.01, layer * 0.01, true));
+    }
+    const auto first = room.error("sim_step", R"({"ticks":3})");
+    const auto& failure = room.world.physicsError();
+    REQUIRE(failure);
+    if (failure) { // clang-tidy does not see through REQUIRE.
+        CHECK(first.contains(failure->message));
+    }
+    CHECK(Room::number(first, "tick") == 1);
+    CHECK(Room::number(first, "ticks_done") == 1);
+    CHECK_FALSE(room.world.ticking());
+
+    // The error does not block the next call: the scene can be fixed and stepped on.
+    for (const std::uint64_t id : crates) {
+        room.ok("entity_remove", std::format(R"({{"id":{}}})", id));
+    }
+    CHECK(Room::number(room.ok("sim_step", R"({"ticks":3})"), "ticks_done") == 3);
+    CHECK_FALSE(room.world.physicsError().has_value());
+}
+
+TEST_CASE("sim_step still steps a manually paused world") {
+    Room room;
+    room.world.setPaused(true);
+    CHECK(Room::number(room.ok("sim_step", R"({"ticks":2})"), "ticks_done") == 2);
+    CHECK_FALSE(room.world.ticking());
 }
 
 TEST_CASE("a filter narrows geometric queries") {

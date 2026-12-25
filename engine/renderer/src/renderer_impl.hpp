@@ -271,6 +271,8 @@ struct Renderer::Impl {
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
     std::vector<rhi::AccelerationStructureInstance> scratchTransmissiveTlasInstances;
     std::vector<gpu::MeshRecord> scratchMeshes;
+    // Persistent material CPU arrays indexed by handle; updated at the material mutations.
+    // writeScene still copies them into each slot's own scene buffer.
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::ToonRecord> scratchToonMaterials; ///< Empty without a toon key light.

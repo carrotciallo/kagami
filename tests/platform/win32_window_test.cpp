@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <ostream> // doctest prints string_view with it
@@ -340,12 +341,44 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
     ULONG STDMETHODCALLTYPE Release() override { return 1; }
     HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie cookie) override {
-        edit_(cookie);
+        try {
+            edit_(cookie);
+        } catch (...) {
+            failure_ = std::current_exception(); // A failed REQUIRE must not unwind the framework.
+        }
         return S_OK;
+    }
+    void rethrow() const {
+        if (failure_) {
+            std::rethrow_exception(failure_);
+        }
     }
 
 private:
     std::function<void(TfEditCookie)> edit_;
+    std::exception_ptr failure_;
+};
+
+/// Text services learn here that somebody else ended their composition.
+class CompositionSink final : public ITfCompositionSink {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override {
+        if (id != __uuidof(IUnknown) && id != __uuidof(ITfCompositionSink)) {
+            *object = nullptr;
+            return E_NOINTERFACE;
+        }
+        *object = static_cast<ITfCompositionSink*>(this);
+        return S_OK;
+    }
+    // Outlives the compositions of its test.
+    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition*) override {
+        ++terminated;
+        return S_OK;
+    }
+
+    int terminated = 0;
 };
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
@@ -382,8 +415,10 @@ struct TextService {
     void edit(ITfContext& context, std::function<void(TfEditCookie)> change) const {
         EditSession session(std::move(change));
         HRESULT result = E_FAIL;
-        REQUIRE(SUCCEEDED(
-            context.RequestEditSession(client, &session, TF_ES_SYNC | TF_ES_READWRITE, &result)));
+        const HRESULT requested =
+            context.RequestEditSession(client, &session, TF_ES_SYNC | TF_ES_READWRITE, &result);
+        session.rethrow();
+        REQUIRE(SUCCEEDED(requested));
         REQUIRE(SUCCEEDED(result));
     }
 
@@ -499,6 +534,7 @@ TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
         return;
     }
 
+    CompositionSink sink; // Before its users: it has to outlive them.
     ComPtr<ITfComposition> composition;
     const auto compose = [&](const wchar_t* text, LONG length) {
         service.edit(*context.Get(), [&](TfEditCookie cookie) {
@@ -507,8 +543,8 @@ TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
             ComPtr<ITfRange> range;
             REQUIRE(SUCCEEDED(
                 insert->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, &range)));
-            REQUIRE(SUCCEEDED(
-                compositions->StartComposition(cookie, range.Get(), nullptr, &composition)));
+            REQUIRE(compositions->StartComposition(cookie, range.Get(), &sink, &composition) ==
+                    S_OK);
             REQUIRE(composition);
             CHECK(SUCCEEDED(range->SetText(cookie, 0, text, length)));
         });
@@ -552,6 +588,7 @@ TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
     REQUIRE(changes.size() == 2);
     checkPreedit(changes[0], "x", 1);
     checkPreedit(changes[1], "", -1);
+    CHECK(sink.terminated == 1);
 
     // The next field starts with an empty document.
     composition.Reset();
