@@ -201,6 +201,12 @@ Result<void> SaveSlots::write(std::string_view slot, const SaveFile& save) const
     if (!validSlot(slot)) {
         return makeError(ErrorCode::InvalidArgument, std::format("'{}' is no slot", slot));
     }
+    std::error_code error;
+    std::filesystem::create_directories(directory_, error);
+    if (error) {
+        return makeError(ErrorCode::Io, std::format("cannot create the directory {}: {}",
+                                                    directory_.string(), error.message()));
+    }
     if (const auto present = readBytes(pathOf(slot))) {
         const auto parsed = parseBytes(game_, *present);
         if (parsed || parsed.error().code == ErrorCode::Unsupported) {

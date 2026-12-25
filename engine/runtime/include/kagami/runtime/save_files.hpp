@@ -45,7 +45,7 @@ struct SaveSlot {
 
 class SaveSlots {
 public:
-    /// `directory` exists.
+    /// The first write() makes `directory`.
     SaveSlots(std::filesystem::path directory, std::string game);
 
     /// A slot is [a-z0-9_-]{1,32} and no name of a Windows device. The saved game before stays as
