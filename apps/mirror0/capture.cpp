@@ -2,6 +2,7 @@
 #include "capture.hpp"
 
 #include "denoiser_dump.hpp"
+#include "physics_tick.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/log.hpp>
@@ -55,7 +56,9 @@ struct Captured {
     Result<renderer::FrameReadback> frame;
     for (std::uint32_t i = 0; i < frames; ++i) {
         if (motion.animate) {
-            world.tick();
+            if (auto ticked = app::tickChecked(world); !ticked) {
+                return std::unexpected(ticked.error());
+            }
         }
         session.setViewPose(turn(i), turn(i == 0 ? 0 : i - 1));
         const bool dumped = dump != nullptr && i + kDumpFrames >= frames;
@@ -128,6 +131,9 @@ Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
     std::optional<Result<Captured>> temporal;
     if (motion.animate && !denoiserSeed) {
         temporal = temporalFrames(nullptr);
+        if (!*temporal) {
+            return std::unexpected(temporal->error());
+        }
     }
     auto converge = captureOne(session, world, base.string() + ".converge",
                                renderer::Accumulation::Converge, convergeFrames, {}, nullptr);

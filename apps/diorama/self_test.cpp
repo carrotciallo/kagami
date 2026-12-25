@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "self_test.hpp"
 
+#include "physics_tick.hpp"
+
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/audio_player.hpp>
@@ -51,7 +53,9 @@ constexpr std::size_t kSamplesPerTick = std::size_t{2} * 48'000 / runtime::World
     updateLevel(game, kLoadAtOnce);
     for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
         applyInput(game, 0);
-        game.world->tick();
+        if (auto ticked = app::tickChecked(*game.world); !ticked) {
+            return ticked;
+        }
         updateLevel(game, kLoadAtOnce);
         const auto readbacks =
             tick == ticks ? renderer::Readback::Display : renderer::Readback::None;

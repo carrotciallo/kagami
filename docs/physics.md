@@ -69,6 +69,9 @@ of `clamp(1 KiB * maxBodies, 1 MiB, 128 MiB)` with malloc fallback on transient 
 overflows the body-pair, contact-constraint or manifold cache, `physics::World::step` returns an
 error instead of aborting; `runtime::World` pauses simulation (`paused_ = true`) and records
 `World::physicsError()` so dropped contacts cannot break multi-threaded determinism (Charter §4).
+Diorama keeps a separate physics stop from its menu pause, returns to the title without saving the
+failed state, and resumes only after a successful new game or load. Unattended Diorama and animated
+Mirror-0 runs return the first physics error before rendering the failed tick.
 
 ### 2.2 Collision groups
 
