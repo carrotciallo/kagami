@@ -10,6 +10,7 @@ import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/light_mix.slang";
 import "common/lights.slang";
+import "common/mirror_lights.slang";
 import "common/random.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
@@ -26,9 +27,11 @@ static const float kNeeRouletteExposed = 0.05;
 // heuristic. `geometric` is the geometric normal on the viewer's side; with `vertexScale` it offsets
 // the shadow ray (offsetRayOrigin). Light from behind it reaches only a diffuse transmitter (§3.1).
 // The sample is drawn from `mix` and teaches its `cell` (common/light_mix.slang; kNoMixCell: none).
+// `mirrorSide`: the light a flat mirror reflects of the directional lights is left to the NEE of the
+// vertex before (common/mirror_lights.slang).
 float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float vertexScale, float3 geometric,
                     float3 n, float3 v, BsdfLobes lobes, inout Random random, bool interfaceOnly = false,
-                    float specularShare = 0.0)
+                    float specularShare = 0.0, bool mirrorSide = false)
 {
     uint kind;
     float pick = random.next();
@@ -36,7 +39,7 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     uint group = pick < mix.directional ? 0 : pick < mix.directional + mix.sky ? 1 : 2;
     float share = group == 0 ? mix.directional : group == 1 ? mix.sky : mix.finite;
     bool behind = dot(ls.direction, geometric) <= 0.0;
-    if (!ls.valid || (behind && !transmitsDiffuse(lobes)))
+    if (!ls.valid || (behind && !transmitsDiffuse(lobes)) || (mirrorSide && ls.directional))
     {
         learnMix(frame, cell, group, 0.0, 0.0);
         return float3(0.0);
@@ -72,10 +75,10 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     // Interface NEE stops at further glass (§9.5); only opaque vertices see through it.
     if (interfaceOnly)
     {
-        return segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive)
+        return segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive, ls.mirrorLight)
                    ? contribution : float3(0.0);
     }
-    float3 transmittance = shadowTransmittance(frame, origin, ray.xyz, ray.w);
+    float3 transmittance = shadowTransmittance(frame, origin, ray.xyz, ray.w, ls.mirrorLight);
     learnMix(frame, cell, group, unshadowed * share * luminance(transmittance), unshadowed * share);
     return contribution * transmittance;
 }
