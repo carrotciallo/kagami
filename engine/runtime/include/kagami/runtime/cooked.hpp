@@ -766,7 +766,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] LightProfil
 /// Header of a .kenv; gpu::kEnvironmentTableWidth x gpu::kEnvironmentTableHeight floats follow, rows from the zenith and columns as in the image: the mean luminance of a cell times its solid angle.
 struct EnvironmentHeader {
     Guid image{}; ///< The equirectangular BC6H .ktx2, linear Rec.709.
-    float radianceScale{}; ///< The source's radiance per unit of the image: above 1 when its peak is beyond the largest half.
+    float radianceScale{}; ///< The source's radiance per unit of the image, whose peak is the largest half.
     std::uint32_t padding{};
 };
 

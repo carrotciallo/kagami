@@ -47,8 +47,9 @@ TEST_CASE("the table of a uniform environment is its radiance times solid angle"
     REQUIRE(map.has_value());
     const std::vector<float>& weights = map->environment.weights;
     REQUIRE(weights.size() == std::size_t{kColumns} * kRows);
-    CHECK(map->environment.radianceScale == 1.0F);
-    CHECK(sumOf(weights) == doctest::Approx(1.99609375 * 4.0 * std::numbers::pi).epsilon(1e-4));
+    CHECK(map->environment.radianceScale == doctest::Approx(1.99609375 / 65504.0));
+    CHECK(sumOf(weights) * map->environment.radianceScale ==
+          doctest::Approx(1.99609375 * 4.0 * std::numbers::pi).epsilon(1e-4));
     // Every cell of a row covers the same solid angle; the poles cover the least.
     CHECK(weights[0] == weights[kColumns - 1]);
     CHECK(weights[0] < 0.01F * weights[std::size_t{kRows / 2} * kColumns]);
@@ -77,7 +78,7 @@ TEST_CASE("the table follows a small sun across the seam of the image") {
     CHECK(std::ranges::count_if(weights, [](float weight) { return weight > 0.0F; }) == 4);
 }
 
-TEST_CASE("radiance beyond the half range scales the image instead of clipping it") {
+TEST_CASE("the image is scaled to end at the largest half") {
     const auto map = cooker::cookEnvironment(
         hdrOf(64, 32, [](int x, int y) { return x == 20 && y == 10 ? 261632.0F : 7.984375F; }),
         nullptr);

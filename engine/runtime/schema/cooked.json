@@ -224,7 +224,7 @@
     {"name": "EnvironmentHeader", "doc": "Header of a .kenv; gpu::kEnvironmentTableWidth x gpu::kEnvironmentTableHeight floats follow, rows from the zenith and columns as in the image: the mean luminance of a cell times its solid angle.",
      "fields": [
       {"name": "image", "type": "guid", "doc": "The equirectangular BC6H .ktx2, linear Rec.709."},
-      {"name": "radianceScale", "type": "float", "doc": "The source's radiance per unit of the image: above 1 when its peak is beyond the largest half."}
+      {"name": "radianceScale", "type": "float", "doc": "The source's radiance per unit of the image, whose peak is the largest half."}
     ]},
     {"name": "ColliderHeader", "doc": "Header of a .kcol (docs/physics.md §3.2); materialCount GUIDs of physics materials follow (null: the friction and restitution of the body), then the shape stream of physics::CookedCollider.",
      "fields": [

@@ -229,7 +229,7 @@ TEST_CASE("an environment map with a small sun: the real-time path against the r
     frame.accumulation = Accumulation::Temporal;
     const auto realtime = flipOf(64);
     MESSAGE("real-time: mean FLIP " << realtime);
-    CHECK(realtime <= 0.05F);
+    CHECK(realtime <= 0.035F);
 }
 
 } // namespace kagami::test
