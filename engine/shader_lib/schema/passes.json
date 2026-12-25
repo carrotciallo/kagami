@@ -1129,7 +1129,7 @@
         {
           "name": "motion",
           "type": "uint32",
-          "doc": "Rg32Float, pixels."
+          "doc": "Rg32Float, pixels; mirrors get the motion of the image they show (written)."
         },
         {
           "name": "guide",
@@ -1208,6 +1208,16 @@
           "name": "imageMotion",
           "type": "uint32",
           "doc": "SpecTraceParams::imageMotion (read)."
+        },
+        {
+          "name": "diffuseAlbedo",
+          "type": "uint32",
+          "doc": "SignalSlots::diffuseAlbedo (read)."
+        },
+        {
+          "name": "specularAlbedo",
+          "type": "uint32",
+          "doc": "SignalSlots::specularAlbedo (read)."
         }
       ]
     },

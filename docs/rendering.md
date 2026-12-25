@@ -1418,7 +1418,9 @@ from cancelling two rounded values.
        writes the displacement of the hit since the previous frame, reflected across the mirror, to
        `image_motion` (Rgba16Float), and the reprojection adds it, times the magnification `image / hd` of
        a convex mirror. Without it a moving object kept its hit distance, passed the test above and
-       blurred its own image over six frames (#317). Wider lobes take no such motion.
+       blurred its own image over six frames (#317). Wider lobes take no such motion. Stripes that
+       slide past a mirror by a fifth of their width per frame keep 1.00 of their contrast instead of
+       0.82, and 0.95 instead of 0.71 under TAAU (§7.2). It costs nothing measurable on an NVIDIA L4.
      - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
        otherwise `clamp(0.5 · radius / travel, 4, 64)`, the frames in which the virtual point
        drifts half a footprint against the surface. `travel` is its motion in pixels and `radius`
@@ -1797,6 +1799,10 @@ How the jittered and unjittered matrices are used:
    (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
+   - Where a mirror's specular albedo exceeds its diffuse one, `dn_temporal` replaces `motion` with that
+     of the image (§6.2), as `translucent_temporal` does behind refracting surfaces (2026-12-26). FSR,
+     motion blur and frame generation read the same motion. When a vendor's upscaler denoises,
+     `dn_temporal` does not run and the motion stays that of the mirror.
 3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8.
 4. **Blend**:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
