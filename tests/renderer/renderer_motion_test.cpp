@@ -249,8 +249,8 @@ TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
             double high = now[i];
             bool floor = true;
             for (std::size_t k = 0; k < 25 && floor; ++k) {
-                const std::size_t j =
-                    i + ((k / 5) * kGateExtent.width) + (k % 5) - (2 * kGateExtent.width) - 2;
+                const std::size_t j = i + ((k / 5) * kGateExtent.width) + (k % 5) -
+                                      (std::size_t{2} * kGateExtent.width) - 2;
                 floor = ids[j] == kFloor;
                 low = std::min(low, now[j]);
                 high = std::max(high, now[j]);
