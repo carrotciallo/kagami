@@ -1075,10 +1075,18 @@ only further bounces from the cache.
   diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
   almost never lands in a 0.15-roughness floor's lobe, so the floor a mirror sphere reflects in
   `gallery_night` stayed black in Temporal.
-- The sky takes the same weights where such a ray misses (2026-12-26). No sky sample lands in the lobe
-  of a mirror, so GI rays that met one lost the sky it reflects: the shade in front of a mirror wall
-  had 68 % of its light, and has 100 % now ("a mirror sends the sky into its shade"). The sun stays with
-  NEE: its reflection by a mirror is a caustic, which Temporal leaves out (#317).
+- The sky takes the same weights where such a ray misses (2026-12-26, `reflectedEmitters`). No sky
+  sample lands in the lobe of a mirror, so paths that met one lost the sky it reflects: the shade in
+  front of a mirror wall had 68 % of its light, and has 100 % now ("a mirror sends the sky into its
+  shade"), and metal balls were black in each other's reflections. `cache_update`, `fog_inject` and the
+  particles collect both kinds of emitters too. SDR RMSE of 16×16 block means against 1024-frame
+  Converge, at 64 frames: `gallery_metals` 2.29 → 1.11, `gallery_animation` 5.25 → 2.51,
+  `gallery_sunset` 1.00 → 0.82, `gallery_night` 4.17 → 4.13. The first vertex seen through or by a
+  translucent surface keeps its RIS sample at weight 1 and collects none. The sun stays with NEE: its
+  reflection by a mirror is a caustic, which Temporal leaves out (#317).
+- In `gallery_animation` the shade in front of the mirror still has 0.83 of its light while the foxes
+  move, against 0.99 with still ones. Without antilag it was a tenth brighter (measured before this
+  change), so its clamp of short, noisy histories is most of the gap.
 
 **Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
 history reset started dark, while the cache's unbounded fixed point eventually passed the
@@ -3167,8 +3175,8 @@ not fail on these. They stay open as issues:
 - #184, resolved by the three-signal denoiser (measured 2026-12-23): short bright dashes along
   Mirror-0's ceiling–wall creases. A smooth +1.5 % offset remains on the crease rows.
 - #219: the mottling on the anisotropic spheres (view 6) and the blotches at mirror hits
-  (`gallery_sunset`) are gone. Mirror hits still read darker than Converge near the floor contact
-  (57 against 66 SDR).
+  (`gallery_sunset`) are gone. Mirror hits near the floor contact read up to 9 SDR levels under
+  Converge because the paths lost the sky that mirrors reflect; since 2026-12-26 they are within 1.4 (§5.1).
 - #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
   These belong to Phase 10a hardware parity.
   Rays that left a ray hit on a large triangle could meet it again on NVIDIA: a mirror showed the 1 km
