@@ -28,12 +28,16 @@ TEST_CASE("a cooked environment map lights the frame and follows its re-cook") {
     const Guid sky = deriveGuid(Guid{}, "environment-map-sky");
     const Guid scene = deriveGuid(Guid{}, "environment-map-scene");
     std::filesystem::create_directories(source);
-    const auto writeSky = [&](float radiance) {
-        unwrap(platform::writeFileAtomic(source / "sky.hdr",
-                                         hdrOf(64, 32, [radiance](int, int) { return radiance; })),
-               "writeFileAtomic");
+    // Uniform but for the zenith, which the camera does not see. The cooked image ends at the
+    // largest half, so only another ratio of the two makes another image.
+    const auto writeSky = [&](float radiance, float zenith) {
+        unwrap(
+            platform::writeFileAtomic(
+                source / "sky.hdr",
+                hdrOf(64, 32, [=](int x, int y) { return x == 0 && y == 0 ? zenith : radiance; })),
+            "writeFileAtomic");
     };
-    writeSky(2.0F);
+    writeSky(2.0F, 2.0F);
     writeText(source / "sky.hdr.meta.json",
               std::format(R"({{"guid": "{}", "role": "environment"}})", toString(sky)));
     writeText(source / "sky.scene.json",
@@ -63,7 +67,7 @@ TEST_CASE("a cooked environment map lights the frame and follows its re-cook") {
     };
     CHECK(background() == doctest::Approx(6.0).epsilon(0.02));
 
-    writeSky(4.0F);
+    writeSky(4.0F, 8.0F);
     CHECK(cook(source, out).misses == 1);
     const std::filesystem::path manifest = out / "manifest.bin";
     std::filesystem::last_write_time(manifest, std::filesystem::last_write_time(manifest) +
