@@ -12,6 +12,7 @@
 
 import "kagami/shader_lib/scene.slang";
 import "common/color.slang";
+import "common/mirror_lights.slang";
 import "common/sampling.slang";
 import "kagami/shader_lib/bindless.slang";
 
@@ -22,7 +23,22 @@ struct LightSample
     float3 value;     // Incident radiance over the solid-angle pdf (irradiance for delta lights).
     float pdf;        // Solid-angle pdf; 0 marks a delta light.
     bool valid;
+    bool directional; // Of a directional light, directly or in mirrors.
+    uint mirrorLight; // mirrorLights[] index, or kNoMirrorLight; `distance` then ends at the first mirror.
 };
+
+LightSample noLightSample()
+{
+    LightSample s;
+    s.direction = float3(0.0, 0.0, 1.0);
+    s.distance = 0.0;
+    s.value = float3(0.0);
+    s.pdf = 0.0;
+    s.valid = false;
+    s.directional = false;
+    s.mirrorLight = kNoMirrorLight;
+    return s;
+}
 
 float spotFalloff(LightRecord light, float3 fromLight)
 {
@@ -121,6 +137,13 @@ float3 diskRadiance(LightRecord light, float cosAngle)
     return light.color * light.intensity * l0 * pow(float3(mu), kLimbDarkening);
 }
 
+// Turns a uniform number into the first one of sampleLight, so that a disk's directions follow its
+// luminance, by the green channel's profile, instead of being uniform over it.
+float diskImportance(float u)
+{
+    return 1.0 - pow(u, 2.0 / (kLimbDarkening.g + 2.0));
+}
+
 // 1 - cos(R) of a directional light's disk, stable for small R.
 float diskCapHeight(LightRecord light)
 {
@@ -146,14 +169,10 @@ float rectArea(LightRecord light)
 // One sample of `light` seen from `p`; `u` is uniform in [0, 1)^2 (ignored by delta lights).
 LightSample sampleLight(LightRecord light, float3 p, float2 u)
 {
-    LightSample s;
-    s.direction = float3(0.0, 0.0, 1.0);
-    s.distance = 0.0;
-    s.value = float3(0.0);
-    s.pdf = 0.0;
-    s.valid = false;
+    LightSample s = noLightSample();
     if (light.type == kLightDirectional)
     {
+        s.directional = true;
         s.distance = 1e30;
         s.valid = true;
         if (light.radius <= 0.0)
@@ -220,6 +239,21 @@ LightSample sampleLight(LightRecord light, float3 p, float2 u)
     // Stop short of the emitter's own surface (its light proxy).
     s.distance = distance * 0.999;
     s.valid = true;
+    return s;
+}
+
+// One sample of mirrorLights[index] seen from `p`, as sampleLight; none beside the mirrors. BSDF rays do not
+// take part (common/mirror_lights.slang isMirrorSide): its pdf is 0.
+LightSample sampleMirrorLight(FrameConstants* frame, uint index, float3 p, float2 u)
+{
+    MirrorLight m = frame.mirrorLights[index];
+    LightSample s = sampleLight(mirroredLight(frame, m), p, u);
+    float distance;
+    float total;
+    s.valid = reachesMirrorLight(frame, m, p, s.direction, 0.0, distance, total);
+    s.distance = distance * 0.999;
+    s.pdf = 0.0;
+    s.mirrorLight = index;
     return s;
 }
 
