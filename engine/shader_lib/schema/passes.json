@@ -1225,7 +1225,7 @@
         {
           "name": "ageIn",
           "type": "uint32",
-          "doc": "R8Unorm: the previous frame's dynamic-lighting age, 1 when marked and falling to 0 over kDynamicFrames."
+          "doc": "R8Unorm: the previous frame's ages of dynamic light (shaders/common/signals.slang packAges)."
         },
         {
           "name": "ageOut",

@@ -458,8 +458,8 @@ lights and the sky are sampled apart from them (step 6).
      frame 64: 2.5 → 10.3).
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
-   - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's dynamic age
-     (`dn_dynamic`, §6.2) is above 0: a history that found its light occluded by a moving instance
+   - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's age of
+     dynamic direct light (`dn_dynamic`, §6.2) is above 0: a history that found its light occluded by a moving instance
      otherwise diluted the light it uncovers for 20 frames, a dark trail behind the shadow. The cap
      follows the age of earlier frames, not this sample's own occlusion, which biased penumbrae
      bright.
@@ -1448,8 +1448,12 @@ from cancelling two rounded values.
        emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
        that a moving instance blocks: with several lights the blocked winner is dropped there and
        another light wins, whose own ray says nothing (2026-12-23). `dn_dynamic` turns the marks of each 3×3
-       neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
-       history. Where the age is above 0:
+       neighborhood into two ages, that of the marks of DI and that of GI rays, which fall from 8 to
+       0 frames through the reprojected history. Direct light follows the first alone; what changes it
+       also changes the light it reflects, so the other two signals follow both (2026-12-26, #442).
+       With one age, any mover that GI rays found cut the history of direct light all around it, and the
+       still penumbrae there showed the noise of two frames (D-d: RMS error in them 6.2 → 4.2 % of the
+       lit floor). Where the age is above 0:
        - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
          takes its variance from the 3×3 pixels too, as the moments still hold the light from
@@ -1687,6 +1691,7 @@ reuse or the residual warm-up lag in indirect light.
 | **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains |
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
 | **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
+| **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
