@@ -46,8 +46,7 @@ std::vector<std::byte> writeManifest(const Manifest& manifest) {
         cooked::write(out, entry);
     }
     for (const Guid& guid : manifest.dependencies) {
-        out.u64(guid.high);
-        out.u64(guid.low);
+        out.guid(guid);
     }
     return out.take();
 }
@@ -77,8 +76,7 @@ Result<Manifest> readManifest(std::span<const std::byte> bytes) {
     }
     manifest.dependencies.resize(dependencyCount);
     for (Guid& guid : manifest.dependencies) {
-        guid.high = in.u64();
-        guid.low = in.u64();
+        guid = in.guid();
     }
     if (!in.ok() || in.remaining() != 0) {
         return corrupt();

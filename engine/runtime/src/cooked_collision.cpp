@@ -32,8 +32,7 @@ std::vector<std::byte> writeCookedCollider(const CookedColliderFile& collider) {
                            .format = physics::colliderFormat(),
                            .materialCount = static_cast<std::uint32_t>(collider.materials.size())});
     for (const Guid& guid : collider.materials) {
-        out.u64(guid.high);
-        out.u64(guid.low);
+        out.guid(guid);
     }
     out.bytes(collider.stream);
     return out.take();
@@ -56,8 +55,7 @@ Result<CookedColliderFile> readCookedCollider(std::span<const std::byte> bytes) 
     CookedColliderFile out;
     out.materials.resize(header.materialCount);
     for (Guid& guid : out.materials) {
-        guid.high = in.u64();
-        guid.low = in.u64();
+        guid = in.guid();
     }
     const std::span<const std::byte> stream = in.bytes(in.remaining());
     if (!in.ok()) {

@@ -5,6 +5,10 @@
 // serializers (tools/schemac) call these field by field. The reader is sticky: an overrun
 // returns zeros from then on and ok() turns false, so callers check once at the end.
 
+#include <kagami/core/guid.hpp>
+#include <kagami/core/hash.hpp>
+#include <kagami/core/math.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -31,6 +35,24 @@ public:
     void string(std::string_view text) {
         u32(static_cast<std::uint32_t>(text.size()));
         bytes(std::as_bytes(std::span(text.data(), text.size())));
+    }
+    void guid(const Guid& value) {
+        u64(value.high);
+        u64(value.low);
+    }
+    void hash128(const Hash128& value) {
+        u64(value.high);
+        u64(value.low);
+    }
+    void vec3(const Vec3& value) {
+        f32(value.x);
+        f32(value.y);
+        f32(value.z);
+    }
+    void vec3d(const Vec3d& value) {
+        f64(value.x);
+        f64(value.y);
+        f64(value.z);
     }
 
     [[nodiscard]] std::span<const std::byte> view() const noexcept { return bytes_; }
@@ -75,6 +97,28 @@ public:
     std::string_view string() noexcept {
         const std::span<const std::byte> text = bytes(u32());
         return {reinterpret_cast<const char*>(text.data()), text.size()}; // NOLINT: UTF-8 bytes
+    }
+    Guid guid() noexcept {
+        const std::uint64_t high = u64();
+        const std::uint64_t low = u64();
+        return ok_ ? Guid{.high = high, .low = low} : Guid{};
+    }
+    Hash128 hash128() noexcept {
+        const std::uint64_t high = u64();
+        const std::uint64_t low = u64();
+        return ok_ ? Hash128{.high = high, .low = low} : Hash128{};
+    }
+    Vec3 vec3() noexcept {
+        const float x = f32();
+        const float y = f32();
+        const float z = f32();
+        return ok_ ? Vec3{.x = x, .y = y, .z = z} : Vec3{};
+    }
+    Vec3d vec3d() noexcept {
+        const double x = f64();
+        const double y = f64();
+        const double z = f64();
+        return ok_ ? Vec3d{.x = x, .y = y, .z = z} : Vec3d{};
     }
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
