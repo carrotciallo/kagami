@@ -136,10 +136,6 @@ constexpr float kPriorityDecay = 0.98F;
 
 } // namespace
 
-float orthographicDistance(const CameraDesc& camera) {
-    return camera.orthographicHeight / (2.0F * std::tan(0.5F * equivalentFov(camera)));
-}
-
 Renderer::Impl::RtView Renderer::Impl::rtView(const FrameDesc& frame) const {
     // The allocated extent, so that dynamic resolution never changes a tier. The reference
     // rasterizes and traces LOD0.

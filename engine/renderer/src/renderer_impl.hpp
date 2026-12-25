@@ -36,6 +36,10 @@ namespace kagami::renderer {
 /// Meters; 0 for a perspective view.
 [[nodiscard]] float orthographicDistance(const CameraDesc& camera);
 
+[[nodiscard]] Mat4 viewProjection(const CameraDesc& camera, const Vec3d& origin, float aspect);
+/// Inverse of the camera-at-origin view-projection: inverse(view) * inverse(projection).
+[[nodiscard]] Mat4 inverseViewProjection(const CameraDesc& camera, float aspect);
+
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
     rg::BufferId scene;
