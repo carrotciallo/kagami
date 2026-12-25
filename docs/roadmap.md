@@ -522,6 +522,8 @@ A prototype samples every directional light and the sky once per frame, adds the
 - The diorama at 4K, High and scale 0.75 takes no more GPU time than before the phase (19.8 ms median).
 - The owner plays the diorama again and accepts the image (manual review gate).
 
+**Outcome (2026-12-25 — complete)**: gate D-d and the wall test pass, no existing gate got a looser limit, and the frame takes 19.4 ms against the limit of 19.8 ms. The owner played the packaged diorama at 4K and accepted the image as much better. A faint impression of noise that grows with motion remains and is left for later ([#442](https://github.com/carrotciallo/kagami/issues/442)), as are the weak lamp shadows in the study.
+
 ---
 
 ## Phase 11 — Showcase Game
