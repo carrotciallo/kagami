@@ -91,8 +91,6 @@ inline constexpr std::uint32_t kTlasMaskAlphaBlend = 1U << 2U;
 inline constexpr std::uint32_t kTlasMaskSubsurface = 1U << 3U;
 /// Instances whose material has kMaterialThroughHair, on top of kTlasMaskOpaque: toon hair in front of them shows them (docs/rendering.md §4.6).
 inline constexpr std::uint32_t kTlasMaskThroughHair = 1U << 4U;
-/// Instance mask of shadow rays: kTlasMaskOpaque | kTlasMaskTransmissive.
-inline constexpr std::uint32_t kRayMaskShadow = 3U;
 /// Instance mask of primary-equivalent and reflection rays.
 inline constexpr std::uint32_t kRayMaskAll = 255U;
 /// BSDF LUT resolution along cos(theta_v) and perceptual roughness.
@@ -686,13 +684,13 @@ struct FrameConstants {
     std::uint32_t frameIndex;
     std::uint32_t flags;
     std::uint32_t linearSampler;
-    std::uint32_t taskCount;
     std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus the emissive instances.
     std::uint32_t directionalCount; ///< lights[0, directionalCount) are the directional lights.
     float directionalProbability; ///< Light selection (docs/rendering.md §4.1): one directional light, uniformly.
     float skyProbability; ///< Light selection: the sky.
     float finiteProbability; ///< Light selection: the alias table; the three sum to 1 (or 0 without emitters).
     Float3 prevOriginDelta; ///< Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions.
+    std::uint32_t padding0;
     DeviceAddress radianceCache; ///< CacheSlot[kCacheSlots].
     DeviceAddress lightMix; ///< uint[kLightMixCells] (common/light_mix.slang), at the end of the radiance cache's buffer.
     std::int32_t cacheCellX; ///< Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double, modulo 2^32 (bit pattern).
@@ -714,11 +712,11 @@ struct FrameConstants {
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
     std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5).
     std::uint32_t rayLightCount; ///< Number of non-delta analytic lights that BSDF rays can hit.
-    std::uint32_t padding0;
+    std::uint32_t padding1;
     DeviceAddress rayLights; ///< Original lights[] indices of the ray-hittable analytic lights, in order.
     Float4 eye; ///< Homogeneous camera position: (0, 0, 0, 1), or for an orthographic view the unit direction towards the camera and 0 (docs/orthographic.md).
     float orthographicDistance; ///< Orthographic views: the distance at which a perspective view of 1 radian has the same pixel size.
-    std::uint32_t padding1;
+    std::uint32_t padding2;
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
@@ -752,13 +750,13 @@ static_assert(offsetof(FrameConstants, tlasTransmissive) == 420);
 static_assert(offsetof(FrameConstants, frameIndex) == 424);
 static_assert(offsetof(FrameConstants, flags) == 428);
 static_assert(offsetof(FrameConstants, linearSampler) == 432);
-static_assert(offsetof(FrameConstants, taskCount) == 436);
-static_assert(offsetof(FrameConstants, emitterCount) == 440);
-static_assert(offsetof(FrameConstants, directionalCount) == 444);
-static_assert(offsetof(FrameConstants, directionalProbability) == 448);
-static_assert(offsetof(FrameConstants, skyProbability) == 452);
-static_assert(offsetof(FrameConstants, finiteProbability) == 456);
-static_assert(offsetof(FrameConstants, prevOriginDelta) == 460);
+static_assert(offsetof(FrameConstants, emitterCount) == 436);
+static_assert(offsetof(FrameConstants, directionalCount) == 440);
+static_assert(offsetof(FrameConstants, directionalProbability) == 444);
+static_assert(offsetof(FrameConstants, skyProbability) == 448);
+static_assert(offsetof(FrameConstants, finiteProbability) == 452);
+static_assert(offsetof(FrameConstants, prevOriginDelta) == 456);
+static_assert(offsetof(FrameConstants, padding0) == 468);
 static_assert(offsetof(FrameConstants, radianceCache) == 472);
 static_assert(offsetof(FrameConstants, lightMix) == 480);
 static_assert(offsetof(FrameConstants, cacheCellX) == 488);
@@ -780,11 +778,11 @@ static_assert(offsetof(FrameConstants, fogSampler) == 580);
 static_assert(offsetof(FrameConstants, fogSourceDirection) == 584);
 static_assert(offsetof(FrameConstants, fogSourceIndirect) == 588);
 static_assert(offsetof(FrameConstants, rayLightCount) == 592);
-static_assert(offsetof(FrameConstants, padding0) == 596);
+static_assert(offsetof(FrameConstants, padding1) == 596);
 static_assert(offsetof(FrameConstants, rayLights) == 600);
 static_assert(offsetof(FrameConstants, eye) == 608);
 static_assert(offsetof(FrameConstants, orthographicDistance) == 624);
-static_assert(offsetof(FrameConstants, padding1) == 628);
+static_assert(offsetof(FrameConstants, padding2) == 628);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1116,13 +1114,13 @@ inline constexpr std::array<reflect::FieldInfo, 62> kFrameConstantsFields{{
     {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 424, .size = 4, .count = 0},
     {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 428, .size = 4, .count = 0},
     {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 432, .size = 4, .count = 0},
-    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 436, .size = 4, .count = 0},
-    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 440, .size = 4, .count = 0},
-    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 444, .size = 4, .count = 0},
-    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 448, .size = 4, .count = 0},
-    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 452, .size = 4, .count = 0},
-    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 456, .size = 4, .count = 0},
-    {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 460, .size = 12, .count = 0},
+    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 436, .size = 4, .count = 0},
+    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 440, .size = 4, .count = 0},
+    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 444, .size = 4, .count = 0},
+    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 448, .size = 4, .count = 0},
+    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 452, .size = 4, .count = 0},
+    {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 456, .size = 12, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 468, .size = 4, .count = 0},
     {.name = "radianceCache", .kind = reflect::FieldKind::Address, .offset = 472, .size = 8, .count = 0},
     {.name = "lightMix", .kind = reflect::FieldKind::Address, .offset = 480, .size = 8, .count = 0},
     {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 488, .size = 4, .count = 0},
@@ -1144,11 +1142,11 @@ inline constexpr std::array<reflect::FieldInfo, 62> kFrameConstantsFields{{
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 584, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 588, .size = 4, .count = 0},
     {.name = "rayLightCount", .kind = reflect::FieldKind::UInt32, .offset = 592, .size = 4, .count = 0},
-    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
     {.name = "rayLights", .kind = reflect::FieldKind::Address, .offset = 600, .size = 8, .count = 0},
     {.name = "eye", .kind = reflect::FieldKind::Float4, .offset = 608, .size = 16, .count = 0},
     {.name = "orthographicDistance", .kind = reflect::FieldKind::Float, .offset = 624, .size = 4, .count = 0},
-    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 628, .size = 4, .count = 0},
+    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 628, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 632, .alignment = 8, .fields = kFrameConstantsFields};
 

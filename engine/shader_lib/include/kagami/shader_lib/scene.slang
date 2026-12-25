@@ -40,7 +40,6 @@ static const uint kTlasMaskTransmissive = 1u << 1;
 static const uint kTlasMaskAlphaBlend = 1u << 2;
 static const uint kTlasMaskSubsurface = 1u << 3;
 static const uint kTlasMaskThroughHair = 1u << 4;
-static const uint kRayMaskShadow = 3u;
 static const uint kRayMaskAll = 255u;
 static const uint kBsdfLutSize = 32u;
 static const uint kBsdfLutIorCount = 16u;
@@ -366,13 +365,13 @@ struct FrameConstants
     uint frameIndex;
     uint flags;
     uint linearSampler;
-    uint taskCount;
     uint emitterCount;
     uint directionalCount;
     float directionalProbability;
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
+    uint padding0;
     CacheSlot* radianceCache;
     uint* lightMix;
     int cacheCellX;
@@ -394,11 +393,11 @@ struct FrameConstants
     uint fogSourceDirection;
     uint fogSourceIndirect;
     uint rayLightCount;
-    uint padding0;
+    uint padding1;
     uint* rayLights;
     float4 eye;
     float orthographicDistance;
-    uint padding1;
+    uint padding2;
 };
 
 struct PickResult
