@@ -148,6 +148,29 @@ TEST_CASE("what stands between the sun and a mirror darkens its image") {
     }
 }
 
+TEST_CASE("the light of a mirror leaves with it") {
+    // Temporal, 8 frames after the mirror turned by 15 degrees in one: no ray from where its light
+    // was meets anything that moved, and the histories kept 48 % of it.
+    const RendererFixture f;
+    MirrorScene scene(f, false);
+    const double expected = kIlluminance * 0.8 * kAlbedo / std::numbers::pi * reflectance();
+    renderer::FrameDesc frame = scene.frame(renderer::Accumulation::Temporal);
+    const renderer::FrameTarget target{.extent = kViewExtent,
+                                       .readbacks = renderer::Readback::Radiance};
+    CHECK(centerRadiance(f.render(frame, target, 64), 16) > 0.95 * expected);
+    scene.instances[0].current.rotation =
+        quatFromAxisAngle({0.0F, 0.0F, 1.0F}, 15.0F * kPi / 180.0F);
+    for (std::uint32_t i = 64; i < 72; ++i) {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        frame.frameIndex = i;
+        unwrap(f.renderer->renderFrame(frame, target), "renderFrame");
+        scene.instances[0].previous = scene.instances[0].current;
+    }
+    const double left = centerRadiance(value(f.renderer->readback(), "readback"), 16) / expected;
+    MESSAGE("left of the light " << left);
+    CHECK(left < 0.02);
+}
+
 TEST_CASE("mirrors need a rectangle of smooth metal") {
     const RendererFixture f;
     MirrorScene scene(f, false);

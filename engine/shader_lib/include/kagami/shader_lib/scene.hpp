@@ -761,14 +761,16 @@ struct FrameConstants {
     Float4 eye; ///< Homogeneous camera position: (0, 0, 0, 1), or for an orthographic view the unit direction towards the camera and 0 (docs/orthographic.md).
     float orthographicDistance; ///< Orthographic views: the distance at which a perspective view of 1 radian has the same pixel size.
     std::uint32_t padding1;
-    DeviceAddress mirrors; ///< MirrorRecord[mirrorCount]
-    DeviceAddress mirrorLights; ///< MirrorLight[mirrorLightCount]
+    DeviceAddress mirrors; ///< MirrorRecord[mirrorCount], then those of the previous frame.
+    DeviceAddress mirrorLights; ///< MirrorLight[mirrorLightCount], then the formerMirrorLightCount of the previous frame.
     std::uint32_t mirrorCount; ///< At most kMaxMirrors.
     std::uint32_t mirrorLightCount; ///< At most kMaxMirrorLights.
+    std::uint32_t formerMirrorLightCount; ///< Mirror lights of the previous frame, for the marks of the denoiser; 0 while no mirror and no light changes.
+    std::uint32_t padding2;
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 656 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 664 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -835,6 +837,8 @@ static_assert(offsetof(FrameConstants, mirrors) == 632);
 static_assert(offsetof(FrameConstants, mirrorLights) == 640);
 static_assert(offsetof(FrameConstants, mirrorCount) == 648);
 static_assert(offsetof(FrameConstants, mirrorLightCount) == 652);
+static_assert(offsetof(FrameConstants, formerMirrorLightCount) == 656);
+static_assert(offsetof(FrameConstants, padding2) == 660);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1155,7 +1159,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 66> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 68> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1222,8 +1226,10 @@ inline constexpr std::array<reflect::FieldInfo, 66> kFrameConstantsFields{{
     {.name = "mirrorLights", .kind = reflect::FieldKind::Address, .offset = 640, .size = 8, .count = 0},
     {.name = "mirrorCount", .kind = reflect::FieldKind::UInt32, .offset = 648, .size = 4, .count = 0},
     {.name = "mirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 652, .size = 4, .count = 0},
+    {.name = "formerMirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 656, .size = 4, .count = 0},
+    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 660, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 656, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 664, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

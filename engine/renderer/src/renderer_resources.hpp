@@ -491,6 +491,13 @@ struct HistoryBuffer {
     bool written = false;
 };
 
+/// The mirror lights of the previous frame (mirror_lights.cpp), relative to its camera at `origin`.
+struct MirrorHistory {
+    std::vector<gpu::MirrorRecord> mirrors;
+    std::vector<gpu::MirrorLight> lights;
+    Vec3d origin;
+};
+
 /// Host-visible per-frame-slot buffers (Charter §6.1: one set per frame in flight).
 struct FrameSlot {
     rhi::BufferHandle scene; ///< FrameConstants, records, cull items, TLAS instances.

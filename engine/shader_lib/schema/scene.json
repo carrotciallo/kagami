@@ -433,10 +433,11 @@
       {"name": "rayLights", "type": "address", "pointee": "uint", "doc": "Original lights[] indices of the ray-hittable analytic lights, in order."},
       {"name": "eye", "type": "float4", "doc": "Homogeneous camera position: (0, 0, 0, 1), or for an orthographic view the unit direction towards the camera and 0 (docs/orthographic.md)."},
       {"name": "orthographicDistance", "type": "float", "doc": "Orthographic views: the distance at which a perspective view of 1 radian has the same pixel size."},
-      {"name": "mirrors", "type": "address", "pointee": "MirrorRecord", "doc": "MirrorRecord[mirrorCount]"},
-      {"name": "mirrorLights", "type": "address", "pointee": "MirrorLight", "doc": "MirrorLight[mirrorLightCount]"},
+      {"name": "mirrors", "type": "address", "pointee": "MirrorRecord", "doc": "MirrorRecord[mirrorCount], then those of the previous frame."},
+      {"name": "mirrorLights", "type": "address", "pointee": "MirrorLight", "doc": "MirrorLight[mirrorLightCount], then the formerMirrorLightCount of the previous frame."},
       {"name": "mirrorCount", "type": "uint32", "doc": "At most kMaxMirrors."},
-      {"name": "mirrorLightCount", "type": "uint32", "doc": "At most kMaxMirrorLights."}
+      {"name": "mirrorLightCount", "type": "uint32", "doc": "At most kMaxMirrorLights."},
+      {"name": "formerMirrorLightCount", "type": "uint32", "doc": "Mirror lights of the previous frame, for the marks of the denoiser; 0 while no mirror and no light changes."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

@@ -425,6 +425,8 @@ struct FrameConstants
     MirrorLight* mirrorLights;
     uint mirrorCount;
     uint mirrorLightCount;
+    uint formerMirrorLightCount;
+    uint padding2;
 };
 
 struct PickResult

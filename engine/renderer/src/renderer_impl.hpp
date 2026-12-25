@@ -304,6 +304,7 @@ struct Renderer::Impl {
     std::vector<gpu::DecalRecord> scratchDecals;
     std::vector<gpu::MirrorRecord> scratchMirrors;
     std::vector<gpu::MirrorLight> scratchMirrorLights;
+    MirrorHistory mirrorHistory;
     /// This frame's graph ids of every created BLAS (BlasLevel::graphIndex; declareUploads).
     std::vector<rg::AccelerationStructureId> scratchBlas;
     // Pass callbacks record serially; uploads and refits reuse these descriptor arrays.
@@ -551,10 +552,11 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> gatherParticles(const FrameDesc& frame, const Vec3d& origin);
     [[nodiscard]] Result<void> gatherDecals(const FrameDesc& frame, const Vec3d& origin);
     [[nodiscard]] bool isMirror(MaterialId id) const; ///< mirror_lights.cpp
-    /// mirror_lights.cpp: fills scratchMirrors and scratchMirrorLights, after gatherInstances;
-    /// `lights` holds the directional lights first.
+    /// mirror_lights.cpp: fills scratchMirrors, scratchMirrorLights and their counts, after
+    /// gatherInstances; `lights` holds the directional lights first.
     [[nodiscard]] Result<void> gatherMirrors(const FrameDesc& frame, const Vec3d& origin,
-                                             std::span<const gpu::LightRecord> lights);
+                                             std::span<const gpu::LightRecord> lights,
+                                             gpu::FrameConstants& constants);
     /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
     /// `lights` must hold the directional lights first.
     void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,

@@ -574,10 +574,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(built.error());
     }
     const std::optional<gpu::LightRecord>& sun = *built;
-    if (auto gathered = gatherMirrors(frame, origin, lights); !gathered) {
+    gpu::FrameConstants constants{};
+    if (auto gathered = gatherMirrors(frame, origin, lights, constants); !gathered) {
         return gathered;
     }
-    gpu::FrameConstants constants{};
     const bool sky = atmosphereMode && sun && sun->intensity > 0.0F;
     buildEmitters(instances, frame.instances, lights, sky, constants);
     const auto skyData = prepareSky(atmosphereMode, sun, viewRadius);
@@ -707,9 +707,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.decals = base + decalsAt;
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
     constants.mirrors = base + mirrorsAt;
-    constants.mirrorCount = static_cast<std::uint32_t>(scratchMirrors.size());
     constants.mirrorLights = base + mirrorLightsAt;
-    constants.mirrorLightCount = static_cast<std::uint32_t>(scratchMirrorLights.size());
     const auto& environment = frame.environment.radiance;
     constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));

@@ -146,7 +146,8 @@ bool Renderer::Impl::isMirror(MaterialId id) const {
 }
 
 Result<void> Renderer::Impl::gatherMirrors(const FrameDesc& frame, const Vec3d& origin,
-                                           std::span<const gpu::LightRecord> lights) {
+                                           std::span<const gpu::LightRecord> lights,
+                                           gpu::FrameConstants& constants) {
     scratchMirrors.clear();
     scratchMirrorLights.clear();
     if (frame.mirrors.size() > gpu::kMaxMirrors) {
@@ -213,6 +214,35 @@ Result<void> Renderer::Impl::gatherMirrors(const FrameDesc& frame, const Vec3d& 
                    mirror.outline, light.radius, scratchMirrorLights);
         }
     }
+    constants.mirrorCount = static_cast<std::uint32_t>(scratchMirrors.size());
+    constants.mirrorLightCount = static_cast<std::uint32_t>(scratchMirrorLights.size());
+
+    // Where the light was, for the denoiser: behind the arrays of this frame while it moves.
+    std::vector<gpu::MirrorRecord>& former = mirrorHistory.mirrors;
+    std::vector<gpu::MirrorLight>& formerLights = mirrorHistory.lights;
+    const auto changed = [](const auto& entry) { return entry.changed != 0; };
+    const bool moves = former.size() != mirrors.size() ||
+                       std::ranges::any_of(mirrors, [](const Mirror& m) { return m.moved; }) ||
+                       std::ranges::any_of(lights, changed);
+    if (moves) {
+        const Vec3 shift = toCameraRelative(mirrorHistory.origin, origin);
+        for (gpu::MirrorRecord& mirror : former) {
+            mirror.center = float3(vec3(mirror.center) + shift);
+        }
+        for (gpu::MirrorLight& light : formerLights) {
+            for (std::uint32_t& mirror : std::span(light.mirrors).first(light.mirrorCount)) {
+                mirror += constants.mirrorCount;
+            }
+        }
+        scratchMirrors.insert(scratchMirrors.end(), former.begin(), former.end());
+        scratchMirrorLights.insert(scratchMirrorLights.end(), formerLights.begin(),
+                                   formerLights.end());
+        constants.formerMirrorLightCount = static_cast<std::uint32_t>(formerLights.size());
+    }
+    former.assign(scratchMirrors.begin(), scratchMirrors.begin() + constants.mirrorCount);
+    formerLights.assign(scratchMirrorLights.begin(),
+                        scratchMirrorLights.begin() + constants.mirrorLightCount);
+    mirrorHistory.origin = origin;
     return {};
 }
 

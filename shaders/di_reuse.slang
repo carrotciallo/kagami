@@ -180,6 +180,18 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         }
         direct += shadeDirect(frame, pixel, r, e, transmittance);
     }
+    // Where a mirror light shone until it moved away, no ray meets anything that changed.
+    for (uint i = 0; i < frame.formerMirrorLightCount; ++i)
+    {
+        MirrorLight m = frame.mirrorLights[frame.mirrorLightCount + i];
+        const float kSpread = 0.01; // Radians; twice the radius of the sun.
+        float distance;
+        float total;
+        if (reachesMirrorLight(frame, m, r.position, -m.direction, kSpread, distance, total))
+        {
+            markSignal(gParams.signals.emission, pixel, kSignalDynamic);
+        }
+    }
     return direct;
 }
 

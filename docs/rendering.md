@@ -970,6 +970,10 @@ Schlick's of each mirror.
   has the penumbra of the sun over the whole length of the way.
 - The shadow ray follows the same way: from the surface to the last mirror, and from mirror to mirror to
   the light. A blocker anywhere darkens it.
+- While a mirror or a light moves, the mirrors and mirror lights of the previous frame follow those of
+  this one in the same arrays, and `di_reuse` marks the pixels that they reached as dynamic (§6.2). No
+  ray from there meets anything that moved, and without the mark half of the light was still there
+  8 frames later.
 - A flat mirror is the *only* path for this light. So a path that leaves a surface with next-event
   estimation and then meets only flat mirrors skips directional lights (`mirrorSegment` in
   `reference_pt`, `PathVertex::mirrorSide`), else it would count them twice.
@@ -979,7 +983,8 @@ directional ones. Their caustics stay out of the image as before (§9.5).
 
 **Gates** (`renderer_mirror_light_test.cpp`): over one and two mirrors, Converge and Temporal match
 `E · cos · R · albedo / π` within 2 % (1.008 and 0.999 at 64 frames), nothing arrives beside the
-image, and a blocker between the sun and the mirror darkens it.
+image, a blocker between the sun and the mirror darkens it, and 8 frames after the mirror turned less
+than 2 % of its light is left where it was.
 
 ## 5. Indirect Lighting
 
