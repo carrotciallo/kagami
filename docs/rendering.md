@@ -2093,7 +2093,7 @@ display is not in these numbers, and vertical sync can add a wait in the acquire
 Captures and performance runs do not call it.
 
 `VK_NV_low_latency2` is not implemented. It works on a swapchain, and the NVIDIA GPU at hand, a cloud
-L4, cannot present.
+L4, cannot present. It waits for one with a display ([roadmap.md](./roadmap.md#nvidia-low-latency--frame-generation-deferred)).
 
 ### 7.10 FSR frame generation (`rhi/src/fsr_frame_generation.cpp`)
 

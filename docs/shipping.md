@@ -20,7 +20,7 @@ No stage needs a new dependency.
 
 **Order against Phase 10a.** The roadmap lists 10a as an input. What 10b takes from it is one more setting (which
 upscaler) and one more kind of file in a package (vendor runtimes). Both have their place below, and no
-stage waits for them. So the stages come first, while 10a waits for a Windows machine. The phase closes after 10a, because its exit criteria ask for a run on physical Windows.
+stage waits for them. So the stages came first. Phase 10a closed on 2026-12-25 with runs under Proton in place of a Windows machine; G-windows (§9) stays open.
 
 **Left out**: installers, signing, store integration, delta updates, archives instead of loose files, cloud saves.
 A package is a directory and its archive.
@@ -241,7 +241,7 @@ kagami-diorama-0.1.0-linux-x86_64/
 | G-strip | No ImGui, Tracy, MCP, Slang or build path in any packaged program |
 | G-notices | Notices and credits match dependencies and packaged assets in both directions |
 | G-reproducible | Two exports from one build tree have equal archives |
-| G-windows | The package from MSVC runs `--selftest` on physical Windows (needs the machine of Phase 10a). Unverified until then: MinGW and Wine run the CPU tests of E0 to E2, but neither the GPU path nor a package |
+| G-windows | The package from MSVC runs `--selftest` on physical Windows (there is no such machine yet). Unverified until then: MinGW and Wine run the CPU tests of E0 to E2, but neither the GPU path nor a package |
 
 G-package needs a GPU, so hosted CI builds and checks packages, and the self-hosted machine runs them.
 

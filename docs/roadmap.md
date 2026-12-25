@@ -435,7 +435,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 ## Phase 10a — Vendor Adapters & Windows Parity
 
-- Adapters inside `engine/rhi/src/` per Charter §12 per-OS availability: FSR-SR, DLSS-SR/RR via NGX, `VK_NV_low_latency2`, `VK_AMD_anti_lag` on Linux and Windows; FSR-FG (Windows; Linux/Wayland FidelityFX swapchain proxy verified if supported, else listed unverified with exact reason), XeSS-SR (Vulkan, supports AMD/NVIDIA/Intel via DP4a/XMX) and DLSS-FG (Streamline) on Windows. (XeSS-FG and XeLL remain out of scope until Intel ships a Vulkan API; Linux XeSS-SR remains out of scope until Intel ships native Linux `.so` binaries.)
+- Adapters inside `engine/rhi/src/` per Charter §12 per-OS availability: FSR-SR, DLSS-SR/RR via NGX, `VK_AMD_anti_lag` on Linux and Windows; FSR-FG (Windows; Linux/Wayland FidelityFX swapchain proxy verified if supported, else listed unverified with exact reason) and XeSS-SR (Vulkan, supports AMD/NVIDIA/Intel via DP4a/XMX) on Windows. `VK_NV_low_latency2` and DLSS-FG moved to [their own section](#nvidia-low-latency--frame-generation-deferred). (XeSS-FG and XeLL remain out of scope until Intel ships a Vulkan API; Linux XeSS-SR remains out of scope until Intel ships native Linux `.so` binaries.)
 - Windows runtime parity (Win32, WASAPI, HDR via `IDXGIOutput6`, GameInput/XInput, overlapped I/O) on a physical Windows RT-GPU machine.
 
 **Exit criteria**
@@ -445,7 +445,11 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - Frame generation: automated FLIP on UI regions shows no UI warping.
 - **VLM self-verification gate**: multimodal model inspects upscaler/FG comparison captures for UI warping or disocclusion artifacts.
 
-**Status**: started 2026-12-24.
+**Outcome (2026-12-25 — complete)**: the owner closed the phase and moved the two adapters that need an NVIDIA GPU with a display to [their own section](#nvidia-low-latency--frame-generation-deferred). Against the exit criteria:
+- GPU-AV on the Windows build covered RHI, render graph and the smoke suites, not the quality suites. Its messages, and those of Synchronization Validation, were only about the shaders of AMD's FSR 4 library.
+- Under Proton the GPU driver, the audio and the gamepad code are not those of Windows.
+
+What was built and checked:
 - FSR super-resolution runs as passes of the render graph on Linux and Windows ([rendering.md](./rendering.md) §7.4). Checked on an NVIDIA L4 and on the RX 7900 XT (RADV). Physical Windows is not verified.
 - DLSS super-resolution is an optional build option on Linux, with TAAU as its fallback ([rendering.md](./rendering.md) §7.5). Checked on the same L4 with DLSS 310.4.0.
 - DLSS Ray Reconstruction denoises and upscales in one step, in place of the engine denoiser ([rendering.md](./rendering.md) §7.6). It is the closest to the reference in most scenes, but not at night with many small lights, and costs the most. Checked on the same L4.
@@ -453,7 +457,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - XeSS is an optional build option for Windows targets ([rendering.md](./rendering.md) §7.8). Checked with version 2.0.2 under Wine on the RX 7900 XT, not on Windows or an Intel GPU.
 - FSR frame generation comes with the same SDK ([rendering.md](./rendering.md) §7.10). The UI is composed after generation; a test checks its regions with FLIP in SDR and HDR10. Checked with version 3.1.6 under Proton in gamescope on the RX 7900 XT. A multimodal model reviewed comparison captures on 2026-12-25: no UI warping and no blend across cuts. It found double images of moving reflections and particles, partly transparent feet and hands, and thin lines along moving edges, mostly at 30 rendered frames per second. The upscalers TAAU, FSR 3.1, FSR 4 and XeSS were reviewed as well ([rendering.md](./rendering.md) §7.3): no trails, but rough edges with TAAU and FSR 3.1. DLSS and Ray Reconstruction followed on the L4: no trails either.
 - Packages carry the runtimes of these SDKs only on request ([shipping.md](./shipping.md) §7). Checked with a Linux package that has the DLSS libraries: it plays its self-test on the RX 7900 XT, which has no DLSS. Loading them from a package is not verified on an NVIDIA GPU, and no Windows package has been built with vendor runtimes.
-- `VK_AMD_anti_lag` and a wait before the input is read shorten the way from input to image on every GPU ([rendering.md](./rendering.md) §7.9): 26.7 to 12.4 ms at 9.3 ms per frame on the RX 7900 XT (RADV), with zero validation messages. `VK_NV_low_latency2` is not implemented: it needs an NVIDIA GPU with a display to be checked, and none is at hand. DLSS frame generation (Streamline) is not implemented for the same reason.
+- `VK_AMD_anti_lag` and a wait before the input is read shorten the way from input to image on every GPU ([rendering.md](./rendering.md) §7.9): 26.7 to 12.4 ms at 9.3 ms per frame on the RX 7900 XT (RADV), with zero validation messages.
 - The offscreen GPU suites of the Windows build (`mingw-cross`) pass under Proton on the RX 7900 XT (RADV): RHI, render graph, renderer, runtime, agent MCP and the Stress-7b gates with Synchronization Validation, and RHI, render graph and the smoke suites with GPU-AV. The validation layer checked the calls that reach the Linux driver. It had messages only about the shaders of AMD's FSR 4 library ([rendering.md](./rendering.md) §7.7).
 - The same suites, without the Stress-7b gates, pass on an NVIDIA L4 with Synchronization Validation. That run kept only the messages of the last Vulkan instance of each program, so it does not show that there were none. With GPU-AV the suites with the whole renderer hang the device, as they did for the Linux build on that GPU ([#154](https://github.com/carrotciallo/kagami/issues/154)).
 - The performance suites and Mirror-0's `--perf` run under Proton on the RX 7900 XT within their budgets, like the Linux build on the same day: 7.34 ms GPU median at a mean render scale of 0.616, against 7.65 ms at 0.630 on Linux. Both use the same GPU driver.
@@ -461,6 +465,8 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - On 2026-12-25 the owner accepted runs under Proton and gamescope in place of the physical Windows machine. These do not show GPU drivers for Windows, WASAPI on real hardware or installed input methods, which stay listed as unverified. The engine has no `IoRing` backend: Windows streaming uses overlapped reads.
 - The peak luminance and primaries of a Windows monitor in HDR mode come from `IDXGIOutput6` ([rendering.md](./rendering.md) §10.2). Checked under Proton with DXVK in gamescope, not on Windows.
 - Windows text input goes through TSF, with IMM32 next to it for older input methods ([ui.md](./ui.md) §5.3). A test acts as a text service: hosted Windows CI runs all of it, Wine only the part without compositions. Typing through an installed input method is not verified.
+
+**Unverified**: GPU work, sound, gamepads and HDR on physical Windows, vendor adapters on Intel GPUs, typing through an installed Windows input method, and loading the DLSS libraries from a package on an NVIDIA GPU. A tester's Arc B580 crashes on Windows in its first real GPU work; the cause is not known ([#231](https://github.com/carrotciallo/kagami/issues/231)).
 
 **Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.
 
@@ -470,7 +476,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Goal**: Turn any game built on Kagami into self-contained, legally compliant Windows and Linux release packages.
 
-**Design**: [shipping.md](./shipping.md) (stages E0–E6). They need nothing from Phase 10a, whose exit needs a Windows machine, so they start before it. The phase still closes after 10a.
+**Design**: [shipping.md](./shipping.md) (stages E0–E6). They needed nothing from Phase 10a, so they started before it closed.
 
 - Standalone export/packaging pipeline in `tools/`: packages a game target's reachable cooked asset bundle, precompiled `.spv` shaders, Luau scripts, bundled fonts, audio, and release binary into self-contained **Windows** and **Linux** distribution packages runnable outside the source tree and dev toolchain.
 - Shipping build stripping (roadmap release-package policy; Dear ImGui also per Charter §14.4): compile-time exclusion of the MCP server (unless explicitly enabled for test builds), Dear ImGui debug overlay, Tracy client, and Slang compiler/runtime libraries; explicit runtime dependency manifest (e.g., Windows GameInput redistributable if used).
@@ -521,6 +527,15 @@ Deferred on 2026-12-15 by the owner: engine v1 concentrates on 3D, and the text 
 - **VLM self-verification gate**: HD-2D sprite lighting/shadows and flipbook captures.
 
 **Dependencies to approve**: Box2D (≥ v3.2).
+
+## NVIDIA Low Latency & Frame Generation (Deferred)
+
+Moved out of Phase 10a on 2026-12-25 by the owner. Neither is implemented. Both work on a swapchain, and the only NVIDIA GPU used so far, a cloud L4, cannot present. The work starts when an NVIDIA GPU with a display is in the development machine, and blocks no phase.
+
+- `VK_NV_low_latency2` on Linux and Windows, next to `VK_AMD_anti_lag` ([rendering.md](./rendering.md) §7.9).
+- DLSS-FG through Streamline on Windows. The owner approved Streamline on 2026-12-24; its redistribution terms are checked before it is integrated.
+
+**Exit criteria**: zero validation messages; input-to-image time measured with and without `VK_NV_low_latency2`; for DLSS-FG, the FLIP test of the UI regions and the VLM review that FSR-FG passed. Windows-only parts that Proton cannot run are listed as unverified with the exact reason.
 
 ## Research Tracks (Continuous)
 
