@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Denoiser gate D-d (docs/rendering.md §6.3): a figure runs over a sunlit floor below the physical
 // sky, at a frame rate above the simulation's. The Temporal path with the engine denoiser at
-// 480x270, scale 1.0, TAAU off, against Converge of the same instants. One case upscales with TAAU
-// from scale 0.65 and measures the edges of the shadows.
+// 480x270, scale 1.0, TAAU off, against Converge of the same instants. Two cases upscale with
+// TAAU from scale 0.65 and measure the edges of the shadows, moving ones and still ones under a
+// moving camera.
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -204,33 +205,23 @@ void runGate(float orthographicHeight) {
     CHECK(lag <= 0.05);
 }
 
-} // namespace
-
-TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
-    runGate(0.0F);
-}
-
-TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
-    runGate(5.0F);
-}
-
-TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
-    // Motion vectors do not describe a shadow that runs over a still floor.
-    RendererFixture f;
-    RunScene scene(f);
+/// RMS error, relative to the lit floor, of the frame `at(kFrames - 1)` upscaled by TAAU from scale
+/// 0.65, over the floor within 2 px of an edge of a shadow.
+template <typename At>
+double edgeError(const RendererFixture& f, const At& at) {
     const renderer::FrameTarget target{.extent = kGateExtent};
-    const std::vector<double> now = radianceLuminance(renderConverge(
-        *f.device, *f.renderer, scene.at(kFrames - 1), target, kGateReferenceFrames / 4));
+    const std::vector<double> now = radianceLuminance(
+        renderConverge(*f.device, *f.renderer, at(kFrames - 1), target, kGateReferenceFrames / 4));
     std::vector<std::uint32_t> ids;
     runTemporal(
-        *f.device, *f.renderer, target, 1, [&](std::uint32_t) { return scene.at(kFrames - 1); },
+        *f.device, *f.renderer, target, 1, [&](std::uint32_t) { return at(kFrames - 1); },
         [](std::uint32_t) { return renderer::Readback::Visibility; },
         [&](std::uint32_t, const renderer::FrameReadback& r) { ids = pixelInstances(r); });
     std::vector<double> temporal;
     runTemporal(
         *f.device, *f.renderer, target, kFrames,
         [&](std::uint32_t i) {
-            renderer::FrameDesc frame = scene.at(i);
+            renderer::FrameDesc frame = at(i);
             frame.upscaling = renderer::Taau{.renderScale = 0.65F};
             return frame;
         },
@@ -265,7 +256,40 @@ TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
     REQUIRE(count > 100.0);
     const double rms = std::sqrt(sum / count);
     MESSAGE("D-d: at the edges of shadows, of the lit floor: " << rms << " over " << count);
-    CHECK(rms <= 0.20); // 0.24 without TAAU's test for lighting that moved.
+    return rms;
+}
+
+} // namespace
+
+TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
+    runGate(0.0F);
+}
+
+TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
+    runGate(5.0F);
+}
+
+TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
+    // Motion vectors do not describe a shadow that runs over a still floor.
+    RendererFixture f;
+    RunScene scene(f);
+    // 0.15; 0.24 without TAAU's test for lighting that moved, 0.17 with the denoised signal at the
+    // edges.
+    CHECK(edgeError(f, [&](std::uint32_t i) { return scene.at(i); }) <= 0.165);
+}
+
+TEST_CASE("D-d: edges of still shadows upscaled by TAAU under a moving camera") {
+    // The denoiser's history of a narrow edge is a blur of it: 0.21, with raw samples there 0.09.
+    RendererFixture f;
+    RunScene scene(f);
+    const auto at = [&](std::uint32_t i) {
+        renderer::FrameDesc frame = scene.at(0);
+        const auto along = [&](std::uint32_t k) { return 1.5 * (k / kFramesPerSecond); };
+        frame.camera.position.x += along(i);
+        frame.previousCamera.position.x += along(i == 0 ? 0 : i - 1);
+        return frame;
+    };
+    CHECK(edgeError(f, at) <= 0.12);
 }
 
 } // namespace kagami::test

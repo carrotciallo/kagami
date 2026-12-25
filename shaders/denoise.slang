@@ -45,6 +45,8 @@ static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
 // Frames a pixel stays dynamic after its last ray that met a moving instance or changed emitter.
 static const float kDynamicFrames = 8.0;
+// Penumbrae up to this width in pixels take their raw samples, those of three times the width none.
+static const float kSharpPenumbra = 1.5;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -330,6 +332,32 @@ float4 fetchMoments(uint texture, DnTaps t)
     return sum;
 }
 
+// How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
+// occluded sample within 2 px, and a penumbra below kSharpPenumbra. The history of the direct signal
+// there is a blur of the edge, as wide as the jitter and the resampling under motion make it, while
+// TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise.
+float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
+{
+    float widest = 0.0;
+    bool lit = false;
+    for (int dy = -2; dy <= 2; ++dy)
+    {
+        for (int dx = -2; dx <= 2; ++dx)
+        {
+            int2 q = pixel + int2(dx, dy);
+            if (any(q < 0) || any(q >= int2(p.frame.extent)) ||
+                gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x != instance)
+            {
+                continue;
+            }
+            float penumbra = gStorageTextures[p.input.direct][uint2(q)].w;
+            widest = max(widest, penumbra);
+            lit = lit || penumbra == 0.0;
+        }
+    }
+    return lit && widest > 0.0 ? 1.0 - smoothstep(kSharpPenumbra, 3.0 * kSharpPenumbra, widest) : 0.0;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void dnTemporalMain(uint3 id : SV_DispatchThreadID)
@@ -422,6 +450,11 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     }
     TemporalOut t = temporalSignal(kDirect, directInput, p.slowIn.direct, directIn.xy, directIn.zw, diffuseTaps,
                                    dynamic ? kDynamicDirectLength : kDiffuseMaxLength, lengthScale, dynamic, r, random);
+    // Only with jitter: the upscaler then averages the raw samples.
+    if (any(frame.jitter != 0.0) && !directInput.restart)
+    {
+        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0), shadowEdge(p, int2(id.xy), current.instance));
+    }
     gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
     gStorageTextures[p.directOut][id.xy] = float4(t.fast, t.moments);
     gStorageTextures[p.filtered.direct][id.xy] = t.filtered;

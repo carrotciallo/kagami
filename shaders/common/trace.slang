@@ -97,10 +97,12 @@ bool movingInstance(FrameConstants* frame, uint instance)
 // shadows in Phase 7a. Frames without transmissive instances pay one any-hit query. Fog
 // (common/fog.slang) attenuates the whole segment in closed form, inside glass too.
 // `movingBlocker`: an opaque instance that moved since the previous frame blocks the segment.
+// `blockerDistance`: to an opaque blocker, not always the nearest; negative without one.
 float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
-                           out bool movingBlocker)
+                           out bool movingBlocker, out float blockerDistance)
 {
     movingBlocker = false;
+    blockerDistance = -1.0;
     float3 transmittance = float3(1.0);
     float remaining = distance;
     bool walk = kExtendedMaterials && (frame.flags & kFrameTransmissive) != 0;
@@ -136,6 +138,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
             if (hit)
             {
                 movingBlocker = movingInstance(frame, query.CommittedInstanceID());
+                blockerDistance = query.CommittedRayT();
                 return float3(0.0);
             }
             transmittance = float3(fogTransmittance(frame, origin, direction, distance));
@@ -177,5 +180,6 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
 float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
 {
     bool movingBlocker;
-    return shadowTransmittance(frame, origin, direction, distance, movingBlocker);
+    float blockerDistance;
+    return shadowTransmittance(frame, origin, direction, distance, movingBlocker, blockerDistance);
 }
