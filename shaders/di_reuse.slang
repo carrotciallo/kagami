@@ -160,7 +160,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         }
         if (moving || light.changed != 0)
         {
-            markSignal(gParams.signals.emission, pixel, kSignalDynamic);
+            markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
         }
         direct += shadeDirect(frame, pixel, r, e, transmittance);
     }
@@ -230,7 +230,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving);
         if (moving || dynamicEmitter(frame, reservoir.sample))
         {
-            markSignal(gParams.signals.emission, id.xy, kSignalDynamic);
+            markSignal(gParams.signals.emission, id.xy, kSignalDynamicDirect);
         }
     }
     float penumbra;

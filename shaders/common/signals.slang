@@ -53,8 +53,9 @@ void addDirect(SignalSlots s, uint2 pixel, float3 value, float penumbra, float e
 }
 
 // Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::emission w.
-static const uint kSignalDynamic = 1;  // A ray met a moving instance: histories stay responsive.
+static const uint kSignalDynamicIndirect = 1; // A GI ray met a moving instance: histories stay responsive.
 static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, whose own image is noisy.
+static const uint kSignalDynamicDirect = 4; // A shadow ray did, or an emitter changed.
 
 void markSignal(uint emission, uint2 pixel, uint mark)
 {
@@ -65,6 +66,21 @@ void markSignal(uint emission, uint2 pixel, uint mark)
 bool signalMarked(uint emission, uint2 pixel, uint mark)
 {
     return (uint(gStorageTextures[emission][pixel].a) & mark) != 0;
+}
+
+// The ages that dn_dynamic keeps in an R8Unorm texture: how many more frames the direct (x) and the indirect
+// light (y) of a pixel count as dynamic, 0 to kDynamicFrames, four bits each. The texel is 0 when both are.
+static const uint kDynamicFrames = 8; // After the last mark.
+
+float packAges(uint2 ages)
+{
+    return float(ages.x | (ages.y << 4)) / 255.0;
+}
+
+uint2 unpackAges(float texel)
+{
+    uint ages = uint(round(texel * 255.0));
+    return uint2(ages & 15, ages >> 4);
 }
 
 // Remodulated radiance (not exposed back): diffuse * diffuseAlbedo + specular * specularAlbedo +
