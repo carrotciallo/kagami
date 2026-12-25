@@ -586,6 +586,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_translucency_test.cpp
         renderer/renderer_glass_test.cpp
         renderer/renderer_fog_test.cpp
+        renderer/renderer_fog_volumes_test.cpp
         renderer/renderer_lifetime_test.cpp
         renderer/renderer_unloading_test.cpp
         renderer/renderer_memory_fit_test.cpp

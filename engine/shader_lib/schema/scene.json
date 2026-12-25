@@ -15,6 +15,10 @@
   "constants": [
     {"name": "kMaxDecals", "type": "uint32", "value": 64,
      "doc": "Decals per frame: a flat list every material evaluation tests (docs/rendering.md §14)."},
+    {"name": "kMaxFogVolumes", "type": "uint32", "value": 32,
+     "doc": "Local fog volumes per frame: a flat list every fog segment tests (docs/rendering.md §4.5)."},
+    {"name": "kFogVolumeBox", "type": "uint32", "value": 0, "doc": "FogVolumeRecord::shape."},
+    {"name": "kFogVolumeEllipsoid", "type": "uint32", "value": 1},
     {"name": "kMeshletMaxVertices", "type": "uint32", "value": 64,
      "doc": "Meshlet limits (meshoptimizer recommendations for mesh shaders)."},
     {"name": "kMeshletMaxTriangles", "type": "uint32", "value": 124},
@@ -287,6 +291,17 @@
       {"name": "material", "type": "uint32", "doc": "MaterialRecord index: base color (alpha: opacity), metallic-roughness, normal and emission."},
       {"name": "cosFade", "type": "float", "doc": "Cosine of the angle from the projection axis up to which the decal is opaque; it fades linearly in cosine to 0 at 90 degrees."}
     ]},
+    {"name": "FogVolumeRecord", "gpu": true,
+     "doc": "A local participating medium (docs/rendering.md §4.5). rows map a camera-relative point to the box [-1, 1]^3 that holds the shape.",
+     "fields": [
+      {"name": "rows", "type": "float4", "count": 3, "doc": "Camera-relative world -> box, one row per local axis (axis / half extent, offset in w)."},
+      {"name": "albedo", "type": "float3", "doc": "Single-scattering albedo, linear Rec.2020."},
+      {"name": "density", "type": "float", "doc": "Extinction at the height of the center, 1/m."},
+      {"name": "heightFalloff", "type": "float", "doc": "k in 1/m: extinction is density * exp(-k * (y - centerY))."},
+      {"name": "centerY", "type": "float", "doc": "Camera-relative height of the center."},
+      {"name": "g", "type": "float", "doc": "Henyey-Greenstein anisotropy."},
+      {"name": "shape", "type": "uint32", "doc": "kFogVolumeBox or kFogVolumeEllipsoid."}
+    ]},
     {"name": "TaskItem", "gpu": true,
      "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",
      "fields": [
@@ -367,6 +382,7 @@
       {"name": "meshEmitters", "type": "address", "pointee": "AliasEntry", "doc": "One alias table per emissive mesh over its LOD0 triangles, weighted by object-space area; null without one."},
       {"name": "sky", "type": "address", "pointee": "SkyRecord", "doc": "Valid with kFrameAtmosphere."},
       {"name": "decals", "type": "address", "pointee": "DecalRecord", "doc": "DecalRecord[decalCount], applied in list order (later on top)."},
+      {"name": "fogVolumes", "type": "address", "pointee": "FogVolumeRecord", "doc": "FogVolumeRecord[fogVolumeCount]."},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits; with an environmentMap, the nits of the image's unit."},
       {"name": "exposure", "type": "float", "doc": "1 / (1.2 * 2^EV100)."},
       {"name": "exposureRatio", "type": "float", "doc": "exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (denoiser, translucent, fog) to this frame's exposure."},
@@ -374,6 +390,7 @@
       {"name": "lightCount", "type": "uint32"},
       {"name": "toonKey", "type": "uint32", "doc": "lights[] index of the light that shades kMaterialToon surfaces through their toon model instead of ReSTIR DI, or kNoToonKey."},
       {"name": "decalCount", "type": "uint32", "doc": "At most kMaxDecals."},
+      {"name": "fogVolumeCount", "type": "uint32", "doc": "At most kMaxFogVolumes."},
       {"name": "tlas", "type": "uint32", "doc": "gAccelerationStructures slot."},
       {"name": "tlasTransmissive", "type": "uint32", "doc": "gAccelerationStructures slot: only the kTlasMaskTransmissive instances, for shadow-ray transmittance walks (docs/rendering.md §8.3)."},
       {"name": "frameIndex", "type": "uint32"},

@@ -122,6 +122,11 @@ template <typename T, typename F>
         .and_then([&] {
             return validateOptional(
                 c.decal, [&](const Decal& decal) { return validateNewDecal(registry, decal); });
+        })
+        .and_then([&] {
+            return validateOptional(c.fogVolume, [&](const FogVolume& volume) {
+                return validateNewFogVolume(registry, volume);
+            });
         });
 }
 
@@ -207,6 +212,7 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     setOptional(registry, entity, c.navAgent);
     setOptional(registry, entity, c.audioSource);
     setOptional(registry, entity, c.decal);
+    setOptional(registry, entity, c.fogVolume);
     setOptional(registry, entity, c.persistent);
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);

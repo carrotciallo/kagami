@@ -91,6 +91,7 @@ PrefabLoad& PrefabLoad::operator+=(const PrefabLoad& other) noexcept {
     bodies += other.bodies;
     characters += other.characters;
     decals += other.decals;
+    fogVolumes += other.fogVolumes;
     suns += other.suns;
     return *this;
 }
@@ -102,6 +103,7 @@ PrefabLoad loadOf(const Registry& registry, std::span<const Entity> entities) {
         load.characters += character;
         load.bodies += character + (registry.get<RigidBody>(entity) != nullptr ? 1 : 0);
         load.decals += registry.get<Decal>(entity) != nullptr ? 1U : 0U;
+        load.fogVolumes += registry.get<FogVolume>(entity) != nullptr ? 1U : 0U;
         const auto* light = registry.get<Light>(entity);
         load.suns += light != nullptr && light->kind == LightKind::Sun ? 1 : 0;
     }
@@ -119,6 +121,10 @@ Result<void> validateLights(const PrefabLoad& load) {
     if (load.decals > kMaxDecals) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("a world holds at most {} decals", kMaxDecals));
+    }
+    if (load.fogVolumes > kMaxFogVolumes) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a world holds at most {} fog volumes", kMaxFogVolumes));
     }
     return {};
 }
@@ -156,6 +162,9 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
     }
     if (load.decals != 0) {
         load.decals += decalCount(registry);
+    }
+    if (load.fogVolumes != 0) {
+        load.fogVolumes += fogVolumeCount(registry);
     }
     load += pending;
     if (auto valid = validateLights(load); !valid) {

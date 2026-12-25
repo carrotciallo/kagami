@@ -245,9 +245,12 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         bool found = tracePath(frame, origin, direction, random, hit);
         // Free flight through the fog; a segment that ends on a volume's back face ran inside it.
         bool inVolume = found && hit.transmission > 0.0 && hit.material.thickness > 0.0 && !hit.surface.frontFace;
-        float scatter = fogActive(frame) && !inVolume ? fogFreeFlight(frame, origin, direction, random.next())
-                                                      : kNoScatter;
-        bool scatters = scatter < (found ? hit.distance : 1e30);
+        FogEvent fog = { kNoScatter, float3(0.0), 0.0 };
+        if (fogActive(frame) && !inVolume)
+        {
+            fog = sampleFogEvent(frame, origin, direction, random);
+        }
+        bool scatters = fog.distance < (found ? hit.distance : 1e30);
         if (lightsOn && vertex > 0 && !causticSegment)
         {
             for (uint j = 0; j < frame.rayLightCount; ++j)
@@ -255,7 +258,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 uint i = frame.rayLights[j];
                 LightHit lh;
                 if (intersectLight(frame.lights[i], origin, direction, lh) &&
-                    (!found || lh.distance <= hit.distance * 1.001 + 1e-4) && (!scatters || lh.distance <= scatter))
+                    (!found || lh.distance <= hit.distance * 1.001 + 1e-4) && (!scatters || lh.distance <= fog.distance))
                 {
                     float w = previousUnsampled
                                   ? 1.0
@@ -268,8 +271,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         {
             // A fog scattering vertex: the albedo, then NEE and the phase function in place of
             // the BSDF. It is an opaque vertex for the caustics rule.
-            float3 p = origin + direction * scatter;
-            throughput *= frame.fogAlbedo;
+            float3 p = origin + direction * fog.distance;
+            throughput *= fog.albedo;
             ++bounces;
             scatteredOpaque = true;
             causticSegment = false;
@@ -280,7 +283,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
                 if (ls.valid)
                 {
-                    float phase = hgPhase(frame.fogG, dot(direction, ls.direction));
+                    float phase = hgPhase(fog.g, dot(direction, ls.direction));
                     Visibility vis = shadowRay(frame, p, ls.direction, ls.distance, false);
                     float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive ? powerHeuristic(ls.pdf, phase)
                                                                                      : 1.0;
@@ -291,8 +294,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             {
                 break;
             }
-            float3 next = sampleHg(frame.fogG, direction, random.next2());
-            previousPdf = hgPhase(frame.fogG, dot(direction, next));
+            float3 next = sampleHg(fog.g, direction, random.next2());
+            previousPdf = hgPhase(fog.g, dot(direction, next));
             previousPosition = p;
             previousUnsampled = false;
             previousNeePdf = 0.0;

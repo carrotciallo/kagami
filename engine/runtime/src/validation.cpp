@@ -44,6 +44,14 @@ namespace {
     return {};
 }
 
+[[nodiscard]] bool validMedium(float density, float heightFalloff, const Vec3& albedo,
+                               float g) noexcept {
+    const auto unit = [](float v) { return within(v, 0.0F, 1.0F); };
+    return std::isfinite(density) && density >= 0.0F && std::isfinite(heightFalloff) &&
+           heightFalloff >= 0.0F && unit(albedo.x) && unit(albedo.y) && unit(albedo.z) &&
+           std::isfinite(g) && std::abs(g) < 1.0F;
+}
+
 } // namespace
 
 Result<Transform> validated(const Transform& transform) {
@@ -172,6 +180,7 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
+        checkComponent<FogVolume>(registry, entity, "FogVolume", validateFogVolume),
         checkComponent<Joint>(
             registry, entity, "Joint",
             [&](const Joint& joint) -> Result<void> {
@@ -229,6 +238,9 @@ Result<void> validateLoaded(const Registry& registry) {
     if (decalCount(registry) > kMaxDecals) {
         return makeError(ErrorCode::InvalidArgument, "a world holds at most 64 decals");
     }
+    if (fogVolumeCount(registry) > kMaxFogVolumes) {
+        return makeError(ErrorCode::InvalidArgument, "a world holds at most 32 fog volumes");
+    }
     std::vector<std::uint32_t> keys;
     registry.each<const Persistent>(
         [&keys](Entity, const Persistent& persistent) { keys.push_back(persistent.key); });
@@ -260,6 +272,21 @@ Result<void> validateNewDecal(const Registry& registry, const Decal& decal) {
 std::size_t decalCount(const Registry& registry) {
     return static_cast<std::size_t>(std::ranges::count_if(
         registry.entities(), [&](Entity e) { return registry.get<Decal>(e) != nullptr; }));
+}
+
+Result<void> validateNewFogVolume(const Registry& registry, const FogVolume& volume) {
+    if (auto valid = validateFogVolume(volume); !valid) {
+        return valid;
+    }
+    if (fogVolumeCount(registry) >= kMaxFogVolumes) {
+        return makeError(ErrorCode::InvalidArgument, "a world holds at most 32 fog volumes");
+    }
+    return {};
+}
+
+std::size_t fogVolumeCount(const Registry& registry) {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        registry.entities(), [&](Entity e) { return registry.get<FogVolume>(e) != nullptr; }));
 }
 
 Result<void> validateSpinBody(const RigidBody* body, const Character* character) {
@@ -388,15 +415,19 @@ Result<void> validateDecal(const Decal& decal) {
 }
 
 Result<void> validateFog(const Fog& fog) {
-    const auto unit = [](float v) { return std::isfinite(v) && v >= 0.0F && v <= 1.0F; };
-    const Vec3& a = fog.albedo;
-    const bool valid = std::isfinite(fog.density) && fog.density >= 0.0F &&
-                       std::isfinite(fog.heightFalloff) && fog.heightFalloff >= 0.0F && unit(a.x) &&
-                       unit(a.y) && unit(a.z) && std::isfinite(fog.g) && std::abs(fog.g) < 1.0F;
-    if (!valid) {
+    if (!validMedium(fog.density, fog.heightFalloff, fog.albedo, fog.g)) {
         return makeError(
             ErrorCode::InvalidArgument,
             "fog needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
+    }
+    return {};
+}
+
+Result<void> validateFogVolume(const FogVolume& volume) {
+    if (!validMedium(volume.density, volume.heightFalloff, volume.albedo, volume.g)) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "a fog volume needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
     }
     return {};
 }

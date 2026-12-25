@@ -236,7 +236,7 @@ readOptionalComponent(const runtime::Registry& /*registry*/, runtime::SpawnEntit
     });
 }
 
-constexpr std::array<SpawnComponentEntry, 21> kSpawnComponents{{
+constexpr std::array<SpawnComponentEntry, 22> kSpawnComponents{{
     {"Transform", &runtime::reflection::kTransformInfo,
      [](const runtime::Registry& /*registry*/, runtime::SpawnEntity& command,
         const reflect::TypeInfo& info, const yyjson_val* value) {
@@ -259,6 +259,8 @@ constexpr std::array<SpawnComponentEntry, 21> kSpawnComponents{{
      &readOptionalComponent<runtime::ParticleEmitter, &runtime::SpawnEntity::particleEmitter>},
     {"Decal", &runtime::reflection::kDecalInfo,
      &readOptionalComponent<runtime::Decal, &runtime::SpawnEntity::decal>},
+    {"FogVolume", &runtime::reflection::kFogVolumeInfo,
+     &readOptionalComponent<runtime::FogVolume, &runtime::SpawnEntity::fogVolume>},
     {"Animator", &runtime::reflection::kAnimatorInfo,
      &readOptionalComponent<runtime::Animator, &runtime::SpawnEntity::animator>},
     {"AnimationGraph", &runtime::reflection::kAnimationGraphInfo,

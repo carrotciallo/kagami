@@ -38,6 +38,12 @@ inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
 inline constexpr std::size_t kMaxDecals = 64;
 [[nodiscard]] Result<void> validateDecal(const Decal& decal);
 [[nodiscard]] std::size_t decalCount(const Registry& registry);
+/// Fog volumes per world: the renderer's flat list (docs/rendering.md §4.5).
+inline constexpr std::size_t kMaxFogVolumes = 32;
+[[nodiscard]] Result<void> validateFogVolume(const FogVolume& volume);
+[[nodiscard]] std::size_t fogVolumeCount(const Registry& registry);
+/// validateFogVolume plus room for one more volume in `registry`.
+[[nodiscard]] Result<void> validateNewFogVolume(const Registry& registry, const FogVolume& volume);
 /// validateDecal plus room for one more decal in `registry`.
 [[nodiscard]] Result<void> validateNewDecal(const Registry& registry, const Decal& decal);
 /// `animator` with a valid clip name, time and speed. Its previousTime becomes its time when the

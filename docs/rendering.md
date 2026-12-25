@@ -302,6 +302,12 @@ record change, and the cooker then re-cooks everything.
   Gates: Beer–Lambert transmittance per pixel (homogeneous, slanted and near-vertical rays in
   height fog) within 1 %, and single scattering of a directional light against quadrature within
   2 % (`renderer_reference_test.cpp`).
+- **Local fog volumes** (§4.5): a ray meets each medium over one span, so a segment's optical depth
+  is the sum of the global closed form and one closed form per volume. For the free flight, every
+  medium draws its own distance and the nearest one scatters, with that medium's albedo and `g`.
+  Independent media make this exact where volumes overlap, without tracking steps. Gates: the
+  transmittance through a turned box and an ellipsoid with height falloff, and single scattering in
+  two overlapping media, against quadrature (`renderer_fog_volumes_test.cpp`).
 - **Excluded**: the radiance cache, the denoiser, TAAU and particles. Particles are cosmetic and
   have no reference (§9.3).
 
@@ -603,6 +609,16 @@ sky pixels already include it.
   footprint itself.
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
+- **Local volumes**: up to 32 `FogVolume` components (`FrameDesc::fogVolumes`), each a medium with the
+  fields of `Fog` inside the unit cube of its transform or the ellipsoid in it. The density is that at
+  the height of the center. They work with the global fog off, and where media overlap they add up.
+  Rays use the media one by one (§3.3), but a froxel holds one source: its albedo is the media's mean
+  by extinction, its `g` their mean by scattering. A froxel near a volume but outside it takes the
+  medium of that volume, up to two cells away, as trilinear lookups and spans that cut a cell's
+  corner read it; farther out, froxels hold zero and cost no rays. Volumes have hard edges: a cell
+  that an edge crosses has the exact extinction, while its source is as coarse as the grid.
+  Beyond 100 m, where the in-scattering continues with the last slice's source, a last-slice froxel
+  without a medium of its own takes its light at the middle of the scattering behind it.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
   point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
   fog's transmittance), plus one indirect ray, drawn half from the phase function towards the

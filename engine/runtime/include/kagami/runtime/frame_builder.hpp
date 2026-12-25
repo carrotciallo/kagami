@@ -121,6 +121,7 @@ private:
     /// One material per decal entity (docs/rendering.md §14).
     std::map<std::uint64_t, DecalMaterial> decalMaterials_;
     std::vector<renderer::DecalDesc> decals_;
+    std::vector<renderer::FogVolumeDesc> fogVolumes_;
     std::optional<std::uint64_t> revision_;
     struct Skeleton {
         /// The skin matrices of the frame before and of the one that build() makes: those of all

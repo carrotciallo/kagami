@@ -19,6 +19,7 @@
 //   multiple-scattering lookups, so instead of being skipped they update on one frame in
 //   kFogHiddenPeriod, at kFogHiddenPeriod times the blend weight (the same convergence time), and
 //   carry the reprojected history otherwise. The phase is per slice, so whole waves skip.
+//   Froxels without a medium, away from every local fog volume, hold zero.
 // - fog_tiles: per froxel column, the farthest surface distance over its pixels, unprojected from
 //   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
 // - fog_integrate: front to back along each column, the closed-form transmittance of every
@@ -147,11 +148,11 @@ float farthestSurface(uint2 column, uint2 grid)
 // A direction out of a scattering event on a ray along `direction`: half the samples follow the
 // phase function, half are uniform, which keeps the weights of both the light scattered on along
 // the ray and its average over directions within 2 (one-sample MIS).
-float3 sampleScatter(FrameConstants* frame, float3 direction, inout Random random, out float phase, out float pdf)
+float3 sampleScatter(float g, float3 direction, inout Random random, out float phase, out float pdf)
 {
     float2 u = random.next2();
-    float3 l = random.next() < 0.5 ? sampleHg(frame.fogG, direction, u) : sampleHg(0.0, direction, u);
-    phase = hgPhase(frame.fogG, dot(direction, l));
+    float3 l = random.next() < 0.5 ? sampleHg(g, direction, u) : sampleHg(0.0, direction, u);
+    phase = hgPhase(g, dot(direction, l));
     pdf = 0.5 * phase + 0.5 / (4.0 * kPi);
     return l;
 }
@@ -186,8 +187,8 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
     {
         PathVertex x;
         bool found = traceVertex(frame, p, direction, kFogTextureLod, kRayMaskAll, x);
-        float scatter = fogFreeFlight(frame, p, direction, random.next());
-        if (scatter >= (found ? x.distance : kSkyDistance))
+        FogEvent event = sampleFogEvent(frame, p, direction, random);
+        if (event.distance >= (found ? x.distance : kSkyDistance))
         {
             float3 light = found ? vertexDirect(frame, x, random) +
                                        vertexIndirect(frame, x, kFogTextureLod, 0.0, random)
@@ -195,7 +196,7 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
             radiance += throughput * light;
             break;
         }
-        p += direction * scatter;
+        p += direction * event.distance;
         float3 uvw;
         bool inside = previousFroxel(frame, p, uvw);
         bool trains = !inside && !cell.valid;
@@ -208,7 +209,7 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
                 float4 nee;
                 float4 indirect;
                 previousSource(uvw, camera, nee, indirect);
-                source = fogSourceToward(frame.fogG, camera.rgb, nee, indirect, direction) / frame.exposure;
+                source = fogSourceToward(event.g, camera.rgb, nee, indirect, direction) / frame.exposure;
             }
             radiance += throughput * source;
             break;
@@ -221,22 +222,22 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
             LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
             if (ls.valid)
             {
-                light = frame.fogAlbedo * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
+                light = event.albedo * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
                 lightFrom = ls.direction;
             }
         }
-        radiance += throughput * hgPhase(frame.fogG, dot(direction, lightFrom)) * light;
+        radiance += throughput * hgPhase(event.g, dot(direction, lightFrom)) * light;
         float phase;
         float pdf;
-        direction = sampleScatter(frame, direction, random, phase, pdf);
-        throughput *= frame.fogAlbedo * (phase / pdf);
+        direction = sampleScatter(event.g, direction, random, phase, pdf);
+        throughput *= event.albedo * (phase / pdf);
         if (trains)
         {
             cell.valid = true;
             cell.position = p;
             cell.nee = light / (4.0 * kPi);
             cell.neeFrom = lightFrom;
-            cell.restWeight = frame.fogAlbedo / (4.0 * kPi * pdf);
+            cell.restWeight = event.albedo / (4.0 * kPi * pdf);
             cell.restFrom = direction;
             cell.radiance = radiance;
             cell.throughput = throughput;
@@ -250,6 +251,37 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
                         cell.restFrom);
     }
     return radiance;
+}
+
+// The corner of a froxel nearest to the camera and the screen's origin.
+float3 froxelCorner(FrameConstants* frame, uint3 id, uint3 grid)
+{
+    float2 pixel = float2(id.xy) / float2(grid.xy) * float2(frame.extent) - frame.jitter;
+    return cameraRayOrigin(frame, pixel) + cameraRay(frame, pixel) * froxelDistance(float(id.z));
+}
+
+// The medium whose light froxel `id` holds, sampled at its point `p` on the camera ray. Local
+// volumes cut through cells, and trilinear lookups reach the next one, so a volume within two cells
+// of p counts. The last slice also lights the fog beyond the range (applyFroxelFog): without a
+// medium of its own it moves `p` to the middle of the scattering there.
+FogMedium cellMedium(FrameConstants* frame, uint3 id, uint3 grid, float3 origin, float3 direction, inout float3 p)
+{
+    float margin = frame.fogVolumeCount > 0
+                       ? 2.0 * distance(froxelCorner(frame, id, grid), froxelCorner(frame, id + 1, grid))
+                       : 0.0;
+    FogMedium medium = fogMediumAt(frame, p, margin);
+    if (medium.extinction > 0.0 || id.z + 1 < grid.z)
+    {
+        return medium;
+    }
+    float3 end = origin + direction * kFroxelRange;
+    float beyond = fogTransmittance(frame, end, direction, kSkyDistance);
+    if (beyond < 1.0)
+    {
+        p = end + direction * fogFlightQuantile(frame, end, direction, kSkyDistance, beyond, 0.5);
+        medium = fogMediumAt(frame, p, kFogSurfaceMargin);
+    }
+    return medium;
 }
 
 [shader("compute")]
@@ -270,6 +302,14 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float3 direction = cameraRay(frame, screen - frame.jitter);
     float3 origin = cameraRayOrigin(frame, screen - frame.jitter);
     float3 p = origin + direction * froxelDistance(float(id.z) + jitter.z);
+    FogMedium medium = cellMedium(frame, id, grid, origin, direction, p);
+    if (medium.extinction <= 0.0)
+    {
+        gStorageTextures3D[gParams.source][id] = float4(0.0);
+        gStorageTextures3D[gParams.sourceDirection][id] = float4(0.0);
+        gStorageTextures3D[gParams.sourceIndirect][id] = float4(0.0);
+        return;
+    }
     float3 uvw = float3(0.0);
     // Jitter the lighting sample, not the history lookup. Even a still camera would otherwise
     // mix neighboring columns at each blend and spread sunlight into shadow. Centering the
@@ -349,8 +389,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             if (ls.valid)
             {
                 float3 estimate = 0.5 * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
-                camera += hgPhase(frame.fogG, dot(direction, ls.direction)) * estimate;
-                nee += luminance(frame.fogAlbedo * estimate) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
+                camera += hgPhase(medium.g, dot(direction, ls.direction)) * estimate;
+                nee += luminance(medium.albedo * estimate) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
             }
         }
     }
@@ -358,14 +398,14 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     {
         float phase;
         float pdf;
-        float3 l = sampleScatter(frame, direction, random, phase, pdf);
+        float3 l = sampleScatter(medium.g, direction, random, phase, pdf);
         uint events = frames <= kFogColdFrames ? kFogColdEvents : 0;
         events = gParams.historyValid != 0 ? events : kFogFirstEvents;
         float3 incident = indirectLight(frame, p, l, events, random);
         camera += incident * (phase / pdf);
-        indirect = luminance(frame.fogAlbedo * incident) / (4.0 * kPi * pdf) * float4(3.0 * l, 1.0);
+        indirect = luminance(medium.albedo * incident) / (4.0 * kPi * pdf) * float4(3.0 * l, 1.0);
     }
-    float3 source = frame.fogAlbedo * camera * frame.exposure;
+    float3 source = medium.albedo * camera * frame.exposure;
     nee *= frame.exposure;
     indirect *= frame.exposure;
 
