@@ -24,6 +24,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <ostream> // doctest prints string_view with it
 #include <string_view>
 #include <utility>
 #include <variant>
