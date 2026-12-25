@@ -958,9 +958,9 @@ without textures or extensions, because one reflectance has to hold for the whol
 
 **`gatherMirrors`** (`mirror_lights.cpp`) builds one `MirrorLight` for each chain of up to three mirrors
 that some light takes, at most 32 per frame. It follows the lit part of each mirror along the light into
-the plane of the next one and clips it there, so chains that no light takes cost nothing. Their order
-follows that of the lights and mirrors; those past 32 are dropped. The reflectance is the product of
-Schlick's of each mirror.
+the plane of the next one and clips it there, so chains that no light takes cost nothing. The short
+ones come first, so those past 32, which are dropped, are the faintest. The reflectance is the product
+of Schlick's of each mirror.
 
 **Sampling**:
 - `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each. All
