@@ -417,6 +417,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
                                     .position = world.renderTransform(entity).position});
         });
     std::ranges::sort(limbTargets_, {}, &LimbTarget::entity);
+    registry.each<const FogVolume, const Transform>(
+        [&](Entity entity, const FogVolume& volume, const Transform&) {
+            fogVolumes_.push_back(fogVolumeOf(volume, placementOf(world.renderTransform(entity))));
+        });
     for (const Entity entity : registry.entities()) {
         if (registry.get<Transform>(entity) == nullptr) {
             continue;
@@ -430,9 +434,6 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
             if (auto added = addDecal(entity, *decal, current, assets, renderer); !added) {
                 return std::unexpected(added.error());
             }
-        }
-        if (const auto* volume = registry.get<FogVolume>(entity); volume != nullptr) {
-            fogVolumes_.push_back(fogVolumeOf(*volume, current));
         }
         if (const auto* model = registry.get<Model>(entity); model != nullptr) {
             if (auto added = addModel(world, entity, *model, current, previous, assets, renderer);
