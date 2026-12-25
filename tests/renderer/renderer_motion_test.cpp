@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Denoiser gate D-d (docs/rendering.md §6.3): a figure runs over a sunlit floor below the physical
 // sky, at a frame rate above the simulation's. The Temporal path with the engine denoiser at
-// 480x270, scale 1.0, TAAU off, against Converge of the same instants.
+// 480x270, scale 1.0, TAAU off, against Converge of the same instants. One case upscales with TAAU
+// from scale 0.65 and measures the edges of the shadows.
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -211,6 +212,60 @@ TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
 
 TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
     runGate(5.0F);
+}
+
+TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
+    // Motion vectors do not describe a shadow that runs over a still floor.
+    RendererFixture f;
+    RunScene scene(f);
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    const std::vector<double> now = radianceLuminance(renderConverge(
+        *f.device, *f.renderer, scene.at(kFrames - 1), target, kGateReferenceFrames / 4));
+    std::vector<std::uint32_t> ids;
+    runTemporal(
+        *f.device, *f.renderer, target, 1, [&](std::uint32_t) { return scene.at(kFrames - 1); },
+        [](std::uint32_t) { return renderer::Readback::Visibility; },
+        [&](std::uint32_t, const renderer::FrameReadback& r) { ids = pixelInstances(r); });
+    std::vector<double> temporal;
+    runTemporal(
+        *f.device, *f.renderer, target, kFrames,
+        [&](std::uint32_t i) {
+            renderer::FrameDesc frame = scene.at(i);
+            frame.upscaling = renderer::Taau{.renderScale = 0.65F};
+            return frame;
+        },
+        [](std::uint32_t i) {
+            return i + 1 == kFrames ? renderer::Readback::Radiance : renderer::Readback::None;
+        },
+        [&](std::uint32_t, const renderer::FrameReadback& r) { temporal = radianceLuminance(r); });
+
+    // Floor pixels whose 5x5 neighborhood is all floor and holds both light and shadow.
+    double sum = 0.0;
+    double count = 0.0;
+    for (std::size_t y = 2; y + 2 < kGateExtent.height; ++y) {
+        for (std::size_t x = 2; x + 2 < kGateExtent.width; ++x) {
+            const std::size_t i = (y * kGateExtent.width) + x;
+            double low = now[i];
+            double high = now[i];
+            bool floor = true;
+            for (std::size_t k = 0; k < 25 && floor; ++k) {
+                const std::size_t j =
+                    i + ((k / 5) * kGateExtent.width) + (k % 5) - (2 * kGateExtent.width) - 2;
+                floor = ids[j] == kFloor;
+                low = std::min(low, now[j]);
+                high = std::max(high, now[j]);
+            }
+            if (floor && low < 0.5 * high) {
+                const double error = (temporal[i] - now[i]) / high;
+                sum += error * error;
+                count += 1.0;
+            }
+        }
+    }
+    REQUIRE(count > 100.0);
+    const double rms = std::sqrt(sum / count);
+    MESSAGE("D-d: at the edges of shadows, of the lit floor: " << rms << " over " << count);
+    CHECK(rms <= 0.20); // 0.24 without TAAU's test for lighting that moved.
 }
 
 } // namespace kagami::test
