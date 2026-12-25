@@ -176,7 +176,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         shadows |= blocker >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blocker / pixelSize) : 0;
         if (moving || light.changed != 0)
         {
-            markSignal(gParams.signals.emission, pixel, kSignalDynamic);
+            markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
         }
         direct += shadeDirect(frame, pixel, r, e, transmittance);
     }
@@ -189,7 +189,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
         float total;
         if (reachesMirrorLight(frame, m, r.position, -m.direction, kSpread, distance, total))
         {
-            markSignal(gParams.signals.emission, pixel, kSignalDynamic);
+            markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
         }
     }
     return direct;
@@ -258,7 +258,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving);
         if (moving || dynamicEmitter(frame, reservoir.sample))
         {
-            markSignal(gParams.signals.emission, id.xy, kSignalDynamic);
+            markSignal(gParams.signals.emission, id.xy, kSignalDynamicDirect);
         }
     }
     uint shadows;
