@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: Apache-2.0
+// Denoiser gate D-d (docs/rendering.md §6.3): a figure runs over a sunlit floor below the physical
+// sky, at a frame rate above the simulation's. The Temporal path with the engine denoiser at
+// 480x270, scale 1.0, TAAU off, against Converge of the same instants.
+
+#include "denoise_gate.hpp"
+#include "renderer_fixtures.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace kagami::test {
+namespace {
+
+constexpr std::uint32_t kFrames = 120;
+constexpr std::uint32_t kLagFrames = 16;
+constexpr double kFramesPerSecond = 165.0;
+constexpr std::uint32_t kFloor = 0; ///< Instance.
+
+/// A floor with a plinth, three small lamps, and a figure of five boxes that runs along +X at
+/// 4 m/s with swinging legs. The sun comes from ahead of it, so its shadow trails.
+struct RunScene {
+    std::array<renderer::InstanceDesc, 10> instances;
+    std::array<renderer::LightDesc, 1> lights;
+    renderer::CameraDesc camera;
+    renderer::MeshId box;
+    renderer::MaterialId cloth;
+
+    explicit RunScene(const RendererFixture& f) : box(f.addMesh(makeBox())) {
+        const renderer::MeshId sphere = f.addMesh(makeSphere(12, 24));
+        const renderer::MaterialId stone = f.addMaterial(
+            {.baseColorFactor = {0.55F, 0.55F, 0.53F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+        cloth = f.addMaterial(
+            {.baseColorFactor = {0.7F, 0.7F, 0.7F, 1.0F}, .metallic = 0.0F, .roughness = 0.6F});
+        const renderer::MaterialId glow = f.addMaterial(
+            {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {6000.0F, 5000.0F, 3000.0F}});
+        const auto still = [&](std::size_t i, renderer::MeshId mesh, renderer::MaterialId material,
+                               const renderer::Placement& p) {
+            instances.at(i) = {.mesh = mesh, .material = material, .current = p, .previous = p};
+        };
+        still(kFloor, box, stone, placeAt({0.0, -0.25, 0.0}, {12.0F, 0.5F, 12.0F}));
+        still(1, box, stone, placeAt({1.2, 0.25, -1.8}, {1.4F, 0.5F, 1.0F}));
+        still(2, sphere, glow, placeAt({1.2, 0.9, -1.8}, {0.12F, 0.12F, 0.12F}));
+        still(3, sphere, glow, placeAt({-1.8, 0.6, -1.4}, {0.12F, 0.12F, 0.12F}));
+        still(4, sphere, glow, placeAt({-0.4, 0.6, 1.6}, {0.12F, 0.12F, 0.12F}));
+        const Quat azimuth = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.95F);
+        const Quat elevation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.85F);
+        lights[0] = {.type = renderer::LightType::Directional,
+                     .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, azimuth * elevation),
+                     .intensity = 100000.0F,
+                     .angularRadius = 0.004654F,
+                     .sun = true};
+        camera = cameraAt({0.0, 5.0, 5.0}, 0.7F);
+        camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.78F);
+        camera.ev100 = 13.2F;
+    }
+
+    /// Frame `i`; the spans point into this object.
+    renderer::FrameDesc at(std::uint32_t i) {
+        const auto pose = [](std::size_t part, std::uint32_t frame) {
+            const double t = frame / kFramesPerSecond;
+            const double x = -1.6 + (4.0 * t);
+            const auto swing = static_cast<float>(0.7 * std::sin(12.0 * t));
+            const auto limb = [&](double height, double side, float length, float angle) {
+                // Turns about its upper end.
+                const Quat turn = quatFromAxisAngle({0.0F, 0.0F, 1.0F}, angle);
+                const Vec3 down = rotate(turn, {0.0F, -0.5F * length, 0.0F});
+                return placeAt({x + down.x, height + down.y, side}, {0.16F, length, 0.16F}, turn);
+            };
+            switch (part) {
+            case 0:
+                return placeAt({x, 1.1, 0.0}, {0.3F, 0.6F, 0.45F});
+            case 1:
+                return placeAt({x, 1.6, 0.0}, {0.32F, 0.32F, 0.32F});
+            case 2:
+                return limb(0.85, -0.13, 0.8F, swing);
+            case 3:
+                return limb(0.85, 0.13, 0.8F, -swing);
+            default:
+                return limb(1.35, 0.33, 0.6F, swing);
+            }
+        };
+        for (std::size_t part = 0; part < 5; ++part) {
+            instances.at(5 + part) = {.mesh = box,
+                                      .material = cloth,
+                                      .current = pose(part, i),
+                                      .previous = pose(part, i == 0 ? 0 : i - 1)};
+        }
+        return {.camera = camera,
+                .previousCamera = camera,
+                .instances = instances,
+                .lights = lights,
+                .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+    }
+};
+
+/// Mean of `values` over each `block` x `block` tile whose pixels all satisfy `inside`.
+template <typename Inside>
+std::vector<double> tileMeans(const std::vector<double>& values, std::size_t block,
+                              const Inside& inside) {
+    std::vector<double> out;
+    for (std::size_t y = 0; y + block <= kGateExtent.height; y += block) {
+        for (std::size_t x = 0; x + block <= kGateExtent.width; x += block) {
+            double sum = 0.0;
+            bool all = true;
+            for (std::size_t k = 0; k < block * block && all; ++k) {
+                const std::size_t i = ((y + (k / block)) * kGateExtent.width) + x + (k % block);
+                all = inside(i);
+                sum += values[i];
+            }
+            if (all) {
+                out.push_back(sum / static_cast<double>(block * block));
+            }
+        }
+    }
+    REQUIRE(out.size() > 8);
+    return out;
+}
+
+double rootMeanSquare(const std::vector<double>& values) {
+    double sum = 0.0;
+    for (const double v : values) {
+        sum += v * v;
+    }
+    return std::sqrt(sum / static_cast<double>(values.size()));
+}
+
+} // namespace
+
+TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
+    RendererFixture f;
+    RunScene scene(f);
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    const auto reference = [&](std::uint32_t frame) {
+        return renderConverge(*f.device, *f.renderer, scene.at(frame), target,
+                              kGateReferenceFrames / 4);
+    };
+    const std::vector<double> before = radianceLuminance(reference(kFrames - 1 - kLagFrames));
+    const std::vector<double> now = radianceLuminance(reference(kFrames - 1));
+
+    std::vector<double> blotches;
+    std::vector<double> umbra;
+    double along = 0.0;
+    double change = 0.0;
+    // Several random sequences: the error of one varies by a third.
+    for (const std::uint32_t seed : {0U, 1000U, 2000U}) {
+        renderer::FrameReadback last;
+        runTemporal(
+            *f.device, *f.renderer, target, kFrames, [&](std::uint32_t i) { return scene.at(i); },
+            [](std::uint32_t i) {
+                return i + 1 == kFrames
+                           ? renderer::Readback::Radiance | renderer::Readback::Visibility
+                           : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { last = r; }, seed);
+        CHECK(nonFinite(last) == 0);
+        const std::vector<double> temporal = radianceLuminance(last);
+        const std::vector<std::uint32_t> ids = pixelInstances(last);
+
+        std::vector<double> floor;
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            if (ids[i] == kFloor) {
+                floor.push_back(now[i]);
+            }
+        }
+        std::ranges::nth_element(floor,
+                                 floor.begin() + static_cast<std::ptrdiff_t>(floor.size() / 2));
+        const double lit = floor[floor.size() / 2];
+        std::vector<double> error(now.size());
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            error[i] = (temporal[i] - now[i]) / lit;
+            const double d = (before[i] - now[i]) / lit;
+            if (ids[i] == kFloor && std::abs(d) > 0.1) {
+                along += error[i] * d;
+                change += d * d;
+            }
+        }
+        const auto append = [](std::vector<double>& to, const std::vector<double>& from) {
+            to.insert(to.end(), from.begin(), from.end());
+        };
+        append(blotches, tileMeans(error, 8, [&](std::size_t i) {
+                   return ids[i] == kFloor && now[i] > 0.85 * lit && before[i] > 0.85 * lit;
+               }));
+        append(umbra, tileMeans(error, 4, [&](std::size_t i) {
+                   return ids[i] == kFloor && now[i] < 0.4 * lit;
+               }));
+    }
+    REQUIRE(change > 0.0);
+    const double blotch = rootMeanSquare(blotches);
+    const double dark = rootMeanSquare(umbra);
+    const double lag = along / change;
+    MESSAGE("D-d: lit floor, 8x8 blocks: " << blotch
+                                           << " of its luminance; shadow, 4x4 blocks: " << dark
+                                           << "; of the shadows 16 frames earlier: " << lag);
+    CHECK(blotch <= 0.015);
+    CHECK(dark <= 0.02);
+    CHECK(lag <= 0.05);
+}
+
+} // namespace kagami::test

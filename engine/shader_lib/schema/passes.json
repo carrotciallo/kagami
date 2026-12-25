@@ -104,6 +104,18 @@
       "doc": "Light samples per ReSTIR DI tile."
     },
     {
+      "name": "kDiReuseTemporal",
+      "type": "uint32",
+      "value": 1,
+      "doc": "DiCandidatesParams::reuse: `history` holds the previous frame's reservoirs for the same emitter table."
+    },
+    {
+      "name": "kDiReuseSpatial",
+      "type": "uint32",
+      "value": 2,
+      "doc": "DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors."
+    },
+    {
       "name": "kViewLit",
       "type": "uint32",
       "value": 0,
@@ -631,9 +643,9 @@
           "doc": "SignalSlots::emission: marks pixels whose light a moving instance blocks (written)."
         },
         {
-          "name": "temporal",
+          "name": "reuse",
           "type": "uint32",
-          "doc": "1 when `history` holds the previous frame's reservoirs for the same emitter table."
+          "doc": "kDiReuse* bits. Without any, di_reuse tests the visibility of the samples."
         },
         {
           "name": "history",

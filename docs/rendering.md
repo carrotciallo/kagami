@@ -349,7 +349,8 @@ files, negative values and non-monotonic angle tables.
 ### 4.1 Light selection
 
 **Ownership rule**: ReSTIR DI owns every emitter for the diffuse lobe, and for the specular lobe
-on non-mirror pixels. That means lights, emissive triangles, sun and sky. Indirect paths (§5)
+on non-mirror pixels. That means lights, emissive triangles, sun and sky; the finite ones go through
+reservoirs, the sun and the sky through samples of their own (§4.2). Indirect paths (§5)
 therefore add no emission and no sky on their first hit or miss. See §4.3 for mirrors.
 
 **Selection** works on two levels.
@@ -401,14 +402,17 @@ does not reach the room. `common/light_mix.slang` keeps, per world cell, the mea
 
 Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 2023 course notes).
 
+Reservoirs hold samples of the finite emitters only: lamps and emissive triangles. The directional
+lights and the sky are sampled apart from them (step 6).
+
 1. **Initial candidates**:
    - Streaming RIS over `M_light = 8` light candidates plus `M_bsdf = 1` BSDF candidate, with
      balance-heuristic MIS weights.
    - Pixels with roughness ≥ 0.5 take no BSDF candidate (§12 knob 3, applied in M2).
    - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality.
    - Light candidates come from **presampled light tiles** (Wyman and Panteleev 2021).
-     - `di_presample` draws 128 tiles × 1024 candidates per frame from the §4.1 selection.
-     - Emissive triangles (area-sampled) and the sky are complete samples. `lights[]` keep only
+     - `di_presample` draws 128 tiles × 1024 candidates per frame from the §4.1 alias table.
+     - Emissive triangles (area-sampled) are complete samples. `lights[]` keep only
        their index, and the receiver samples within them as in §4.1.
      - Each 8×8 workgroup draws its 8 candidates per pixel from one tile, so the emitter data it
        touches stays in cache.
@@ -419,18 +423,17 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - The initial confidence weight is `c = 1`.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
    candidate, whose ray was already traced. If no winner is visible, `W = 0` and `c` is kept.
-   - Directional lights, the sky and the finite emitters have a winner each (2026-12-22), and the
-     visible ones are resampled into one. `p̂` ignores visibility, so with a single winner the sun
-     took nearly every pixel of a room it does not reach, and the lamps that light the room came as
-     rare samples of high weight. Only reuse over many frames hid that.
+   - The ray is only needed when a reservoir is reused. Without steps 3 and 4, step 5 tests the
+     winner (2026-12-25).
 3. **Temporal reuse**. This step and the next run only with more than 128 effective emitters
    (2026-12-22):
    - The count is `(Σ power)² / Σ power²` over finite lights and emissive instances: how many equal
-     ones would spread the power as evenly. The sun and the sky have their own winners and do not
+     ones would spread the power as evenly. The sun and the sky are not in the reservoirs and do not
      count, and neither do the triangles of one instance, so many separate lamps merged into one
      mesh count as one.
    - Below that, the 8 candidates already find the lights that matter, and both steps are
-     skipped: `di_reuse` only shades. SDR RMSE of 16×16 block means at 1080p:
+     skipped: `di_reuse` only shades. SDR RMSE of 16×16 block means at 1080p, from before step 6,
+     when the sun, the sky and the finite emitters had a winner each ("one winner": one for all):
 
      | View | Reuse | Frame 1 | Frame 4 | Frame 16 | Frame 64 |
      |---|---|---:|---:|---:|---:|
@@ -481,6 +484,27 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - An occluded result keeps its confidence and drops its sample before it is stored as history.
    - The result is split into demodulated diffuse and specular, and the hit distance is the
      distance to the light sample (directional and sky: `1e4`).
+6. **Directional lights and sky** (`di_reuse`, 2026-12-25), with no reservoir and no reuse:
+   - Every directional light takes one sample on its disk and one shadow ray. Outside its penumbra the
+     result has no noise. Several such lights cost one ray each.
+   - The sky takes one shadow ray towards the winner of 4 samples of its importance map (§4.4). Its light
+     goes to the `diffuse` and `specular` signals (§6), as it is as noisy as indirect light.
+   - The sky's ray does not mark its pixel dynamic (§6.2). Under an open sky some ray meets a mover
+     nearly everywhere, and what the mover hides there is little.
+   - Until then sun, sky and lamps were resampled into one sample per pixel. Outdoors that made direct
+     light noisy: about a tenth of the pixels drew no sun candidate. The marks of the sky's rays cut the
+     history of 70–78 % of the image to 3 frames. A running figure had a frayed shadow on a blotchy
+     floor.
+   - Diorama, 4K, High, scale 0.75, FSR 3, 165 fps, SDR levels against Converge. "After" includes the
+     ground light of §5.2 and the shorter dynamic history of §6.2:
+
+     | Block RMSE (8×8 / 16×16) | Before | After |
+     |---|---:|---:|
+     | Garden, running (5.6 s) | 3.01 / 2.85 | 1.04 / 0.72 |
+     | Study (34 s) | 0.98 / 0.73 | 0.72 / 0.47 |
+     | Study (45 s) | 0.89 / 0.68 | 0.69 / 0.46 |
+
+   - `di_candidates` 2.76 → 1.36 ms, `di_reuse` 1.20 → 2.53 ms; the frame 19.7 → 19.4 ms (median).
 
 **Gate R-DI**: runs with the denoiser and TAAU off, at 480×270.
 - Average Temporal-mode frames 64–1087 of a static camera.
@@ -541,7 +565,8 @@ physically meaningless.
 **Sky importance map**: a power-of-two 128×64 map in uniform `(φ, θ)` over the upper hemisphere,
 resampled from the sky-view LUT on every sky-view update. Its value is `luminance · sin θ`, and the
 solid-angle pdf divides by the `sin θ` Jacobian. Samples are warped hierarchically through the mip
-chain. The ground below the horizon is an opaque albedo plane and is not sampled.
+chain. The ground below the horizon is an opaque albedo plane and is not sampled;
+rays that miss the scene bring its light (§5.2).
 
 `Environment` becomes `{ mode: Uniform | Atmosphere, radiance, atmosphere }`. Uniform mode stays
 for the furnace tests. Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
@@ -1082,7 +1107,9 @@ accumulation. No sample is reused across frames or pixels.
     1.72 for another 2.3 ms each.
   - The hit radiance is NEE at the hit (one §4.1 sample and one shadow ray) plus the cache lookup.
     It includes no emission at the first hit (§4.1).
-  - A miss adds only the uniform environment, which DI does not sample.
+  - A miss adds what DI does not sample: the uniform environment and, below the horizon, the
+    planet's ground (`missRadiance`, 2026-12-25). The ground was missing before: a free-standing wall
+    in shade kept 36–62 % of its light, and the outer side of the diorama's platform was too dark.
   - In scenes with transmissive instances a separate entry point runs the same estimator with
     interface continuation (§9.5). The opaque entry still runs on every pixel (or sparse cell):
     when its ray hits a dielectric it appends the pixel to a queue and stops, and `gi_trace_glass`
@@ -1246,9 +1273,9 @@ The engine-owned Slang denoiser runs on three signals:
 
 | Signal | Holds | Demodulated by |
 | :--- | :--- | :--- |
-| `diffuse` | Indirect diffuse light; also the direct diffuse light of subsurface materials, whose pass replaces this signal (§14) | diffuse factor |
-| `specular` | Reflections; also direct highlights of lobes below roughness 0.3, which move with the reflection | specular factor |
-| `direct` | Direct light of the diffuse lobe and of rough specular lobes | sum of both factors |
+| `diffuse` | Indirect diffuse light and the sky's; also the direct diffuse light of subsurface materials, whose pass replaces this signal (§14) | diffuse factor |
+| `specular` | Reflections, the sky's included; also direct highlights of lobes below roughness 0.3, which move with the reflection | specular factor |
+| `direct` | Direct light of the diffuse lobe and of rough specular lobes, but for the sky's | sum of both factors |
 
 Direct light left the other two signals on 2026-12-22. Its one shadow ray per pixel is nearly free
 of noise, while indirect light swings by several times its mean. In a shared signal that noise hid
@@ -1408,7 +1435,7 @@ from cancelling two rounded values.
        v_spatial / 9)` with weight `smoothstep(2, 12, length)`, and the rgb follows by the luminance ratio. The length falls towards 3, never
        below, by `1 / (1 + excursion · length / 12)`, `excursion` the relative distance moved.
      - **Dynamic pixels**: an instance whose transform changed since the previous frame carries
-       `kInstanceMoving`. A DI shadow ray or a GI ray that it blocks
+       `kInstanceMoving`. A DI shadow ray (but the sky's, §4.2) or a GI ray that it blocks
        or that hits it marks the pixel (emission w), and so does a DI sample on a moving
        emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
        that a moving instance blocks: with several lights the blocked winner is dropped there and
@@ -1418,7 +1445,10 @@ from cancelling two rounded values.
        - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
          takes its variance from the 3×3 pixels too, as the moments still hold the light from
-         before the edge arrived.
+         before the edge arrived. Its history holds at most 2 frames, and À-Trous does not widen its
+         range as for other new histories (2026-12-25): with 3 frames and the widening, the edge of a
+         running figure's shadow was blurred over about 3 px (D-d: RMS error within 4 px of the edge
+         0.170 → 0.119 of the lit floor). One frame gives 0.099 but noisier lamp light.
        - *Specular* averages the reference over 3 frames, keeps only the spatial term of the box
          and spares a history by `1 / (1 + 2 · length)`.
        - *Diffuse* only shortens its history to 6 frames. GI rays that meet the instance mark much
@@ -1637,6 +1667,7 @@ reuse or the residual warm-up lag in indirect light.
 | :--- | :--- | :--- |
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
 | **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains |
+| **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
@@ -1656,6 +1687,9 @@ reuse or the residual warm-up lag in indirect light.
   Emitters that keep moving at 1.5 m/s (2026-12-22): the error projected on the change over 16
   frames is 0.11 for a light, 0.14 for a lamp and 0.17 for 144 lamps. Before the renderer marked
   the pixels they light it was 1.41, 0.82 and 0.67: the light pool and the shadows trailed.
+- **D-d** (2026-12-25, `renderer_motion_test.cpp`): 0.012 / 0.014 / 0.033 over three random sequences;
+  the renderer before §4.2 step 6 has 0.022 / 0.031 / 0.103 and fails all three. What remains of the
+  earlier shadows is the blur of the present edges: more than 4 px from them the error is below 1 %.
 - **D-c**: p95 FLIP 0.037, flicker 0.68× the reference. Mirror FLIP is 0.055, against 0.050
   for the real-time lighting without the denoiser (a 256-frame Mean of the same frames): the
   estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound

@@ -511,6 +511,11 @@ A prototype samples every directional light and the sky once per frame, adds the
 3. Remaining defects: ragged edges of moving shadows, faint lamp shadows in the study that the filter erases, and the dark side of the garden platform, whose cause is not known.
 4. Cost: direct lighting (about 4.0 ms at 4K, scale 0.75) and `dn_temporal` (2.35 ms) are the largest parts to reduce.
 
+**Status** (2026-12-25)
+- Stages 1 and 2 are done: gate D-d ([rendering.md](./rendering.md) §6.3) and the separate sun and sky samples (§4.2 step 6). In the garden the RMSE of 16×16 block means over the whole image fell from 2.85 to 0.72 SDR levels, in the study from 0.73 to 0.47.
+- Stage 3: moving shadow edges are sharper (§6.2). The dark side of the platform lacked the light of the planet's ground below the horizon (§5.2). The faint lamp shadows in the study are visible again, but still weaker than in the reference.
+- Stage 4: the frame takes 19.4 ms instead of 19.7 ms in the same session. Direct lighting (3.9 ms) and `dn_temporal` (2.35 ms) stay the largest parts.
+
 **Exit criteria**
 - The new motion gates pass, with limits set from stage 2, and fail on the renderer before it.
 - No existing lighting or denoiser gate gets a looser limit.

@@ -58,6 +58,10 @@ inline constexpr std::uint32_t kDiLightNone = 4294967295U;
 inline constexpr std::uint32_t kDiTileCount = 128U;
 /// Light samples per ReSTIR DI tile.
 inline constexpr std::uint32_t kDiTileSize = 1024U;
+/// DiCandidatesParams::reuse: `history` holds the previous frame's reservoirs for the same emitter table.
+inline constexpr std::uint32_t kDiReuseTemporal = 1U;
+/// DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors.
+inline constexpr std::uint32_t kDiReuseSpatial = 2U;
 /// DrtParams::view
 inline constexpr std::uint32_t kViewLit = 0U;
 inline constexpr std::uint32_t kViewInstanceIds = 1U;
@@ -342,7 +346,7 @@ struct DiCandidatesParams {
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t dynamic; ///< R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge.
     std::uint32_t emission; ///< SignalSlots::emission: marks pixels whose light a moving instance blocks (written).
-    std::uint32_t temporal; ///< 1 when `history` holds the previous frame's reservoirs for the same emitter table.
+    std::uint32_t reuse; ///< kDiReuse* bits. Without any, di_reuse tests the visibility of the samples.
     DeviceAddress history; ///< DiHistory[extent.x * extent.y], previous frame (read).
     DeviceAddress reservoirs; ///< DiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written).
     DeviceAddress tiles; ///< DiTileSample[kDiTileCount * kDiTileSize], this frame's light tiles (read).
@@ -355,7 +359,7 @@ static_assert(offsetof(DiCandidatesParams, gbuffer) == 8);
 static_assert(offsetof(DiCandidatesParams, motion) == 32);
 static_assert(offsetof(DiCandidatesParams, dynamic) == 36);
 static_assert(offsetof(DiCandidatesParams, emission) == 40);
-static_assert(offsetof(DiCandidatesParams, temporal) == 44);
+static_assert(offsetof(DiCandidatesParams, reuse) == 44);
 static_assert(offsetof(DiCandidatesParams, history) == 48);
 static_assert(offsetof(DiCandidatesParams, reservoirs) == 56);
 static_assert(offsetof(DiCandidatesParams, tiles) == 64);
@@ -1444,7 +1448,7 @@ inline constexpr std::array<reflect::FieldInfo, 9> kDiCandidatesParamsFields{{
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "temporal", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "reuse", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "history", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
     {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
     {.name = "tiles", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
