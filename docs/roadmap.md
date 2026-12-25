@@ -521,7 +521,7 @@ A prototype samples every directional light and the sky once per frame, adds the
 
 ## Phase 11 — Showcase Game
 
-**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10c), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 8b lands.
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10c), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), takes its art direction from the look and feel of *Monument Valley* (RFC 0004 §11), and starts with the G0 beam prototype as soon as Phase 8b lands.
 
 **Exit criteria**
 - Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10c, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
@@ -565,6 +565,18 @@ Moved out of Phase 10a on 2026-12-25 by the owner. Neither is implemented. Both 
 - DLSS-FG through Streamline on Windows. The owner approved Streamline on 2026-12-24; its redistribution terms are checked before it is integrated.
 
 **Exit criteria**: zero validation messages; input-to-image time measured with and without `VK_NV_low_latency2`; for DLSS-FG, the FLIP test of the UI regions and the VLM review that FSR-FG passed. Windows-only parts that Proton cannot run are listed as unverified with the exact reason.
+
+## Orthographic Camera (After 10c)
+
+Owner decision 2026-12-25: worth adding to the engine, although the showcase game does not require it (RFC 0004 §11). It does not block Phase 11.
+
+**Scope**: a projection choice on the camera (`CameraDesc`, the `Camera` component, MCP and the diorama camera), and everything that derives rays, depth or pixel sizes from a perspective view: primary rays and position reconstruction, culling and cluster LOD, motion and reprojection, the denoiser's footprints, fog and aerial perspective, depth of field, picking and the vendor upscalers' camera inputs. Charter §4 prescribes infinite reverse-Z for 3D; an orthographic view needs a finite range, so the design decides this first and proposes any Charter change to the owner.
+
+**Exit criteria**
+- An orthographic view passes the same reference comparison as a perspective one, still and moving, with zero validation messages.
+- Perspective views do not change and cost no more GPU time.
+
+---
 
 ## Research Tracks (Continuous)
 
