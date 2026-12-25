@@ -314,7 +314,7 @@ TEST_CASE("D-d: edges of still shadows upscaled by TAAU under a moving camera") 
 TEST_CASE("D-d: still penumbrae beside something that moves") {
     // The indirect light of the penumbrae changes, their direct light does not: 0.062 with one mark
     // for both, now 0.042.
-    RendererFixture f;
+    const RendererFixture f;
     RunScene scene(f);
     scene.lights[0].angularRadius = 0.01F;
     const Quat sun = scene.lights[0].placement.rotation;
