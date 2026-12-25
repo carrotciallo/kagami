@@ -46,7 +46,7 @@ struct PathVertex
     bool frontFace; // The ray arrived on the outward side (Surface::frontFace).
     uint instance;  // traceVertex hits only.
     uint primitive; // traceVertex hits only.
-    float finiteShare; // EmitterMix::finite of its last NEE sample (vertexDirect).
+    EmitterMix mix; // Of its last NEE sample (vertexDirect).
 };
 
 // Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
@@ -139,8 +139,8 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
 }
 
 // Direct light x sends back along the ray: one NEE sample, or, with direct lighting off, its own
-// emission. `continued`: vertexIndirect continues from x and collects the emissive triangles its
-// specular ray hits, so NEE shares those with it by MIS (§4.1).
+// emission. `continued`: vertexIndirect continues from x and collects the sky and the emissive
+// triangles its specular ray hits, so NEE shares those with it by MIS (§4.1).
 float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random random, bool continued = false)
 {
     if (!directLightingOn(frame))
@@ -148,9 +148,8 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
         return x.lightProxy ? float3(0.0) : x.material.emission;
     }
     uint cell = mixCell(frame, x.position, x.geometric);
-    EmitterMix mix = learnedMix(frame, cell);
-    x.finiteShare = mix.finite;
-    return sampleDirect(frame, mix, cell, x.position, x.vertexScale, x.geometric, x.material.normal, x.v, x.lobes,
+    x.mix = learnedMix(frame, cell);
+    return sampleDirect(frame, x.mix, cell, x.position, x.vertexScale, x.geometric, x.material.normal, x.v, x.lobes,
                         random, false, continued ? continuationSpecularShare(x) : 0.0);
 }
 
@@ -471,11 +470,12 @@ bool gatherIndirect(FrameConstants* frame, PathVertex y, float3 direct, inout In
 }
 
 // The indirect light first secondary hit x sends back: its cached cell, or on a miss the
-// continuation (continueIndirect). With `emitters`, a specular continuation ray collects the
-// emissive triangles it hits, by MIS with the NEE of the vertex it leaves; the caller then took
-// x's own NEE as vertexDirect(x, continued). Smooth lobes find the emitters they reflect this way
-// at once, where one NEE sample among many small emitters almost never does (#168). With `staging`, a
-// missed cell learns what the continuation found, from the next cache_resolve on.
+// continuation (continueIndirect). With `emitters`, a specular continuation ray collects the sky
+// and the emissive triangles it hits, by MIS with the NEE of the vertex it leaves; the caller then
+// took x's own NEE as vertexDirect(x, continued). A sky sample almost never lands in the lobe of a
+// mirror, nor does one NEE sample among many small emitters (#168): without this, mirrors on a path
+// swallowed the sky (#219). With `staging`, a missed cell learns what the continuation found, from
+// the next cache_resolve on.
 float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float lookupJitter, inout Random random,
                       bool emitters = false, CacheStaging* staging = nullptr)
 {
@@ -490,16 +490,25 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
     while (continueIndirect(frame, x, lookupJitter, path, random, direction, behind, specularPdf))
     {
         float3 from = x.position;
-        float finiteShare = x.finiteShare;
+        EmitterMix mix = x.mix;
         float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric, x.vertexScale);
         if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, x))
         {
-            path.radiance += path.throughput * missRadiance(frame, direction);
+            if (emitters && specularPdf > 0.0)
+            {
+                float skyPdf = mix.sky > 0.0 ? mix.sky * skyDirectionPdf(frame.sky, direction) : 0.0;
+                path.radiance += path.throughput * environmentRadiance(frame, direction) *
+                                 powerHeuristic(specularPdf, skyPdf);
+            }
+            else
+            {
+                path.radiance += path.throughput * missRadiance(frame, direction);
+            }
             break;
         }
         if (emitters && specularPdf > 0.0 && x.cacheable && !x.lightProxy && isEmitterInstance(frame, x.instance))
         {
-            float lightPdf = emissiveHitPdf(frame, finiteShare, x.instance, x.primitive, from, x.position);
+            float lightPdf = emissiveHitPdf(frame, mix.finite, x.instance, x.primitive, from, x.position);
             path.radiance += path.throughput * x.material.emission * powerHeuristic(specularPdf, lightPdf);
         }
         // gatherIndirect continues from x unless it is glass or the last vertex.

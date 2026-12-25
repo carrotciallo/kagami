@@ -1071,10 +1071,14 @@ only further bounces from the cache.
 - Emissive triangles along specular continuations (#168): in `spec_trace` and `gi_trace`, a
   continuation ray that samples a vertex's specular lobes adds the emission of the emissive
   triangle it hits, and that vertex's NEE weights the specular part of its triangle samples by the
-  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights, the
-  sky and diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
+  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights and
+  diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
   almost never lands in a 0.15-roughness floor's lobe, so the floor a mirror sphere reflects in
   `gallery_night` stayed black in Temporal.
+- The sky takes the same weights where such a ray misses (2026-12-26). No sky sample lands in the lobe
+  of a mirror, so GI rays that met one lost the sky it reflects: the shade in front of a mirror wall
+  had 68 % of its light, and has 100 % now ("a mirror sends the sky into its shade"). The sun stays with
+  NEE: its reflection by a mirror is a caustic, which Temporal leaves out (#317).
 
 **Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
 history reset started dark, while the cache's unbounded fixed point eventually passed the
