@@ -56,9 +56,9 @@ float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex 
         }
     }
     float t = length(x.position - r.position);
-    float width = pixelSpread * length(r.position) + (pixelSpread + 2.0 * curvature + lobeSpread) * t;
+    float width = pixelSizeAt(frame, center, r.position) + (pixelSpread + 2.0 * curvature + lobeSpread) * t;
     float cells = (lobeSpread > 0.0 ? kGlossyFootprintCells : kFootprintCells) * kCacheCellSize *
-                  exp2(float(cacheBaseLevel(x.position)));
+                  exp2(float(cacheBaseLevel(frame, x.position)));
     return 0.5 * max(cells - width, 0.0);
 }
 

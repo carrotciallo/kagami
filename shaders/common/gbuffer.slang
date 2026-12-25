@@ -48,7 +48,7 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     // kGBufferPullback of its distance puts it back in front.
     g.lodOffset = gStorageTextures[slots.lodOffset][pixel].x;
     g.position = position.xyz * (1.0 - kGBufferPullback) + g.lodOffset * geometric.xyz;
-    g.v = -normalize(position.xyz);
+    g.v = directionToViewer(frame, position.xyz);
     g.geometricNormal = geometric.xyz;
     g.material.baseColor = albedo.rgb;
     g.material.alpha = 1.0;

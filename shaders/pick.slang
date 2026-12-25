@@ -20,7 +20,7 @@ void pickMain()
     // The native pixel centre in internal pixels; the jittered inverse projection adds the jitter.
     float2 internal = (float2(gParams.pixel) + 0.5) * float2(frame.extent) / float2(frame.nativeExtent);
     RayDesc ray;
-    ray.Origin = float3(0.0);
+    ray.Origin = cameraRayOrigin(frame, internal - frame.jitter);
     ray.Direction = cameraRay(frame, internal - frame.jitter);
     ray.TMin = 0.0;
     ray.TMax = 1e30;
@@ -32,7 +32,7 @@ void pickMain()
         result.instance = hit.instance;
         result.entity = frame.instances[hit.instance].entity;
         result.material = frame.instances[hit.instance].material;
-        result.position = ray.Direction * hit.distance;
+        result.position = ray.Origin + ray.Direction * hit.distance;
     }
     *gParams.result = result;
 }

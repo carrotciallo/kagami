@@ -26,6 +26,22 @@
 
 namespace kagami::renderer {
 
+/// The vertical field of view that levels of detail and vendor code take for `camera`. An
+/// orthographic view counts as one of 1 radian from FrameConstants::orthographicDistance, where the
+/// pixels are as large (docs/orthographic.md).
+[[nodiscard]] inline float equivalentFov(const CameraDesc& camera) {
+    return camera.orthographicHeight > 0.0F ? 1.0F : camera.verticalFov;
+}
+
+/// Meters; 0 for a perspective view.
+[[nodiscard]] float orthographicDistance(const CameraDesc& camera);
+/// FrameConstants::eye.
+[[nodiscard]] gpu::Float4 homogeneousEye(const CameraDesc& camera);
+
+[[nodiscard]] Mat4 viewProjection(const CameraDesc& camera, const Vec3d& origin, float aspect);
+/// Inverse of the camera-at-origin view-projection: inverse(view) * inverse(projection).
+[[nodiscard]] Mat4 inverseViewProjection(const CameraDesc& camera, float aspect);
+
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
     rg::BufferId scene;
@@ -621,7 +637,10 @@ struct Renderer::Impl {
     struct RtView {
         float lodScale = 0.0F;
         float rasterScale = 0.0F; ///< The same over FrameDesc::lodPixels; 0 draws level 0.
-        float nearPlane = 0.0F;
+        /// Instances count as no nearer: the near plane, or orthographicDistance().
+        float nearest = 0.0F;
+        /// Orthographic views: the direction along which distance does not count, or 0.
+        Vec3 axis;
         float dropAngle = 0.0F;
         std::uint64_t budget = 0;
     };
@@ -756,7 +775,7 @@ private:
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
     void updateJitter(std::uint32_t phases);
     /// Falls back to Upscaler::Taau where `upscaler` cannot run.
-    [[nodiscard]] Result<void> prepareUpscaler(Readback readbacks);
+    [[nodiscard]] Result<void> prepareUpscaler(const FrameDesc& frame, Readback readbacks);
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
                                               const FrameTarget& frameTarget);
     /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.

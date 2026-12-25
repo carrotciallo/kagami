@@ -385,6 +385,9 @@ struct CameraDesc {
     Quat rotation;
     float verticalFov = 1.0F; ///< Radians.
     float nearPlane = 0.05F;  ///< Meters (infinite reverse-Z, Charter §4).
+    /// Meters the view is high. Above 0 the projection is orthographic (docs/orthographic.md):
+    /// verticalFov, the lens and the vignette do not apply, and the view ends after 1 km.
+    float orthographicHeight = 0.0F;
     float ev100 = 0.0F;
     ExposureMode exposure = ExposureMode::Manual;
     // Lens and shutter (docs/rendering.md §11); the defaults disable depth of field and motion

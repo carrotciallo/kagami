@@ -75,8 +75,8 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
 DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver r, DiHistory history,
                           float maxConfidence, inout Random random)
 {
-    DiReceiver previous = unpackSurface(frame.bsdfLuts, history.surface, frame.prevOriginDelta);
-    if (!similarSurfaces(r, previous) || history.reservoir.confidence <= 0.0)
+    DiReceiver previous = unpackSurface(frame, frame.bsdfLuts, history.surface, frame.prevOriginDelta);
+    if (!similarSurfaces(frame, r, previous) || history.reservoir.confidence <= 0.0)
     {
         return current;
     }

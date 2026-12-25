@@ -69,7 +69,7 @@ bool previousFroxel(FrameConstants* frame, float3 q, out float3 uvw)
 {
     float4 clip = mul(frame.prevViewProjection, float4(q, 1.0));
     uvw = float3(clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5,
-                 froxelSlice(length(q - frame.prevOriginDelta)) / float(kFroxelDepth));
+                 froxelSlice(max(viewDistance(frame, q - frame.prevOriginDelta), 0.0)) / float(kFroxelDepth));
     return clip.w > 0.0 && all(uvw >= 0.0) && all(uvw <= 1.0);
 }
 
@@ -104,7 +104,7 @@ bool insideSolid(FrameConstants* frame, float3 p, float3 towards, out float3 fro
     ray.Origin = p;
     ray.TMin = 0.0;
     ray.Direction = towards;
-    ray.TMax = length(p);
+    ray.TMax = max(viewDistance(frame, p), 0.0);
     TraceHit hit;
     if (!traceClosest(frame, ray, kRayMaskAll, kFogTextureLod, hit))
     {
@@ -268,15 +268,17 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     // Unjittered screen position (froxelScreenUv): the TAA jitter must not move the cells.
     float2 screen = (float2(id.xy) + jitter.xy) / float2(grid.xy) * float2(frame.extent);
     float3 direction = cameraRay(frame, screen - frame.jitter);
-    float3 p = direction * froxelDistance(float(id.z) + jitter.z);
+    float3 origin = cameraRayOrigin(frame, screen - frame.jitter);
+    float3 p = origin + direction * froxelDistance(float(id.z) + jitter.z);
     float3 uvw = float3(0.0);
     // Jitter the lighting sample, not the history lookup. Even a still camera would otherwise
     // mix neighboring columns at each blend and spread sunlight into shadow. Centering the
     // depth also keeps the next slice (potentially behind a wall) out of the history.
     float2 centerUv = (float2(id.xy) + 0.5) / float2(grid.xy);
-    float3 centerRay = cameraRay(frame, centerUv * float2(frame.extent) - frame.jitter);
+    float2 center = centerUv * float2(frame.extent) - frame.jitter;
+    float3 centerPoint = cameraRayOrigin(frame, center) + cameraRay(frame, center) * froxelDistance(float(id.z) + 0.5);
     bool reprojected = gParams.historyValid != 0 &&
-                       previousFroxel(frame, centerRay * froxelDistance(float(id.z) + 0.5), uvw);
+                       previousFroxel(frame, centerPoint, uvw);
     float alpha = kFogHistoryAlpha;
     if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
     {
@@ -305,18 +307,18 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     {
         float2 ndc = (float2(pixel) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
         float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
-        float surface = length(q.xyz / q.w);
+        float surface = viewDistance(frame, q.xyz / q.w);
         float surfaceSlice = froxelSlice(surface);
         float3 front;
-        if (length(p) > surface && surfaceSlice > float(id.z))
+        if (viewDistance(frame, p) > surface && surfaceSlice > float(id.z))
         {
             // Here jitter.z lies in (f, 1) for the surface's fraction f of the slice: renormalized,
             // it spreads the point uniformly over (0, f), in front of the surface.
             float f = surfaceSlice - float(id.z);
             float u = (jitter.z - f) / max(1.0 - f, 1e-6);
-            p = direction * froxelDistance(float(id.z) + u * f);
+            p = origin + direction * froxelDistance(float(id.z) + u * f);
         }
-        else if (length(p) > surface && insideSolid(frame, p, -direction, front))
+        else if (viewDistance(frame, p) > surface && insideSolid(frame, p, -direction, front))
         {
             p = front;
         }
@@ -399,14 +401,16 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
     }
     FrameConstants* frame = gParams.frame;
     float2 uv = (float2(id.xy) + 0.5) / float2(grid.xy);
-    float3 direction = cameraRay(frame, uv * float2(frame.extent) - frame.jitter);
+    float2 screen = uv * float2(frame.extent) - frame.jitter;
+    float3 origin = cameraRayOrigin(frame, screen);
+    float3 direction = cameraRay(frame, screen);
     float3 inScattered = float3(0.0);
     float transmittance = 1.0;
     float start = 0.0;
     for (uint slice = 0; slice < grid.z; ++slice)
     {
         float end = froxelDistance(float(slice + 1));
-        float segment = fogTransmittance(frame, direction * start, direction, end - start);
+        float segment = fogTransmittance(frame, origin + direction * start, direction, end - start);
         // Non-negative, so the center tap always keeps its weight and `weight` stays above zero.
         float4 own = gStorageTextures3D[gParams.source][uint3(id.xy, slice)];
         float center = max(luminance(own.rgb), 0.0);
@@ -472,7 +476,7 @@ void fogTilesMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
             {
                 float2 ndc = (float2(x, y) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
                 float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
-                distance = length(q.xyz / q.w);
+                distance = viewDistance(frame, q.xyz / q.w);
             }
             farthest = max(farthest, distance);
         }

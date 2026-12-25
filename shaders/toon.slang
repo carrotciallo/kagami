@@ -276,7 +276,7 @@ float filterVisibility(ToonParams p, uint2 pixel)
         return center.x; // No shadow edge within the 5x5 pixels its error comes from.
     }
     DnSurface surface = currentGeometry(p.gbuffer, pixel);
-    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * length(surface.position));
+    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(p.frame, surface.position));
     float sum = 0.0;
     float weights = 0.0;
     for (int dy = -3; dy <= 3; ++dy)

@@ -522,6 +522,8 @@ A prototype samples every directional light and the sky once per frame, adds the
 - The diorama at 4K, High and scale 0.75 takes no more GPU time than before the phase (19.8 ms median).
 - The owner plays the diorama again and accepts the image (manual review gate).
 
+**Outcome (2026-12-25 — complete)**: gate D-d and the wall test pass, no existing gate got a looser limit, and the frame takes 19.4 ms against the limit of 19.8 ms. The owner played the packaged diorama at 4K and accepted the image as much better. A faint impression of noise that grows with motion remains and is left for later ([#442](https://github.com/carrotciallo/kagami/issues/442)), as are the weak lamp shadows in the study.
+
 ---
 
 ## Phase 11 — Showcase Game
@@ -580,6 +582,8 @@ Owner decision 2026-12-25: worth adding to the engine, although the showcase gam
 **Exit criteria**
 - An orthographic view passes the same reference comparison as a perspective one, still and moving, with zero validation messages.
 - Perspective views do not change and cost no more GPU time.
+
+**Status** (2026-12-25): implemented ([orthographic.md](./orthographic.md)): projection, all passes, components, MCP and camera blends. The owner approved the finite reverse-Z range, and Charter §4 states it.
 
 ---
 

@@ -56,8 +56,8 @@ PathVertex primaryVertex(FrameConstants* frame, Surface s)
     PathVertex x;
     x.position = s.position;
     x.geometric = s.geometricNormal;
-    x.v = -normalize(s.position);
-    x.distance = length(s.position);
+    x.v = directionToViewer(frame, s.position);
+    x.distance = viewDistance(frame, s.position);
     x.material = evaluateMaterial(frame, s, 0.0);
     if (dot(x.material.normal, x.v) <= kBsdfMinCos)
     {
