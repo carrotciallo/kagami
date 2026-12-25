@@ -266,7 +266,7 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     CHECK(fixture.renderer->triangleCount(before) == 0);
     const auto afterImage = assets.findImage(decal);
     REQUIRE(afterImage.has_value());
-    CHECK(*afterImage != beforeImage);
+    CHECK(afterImage != beforeImage);
     CHECK_FALSE(fixture.renderer->removeImage(beforeImage).has_value());
     CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
