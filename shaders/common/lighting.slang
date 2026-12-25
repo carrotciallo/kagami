@@ -23,11 +23,12 @@ static const float kNeeRouletteExposed = 0.05;
 // one selection sample over every emitter, the full BSDF and one shadow ray. The sample has weight
 // 1, except on emissive triangles with `specularShare` > 0: a continuation ray that samples the
 // specular lobes with that probability collects those too, so their specular part takes the power
-// heuristic. `geometric` is the geometric normal on the viewer's side, used to offset the shadow
-// ray; light from behind it reaches only a diffuse transmitter (§3.1). The sample is drawn from `mix`
-// and teaches its `cell` (common/light_mix.slang; kNoMixCell: none).
-float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float3 geometric, float3 n, float3 v,
-                    BsdfLobes lobes, inout Random random, bool interfaceOnly = false, float specularShare = 0.0)
+// heuristic. `geometric` is the geometric normal on the viewer's side; with `vertexScale` it offsets
+// the shadow ray (offsetRayOrigin). Light from behind it reaches only a diffuse transmitter (§3.1).
+// The sample is drawn from `mix` and teaches its `cell` (common/light_mix.slang; kNoMixCell: none).
+float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float vertexScale, float3 geometric,
+                    float3 n, float3 v, BsdfLobes lobes, inout Random random, bool interfaceOnly = false,
+                    float specularShare = 0.0)
 {
     uint kind;
     float pick = random.next();
@@ -50,7 +51,7 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
         specularWeight = pdf > 0.0 ? powerHeuristic(ls.pdf, pdf) : 1.0;
     }
     float3 contribution = (f.diffuse + f.specular * specularWeight) * ls.value;
-    float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
+    float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric, vertexScale);
     float4 ray = rayToEnd(origin, p, ls.direction, ls.distance);
     float unshadowed = luminance(contribution);
     if (!(unshadowed > 0.0))

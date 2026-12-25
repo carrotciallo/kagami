@@ -169,7 +169,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
             return transmittance;
         }
         remaining -= hitDistance;
-        origin = offsetRayOrigin(s.position, -s.geometricNormal);
+        origin = leaveSurface(s, -s.geometricNormal);
     }
     return transmittance;
 }

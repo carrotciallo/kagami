@@ -3167,6 +3167,9 @@ not fail on these. They stay open as issues:
   (57 against 66 SDR).
 - #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
   These belong to Phase 10a hardware parity.
+  Rays that left a ray hit on a large triangle could meet it again on NVIDIA: a mirror showed the 1 km
+  floor of the outdoor views with 88 % of its sunlight, in stripes. Such rays now start past the
+  rounding of the triangle's vertices in real time too (`offsetRayOrigin`, 2026-12-26).
 - HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
   but not by the VLM gate. Physical HDR sign-off is in Phase 11.
 
