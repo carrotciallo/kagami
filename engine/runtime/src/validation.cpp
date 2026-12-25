@@ -405,7 +405,9 @@ Result<void> validateCamera(const Camera& camera) {
     const auto tilt = [](float v) { return std::isfinite(v) && std::abs(v) < 0.5F * kPi; };
     const bool view = finite(camera.verticalFov) && camera.verticalFov > 0.0F &&
                       camera.verticalFov < kPi && finite(camera.ev100) &&
-                      std::abs(camera.ev100) <= kMaxEv100;
+                      std::abs(camera.ev100) <= kMaxEv100 && finite(camera.orthographicHeight) &&
+                      (camera.orthographicHeight == 0.0F || (camera.orthographicHeight >= 0.01F &&
+                                                             camera.orthographicHeight <= 1000.0F));
     const bool lens =
         finite(camera.focalLength) && camera.focalLength > 0.0F && finite(camera.fNumber) &&
         (camera.fNumber == 0.0F || camera.fNumber >= 0.5F) && finite(camera.focusDistance) &&
@@ -426,7 +428,7 @@ Result<void> validateCamera(const Camera& camera) {
             "camera needs 0 < fov < pi, EV100 in [-30, 30], focalLength > 0, fNumber 0 "
             "or >= 0.5, focusDistance > 0 and with an fNumber at least 1.01 focalLength, "
             "shutterAngle in [0, 2pi], bladeCount 0 or "
-            "3..16 and |tiltShift| < pi/2");
+            "3..16, |tiltShift| < pi/2 and orthographicHeight 0 or in [0.01, 1000]");
     }
     return {};
 }

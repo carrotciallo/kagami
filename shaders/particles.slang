@@ -12,6 +12,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 import "common/emitters.slang";
+import "common/geometry.slang";
 import "common/lights.slang";
 import "common/path.slang";
 import "common/random.slang";
@@ -148,7 +149,7 @@ void particleMeshMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     ParticleRecord particle = gParams.particles[index];
     // The camera basis from two view rays: NDC x is the camera's right whatever the jitter.
     float3 center = unproject(frame, float2(0.0));
-    float3 forward = normalize(center);
+    float3 forward = orthographic(frame) ? -frame.eye.xyz : normalize(center);
     float3 right = normalize(unproject(frame, float2(1.0, 0.0)) - center);
     float3 up = cross(-forward, right);
     float c = cos(particle.rotation);
@@ -156,8 +157,7 @@ void particleMeshMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     float3 axisU = (c * right + s * up) * (0.5 * particle.size);
     float3 axisV = (c * up - s * right) * (0.5 * particle.size);
 
-    float3 toCamera = -particle.position;
-    float3 n = dot(toCamera, toCamera) > 0.0 ? normalize(toCamera) : -forward;
+    float3 n = dot(particle.position, particle.position) > 0.0 ? directionToViewer(frame, particle.position) : -forward;
     float3 light = particleLight(frame, particle.position, n, index);
     static const float2 kCorners[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
     for (uint k = 0; k < 4; ++k)
@@ -167,7 +167,7 @@ void particleMeshMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
         VertexOut v;
         v.position = mul(frame.viewProjection, float4(p, 1.0));
         v.uv = uv;
-        v.distance = length(p);
+        v.distance = viewDistance(frame, p);
         v.albedo = particle.color.rgb;
         v.light = light;
         v.emission = particle.emission;

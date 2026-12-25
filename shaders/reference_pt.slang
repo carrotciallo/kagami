@@ -224,8 +224,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     bool lightsOn = (frame.flags & kFrameDirectLighting) != 0;
     bool indirectOn = (frame.flags & kFrameIndirectLighting) != 0;
     Random random = Random(id.xy, frame.frameIndex, kRandomReference);
-    float3 origin = float3(0.0);
-    float3 direction = cameraRay(frame, float2(id.xy) + random.next2());
+    float2 pixel = float2(id.xy) + random.next2();
+    float3 origin = cameraRayOrigin(frame, pixel);
+    float3 direction = cameraRay(frame, pixel);
     float3 throughput = float3(1.0);
     float3 radiance = float3(0.0);
     float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.

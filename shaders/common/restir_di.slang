@@ -104,12 +104,12 @@ DiSurface packSurface(DiReceiver r)
 
 // A previous-frame surface, rebased to the current camera. Only the shading normal is kept, so it
 // also stands in for the geometric normal.
-DiReceiver unpackSurface(float* luts, DiSurface s, float3 originDelta)
+DiReceiver unpackSurface(FrameConstants* frame, float* luts, DiSurface s, float3 originDelta)
 {
     DiReceiver r;
     r.valid = (s.material & (1u << 24)) != 0;
     r.position = s.position + originDelta;
-    r.v = -normalize(r.position);
+    r.v = directionToViewer(frame, r.position);
     r.material.baseColor = float3(s.baseColor & 0xFF, (s.baseColor >> 8) & 0xFF, (s.baseColor >> 16) & 0xFF) / 255.0;
     r.material.specular = float(s.baseColor >> 24) / 255.0;
     r.material.roughness = float(s.material & 0xFFFF) / 65535.0;
@@ -143,10 +143,10 @@ BsdfLobes directLobes(DiReceiver r)
 }
 
 // The §4.2 similarity test shared by temporal and spatial reuse.
-bool similarSurfaces(DiReceiver a, DiReceiver b)
+bool similarSurfaces(FrameConstants* frame, DiReceiver a, DiReceiver b)
 {
-    float depth = length(a.position);
-    return b.valid && abs(length(b.position) - depth) < kDiDepthThreshold * depth &&
+    float gap = viewDistance(frame, b.position) - viewDistance(frame, a.position);
+    return b.valid && abs(gap) < kDiDepthThreshold * footprintDistance(frame, a.position) &&
            dot(a.material.normal, b.material.normal) > kDiNormalThreshold;
 }
 

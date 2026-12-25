@@ -288,12 +288,9 @@ void applyDecals(FrameConstants* frame, Surface s, float lod, inout MaterialSamp
         ds.uvDdy = float2(0.0);
         if (gradients)
         {
-            // World size of a pixel at the surface: the angle between neighboring pixel rays,
-            // over the slant of the surface to the view.
-            float2 center = float2(frame.extent) * 0.5;
-            float pixelAngle = length(cameraRay(frame, center + float2(1.0, 0.0)) - cameraRay(frame, center));
-            float distance = length(s.position);
-            float footprint = distance * pixelAngle / max(abs(dot(s.normal, s.position / distance)), 0.1);
+            // World size of a pixel at the surface, over the slant of the surface to the view.
+            float slant = max(abs(dot(s.normal, directionToViewer(frame, s.position))), 0.1);
+            float footprint = pixelSizeAt(frame, float2(frame.extent) * 0.5, s.position) / slant;
             ds.uvDdx = float2(0.5 * footprint * length(d.rows[0].xyz), 0.0);
             ds.uvDdy = float2(0.0, 0.5 * footprint * length(d.rows[1].xyz));
         }

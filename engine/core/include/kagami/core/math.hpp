@@ -267,6 +267,20 @@ struct Mat4 {
     }}};
 }
 
+/// Reverse-Z orthographic projection for Vulkan: a view `height` meters high; view-space depth
+/// -near maps to NDC z = 1 and depth -far to z = 0; NDC +Y points down.
+[[nodiscard]] constexpr Mat4 makeReverseZOrthographic(float height, float aspect, float nearPlane,
+                                                      float farPlane) noexcept {
+    const float f = 2.0F / height;
+    const float range = 1.0F / (farPlane - nearPlane);
+    return {{{
+        {f / aspect, 0, 0, 0},
+        {0, -f, 0, 0},
+        {0, 0, range, farPlane * range},
+        {0, 0, 0, 1},
+    }}};
+}
+
 /// 3x3 double matrix used for color-space math, row-major.
 struct Mat3d {
     std::array<std::array<double, 3>, 3> m{};

@@ -104,6 +104,27 @@ TEST_CASE("the active camera of the highest priority is the view; changes blend 
     CHECK(world.camera().verticalFov == 0.5F);
     CHECK(world.camera().fNumber == 2.0F);
 
+    // Two orthographic views blend; to and from a perspective one the projection changes at once.
+    const Entity c = spawn(
+        world, {.virtualCamera =
+                    VirtualCamera{.priority = 9, .blendSeconds = 0.5F, .orthographicHeight = 4.0F},
+                .transform = {.position = {0.0, 1.0, 9.0}}});
+    world.tick();
+    CHECK(world.camera().orthographicHeight == 4.0F);
+    run(world, 40);
+    const Entity d = spawn(
+        world, {.virtualCamera =
+                    VirtualCamera{.priority = 10, .blendSeconds = 0.5F, .orthographicHeight = 8.0F},
+                .transform = {.position = {0.0, 1.0, 9.0}}});
+    run(world, 15);
+    CHECK(world.camera().orthographicHeight == doctest::Approx(6.0));
+    REQUIRE(world.apply(RemoveEntity{.entity = d}));
+    REQUIRE(world.apply(RemoveEntity{.entity = c}));
+    run(world, 40);
+    CHECK(viewOf(world).entity == b);
+    CHECK(world.camera().orthographicHeight == 0.0F);
+    CHECK(viewOf(world).cuts == 1);
+
     // Interrupted half way, the blend back starts from what is seen.
     REQUIRE(world.apply(SetVirtualCamera{.entity = b, .camera = {.active = 0}}));
     run(world, 15);
