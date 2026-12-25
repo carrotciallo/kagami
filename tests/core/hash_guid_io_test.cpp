@@ -84,3 +84,35 @@ TEST_CASE("binary streams round-trip scalars and fail sticky on overrun") {
     CHECK(truncated.bytes(3).empty());
     CHECK_FALSE(truncated.ok());
 }
+
+TEST_CASE("binary streams round-trip GUIDs, hashes and vectors") {
+    const Guid guid{.high = 0x0123456789ABCDEFULL, .low = 0xFEDCBA9876543210ULL};
+    const kagami::Hash128 hash{.high = 0x1122334455667788ULL, .low = 0x99AABBCCDDEEFF00ULL};
+    const kagami::Vec3 v3{.x = 1.25F, .y = -2.5F, .z = 3.75F};
+    const kagami::Vec3d v3d{.x = -4.5, .y = 5.25, .z = -6.125};
+
+    BinaryWriter out;
+    out.guid(guid);
+    out.hash128(hash);
+    out.vec3(v3);
+    out.vec3d(v3d);
+    CHECK(out.size() == 16 + 16 + 12 + 24);
+
+    BinaryReader in(out.view());
+    CHECK(in.guid() == guid);
+    CHECK(in.hash128() == hash);
+    const kagami::Vec3 rv3 = in.vec3();
+    CHECK(rv3.x == v3.x);
+    CHECK(rv3.y == v3.y);
+    CHECK(rv3.z == v3.z);
+    const kagami::Vec3d rv3d = in.vec3d();
+    CHECK(rv3d.x == v3d.x);
+    CHECK(rv3d.y == v3d.y);
+    CHECK(rv3d.z == v3d.z);
+    CHECK(in.ok());
+    CHECK(in.remaining() == 0);
+
+    BinaryReader shortGuid(out.view().first(12));
+    CHECK(shortGuid.guid().isNull());
+    CHECK_FALSE(shortGuid.ok());
+}

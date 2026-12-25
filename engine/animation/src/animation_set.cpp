@@ -86,7 +86,7 @@ template <typename T>
         IkChain& chain = rig.chains.emplace_back();
         chain.name = in.string();
         std::ranges::generate(chain.joints, joint);
-        chain.pole = {.x = in.f32(), .y = in.f32(), .z = in.f32()};
+        chain.pole = in.vec3();
         const bool leg = in.u32() != 0;
         const float height = in.f32();
         if (leg) {
@@ -224,9 +224,7 @@ std::vector<std::byte> writeAnimationSet(const AnimationSource& source) {
         for (const std::uint16_t joint : chain.joints) {
             out.u32(joint);
         }
-        for (const float value : {chain.pole.x, chain.pole.y, chain.pole.z}) {
-            out.f32(value);
-        }
+        out.vec3(chain.pole);
         out.u32(chain.foot ? 1 : 0);
         out.f32(chain.foot.value_or(0.0F));
     }

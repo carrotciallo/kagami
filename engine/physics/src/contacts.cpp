@@ -283,10 +283,6 @@ void Contacts::endStep(const JPH::PhysicsSystem& system) {
 }
 
 void Contacts::write(BinaryWriter& out) const {
-    const auto writeGuid = [&out](const Guid& guid) {
-        out.u64(guid.high);
-        out.u64(guid.low);
-    };
     const auto writeBody = [&out](BodyId id) {
         out.u32(id.value);
         out.u8(id.generation);
@@ -299,23 +295,15 @@ void Contacts::write(BinaryWriter& out) const {
         writeBody(event.bodyB);
         out.u8(static_cast<std::uint8_t>(event.phase));
         out.u8(event.sensor ? 1 : 0);
-        out.f64(event.point.x);
-        out.f64(event.point.y);
-        out.f64(event.point.z);
-        out.f32(event.normal.x);
-        out.f32(event.normal.y);
-        out.f32(event.normal.z);
+        out.vec3d(event.point);
+        out.vec3(event.normal);
         out.f32(event.impulse);
-        writeGuid(event.materialA);
-        writeGuid(event.materialB);
+        out.guid(event.materialA);
+        out.guid(event.materialB);
     }
 }
 
 std::vector<ContactEvent> Contacts::read(BinaryReader& in, std::uint32_t maxBodies) {
-    const auto readGuid = [&in] {
-        const std::uint64_t high = in.u64();
-        return Guid{.high = high, .low = in.u64()};
-    };
     const auto readBody = [&in] {
         const std::uint32_t value = in.u32();
         return BodyId{.value = value, .generation = in.u8()};
@@ -332,15 +320,11 @@ std::vector<ContactEvent> Contacts::read(BinaryReader& in, std::uint32_t maxBodi
         event.phase = static_cast<ContactPhase>(phase);
         const std::uint8_t sensor = in.u8();
         event.sensor = sensor != 0;
-        event.point.x = in.f64();
-        event.point.y = in.f64();
-        event.point.z = in.f64();
-        event.normal.x = in.f32();
-        event.normal.y = in.f32();
-        event.normal.z = in.f32();
+        event.point = in.vec3d();
+        event.normal = in.vec3();
         event.impulse = in.f32();
-        event.materialA = readGuid();
-        event.materialB = readGuid();
+        event.materialA = in.guid();
+        event.materialB = in.guid();
         const auto numbers = {event.point.x,          event.point.y,
                               event.point.z,          double{event.normal.x},
                               double{event.normal.y}, double{event.normal.z},
