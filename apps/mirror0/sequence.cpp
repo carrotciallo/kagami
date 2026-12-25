@@ -234,6 +234,18 @@ template <std::size_t N>
     return platform::writeFileAtomic(path, *png);
 }
 
+// The images of one frame, counted from 1.
+[[nodiscard]] Result<void> writeFrame(const SequenceOutput& output, std::size_t number,
+                                      const renderer::FrameReadback& frame) {
+    auto result = writeDisplay(output.dir / std::format("{:06}.png", number), frame);
+    if (result && output.exr) {
+        result =
+            platform::writeFileAtomic(output.dir / std::format("{:06}.exr", number),
+                                      app::encodeExr(frame.width, frame.height, frame.radiance));
+    }
+    return result;
+}
+
 Result<void> reportTimings(std::span<const std::optional<double>> times, double fps,
                            const std::filesystem::path& dir,
                            std::chrono::steady_clock::time_point start) {
@@ -387,15 +399,7 @@ Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output
             return std::unexpected(image.error());
         }
         if (write) {
-            const auto result = writeDisplay(output.dir / std::format("{:06}.png", i + 1), *image);
-            if (!result) {
-                return result;
-            }
-        }
-        if (output.exr) {
-            const auto exr = app::encodeExr(image->width, image->height, image->radiance);
-            const auto result =
-                platform::writeFileAtomic(output.dir / std::format("{:06}.exr", i + 1), exr);
+            const auto result = writeFrame(output, i + 1, *image);
             if (!result) {
                 return result;
             }
