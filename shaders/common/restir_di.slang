@@ -3,6 +3,9 @@
 // contribution, target function and pdfs, the receiver surfaces that temporal and spatial reuse
 // evaluate them at, and streaming resampling. The candidate strategies are in restir_di_candidates.
 //
+// Reservoirs hold samples of finite emitters: lamps and emissive triangles. The directional lights
+// and the sky take samples of their own in di_reuse, which share evaluateSample.
+//
 // A sample is an emitter plus a point on it, so the shift between pixels is the identity and
 // needs no Jacobian. Each emitter kind has its own measure, shared by every pixel: area for
 // spheres, rects and emissive triangles; solid angle for directional disks and the sky; a
@@ -177,20 +180,10 @@ uint packEmitterNormal(FrameConstants* frame, uint instance, float3 n)
     return (packOctahedral(n) & ~1u) | (doubleSided ? 1u : 0u);
 }
 
-// True when `point` is a position (moves with the camera origin) rather than a direction.
-bool isFinite(FrameConstants* frame, DiSample s)
-{
-    if (s.light == kDiLightSky || s.light == kDiLightNone)
-    {
-        return false;
-    }
-    return s.light >= frame.lightCount || frame.lights[s.light].type != kLightDirectional;
-}
-
 // Whether the emitter of `s` moved, or its light changed, since the previous frame.
 bool dynamicEmitter(FrameConstants* frame, DiSample s)
 {
-    if (s.light == kDiLightSky || s.light == kDiLightNone)
+    if (s.light == kDiLightNone)
     {
         return false;
     }
@@ -199,19 +192,19 @@ bool dynamicEmitter(FrameConstants* frame, DiSample s)
         return frame.lights[s.light].changed != 0;
     }
     float selection;
-    return movingInstance(frame, resolveEmitterTriangle(frame, frame.finiteProbability, s.light, selection).instance);
+    return movingInstance(frame, resolveEmitterTriangle(frame, 1.0, s.light, selection).instance);
 }
 
 // A previous-frame sample, rebased to the current camera, at its barycentrics on the triangle's
 // current position. Only triangles of a moving instance change.
 DiSample followEmitter(FrameConstants* frame, DiSample s)
 {
-    if (s.light == kDiLightSky || s.light == kDiLightNone || s.light < frame.lightCount)
+    if (s.light == kDiLightNone || s.light < frame.lightCount)
     {
         return s;
     }
     float selection;
-    EmissiveTriangle record = resolveEmitterTriangle(frame, frame.finiteProbability, s.light, selection);
+    EmissiveTriangle record = resolveEmitterTriangle(frame, 1.0, s.light, selection);
     if (!movingInstance(frame, record.instance))
     {
         return s;
@@ -358,13 +351,9 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
     return any(t > 0.0) ? target : 0.0;
 }
 
-// Converts a solid-angle pdf at `x` into the sample's measure.
+// Converts a solid-angle pdf at `x` into the measure of `s`, a sample on a surface.
 float toSampleMeasure(FrameConstants* frame, DiSample s, float3 x, float solidAnglePdf)
 {
-    if (!isFinite(frame, s))
-    {
-        return solidAnglePdf;
-    }
     float3 toLight = s.point - x;
     float d2 = dot(toLight, toLight);
     float3 l = toLight * rsqrt(max(d2, 1e-24));
@@ -392,27 +381,19 @@ float lightSamplePdf(FrameConstants* frame, DiSample s, float3 x)
     {
         return 0.0;
     }
-    if (s.light == kDiLightSky)
-    {
-        return frame.skyProbability * skyDirectionPdf(frame.sky, s.point);
-    }
     if (s.light >= frame.lightCount)
     {
         // Presampled uniformly by area (restir_di_candidates.slang): already in the sample's measure.
         float selection;
-        EmissiveTriangle record = resolveEmitterTriangle(frame, frame.finiteProbability, s.light, selection);
+        EmissiveTriangle record = resolveEmitterTriangle(frame, 1.0, s.light, selection);
         EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
         return selection * 2.0 / length(cross(t.p1 - t.p0, t.p2 - t.p0));
     }
     LightRecord light = frame.lights[s.light];
-    float selection = lightSelectionPdf(frame, frameMix(frame), s.light);
+    float selection = frame.emitters[s.light].pdf;
     if (light.radius <= 0.0 && light.type != kLightRect)
     {
-        return selection; // Punctual or delta directional: discrete.
-    }
-    if (light.type == kLightDirectional)
-    {
-        return selection / (2.0 * kPi * diskCapHeight(light));
+        return selection; // Punctual: discrete.
     }
     if (light.type == kLightRect)
     {
@@ -433,10 +414,6 @@ float bsdfSamplePdf(FrameConstants* frame, DiSample s, DiReceiver r, float3 dire
         frame.lights[s.light].type != kLightRect)
     {
         return 0.0; // Delta lights are never hit.
-    }
-    if (s.light == kDiLightSky && any(directionalDisks(frame, direction) > 0.0))
-    {
-        return 0.0; // A BSDF ray through a sun disk returns the disk, not the sky behind it.
     }
     float pdf = lobesPdf(r.lobes, r.material.normal, r.v, direction);
     return toSampleMeasure(frame, s, r.position, pdf);

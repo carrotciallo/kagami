@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–9a are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), [physics completion](./docs/physics.md), and [animation & GPU skinning](./docs/animation.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines, depth rim and brows through the hair are done).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–10c are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), [physics completion](./docs/physics.md), and [animation & GPU skinning](./docs/animation.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines, depth rim and brows through the hair are done).
 
 ### Current Capabilities
 
@@ -40,7 +40,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **9c — Gameplay Foundations** | Prefabs, script events, timers, levels, saved state, animation graphs, root motion, IK, cameras, sequences, gameplay audio, application UI, navigation & a playable gray-box sample ([docs/gameplay.md](./docs/gameplay.md)) | Done |
 | **10a — Vendor Adapters & Windows Parity** | FSR 3.1 and optional DLSS super-resolution, DLSS Ray Reconstruction, FSR 4 & XeSS, FSR frame generation, low latency, Windows HDR & TSF text input ([docs/rendering.md](./docs/rendering.md)) | Done (Windows builds run under Proton, not yet on physical Windows; NVIDIA low latency and DLSS frame generation deferred) |
 | **10b — Export** | Standalone Windows & Linux packages ([docs/shipping.md](./docs/shipping.md)) | Done (the Windows package runs under Proton, not yet on physical Windows) |
-| **10c — Lighting & Denoising in Motion** | Clean direct and sky light, shadows that follow moving characters, lower lighting and denoiser cost | In progress |
+| **10c — Lighting & Denoising in Motion** | Clean direct and sky light, shadows that follow moving characters, lower lighting and denoiser cost | Done |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 

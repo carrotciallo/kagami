@@ -487,4 +487,39 @@ TEST_CASE("M1 sky and sun NEE: a Lambertian plane under the atmosphere") {
     checkRgb(realtime, expected, 0.05);
 }
 
+TEST_CASE("the ground below the horizon lights a wall in real time as in the reference") {
+    // Half of what a free-standing wall sees is the planet's ground, which the sky's importance map
+    // leaves out: GI rays that miss bring it. Without it the wall kept 36 to 62 % of its light.
+    const auto render = [](renderer::Accumulation accumulation, std::uint32_t frames) {
+        const RendererFixture f;
+        const renderer::MeshId quad = f.addMesh(makeQuad());
+        const renderer::MaterialId gray = f.addMaterial(
+            {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+        // Turned away from the sun.
+        const renderer::Placement place = placeAt({0.0, 3.0, -5.0}, {40.0F, 40.0F, 1.0F},
+                                                  quatFromAxisAngle({0.0F, 1.0F, 0.0F}, -0.35F));
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = quad, .material = gray, .current = place, .previous = place}};
+        renderer::CameraDesc camera = cameraAt({0.0, 3.0, 0.0}, 0.5F);
+        camera.ev100 = 13.0F;
+        const std::array lights{sunLight()};
+        const renderer::FrameDesc frame{
+            .camera = camera,
+            .previousCamera = camera,
+            .instances = instances,
+            .lights = lights,
+            .environment = {.mode = renderer::EnvironmentMode::Atmosphere},
+            .accumulation = accumulation};
+        return meanRadiance(f.render(
+            frame, {.extent = {.width = 32, .height = 32}, .readbacks = Readback::Radiance},
+            frames));
+    };
+    const Rgb reference = render(renderer::Accumulation::Converge, 256);
+    const Rgb realtime = render(renderer::Accumulation::Temporal, 64);
+    MESSAGE("real-time / reference " << realtime[0] / reference[0] << ", "
+                                     << realtime[1] / reference[1] << ", "
+                                     << realtime[2] / reference[2]);
+    checkRgb(realtime, reference, 0.05);
+}
+
 } // namespace kagami::test

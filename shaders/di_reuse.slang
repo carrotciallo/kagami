@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ReSTIR DI steps 4-5 (docs/rendering.md §4.2): one spatial pass over 2 neighbors in a 30 px disk
-// with confidence-weighted, visibility-aware pairwise MIS, then one shadow ray on the result. The
-// direct lighting is added to the resolve pass's emission, and the reservoir is kept with its
-// surface for the next frame's temporal reuse.
+// with confidence-weighted, visibility-aware pairwise MIS, then one shadow ray on the result.
+// The directional lights and the sky are then sampled apart from the reservoirs, with a shadow ray each,
+// and the reservoir is kept with its surface for the next frame's temporal reuse.
 //
 // Visibility (owner decision 2026-12-09, §17 Q1): every reservoir holds only samples visible from
 // its own pixel (initial winners and final results are ray-tested), so each pixel's domain is its
@@ -15,10 +15,12 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
+import "common/atmosphere.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
+import "common/lights.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/indirect.slang";
@@ -28,6 +30,7 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<DiReuseParams> gParams;
 
 static const float kGoldenAngle = 2.39996323;
+static const uint kDiSkyCandidates = 4;
 
 // Pairwise MIS (Bitterli 2022, with confidence weights): neighbor i and the canonical pixel share a
 // pair whose weight is (c_i + c_c / K) / C, split between them by a two-domain balance heuristic.
@@ -87,6 +90,91 @@ DiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, DiReservoir canonic
     return stream.finish();
 }
 
+// Adds the light of sample `s`, `e` seen through `weight` (transmittance over pdf), to the signals.
+// Returns the part for the direct signal, which has one writer.
+float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, float3 weight)
+{
+    float3 direct = float3(0.0);
+    if (any(r.material.subsurfaceRadius > 0.0))
+    {
+        // The subsurface pass replaces the diffuse signal, direct light included.
+        addDiffuse(gParams.signals, pixel, e.diffuse * weight, e.distance, frame.exposure);
+    }
+    else
+    {
+        direct += e.diffuse * weight;
+    }
+    if (roughSpecular(r))
+    {
+        direct += e.specular * weight;
+    }
+    else
+    {
+        // A smooth lobe's direct highlight moves with the reflection: it stays with it.
+        addSpecular(gParams.signals, pixel, e.specular * weight, e.distance, frame.exposure);
+    }
+    return direct;
+}
+
+// The directional lights: one sample and one shadow ray each. They are few, and each is small in the
+// sky, so outside its penumbra one sample is exact.
+float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random)
+{
+    float3 direct = float3(0.0);
+    for (uint i = 0; i < frame.directionalCount; ++i)
+    {
+        LightRecord light = frame.lights[i];
+        LightSample ls = sampleLight(light, r.position, random.next2());
+        DiSample s = noSample();
+        s.light = i;
+        s.point = ls.direction;
+        DiEval e = evaluateSample(frame, s, r);
+        if (!ls.valid || all(e.value <= 0.0))
+        {
+            continue;
+        }
+        bool moving;
+        float3 transmittance = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving);
+        if (moving || light.changed != 0)
+        {
+            markSignal(gParams.signals.emission, pixel, kSignalDynamic);
+        }
+        float solidAngle = light.radius > 0.0 ? 2.0 * kPi * diskCapHeight(light) : 1.0;
+        direct += shadeDirect(frame, pixel, r, e, transmittance * solidAngle);
+    }
+    return direct;
+}
+
+// The sky: one shadow ray towards the winner of kDiSkyCandidates. Its light joins the indirect signals,
+// whose filters are made for light from the whole hemisphere. Its shadow ray sets no dynamic mark: under
+// an open sky some ray meets a mover nearly everywhere, and what the mover hides there is little.
+void shadeSky(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random)
+{
+    if (frame.skyProbability <= 0.0)
+    {
+        return;
+    }
+    DiStream stream = DiStream();
+    for (uint i = 0; i < kDiSkyCandidates; ++i)
+    {
+        DiSample s = noSample();
+        s.light = kDiLightSky;
+        s.point = sampleSkyDirection(frame.sky, random.next2());
+        float pdf = skyDirectionPdf(frame.sky, s.point);
+        float target = targetPdf(frame, s, r);
+        stream.add(s, pdf > 0.0 ? target / (float(kDiSkyCandidates) * pdf) : 0.0, target, 0.0, random.next());
+    }
+    DiReservoir winner = stream.finish();
+    if (winner.weight <= 0.0)
+    {
+        return;
+    }
+    DiEval e = evaluateSample(frame, winner.sample, r);
+    float3 weight = winner.weight * shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance);
+    addDiffuse(gParams.signals, pixel, e.diffuse * weight, e.distance, frame.exposure);
+    addSpecular(gParams.signals, pixel, e.specular * weight, e.distance, frame.exposure);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void diReuseMain(uint3 id : SV_DispatchThreadID)
@@ -123,36 +211,21 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
             markSignal(gParams.signals.emission, id.xy, kSignalDynamic);
         }
     }
+    float3 direct = shadeDirectional(frame, id.xy, r, random);
+    shadeSky(frame, id.xy, r, random);
     if (any(transmittance > 0.0))
     {
-        float3 diffuse = e.diffuse * transmittance * reservoir.weight;
-        float3 specular = e.specular * transmittance * reservoir.weight;
-        float3 direct = float3(0.0);
-        if (any(r.material.subsurfaceRadius > 0.0))
-        {
-            // The subsurface pass replaces the diffuse signal, direct light included.
-            addDiffuse(gParams.signals, id.xy, diffuse, e.distance, frame.exposure);
-        }
-        else
-        {
-            direct += diffuse;
-        }
-        if (roughSpecular(r))
-        {
-            direct += specular;
-        }
-        else
-        {
-            // A smooth lobe's direct highlight moves with the reflection: it stays with it.
-            addSpecular(gParams.signals, id.xy, specular, e.distance, frame.exposure);
-        }
-        addDirect(gParams.signals, id.xy, direct, frame.exposure);
+        direct += shadeDirect(frame, id.xy, r, e, transmittance * reservoir.weight);
     }
     else
     {
         // Occluded here: keep the confidence but not the sample, as for an occluded initial winner.
         reservoir.sample = noSample();
         reservoir.weight = 0.0;
+    }
+    if (any(direct > 0.0))
+    {
+        addDirect(gParams.signals, id.xy, direct, frame.exposure);
     }
     history.reservoir = reservoir;
     gParams.history[index] = history;

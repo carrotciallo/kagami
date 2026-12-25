@@ -8,6 +8,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -20,18 +21,22 @@ constexpr std::uint32_t kSessionVersion = 23;        // 23: navigation; 22: Audi
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
 void write(BinaryWriter& out, const Guid& guid) {
-    out.u64(guid.high);
-    out.u64(guid.low);
+    out.guid(guid);
 }
 void read(BinaryReader& in, Guid& guid) {
-    guid.high = in.u64();
-    guid.low = in.u64();
+    guid = in.guid();
 }
 void write(BinaryWriter& out, Entity entity) {
     out.u64(entity.packed());
 }
 void read(BinaryReader& in, Entity& entity) {
     entity = entityFromPacked(in.u64());
+}
+void write(BinaryWriter& out, std::uint32_t value) {
+    out.u32(value);
+}
+void read(BinaryReader& in, std::uint32_t& value) {
+    value = in.u32();
 }
 
 template <typename T>
@@ -53,347 +58,6 @@ void read(BinaryReader& in, std::optional<T>& value) {
     }
 }
 
-// --- Commands: a u8 variant index, then the alternative's fields in declaration order -----------
-
-void writeFields(BinaryWriter& out, const SpawnEntity& c) {
-    out.string(c.name);
-    write(out, c.model);
-    write(out, c.light);
-    write(out, c.spin);
-    write(out, c.rigidBody);
-    write(out, c.character);
-    write(out, c.script);
-    write(out, c.scriptState);
-    write(out, c.particleEmitter);
-    write(out, c.decal);
-    write(out, c.joint);
-    write(out, c.animator);
-    write(out, c.animationGraph);
-    write(out, c.ikTarget);
-    write(out, c.footIk);
-    write(out, c.virtualCamera);
-    write(out, c.cameraRig);
-    write(out, c.sequence);
-    write(out, c.navBlocker);
-    write(out, c.navAgent);
-    write(out, c.audioSource);
-    write(out, c.persistent);
-    write(out, c.transform);
-}
-void readFields(BinaryReader& in, SpawnEntity& c) {
-    c.name = std::string(in.string());
-    read(in, c.model);
-    read(in, c.light);
-    read(in, c.spin);
-    read(in, c.rigidBody);
-    read(in, c.character);
-    read(in, c.script);
-    read(in, c.scriptState);
-    read(in, c.particleEmitter);
-    read(in, c.decal);
-    read(in, c.joint);
-    read(in, c.animator);
-    read(in, c.animationGraph);
-    read(in, c.ikTarget);
-    read(in, c.footIk);
-    read(in, c.virtualCamera);
-    read(in, c.cameraRig);
-    read(in, c.sequence);
-    read(in, c.navBlocker);
-    read(in, c.navAgent);
-    read(in, c.audioSource);
-    read(in, c.persistent);
-    read(in, c.transform);
-}
-void writeFields(BinaryWriter& out, const Box<SpawnEntity>& c) {
-    writeFields(out, *c);
-}
-void readFields(BinaryReader& in, Box<SpawnEntity>& c) {
-    readFields(in, *c);
-}
-void writeFields(BinaryWriter& out, const RemoveEntity& c) {
-    write(out, c.entity);
-}
-void readFields(BinaryReader& in, RemoveEntity& c) {
-    read(in, c.entity);
-}
-void writeFields(BinaryWriter& out, const SetTransform& c) {
-    write(out, c.entity);
-    write(out, c.transform);
-}
-void readFields(BinaryReader& in, SetTransform& c) {
-    read(in, c.entity);
-    read(in, c.transform);
-}
-void writeFields(BinaryWriter& out, const SetLight& c) {
-    write(out, c.entity);
-    write(out, c.light);
-}
-void readFields(BinaryReader& in, SetLight& c) {
-    read(in, c.entity);
-    read(in, c.light);
-}
-void writeFields(BinaryWriter& out, const SetCamera& c) {
-    write(out, c.camera);
-}
-void readFields(BinaryReader& in, SetCamera& c) {
-    read(in, c.camera);
-}
-void writeFields(BinaryWriter& out, const SetRigidBody& c) {
-    write(out, c.entity);
-    write(out, c.body);
-}
-void readFields(BinaryReader& in, SetRigidBody& c) {
-    read(in, c.entity);
-    read(in, c.body);
-}
-void writeFields(BinaryWriter& out, const SetCharacterInput& c) {
-    write(out, c.entity);
-    write(out, c.input);
-}
-void readFields(BinaryReader& in, SetCharacterInput& c) {
-    read(in, c.entity);
-    read(in, c.input);
-}
-void writeFields(BinaryWriter& out, const SetActionState& c) {
-    write(out, c.state);
-}
-void readFields(BinaryReader& in, SetActionState& c) {
-    read(in, c.state);
-}
-
-void writeFields(BinaryWriter& out, const SetScript& c) {
-    out.string(c.name);
-    out.string(c.source);
-}
-void readFields(BinaryReader& in, SetScript& c) {
-    c.name = std::string(in.string());
-    c.source = std::string(in.string());
-}
-
-void writeFields(BinaryWriter& out, const SetUiValue& command) {
-    write(out, command.entity);
-    out.u8(static_cast<std::uint8_t>(command.source));
-    out.string(command.key);
-    out.u8(static_cast<std::uint8_t>(command.value.index()));
-    if (const auto* flag = std::get_if<bool>(&command.value)) {
-        out.u8(*flag ? 1U : 0U);
-    } else if (const auto* number = std::get_if<float>(&command.value)) {
-        out.f32(*number);
-    } else if (const auto* text = std::get_if<std::string>(&command.value)) {
-        out.string(*text);
-    }
-}
-
-void readFields(BinaryReader& in, SetUiValue& command) {
-    read(in, command.entity);
-    const auto source = in.u8();
-    if (source > static_cast<std::uint8_t>(UiBindingSource::Luau)) {
-        in.fail();
-        return;
-    }
-    command.source = static_cast<UiBindingSource>(source);
-    command.key = in.string();
-    switch (in.u8()) {
-    case 0:
-        command.value = std::monostate{};
-        break;
-    case 1: {
-        const auto flag = in.u8();
-        if (flag > 1U) {
-            in.fail();
-        }
-        command.value = flag != 0;
-        break;
-    }
-    case 2:
-        command.value = in.f32();
-        break;
-    case 3:
-        command.value = std::string(in.string());
-        break;
-    default:
-        in.fail();
-        break;
-    }
-}
-
-void writeFields(BinaryWriter& out, const CallUiScript& command) {
-    write(out, command.entity);
-    out.string(command.function);
-}
-
-void readFields(BinaryReader& in, CallUiScript& command) {
-    read(in, command.entity);
-    command.function = in.string();
-}
-
-void writeFields(BinaryWriter& out, const SetJoint& c) {
-    write(out, c.entity);
-    write(out, c.joint);
-}
-void readFields(BinaryReader& in, SetJoint& c) {
-    read(in, c.entity);
-    read(in, c.joint);
-}
-
-void writeFields(BinaryWriter& out, const SetCharacter& c) {
-    write(out, c.entity);
-    write(out, c.character);
-}
-void readFields(BinaryReader& in, SetCharacter& c) {
-    read(in, c.entity);
-    read(in, c.character);
-}
-
-void writeFields(BinaryWriter& out, const SetAnimator& c) {
-    write(out, c.entity);
-    write(out, c.animator);
-}
-void readFields(BinaryReader& in, SetAnimator& c) {
-    read(in, c.entity);
-    read(in, c.animator);
-}
-
-void writeFields(BinaryWriter& out, const SetAnimationGraph& c) {
-    write(out, c.entity);
-    write(out, c.graph);
-}
-void readFields(BinaryReader& in, SetAnimationGraph& c) {
-    read(in, c.entity);
-    read(in, c.graph);
-}
-
-void writeFields(BinaryWriter& out, const SetIkTarget& c) {
-    write(out, c.entity);
-    write(out, c.target);
-}
-void readFields(BinaryReader& in, SetIkTarget& c) {
-    read(in, c.entity);
-    read(in, c.target);
-}
-
-void writeFields(BinaryWriter& out, const SetFootIk& c) {
-    write(out, c.entity);
-    write(out, c.feet);
-}
-void readFields(BinaryReader& in, SetFootIk& c) {
-    read(in, c.entity);
-    read(in, c.feet);
-}
-
-void writeFields(BinaryWriter& out, const SetVirtualCamera& c) {
-    write(out, c.entity);
-    write(out, c.camera);
-}
-void readFields(BinaryReader& in, SetVirtualCamera& c) {
-    read(in, c.entity);
-    read(in, c.camera);
-}
-
-void writeFields(BinaryWriter& out, const SetCameraRig& c) {
-    write(out, c.entity);
-    write(out, c.rig);
-}
-void readFields(BinaryReader& in, SetCameraRig& c) {
-    read(in, c.entity);
-    read(in, c.rig);
-}
-
-void writeFields(BinaryWriter& out, const SetSequence& c) {
-    write(out, c.entity);
-    write(out, c.sequence);
-}
-void readFields(BinaryReader& in, SetSequence& c) {
-    read(in, c.entity);
-    read(in, c.sequence);
-}
-
-void writeFields(BinaryWriter& out, const SetNavBlocker& c) {
-    write(out, c.entity);
-    write(out, c.blocker);
-}
-void readFields(BinaryReader& in, SetNavBlocker& c) {
-    read(in, c.entity);
-    read(in, c.blocker);
-}
-
-void writeFields(BinaryWriter& out, const SetNavAgent& c) {
-    write(out, c.entity);
-    write(out, c.agent);
-}
-void readFields(BinaryReader& in, SetNavAgent& c) {
-    read(in, c.entity);
-    read(in, c.agent);
-}
-
-void writeFields(BinaryWriter& out, const SetNavigation& c) {
-    write(out, c.navigation);
-}
-void readFields(BinaryReader& in, SetNavigation& c) {
-    read(in, c.navigation);
-}
-
-void writeFields(BinaryWriter& out, const SetAudioSource& c) {
-    write(out, c.entity);
-    write(out, c.source);
-}
-void readFields(BinaryReader& in, SetAudioSource& c) {
-    read(in, c.entity);
-    read(in, c.source);
-}
-
-void writeFields(BinaryWriter& out, const SetAudioMix& c) {
-    write(out, c.mix);
-}
-void readFields(BinaryReader& in, SetAudioMix& c) {
-    read(in, c.mix);
-}
-
-void writeFields(BinaryWriter& out, const SetMusic& c) {
-    write(out, c.asset);
-    out.string(c.state);
-}
-void readFields(BinaryReader& in, SetMusic& c) {
-    read(in, c.asset);
-    c.state = in.string();
-}
-
-void writeFields(BinaryWriter& out, const SpawnPrefab& c) {
-    write(out, c.prefab);
-    write(out, Transform{.position = c.position, .rotation = c.rotation});
-    out.string(c.name);
-    write(out, c.state);
-}
-void readFields(BinaryReader& in, SpawnPrefab& c) {
-    read(in, c.prefab);
-    Transform place;
-    read(in, place);
-    c.position = place.position;
-    c.rotation = place.rotation;
-    c.name = in.string();
-    read(in, c.state);
-}
-
-void writeFields(BinaryWriter& out, const SendMessage& c) {
-    write(out, c.entity);
-    out.string(c.name);
-    out.f64(c.value);
-    out.f64(c.delay);
-}
-void readFields(BinaryReader& in, SendMessage& c) {
-    read(in, c.entity);
-    c.name = in.string();
-    c.value = in.f64();
-    c.delay = in.f64();
-}
-
-void write(BinaryWriter& out, std::uint32_t value) {
-    out.u32(value);
-}
-void read(BinaryReader& in, std::uint32_t& value) {
-    value = in.u32();
-}
 void write(BinaryWriter& out, const SavedEntity& saved) {
     out.u32(saved.key);
     write(out, saved.transform);
@@ -421,29 +85,249 @@ void readList(BinaryReader& in, std::vector<T>& list) {
     }
 }
 
-void writeFields(BinaryWriter& out, const LoadLevel& c) {
-    write(out, c.scene);
-    writeList(out, c.keep);
-}
-void readFields(BinaryReader& in, LoadLevel& c) {
-    read(in, c.scene);
-    readList(in, c.keep);
+// --- Commands: a u8 variant index, then the alternative's fields in declaration order -----------
+
+struct CommandWriter {
+    BinaryWriter* out = nullptr;
+    static constexpr bool kWriting = true;
+
+    template <typename T>
+    void operator()(const T& value) const {
+        write(*out, value);
+    }
+    void operator()(const std::string& value) const { out->string(value); }
+    void operator()(double value) const { out->f64(value); }
+    template <typename T>
+    void operator()(const std::vector<T>& list) const {
+        writeList(*out, list);
+    }
+    template <typename... Ts>
+    void each(const Ts&... values) const {
+        ((*this)(values), ...);
+    }
+};
+
+struct CommandReader {
+    BinaryReader* in = nullptr;
+    static constexpr bool kWriting = false;
+
+    template <typename T>
+    void operator()(T& value) const {
+        read(*in, value);
+    }
+    void operator()(std::string& value) const { value = std::string(in->string()); }
+    void operator()(double& value) const { value = in->f64(); }
+    template <typename T>
+    void operator()(std::vector<T>& list) const {
+        readList(*in, list);
+    }
+    template <typename... Ts>
+    void each(Ts&... values) const {
+        ((*this)(values), ...);
+    }
+};
+
+void transferUiValue(const CommandWriter& ar, const SetUiValue& command) {
+    ar.each(command.entity);
+    ar.out->u8(static_cast<std::uint8_t>(command.source));
+    ar.out->string(command.key);
+    ar.out->u8(static_cast<std::uint8_t>(command.value.index()));
+    if (const auto* flag = std::get_if<bool>(&command.value)) {
+        ar.out->u8(*flag ? 1U : 0U);
+    } else if (const auto* number = std::get_if<float>(&command.value)) {
+        ar.out->f32(*number);
+    } else if (const auto* text = std::get_if<std::string>(&command.value)) {
+        ar.out->string(*text);
+    }
 }
 
-void writeFields(BinaryWriter& out, const RestoreState& c) {
-    write(out, c.state.level);
-    writeList(out, c.state.entities);
-    writeList(out, c.state.removed);
+void transferUiValue(const CommandReader& ar, SetUiValue& command) {
+    ar.each(command.entity);
+    const auto source = ar.in->u8();
+    if (source > static_cast<std::uint8_t>(UiBindingSource::Luau)) {
+        ar.in->fail();
+        return;
+    }
+    command.source = static_cast<UiBindingSource>(source);
+    command.key = ar.in->string();
+    switch (ar.in->u8()) {
+    case 0:
+        command.value = std::monostate{};
+        break;
+    case 1: {
+        const auto flag = ar.in->u8();
+        if (flag > 1U) {
+            ar.in->fail();
+        }
+        command.value = flag != 0;
+        break;
+    }
+    case 2:
+        command.value = ar.in->f32();
+        break;
+    case 3:
+        command.value = std::string(ar.in->string());
+        break;
+    default:
+        ar.in->fail();
+        break;
+    }
 }
-void readFields(BinaryReader& in, RestoreState& c) {
-    read(in, c.state.level);
-    readList(in, c.state.entities);
-    readList(in, c.state.removed);
+
+template <typename T>
+struct CommandCodec;
+
+template <>
+struct CommandCodec<SpawnEntity> {
+    static void visit(const auto& ar, auto& c) {
+        ar.each(c.name, c.model, c.light, c.spin, c.rigidBody, c.character, c.script, c.scriptState,
+                c.particleEmitter, c.decal, c.joint, c.animator, c.animationGraph, c.ikTarget,
+                c.footIk, c.virtualCamera, c.cameraRig, c.sequence, c.navBlocker, c.navAgent,
+                c.audioSource, c.persistent, c.transform);
+    }
+};
+template <>
+struct CommandCodec<Box<SpawnEntity>> {
+    static void visit(const auto& ar, auto& c) { CommandCodec<SpawnEntity>::visit(ar, *c); }
+};
+template <>
+struct CommandCodec<RemoveEntity> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity); }
+};
+template <>
+struct CommandCodec<SetTransform> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.transform); }
+};
+template <>
+struct CommandCodec<SetLight> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.light); }
+};
+template <>
+struct CommandCodec<SetCamera> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.camera); }
+};
+template <>
+struct CommandCodec<SetRigidBody> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.body); }
+};
+template <>
+struct CommandCodec<SetCharacterInput> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.input); }
+};
+template <>
+struct CommandCodec<SetActionState> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.state); }
+};
+template <>
+struct CommandCodec<SetScript> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.name, c.source); }
+};
+template <>
+struct CommandCodec<SetUiValue> {
+    static void visit(const auto& ar, auto& c) { transferUiValue(ar, c); }
+};
+template <>
+struct CommandCodec<CallUiScript> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.function); }
+};
+template <>
+struct CommandCodec<SetJoint> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.joint); }
+};
+template <>
+struct CommandCodec<SetCharacter> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.character); }
+};
+template <>
+struct CommandCodec<SetAnimator> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.animator); }
+};
+template <>
+struct CommandCodec<SetAnimationGraph> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.graph); }
+};
+template <>
+struct CommandCodec<SetIkTarget> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.target); }
+};
+template <>
+struct CommandCodec<SetFootIk> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.feet); }
+};
+template <>
+struct CommandCodec<SetVirtualCamera> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.camera); }
+};
+template <>
+struct CommandCodec<SetCameraRig> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.rig); }
+};
+template <>
+struct CommandCodec<SetSequence> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.sequence); }
+};
+template <>
+struct CommandCodec<SetNavBlocker> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.blocker); }
+};
+template <>
+struct CommandCodec<SetNavAgent> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.agent); }
+};
+template <>
+struct CommandCodec<SetNavigation> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.navigation); }
+};
+template <>
+struct CommandCodec<SetAudioSource> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.source); }
+};
+template <>
+struct CommandCodec<SetAudioMix> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.mix); }
+};
+template <>
+struct CommandCodec<SetMusic> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.asset, c.state); }
+};
+template <>
+struct CommandCodec<SpawnPrefab> {
+    static void visit(const auto& ar, auto& c) {
+        if constexpr (std::remove_cvref_t<decltype(ar)>::kWriting) {
+            ar.each(c.prefab, Transform{.position = c.position, .rotation = c.rotation}, c.name,
+                    c.state);
+        } else {
+            Transform place;
+            ar.each(c.prefab, place, c.name, c.state);
+            c.position = place.position;
+            c.rotation = place.rotation;
+        }
+    }
+};
+template <>
+struct CommandCodec<SendMessage> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.entity, c.name, c.value, c.delay); }
+};
+template <>
+struct CommandCodec<LoadLevel> {
+    static void visit(const auto& ar, auto& c) { ar.each(c.scene, c.keep); }
+};
+template <>
+struct CommandCodec<RestoreState> {
+    static void visit(const auto& ar, auto& c) {
+        ar.each(c.state.level, c.state.entities, c.state.removed);
+    }
+};
+
+template <typename Ar, typename Cmd>
+void transferFields(const Ar& ar, Cmd& c) {
+    CommandCodec<std::remove_cv_t<Cmd>>::visit(ar, c);
 }
 
 void write(BinaryWriter& out, const Command& command) {
     out.u8(static_cast<std::uint8_t>(command.index()));
-    std::visit([&out](const auto& c) { writeFields(out, c); }, command);
+    const CommandWriter writer{.out = &out};
+    std::visit([&writer](const auto& c) { transferFields(writer, c); }, command);
 }
 
 /// Default-constructs alternative `index` (in range) and reads its fields.
@@ -451,7 +335,9 @@ template <std::size_t... I>
 Command readAlternative(BinaryReader& in, std::size_t index,
                         std::index_sequence<I...> /*alternatives*/) {
     Command command;
-    ((index == I ? (command.emplace<I>(), readFields(in, std::get<I>(command)), 0) : 0), ...);
+    const CommandReader reader{.in = &in};
+    ((index == I ? (command.emplace<I>(), transferFields(reader, std::get<I>(command)), 0) : 0),
+     ...);
     return command;
 }
 
@@ -482,10 +368,8 @@ std::vector<std::byte> writeSession(const Session& session) {
     out.bytes(session.start.physics);
     out.u64(session.start.assets.size());
     for (const AssetVersion& asset : session.start.assets) {
-        out.u64(asset.guid.high);
-        out.u64(asset.guid.low);
-        out.u64(asset.hash.high);
-        out.u64(asset.hash.low);
+        out.guid(asset.guid);
+        out.hash128(asset.hash);
     }
     write(out, session.start.actions);
     out.u64(session.start.messages.size());
@@ -543,10 +427,8 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     }
     session.start.assets.resize(assets);
     for (AssetVersion& asset : session.start.assets) {
-        asset.guid.high = in.u64();
-        asset.guid.low = in.u64();
-        asset.hash.high = in.u64();
-        asset.hash.low = in.u64();
+        asset.guid = in.guid();
+        asset.hash = in.hash128();
     }
     read(in, session.start.actions);
     const std::uint64_t messages = in.u64();

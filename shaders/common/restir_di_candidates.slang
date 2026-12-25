@@ -14,35 +14,6 @@ import "common/material.slang";
 import "common/restir_di.slang";
 import "common/trace.slang";
 
-// §4.1 emitter selection: a lights[] index, an alias-table index (>= lightCount) of an emissive
-// triangle, kDiLightSky, or kDiLightNone when nothing can be selected.
-SelectedEmitter selectEmitter(FrameConstants* frame, float pick)
-{
-    SelectedEmitter none;
-    none.triangle.instance = 0;
-    none.triangle.primitive = 0;
-    none.selection = 0.0;
-    if (pick < frame.directionalProbability)
-    {
-        none.id = min(uint(pick / frame.directionalProbability * float(frame.directionalCount)),
-                      frame.directionalCount - 1);
-        return none;
-    }
-    pick -= frame.directionalProbability;
-    if (pick < frame.skyProbability)
-    {
-        none.id = kDiLightSky;
-        return none;
-    }
-    pick -= frame.skyProbability;
-    if (frame.finiteProbability <= 0.0 || frame.emitterCount == 0)
-    {
-        none.id = kDiLightNone;
-        return none;
-    }
-    return selectFiniteEmitter(frame, frame.finiteProbability, pick);
-}
-
 // A uniformly distributed point on the selected emissive triangle, with its area pdf (selection
 // included). Area sampling needs no receiver, so the whole sample is presampled once per tile.
 DiSample presampleTriangle(FrameConstants* frame, SelectedEmitter picked, float2 u, out float pdf)
@@ -74,25 +45,18 @@ DiSample presampleTriangle(FrameConstants* frame, SelectedEmitter picked, float2
     return s;
 }
 
-// One light-sampling candidate for a tile: selection plus, for triangles and the sky, the whole
+// One light-sampling candidate for a tile: a finite emitter plus, for triangles, the whole
 // sample; lights[] keep only their index and are sampled at the receiver (§4.1 strategies).
 DiTileSample presampleLight(FrameConstants* frame, float3 u)
 {
     DiTileSample t;
     t.sample = noSample();
     t.pdf = 0.0;
-    SelectedEmitter picked = selectEmitter(frame, u.x);
-    if (picked.id == kDiLightNone)
+    if (frame.finiteProbability <= 0.0)
     {
         return t;
     }
-    if (picked.id == kDiLightSky)
-    {
-        t.sample.light = kDiLightSky;
-        t.sample.point = sampleSkyDirection(frame.sky, u.yz);
-        t.pdf = lightSamplePdf(frame, t.sample, float3(0.0));
-        return t;
-    }
+    SelectedEmitter picked = selectFiniteEmitter(frame, 1.0, u.x);
     if (picked.id >= frame.lightCount)
     {
         t.sample = presampleTriangle(frame, picked, u.yz, t.pdf);
@@ -119,11 +83,7 @@ DiSample finishLightCandidate(FrameConstants* frame, DiTileSample t, float3 x, f
     }
     DiSample s = noSample();
     s.light = t.sample.light;
-    if (light.type == kLightDirectional)
-    {
-        s.point = ls.direction;
-    }
-    else if (light.type == kLightSpot && light.radius <= 0.0)
+    if (light.type == kLightSpot && light.radius <= 0.0)
     {
         s.point = light.position;
     }
@@ -166,15 +126,19 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     {
         uint i = frame.rayLights[j];
         LightHit lh;
-        if (intersectLight(frame.lights[i], r.position, d, lh) && lh.distance <= nearest)
+        if (frame.lights[i].type != kLightDirectional && intersectLight(frame.lights[i], r.position, d, lh) && lh.distance <= nearest)
         {
             nearest = lh.distance;
             s.light = i;
-            s.point = frame.lights[i].type == kLightDirectional ? d : r.position + d * lh.distance;
+            s.point = r.position + d * lh.distance;
         }
     }
-    if (s.light == kDiLightNone && hit)
+    if (s.light == kDiLightNone)
     {
+        if (!hit)
+        {
+            return noSample();
+        }
         uint instance = closest.instance;
         if (!isEmitterInstance(frame, instance) || (frame.instances[instance].flags & kInstanceLightProxy) != 0)
         {
@@ -196,15 +160,6 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
         s.normal = packEmitterNormal(frame, instance,
                                      hitSurface.frontFace ? hitSurface.geometricNormal : -hitSurface.geometricNormal);
         s.radiance = emitted;
-    }
-    else if (s.light == kDiLightNone)
-    {
-        if (frame.skyProbability <= 0.0)
-        {
-            return noSample();
-        }
-        s.light = kDiLightSky;
-        s.point = d;
     }
     pdf = bsdfSamplePdf(frame, s, r, d);
     return s;

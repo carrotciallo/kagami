@@ -251,7 +251,18 @@ the main design risk, so it should run early.
 
 ## 11. Owner decisions and open questions
 
-- **Decided 2026-12-15**: the game lives in a separate repository (§8); art direction is physically based realism (no RFC 0003 stylized look).
+- **Decided 2026-12-15**: the game lives in a separate repository (§8).
+- **Decided 2026-12-25**: the art direction is the look and feel of *Monument Valley*: clean, simple
+  geometry, flat areas of soft color, and a calm mood. It replaces the physically based realism
+  decided on 2026-12-15.
+  - Only the look and feel. There are no optical-illusion puzzles: every answer stays physically
+    plausible (pillar 2), and impossible geometry would contradict the light paths of §4.
+  - An isometric view is not required. The orbiting diorama camera (pillar 4) stays.
+  - Physically based realism is set aside, not dropped: a separate realistic piece is to follow later.
+    Its form and date are open.
+  - The style is the game's own. No characters, levels, names or assets are taken from other games.
+- **Open, for G1 (art)**: how the style meets the detailed materials of §2 (brass, glass, wax, paper),
+  and which rows of §6 (such as "dense brass detail" for cluster LOD) need another place in the game.
 - **Open**: the name, once the concept is playable.
 
 ## 12. Independent design review (GPT-6.3 Astra, 2026-12-15)
