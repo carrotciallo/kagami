@@ -30,6 +30,13 @@ using runtime::World;
 
 constexpr platform::Extent kExtent{320, 180};
 
+/// As if the file had been written a second later. MinGW's std::filesystem reads whole seconds, and
+/// a test cooks twice in one.
+void writtenLater(const std::filesystem::path& path) {
+    std::filesystem::last_write_time(path, std::filesystem::last_write_time(path) +
+                                               std::chrono::seconds(1));
+}
+
 } // namespace
 
 TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geometry on demand") {
@@ -241,6 +248,7 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     const cooker::CookStats stats = cook();
     CHECK(stats.misses == 1);
     CHECK(stats.hits == 1);
+    writtenLater(out / "manifest.bin");
     // The edit lands between two frames: the next frame draws the re-uploaded mesh.
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
     CHECK(assets.at(index).parts.front().mesh != before);
@@ -284,6 +292,7 @@ TEST_CASE("a failed hot reload is reported once and leaves no materials behind")
     write(source / "bad.procmesh.json", R"({"shape": "panel", "material": {"roughness": 0.25}})");
     cook();
     const auto manifestPath = out / "manifest.bin";
+    writtenLater(manifestPath);
     const auto manifest =
         value(runtime::readManifest(value(platform::readFile(manifestPath), "read manifest")),
               "manifest");
@@ -303,8 +312,7 @@ TEST_CASE("a failed hot reload is reported once and leaves no materials behind")
     CHECK(assets.at(g).materials == goodMaterials);
 
     // Writing it again, with the same content, is a new attempt.
-    std::filesystem::last_write_time(manifestPath, std::filesystem::last_write_time(manifestPath) +
-                                                       std::chrono::seconds(1));
+    writtenLater(manifestPath);
     CHECK(value(assets.reload(*f.renderer), "written again") == 2);
     CHECK(renderer::RendererTestAccess::materialCount(*f.renderer) == count);
     CHECK(assets.at(g).materials != goodMaterials);
