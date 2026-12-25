@@ -772,6 +772,16 @@ sky pixels already include it.
 
   The M7 gate went from 0.055 to 0.023.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
+- **Cost of local volumes** (NVIDIA L4, `gallery_fog`, 1440p output at render scale 0.5, volumes spread over
+  the view so that most rays cross several). Every segment of every ray tests every volume, so the cost
+  grows with their number, outside the fog passes too:
+
+  | Local volumes | `fog_inject` | `fog_integrate` | GPU frame |
+  |---|---|---|---|
+  | 0 | 3.0–3.1 ms | 0.33 ms | 10.7–10.9 ms |
+  | 8 | 4.0–4.1 ms | 0.43 ms | 13.4–13.6 ms |
+  | 32 | 6.8–6.9 ms | 0.80 ms | 23.8–24.2 ms |
+
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
   full rate), `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12. In the gallery fog room
