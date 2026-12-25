@@ -50,7 +50,7 @@ void motionPrepareMain(uint3 id : SV_DispatchThreadID)
     else
     {
         // Sky: reproject the view direction (a point at infinity), as taau does.
-        float4 clip = mul(frame.prevViewProjection, float4(cameraRay(frame, q - frame.jitter), 0.0));
+        float4 clip = previousSkyClip(frame, q - frame.jitter);
         motion = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * float2(frame.extent) - q : float2(0.0);
     }
     float2 blur = motion / toInternal * gParams.shutter;

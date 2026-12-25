@@ -68,7 +68,7 @@ Standardizing spatial and physical conventions upfront prevents coordinate-axis 
 | Domain | Mandate | Rationale |
 | :--- | :--- | :--- |
 | **3D World Space** | **Right-Handed, `+Y` Up, `-Z` Forward, `+X` Right** | Matches **glTF 2.0** natively and aligns with standard mathematical and LLM spatial priors—zero axis-flip ambiguity on asset import. |
-| **Clip Space & Depth** | **Infinite Reverse-Z (`1.0` Near -> `0.0` Far)**, `D32_SFLOAT` | Projection matrix incorporates Vulkan NDC `+Y`-down flip internally; IEEE-754 mantissa distribution eliminates far-plane Z-fighting and improves ray/reprojection precision. |
+| **Clip Space & Depth** | **Infinite Reverse-Z (`1.0` Near -> `0.0` Far)**, `D32_SFLOAT` | Projection matrix incorporates Vulkan NDC `+Y`-down flip internally; IEEE-754 mantissa distribution eliminates far-plane Z-fighting and improves ray/reprojection precision. Orthographic views use a finite reverse-Z range, because their depth is linear in the distance. |
 | **2D World Space** | **Right-Handed Cartesian (`+X` Right, `+Y` Up)** | Used for dedicated 2D physics and pure-2D gameplay with configurable `PixelsPerUnit (PPU)` / meter scaling, orthogonal to 3D perspective. |
 | **Screen / UI Space** | **Top-Left Origin `(0, 0)`, `+X` Right, `+Y` Down** | Pixel-aligned physical/logical DPI coordinates for crisp Quad Batcher and MSDF glyph placement. |
 | **Spatial & Angular Units** | **SI Meters (`1.0 = 1 m`)**, **Radians** (internal) | Degrees are accepted in human/MCP authoring schemas and normalized to radians at ingestion; rotations are stored internally as unit **Quaternions (`x, y, z, w`)**. |

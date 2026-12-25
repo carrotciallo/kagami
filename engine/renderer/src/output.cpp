@@ -105,7 +105,8 @@ void Renderer::Impl::declareDrt(const FrameDesc& frame, const OutputSetup& outpu
     view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
     ids.hudless =
         createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
-    const float tanHalfY = std::tan(0.5F * frame.camera.verticalFov);
+    const float tanHalfY =
+        frame.camera.orthographicHeight > 0.0F ? 0.0F : std::tan(0.5F * frame.camera.verticalFov);
     const float aspect =
         static_cast<float>(nativeExtent.width) / static_cast<float>(nativeExtent.height);
     const gpu::DrtParams params{.frame = 0,

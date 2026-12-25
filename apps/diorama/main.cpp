@@ -20,6 +20,7 @@
 #include "arguments.hpp"
 #include "frame_times.hpp"
 #include "game.hpp"
+#include "physics_tick.hpp"
 #include "play.hpp"
 #include "self_test.hpp"
 
@@ -96,7 +97,9 @@ struct Options {
             static_cast<std::uint64_t>(std::llround(seconds * runtime::World::kTicksPerSecond));
         for (; tick <= last; ++tick) {
             diorama::applyInput(game, 0);
-            game.world->tick();
+            if (auto ticked = app::tickChecked(*game.world); !ticked) {
+                return ticked;
+            }
             diorama::updateLevel(game, diorama::kLoadAtOnce);
             if (tick + kSettleTicks < last) {
                 continue;
@@ -143,7 +146,9 @@ struct Options {
     for (std::uint64_t i = 0; i < ticks; ++i) {
         const std::uint64_t start = platform::monotonicNanoseconds();
         diorama::applyInput(game, 0);
-        game.world->tick();
+        if (auto ticked = app::tickChecked(*game.world); !ticked) {
+            return ticked;
+        }
         const std::uint64_t ticked = platform::monotonicNanoseconds();
         diorama::updateLevel(game, diorama::kLoadAtOnce);
         if (auto begun = game.device->beginFrame(); !begun) {

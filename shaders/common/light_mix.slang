@@ -21,7 +21,7 @@ static const float kMixMinLog = -20.0;
 
 uint mixCell(FrameConstants* frame, float3 p, float3 n)
 {
-    return cacheKeyAtLevel(frame, p, n, cacheBaseLevel(p) + kMixLevel).slot & (kLightMixCells - 1);
+    return cacheKeyAtLevel(frame, p, n, cacheBaseLevel(frame, p) + kMixLevel).slot & (kLightMixCells - 1);
 }
 
 float mixDecode(uint code)

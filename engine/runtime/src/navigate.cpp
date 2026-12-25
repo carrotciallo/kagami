@@ -126,6 +126,7 @@ struct Navigator::Sources {
 
 void Navigator::Sources::addBodies(const Registry& registry, const EntityPhysics& physics,
                                    std::uint32_t groups) {
+    BinaryWriter key;
     registry.each<const RigidBody>([&](Entity entity, const RigidBody& body) {
         if (body.motion != MotionType::Static || body.role != BodyRole::Solid ||
             (body.groups & groups) == 0) {
@@ -133,7 +134,7 @@ void Navigator::Sources::addBodies(const Registry& registry, const EntityPhysics
         }
         const physics::BodyId id = bodyOf(physics, entity);
         const physics::Bounds bounds = physics.world.bodyBounds(id);
-        BinaryWriter key;
+        key.clear();
         key.u32(static_cast<std::uint32_t>(body.shape));
         switch (body.shape) {
         case ShapeKind::Box:
@@ -163,6 +164,7 @@ void Navigator::Sources::addBodies(const Registry& registry, const EntityPhysics
 }
 
 void Navigator::Sources::addBlockers(const Registry& registry) {
+    BinaryWriter key;
     registry.each<const NavBlocker, const Transform>(
         [&](Entity, const NavBlocker& blocker, const Transform& transform) {
             if (blocker.active == 0) {
@@ -172,7 +174,7 @@ void Navigator::Sources::addBlockers(const Registry& registry) {
             const navigation::Blocker shape{.center = narrow(transform.position - settings.min),
                                             .halfExtents = half,
                                             .axis = headingOf(transform.rotation)};
-            BinaryWriter key;
+            key.clear();
             write(key, transform.position);
             write(key, half);
             key.f32(shape.axis.x);

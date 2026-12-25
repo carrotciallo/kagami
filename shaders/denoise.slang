@@ -120,7 +120,7 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
         return;
     }
     FrameConstants* frame = p.frame;
-    float depth = length(surface.position);
+    float depth = footprintDistance(frame, surface.position);
     float scale = projectedPixels(frame, 1.0, depth);
     float radius = min(lerp(5.0, 2.5, saturate(age / 16.0)), max(1.5, scale * d.value.a));
     float3 sum = d.value.rgb;
@@ -356,7 +356,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     int2 extent = int2(frame.extent);
-    float depth = length(current.position);
+    float depth = footprintDistance(frame, current.position);
     PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent, depth);
     PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent, depth);
     DnTaps diffuseTaps;

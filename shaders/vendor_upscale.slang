@@ -32,12 +32,17 @@ void vendorInputsMain(uint3 id : SV_DispatchThreadID)
     {
         float4 clip = mul(frame.viewProjection, float4(position.xyz, 1.0));
         depth = clip.z / clip.w;
+        if (orthographic(frame)) // Vendor code expects the depth of a perspective view.
+        {
+            float zNear = -frame.frustumPlanes[4].w;
+            depth = zNear / max(position.w, zNear);
+        }
     }
     else
     {
         // The sky: reproject the view direction, a point at infinity.
         float2 raster = float2(id.xy) + 0.5;
-        float4 clip = mul(frame.prevViewProjection, float4(cameraRay(frame, raster), 0.0));
+        float4 clip = previousSkyClip(frame, raster);
         motion = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * float2(frame.extent) - (raster + frame.jitter)
                               : float2(-1e4);
     }

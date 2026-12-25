@@ -74,6 +74,7 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     return renderer::CameraDesc{.position = camera.position,
                                 .rotation = camera.rotation,
                                 .verticalFov = camera.verticalFov,
+                                .orthographicHeight = camera.orthographicHeight,
                                 .ev100 = camera.ev100,
                                 .focalLength = camera.focalLength,
                                 .fNumber = camera.fNumber,
