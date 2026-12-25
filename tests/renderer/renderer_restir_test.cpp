@@ -273,4 +273,48 @@ TEST_CASE("a lamp close to a surface lights it when the camera is far away") {
     CHECK(realtime == doctest::Approx(reference).epsilon(0.05));
 }
 
+TEST_CASE("the sun lights an open wall without noise") {
+    // One sample of the disk brings the light of all of it. Uniform directions, weighed by the limb
+    // darkening, left 20 % of noise per frame, which the denoiser turned into a slow, coarse
+    // pattern.
+    const RendererFixture f;
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F});
+    const renderer::Placement wall = placeAt({0.0, 0.0, -10.5}, {40.0F, 40.0F, 1.0F});
+    const std::array instances{
+        renderer::InstanceDesc{.mesh = box, .material = gray, .current = wall, .previous = wall}};
+    const renderer::LightDesc sun{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.25F * kPi)),
+        .intensity = 10.0F,
+        .angularRadius = 0.004654F};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 0.0}, 0.1F);
+    const auto r = f.render(
+        {.camera = camera,
+         .previousCamera = camera,
+         .instances = instances,
+         .lights = std::span(&sun, 1),
+         .indirectLighting = false,
+         .accumulation = renderer::Accumulation::Temporal},
+        {.extent = {.width = 128, .height = 128}, .readbacks = renderer::Readback::Radiance}, 4);
+    double sum = 0.0;
+    double squares = 0.0;
+    double count = 0.0;
+    for (std::size_t y = 16; y < 112; ++y) {
+        for (std::size_t x = 16; x < 112; ++x) {
+            const double v = r.radiance[((y * 128) + x) * 4];
+            sum += v;
+            squares += v * v;
+            count += 1.0;
+        }
+    }
+    const double mean = sum / count;
+    const double noise = std::sqrt(std::max((squares / count) - (mean * mean), 0.0)) / mean;
+    MESSAGE("sunlit wall: mean " << mean << ", noise " << noise);
+    CHECK(mean > 0.5);
+    CHECK(noise < 0.002);
+}
+
 } // namespace kagami::test
