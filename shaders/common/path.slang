@@ -92,10 +92,13 @@ bool directLightingOn(FrameConstants* frame)
     return (frame.flags & kFrameDirectLighting) != 0;
 }
 
-// Radiance a ray that left the scene in `direction` collects past its first bounce.
+// Radiance a ray that left the scene in `direction` collects past its first bounce: what no light
+// sampling at its origin covers. The sky's samples stop at the horizon (skyDirectionPdf); the planet's
+// ground below it is left to the rays.
 float3 missRadiance(FrameConstants* frame, float3 direction)
 {
-    return directLightingOn(frame) && frame.skyProbability > 0.0 ? float3(0.0) : environmentRadiance(frame, direction);
+    bool sampled = directLightingOn(frame) && frame.skyProbability > 0.0 && direction.y > 0.0;
+    return sampled ? float3(0.0) : environmentRadiance(frame, direction);
 }
 
 // Light along a mirror (or refracted) segment: area lights in front of the hit, the emission of

@@ -22,6 +22,9 @@ static const float kDiffuseMaxLength = 32.0;
 // is enough: clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their energy, as
 // GI rays that meet the instance mark much of a room.
 static const float kDynamicDiffuseLength = 6.0;
+// The same for direct light, which carries little noise: a third frame, and the widening of
+// a new history, blurred the edge of a moving shadow over 3 px more.
+static const float kDynamicDirectLength = 2.0;
 // A history shorter than this takes its variance from the 3×3 neighborhood, and antilag shortens
 // a history down to it, never further.
 static const float kFixLength = 3.0;
@@ -306,7 +309,7 @@ TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2
     o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
     // Approximate standard error: DI reservoir reuse correlates samples.
     float settled = signal == kSpecular ? kSpecularSettled : kDiffuseMaxLength;
-    float widen = lerp(kYoungWiden, 1.0, saturate(newLength / settled));
+    float widen = dynamic && signal == kDirect ? 1.0 : lerp(kYoungWiden, 1.0, saturate(newLength / settled));
     o.filtered = float4(slow, widen * sqrt(sampleVariance / newLength));
     return o;
 }
@@ -418,7 +421,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         }
     }
     TemporalOut t = temporalSignal(kDirect, directInput, p.slowIn.direct, directIn.xy, directIn.zw, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, dynamic, r, random);
+                                   dynamic ? kDynamicDirectLength : kDiffuseMaxLength, lengthScale, dynamic, r, random);
     gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
     gStorageTextures[p.directOut][id.xy] = float4(t.fast, t.moments);
     gStorageTextures[p.filtered.direct][id.xy] = t.filtered;

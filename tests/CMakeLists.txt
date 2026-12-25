@@ -564,6 +564,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
+        renderer/renderer_motion_test.cpp
         renderer/renderer_specular_test.cpp
         renderer/renderer_cache_test.cpp
         renderer/renderer_decal_test.cpp

@@ -26,6 +26,8 @@ static const uint kDiLightSky = 4294967294u;
 static const uint kDiLightNone = 4294967295u;
 static const uint kDiTileCount = 128u;
 static const uint kDiTileSize = 1024u;
+static const uint kDiReuseTemporal = 1u;
+static const uint kDiReuseSpatial = 2u;
 static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
 static const uint kEncodingSrgb = 0u;
@@ -190,7 +192,7 @@ struct DiCandidatesParams
     uint motion;
     uint dynamic;
     uint emission;
-    uint temporal;
+    uint reuse;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;

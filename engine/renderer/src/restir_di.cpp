@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ReSTIR DI passes (docs/rendering.md §4.2): di_presample (receiver-independent light tiles),
-// di_candidates (initial candidates, visibility and temporal reuse) and di_reuse (spatial reuse
-// and shading). The final reservoirs persist with their surfaces in a ping-pong buffer pair for the
-// next frame's temporal reuse.
+// di_candidates (initial candidates, visibility and temporal reuse) and di_reuse (spatial reuse,
+// shading, and the light of the sun and the sky). The final reservoirs persist with their surfaces
+// in a ping-pong buffer pair for the next frame's temporal reuse.
 
 #include "renderer_impl.hpp"
 
@@ -62,7 +62,8 @@ void Renderer::Impl::declareDirectLighting() {
                     .dynamic = dynamicAgeValid ? storageSlot(c, ids.denoiserIn[kDnDynamic])
                                                : gpu::kNoDynamicAge,
                     .emission = storageSlot(c, ids.signals[4]),
-                    .temporal = diTemporal,
+                    .reuse = (diTemporal != 0 ? gpu::kDiReuseTemporal : 0) |
+                             (diSpatial != 0 ? gpu::kDiReuseSpatial : 0),
                     .history = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
                     .tiles = device->bufferAddress(c.buffer(ids.diTiles))});

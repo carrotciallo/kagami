@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ReSTIR DI steps 1-3 (docs/rendering.md §4.2): streaming RIS over 8 light candidates from a
-// presampled light tile and one BSDF candidate with balance-heuristic MIS, one shadow ray on each
-// winner, then temporal reuse of the previous frame's reservoir with confidence-weighted MIS.
+// presampled light tile and one BSDF candidate with balance-heuristic MIS, one shadow ray on the
+// winner when a reservoir is reused, then temporal reuse of the previous frame's reservoir with
+// confidence-weighted MIS. For finite emitters only; di_reuse samples the sun and the sky.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -18,29 +19,16 @@ import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<DiCandidatesParams> gParams;
 
-// Emitters that can hide each other's light in resampling (initialReservoir): directional lights, the
-// sky, and the finite ones.
-static const uint kDiGroups = 3;
-
-uint emitterGroup(FrameConstants* frame, DiSample s)
-{
-    return s.light < frame.directionalCount ? 0 : s.light == kDiLightSky ? 1 : 2;
-}
-
 // Initial candidates at `r`, drawn from light tile `tile`. Tile entries are independent draws of the
-// light-sampling distribution, so a uniform pick among them is a light-sampling candidate. Each
-// emitterGroup is resampled apart, each winner takes its shadow ray (step 2), and the visible ones
-// are resampled into the result. The target ignores visibility: in a room the sun does not reach,
-// it would win nearly every pixel and leave the lamps to rare, heavy samples. `moving`: an instance that
-// moved since the previous frame blocks a winner. The final sample cannot tell, as it is visible.
-DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, inout Random random, out bool moving)
+// light-sampling distribution, so a uniform pick among them is a light-sampling candidate. With
+// `test`, the winner takes its shadow ray (step 2) and is dropped when occluded. `moving`: an instance
+// that moved since the previous frame blocks it.
+DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, bool test, inout Random random,
+                             out bool moving)
 {
     moving = false;
-    DiStream streams[kDiGroups];
-    streams[0] = DiStream();
-    streams[1] = DiStream();
-    streams[2] = DiStream();
-    bool bsdfWinner[kDiGroups] = { false, false, false };
+    DiStream stream = DiStream();
+    bool bsdfWinner = false;
     float lightCount = float(kDiLightCandidates);
     float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
     for (uint i = 0; i < kDiLightCandidates; ++i)
@@ -56,7 +44,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
         DiEval e = evaluateSample(frame, s, r);
         float target = luminance(e.value);
         float mixture = lightCount * lightPdf + (bsdfCount > 0.0 ? bsdfSamplePdf(frame, s, r, e.direction) : 0.0);
-        streams[emitterGroup(frame, s)].add(s, target / mixture, target, 0.0, random.next());
+        stream.add(s, target / mixture, target, 0.0, random.next());
     }
     if (bsdfCount > 0.0)
     {
@@ -66,30 +54,19 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
         {
             float target = targetPdf(frame, s, r);
             float mixture = lightCount * lightSamplePdf(frame, s, r.position) + bsdfPdf;
-            uint k = emitterGroup(frame, s);
-            bsdfWinner[k] = streams[k].add(s, target / mixture, target, 0.0, random.next());
+            bsdfWinner = stream.add(s, target / mixture, target, 0.0, random.next());
         }
     }
-    DiStream visible = DiStream();
-    for (uint k = 0; k < kDiGroups; ++k)
+    DiReservoir reservoir = stream.finish();
+    // The BSDF candidate's own ray already tested its visibility.
+    if (test && reservoir.weight > 0.0 && !bsdfWinner)
     {
-        DiReservoir winner = streams[k].finish();
-        if (winner.weight <= 0.0)
+        DiEval e = evaluateSample(frame, reservoir.sample, r);
+        if (all(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving) <= 0.0))
         {
-            continue;
+            reservoir = emptyReservoir();
         }
-        DiEval e = evaluateSample(frame, winner.sample, r);
-        // The BSDF candidate's own ray already tested its visibility.
-        bool movingBlocker = false;
-        if (bsdfWinner[k] || any(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance,
-                                                     movingBlocker) > 0.0))
-        {
-            float target = luminance(e.value);
-            visible.add(winner.sample, target * winner.weight, target, 0.0, random.next());
-        }
-        moving = moving || movingBlocker;
     }
-    DiReservoir reservoir = visible.finish();
     reservoir.confidence = 1.0;
     return reservoir;
 }
@@ -104,10 +81,7 @@ DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver
         return current;
     }
     DiReservoir old = history.reservoir;
-    if (isFinite(frame, old.sample))
-    {
-        old.sample.point += frame.prevOriginDelta;
-    }
+    old.sample.point += frame.prevOriginDelta;
     // The previous domain keeps the sample where it was; here it has moved with its emitter.
     DiSample moved = followEmitter(frame, old.sample);
     float cCurrent = current.confidence;
@@ -140,7 +114,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     }
     uint index = id.y * frame.extent.x + id.x;
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
-    if (!r.valid || (frame.flags & kFrameDirectLighting) == 0)
+    if (!r.valid || (frame.flags & kFrameDirectLighting) == 0 || frame.finiteProbability <= 0.0)
     {
         gParams.reservoirs[index] = emptyReservoir();
         return;
@@ -150,12 +124,12 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     uint tile = min(uint(tileRandom.next() * float(kDiTileCount)), kDiTileCount - 1);
     Random random = Random(id.xy, frame.frameIndex, kRandomDiCandidates);
     bool moving;
-    DiReservoir reservoir = initialReservoir(frame, r, tile, random, moving);
+    DiReservoir reservoir = initialReservoir(frame, r, tile, gParams.reuse != 0, random, moving);
     if (moving)
     {
         markSignal(gParams.emission, id.xy, kSignalDynamic);
     }
-    if (gParams.temporal != 0)
+    if ((gParams.reuse & kDiReuseTemporal) != 0)
     {
         float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
         if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
