@@ -42,11 +42,14 @@ void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, fl
 }
 
 // Direct lighting (di_reuse, the signal's only writer): the lobes share one signal over the sum of
-// their demodulation factors.
-void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure)
+// their demodulation factors. Its w is `penumbra`: 0 where every directional light shines, otherwise the
+// width in pixels of the penumbra there, at least kHardPenumbra (dn_temporal's shadowEdge).
+static const float kHardPenumbra = 1e-3;
+
+void addDirect(SignalSlots s, uint2 pixel, float3 value, float penumbra, float exposure)
 {
     float3 albedo = gStorageTextures[s.diffuseAlbedo][pixel].rgb + gStorageTextures[s.specularAlbedo][pixel].rgb;
-    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), 0.0);
+    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), min(penumbra, kMaxSignal));
 }
 
 // Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::emission w.

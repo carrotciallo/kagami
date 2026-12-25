@@ -122,9 +122,11 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
 // the penumbra one sample is exact. Weighing uniform directions by the limb darkening instead left 20 %
 // of noise on every sunlit surface. What is lost is the slight difference of the darkening between the
 // channels, within the penumbra.
-float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random)
+// `penumbra` is the width in pixels that the widest penumbra of the occluded lights has here, 0 if all shine.
+float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random random, out float penumbra)
 {
     float3 direct = float3(0.0);
+    penumbra = 0.0;
     for (uint i = 0; i < frame.directionalCount; ++i)
     {
         LightRecord light = frame.lights[i];
@@ -149,7 +151,13 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, inout 
             continue;
         }
         bool moving;
-        float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving);
+        float blocker;
+        float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving, blocker);
+        if (blocker >= 0.0)
+        {
+            float width = 2.0 * light.radius * blocker / pixelSizeAt(frame, float2(pixel), r.position);
+            penumbra = max(penumbra, max(width, kHardPenumbra));
+        }
         if (moving || light.changed != 0)
         {
             markSignal(gParams.signals.emission, pixel, kSignalDynamic);
@@ -225,7 +233,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
             markSignal(gParams.signals.emission, id.xy, kSignalDynamic);
         }
     }
-    float3 direct = shadeDirectional(frame, id.xy, r, random);
+    float penumbra;
+    float3 direct = shadeDirectional(frame, id.xy, r, random, penumbra);
     shadeSky(frame, id.xy, r, random);
     if (any(transmittance > 0.0))
     {
@@ -237,9 +246,9 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         reservoir.sample = noSample();
         reservoir.weight = 0.0;
     }
-    if (any(direct > 0.0))
+    if (any(direct > 0.0) || penumbra > 0.0)
     {
-        addDirect(gParams.signals, id.xy, direct, frame.exposure);
+        addDirect(gParams.signals, id.xy, direct, penumbra, frame.exposure);
     }
     history.reservoir = reservoir;
     gParams.history[index] = history;

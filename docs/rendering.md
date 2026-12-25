@@ -1312,7 +1312,9 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
 them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F with stochastic
 rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
 histories share one Rgba16F target (luminance and hit distance per signal); the direct signal has
-its own statistics target (antilag reference, its slow mean, first moment, deviation).
+its own statistics target (antilag reference, its slow mean, first moment, deviation). It has no hit
+distance; its w holds the width in pixels of the widest penumbra of the directional lights occluded
+there, `2 · angularRadius · blocker distance / pixel size`, and 0 where all of them shine (§6.2).
 
 **Exposure changes**: every pre-exposed history (the denoiser's slow, fast and moment
 histories, the translucent temporal history, the froxel fog source and TAAU history) holds the
@@ -1467,6 +1469,16 @@ from cancelling two rounded values.
        umbra pixels under TAAU's jitter (glass umbra 1.065, gate 1.05). The direct signal keeps a
        slow mean of the reference next to the fast one; the box tests the slow mean, and the
        history moves by the correction it gets (glass umbra 1.043).
+     - **Narrow shadow edges take the raw direct signal** (2026-12-26, #442). Under TAAU's jitter and a
+       moving camera the history of the direct signal is a blur of such an edge, and TAAU cannot restore
+       it: a still shadow's edge was 3.8–4.1 px wide at 4K from scale 0.65, against 1.7–3.1 px in the
+       reference. Away from the edge one sample per directional light has no noise (§4.2), and at the edge
+       TAAU averages the samples that the jitter spreads over it. So where the 5×5 pixels of the instance
+       hold both a lit and an occluded sample and the penumbra is narrow, `dn_temporal` passes on this
+       frame's signal with variance 0, which À-Trous leaves alone. The share falls from 1 to 0 for
+       penumbrae of 1.5 to 4.5 px; wider ones need the filter. Edges are now 2.1–2.7 px wide, and the
+       RMS error around them fell from 8.7 to 5.5 % (still) and from 11.4 to 9.0 % (moving). Without
+       jitter nothing averages the samples, and the history stays.
      - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
        reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
        the energy at frame 2, now 98 %.
@@ -1674,7 +1686,7 @@ reuse or the residual warm-up lag in indirect light.
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
 | **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains |
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
-| **D-d** Edges upscaled | The same figure, TAAU from scale 0.65 | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119 ≤ 0.20 (0.17; 0.24 before `moved`, §7.2) |
+| **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
@@ -1780,7 +1792,9 @@ How the jittered and unjittered matrices are used:
    (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
-3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8.
+3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8,
+   intersected with the range of the 3×3 samples. Beside a hard edge the variance box alone reaches past
+   both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
 4. **Blend**:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
    - `α = max(1 / historyLength, 0.8 · max(reactive, moved))`, with history length capped at
