@@ -2665,7 +2665,10 @@ color space, Mesa's Vulkan WSI owns the surface's description, and a second `get
 `surface_exists` protocol error.
 
 **Windows**: `IDXGIOutput6::GetDesc1` for the output that contains the window. `MaxLuminance` is
-used only when `ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`.
+used only when `ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`; otherwise the defaults
+stay. The window asks again when it moves to another monitor and on `WM_DISPLAYCHANGE`. Checked
+under Proton with DXVK in gamescope: a peak of 1499 nits and the primaries with HDR on, the
+defaults with HDR off. Not checked on Windows.
 
 The renderer feeds `peakNits` into the DRT parameters. The applications pass the active transform's
 peak and limiting primaries on to `VK_EXT_hdr_metadata`, which is outbound only
@@ -2727,7 +2730,7 @@ functions within one code in 8-bit sRGB and 10-bit PQ. AgX ignores the limiting 
 - **scRGB swapchain**: created where the surface exposes the color space; otherwise skipped with
   the reason.
 - **Unverified in 7a**: physical HDR display output (deferred to Phase 11 sign-off, per the
-  roadmap), KDE and GNOME Wayland HDR, and Windows `IDXGIOutput6`.
+  roadmap), KDE and GNOME Wayland HDR, and Windows `IDXGIOutput6` (added in Phase 10a, §10.2).
 
 ## 11. Linear Post-Processing (Stage 6, Charter §10.1)
 

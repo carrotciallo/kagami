@@ -269,7 +269,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 - Two-phase Hi-Z occlusion culling; runtime GPU cluster-LOD selection; raster/BLAS LOD ray-origin offset verification (Charter §9.3).
 - TLAS residency tiers and BLAS LODs (Charter §9.2); async BLAS refit/TLAS build tuned with timestamps.
-- Streaming v1: `io_uring` (via `liburing` under its MIT option, or raw syscalls) / `IoRing`, VisBuffer-driven texture residency feedback, VMA per-category budgets and eviction.
+- Streaming v1: `io_uring` (via `liburing` under its MIT option, or raw syscalls) / overlapped I/O on Windows, VisBuffer-driven texture residency feedback, VMA per-category budgets and eviction.
 
 **Exit criteria**
 - Frame budget (fixed in the Phase 4 review, with named internal resolution, quality tier, and reference scenes) met at 1440p output, by dynamic resolution on every GPU (B6 restated the budget, which named the development GPU); total GPU memory enforced within the **8 GB baseline budget** using VMA budget caps (not merely measured on 20 GB).
@@ -436,7 +436,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 ## Phase 10a — Vendor Adapters & Windows Parity
 
 - Adapters inside `engine/rhi/src/` per Charter §12 per-OS availability: FSR-SR, DLSS-SR/RR via NGX, `VK_NV_low_latency2`, `VK_AMD_anti_lag` on Linux and Windows; FSR-FG (Windows; Linux/Wayland FidelityFX swapchain proxy verified if supported, else listed unverified with exact reason), XeSS-SR (Vulkan, supports AMD/NVIDIA/Intel via DP4a/XMX) and DLSS-FG (Streamline) on Windows. (XeSS-FG and XeLL remain out of scope until Intel ships a Vulkan API; Linux XeSS-SR remains out of scope until Intel ships native Linux `.so` binaries.)
-- Windows runtime parity (Win32, WASAPI, HDR via `IDXGIOutput6`, GameInput/XInput, `IoRing`) on a physical Windows RT-GPU machine.
+- Windows runtime parity (Win32, WASAPI, HDR via `IDXGIOutput6`, GameInput/XInput, overlapped I/O) on a physical Windows RT-GPU machine.
 
 **Exit criteria**
 - Full test suite passes with every vendor adapter absent.
@@ -454,7 +454,8 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - FSR frame generation comes with the same SDK ([rendering.md](./rendering.md) §7.10). The UI is composed after generation; a test checks its regions with FLIP in SDR and HDR10. Checked with version 3.1.6 under Proton in gamescope on the RX 7900 XT. A multimodal model reviewed comparison captures on 2026-12-25: no UI warping and no blend across cuts. It found double images of moving reflections and particles, partly transparent feet and hands, and thin lines along moving edges, mostly at 30 rendered frames per second. The upscalers TAAU, FSR 3.1, FSR 4 and XeSS were reviewed as well ([rendering.md](./rendering.md) §7.3): no trails, but rough edges with TAAU and FSR 3.1. DLSS was not.
 - Packages carry the runtimes of these SDKs only on request ([shipping.md](./shipping.md) §7). Checked with a Linux package that has the DLSS libraries: it plays its self-test on the RX 7900 XT, which has no DLSS. Loading them from a package is not verified on an NVIDIA GPU, and no Windows package has been built with vendor runtimes.
 - `VK_AMD_anti_lag` and a wait before the input is read shorten the way from input to image on every GPU ([rendering.md](./rendering.md) §7.9): 26.7 to 12.4 ms at 9.3 ms per frame on the RX 7900 XT (RADV), with zero validation messages. `VK_NV_low_latency2` needs an NVIDIA GPU with a display.
-- On 2026-12-25 the owner accepted runs under Proton and gamescope in place of the physical Windows machine. These do not show GPU drivers for Windows, WASAPI on real hardware, `IoRing` or TSF, which stay listed as unverified.
+- On 2026-12-25 the owner accepted runs under Proton and gamescope in place of the physical Windows machine. These do not show GPU drivers for Windows, WASAPI on real hardware or TSF, which stay listed as unverified. The engine has no `IoRing` backend: Windows streaming uses overlapped reads.
+- The peak luminance and primaries of a Windows monitor in HDR mode come from `IDXGIOutput6` ([rendering.md](./rendering.md) §10.2). Checked under Proton with DXVK in gamescope, not on Windows.
 
 **Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.
 
@@ -530,8 +531,8 @@ Charter §23 items proceed only as isolated experiments with baseline fallbacks 
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
 | Only one GPU (RDNA 3, 20 GB) available | Baseline claims for RDNA 2 / Turing / Arc unverified; large VRAM hides 8 GB overruns | Enforce 8 GB memory gates via VMA budget caps; acquire or rent RDNA 2, NVIDIA and Intel GPUs before Phase 7b budgets are frozen; label numbers "RDNA 3 only" until then |
-| No Windows test machine | Windows GPU drivers, WASAPI on real hardware, `IoRing` and TSF unverified | MSVC build in hosted CI from Phase 0; Windows builds run under Proton and gamescope (accepted for Phase 10a on 2026-12-25); Windows users report the rest |
-| HDR verified on one display/compositor (Hyprland + RADV) | Other compositors and Windows HDR may behave differently | Test other compositors when installed; Windows HDR (`IDXGIOutput6`) in Phase 10a |
+| No Windows test machine | Windows GPU drivers, WASAPI on real hardware and TSF unverified | MSVC build in hosted CI from Phase 0; Windows builds run under Proton and gamescope (accepted for Phase 10a on 2026-12-25); Windows users report the rest |
+| HDR verified on one display/compositor (Hyprland + RADV) | Other compositors and Windows HDR may behave differently | Test other compositors when installed; Windows HDR (`IDXGIOutput6`) checked only under Proton in gamescope |
 | RADV has no default transfer-only queue | Transfer-queue ownership paths less exercised | Logical-queue fallbacks; optional `RADV_PERFTEST=transfer_queue` runs; NVIDIA/Intel tests when hardware exists |
 | Solo developer + agents | Scope creep | Strict phase gates, YAGNI, split phases, Phase 4 go/no-go review |
 | GPU hangs on the only desktop GPU | Driver reset can kill the session | No live hang tests in automation (AGENTS.md §4.3) |

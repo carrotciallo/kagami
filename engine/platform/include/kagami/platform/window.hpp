@@ -49,7 +49,7 @@ struct Extent {
     friend constexpr bool operator==(const Extent&, const Extent&) = default;
 };
 
-enum class DisplayColorSource : std::uint8_t { Default, Wayland };
+enum class DisplayColorSource : std::uint8_t { Default, Wayland, Dxgi };
 
 /// Luminances are cd/m². Unknown display data retains the Mirror-0 1000-nit preset;
 /// absent target primaries let the renderer choose its fallback limiting gamut.
@@ -59,6 +59,8 @@ struct DisplayColorInfo {
     double referenceNits = color::kPaperWhiteNits;
     std::optional<color::RgbColorSpace> primaries;
     DisplayColorSource source = DisplayColorSource::Default;
+
+    friend bool operator==(const DisplayColorInfo&, const DisplayColorInfo&) = default;
 };
 
 enum class TextInputPurpose : std::uint8_t { Normal, Password, Number };
