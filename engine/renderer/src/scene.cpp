@@ -668,12 +668,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.lightMix =
         constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
-    constants.eye = {0.0F, 0.0F, 0.0F, 1.0F};
-    if (frame.camera.orthographicHeight > 0.0F) {
-        const Vec3 back = rotate(frame.camera.rotation, {0.0F, 0.0F, 1.0F});
-        constants.eye = {back.x, back.y, back.z, 0.0F};
-        constants.orthographicDistance = orthographicDistance(frame.camera);
-    }
+    constants.eye = homogeneousEye(frame.camera);
+    constants.orthographicDistance = orthographicDistance(frame.camera);
     // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
     const auto& m = vp.rows;
     const std::array<Vec4, 5> planes{

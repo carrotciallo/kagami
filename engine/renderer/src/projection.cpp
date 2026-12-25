@@ -46,6 +46,14 @@ Mat4 inverseViewProjection(const CameraDesc& camera, float aspect) {
     return makeRigidTransform(camera.rotation, {}) * inverseProjection;
 }
 
+gpu::Float4 homogeneousEye(const CameraDesc& camera) {
+    if (camera.orthographicHeight <= 0.0F) {
+        return {0.0F, 0.0F, 0.0F, 1.0F};
+    }
+    const Vec3 back = rotate(camera.rotation, {0.0F, 0.0F, 1.0F});
+    return {back.x, back.y, back.z, 0.0F};
+}
+
 float orthographicDistance(const CameraDesc& camera) {
     return camera.orthographicHeight / (2.0F * std::tan(0.5F * equivalentFov(camera)));
 }
