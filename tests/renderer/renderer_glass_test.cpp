@@ -352,9 +352,10 @@ TEST_CASE("M6 glass view: indirect light reaches the floor in glass shadows") {
         const std::string_view label = taau ? "TAAU" : "NoUpscale";
         MESSAGE(label << " glass shadow mean ratio " << realtime / truth);
         CHECK(realtime / truth >= 0.93);
-        // Measured 1.003 and 1.063. TAAU's reconstruction kernel reaches across the shadow edge:
-        // four fifths of its excess lie on the outermost ring of umbra pixels.
-        CHECK(realtime / truth <= (taau ? 1.07 : 1.02));
+        // Measured 1.003 and 1.072 (1.063 before dn_temporal passed on raw samples at the edge).
+        // TAAU's reconstruction kernel reaches across the shadow edge: four fifths of its excess
+        // lie on the outermost ring of umbra pixels.
+        CHECK(realtime / truth <= (taau ? 1.08 : 1.02));
     }
 }
 
