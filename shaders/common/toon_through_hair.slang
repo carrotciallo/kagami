@@ -73,11 +73,7 @@ HairPigment pigmentBehindHair(FrameConstants* frame, float3 origin, float3 direc
     {
         return none;
     }
-    InstanceRecord record = frame.instances[hit.instance];
-    float2 b = hit.barycentrics;
-    Surface s = interpolateSurface(frame, hit.instance,
-                                   primitiveIndices(frame.meshes[record.mesh], record.blasLod, hit.primitive),
-                                   float3(1.0 - b.x - b.y, b.x, b.y), direction);
+    Surface s = hitSurface(frame, hit.instance, hit.primitive, hit.barycentrics, direction);
     ray.TMax = hit.distance - kSkinTolerance;
     if (!s.frontFace || (ray.TMax > 0.0 && blockedBehindHair(frame, ray)))
     {

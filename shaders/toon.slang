@@ -66,11 +66,7 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
             {
                 break;
             }
-            InstanceRecord record = frame.instances[instance];
-            float2 b = hit.barycentrics;
-            Surface s = interpolateSurface(frame, instance,
-                                           primitiveIndices(frame.meshes[record.mesh], record.blasLod, hit.primitive),
-                                           float3(1.0 - b.x - b.y, b.x, b.y), ls.direction);
+            Surface s = hitSurface(frame, instance, hit.primitive, hit.barycentrics, ls.direction);
             if (s.frontFace && !ownShadowPainted)
             {
                 return 0.0;
