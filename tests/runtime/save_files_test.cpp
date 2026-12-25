@@ -115,9 +115,10 @@ TEST_CASE("an older schema migrates; newer files and those of other games are no
 
 TEST_CASE("G-save: a slot has a good file after damage at any step") {
     const test::ScratchDir scratch("save-test");
-    const SaveSlots slots(scratch.path(), std::string(kGame));
-    const auto last = scratch.path() / "auto.json";
-    const auto before = scratch.path() / "auto.previous.json";
+    const auto directory = scratch.path() / "saves"; // As at the first start: not there yet.
+    const SaveSlots slots(directory, std::string(kGame));
+    const auto last = directory / "auto.json";
+    const auto before = directory / "auto.previous.json";
     CHECK(slots.list().empty());
     CHECK_FALSE(slots.read("auto").has_value());
 
@@ -160,8 +161,8 @@ TEST_CASE("G-save: a slot has a good file after damage at any step") {
     overwrite(last, "{");
     overwrite(before, "{");
     REQUIRE(slots.write("slot_1", sample(5)).has_value());
-    overwrite(scratch.path() / "notes.txt", "no saved game");
-    overwrite(scratch.path() / "Not a slot.json", "{}");
+    overwrite(directory / "notes.txt", "no saved game");
+    overwrite(directory / "Not a slot.json", "{}");
     const auto list = slots.list();
     REQUIRE(list.size() == 2);
     CHECK(list[0].name == "auto");
