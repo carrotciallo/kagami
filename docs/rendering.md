@@ -487,6 +487,12 @@ lights and the sky are sampled apart from them (step 6).
 6. **Directional lights and sky** (`di_reuse`, 2026-12-25), with no reservoir and no reuse:
    - Every directional light takes one sample on its disk and one shadow ray. Outside its penumbra the
      result has no noise. Several such lights cost one ray each.
+   - Directions on a disk follow its limb-darkened luminance (the green channel of §3.4), and each brings
+     the illuminance of the whole disk (2026-12-26). Uniform directions, weighed by the darkening, left
+     20 % of noise per sample on every sunlit surface, and the denoiser turned that into a slow, coarse
+     pattern of 0.6–0.8 % between 4 and 16 pixels in the diorama's garden at 4K; now it is 0.03–0.12 %.
+     Two approximations: penumbrae lose the difference of the darkening between the channels, and a disk
+     of radius `R` is dimmed by `0.22 R²`, which is 5e-6 for the sun.
    - The sky takes one shadow ray towards the winner of 4 samples of its importance map (§4.4). Its light
      goes to the `diffuse` and `specular` signals (§6), as it is as noisy as indirect light.
    - The sky's ray does not mark its pixel dynamic (§6.2). Under an open sky some ray meets a mover
