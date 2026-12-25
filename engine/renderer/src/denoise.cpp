@@ -38,8 +38,8 @@ constexpr std::uint32_t kWarmFrames = 16;
 constexpr float kSmoothNoise = 0.5F;
 constexpr std::uint32_t kSmoothWarmFrames = 4;
 // Without moving instances no ray marks a pixel and dn_dynamic only decays the ages, which reach
-// 0 within kDynamicFrames (denoise.slang, 8) frames; one more writes the other ping-pong texture.
-// After that both hold 0 and dn_dynamic is skipped.
+// 0 within kDynamicFrames (common/signals.slang, 8) frames; one more writes the other ping-pong
+// texture. After that both hold 0 and dn_dynamic is skipped.
 constexpr std::uint32_t kDynamicQuietFrames = 10;
 
 constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{

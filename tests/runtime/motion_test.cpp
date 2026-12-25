@@ -132,6 +132,39 @@ void checkNear(const Vec3d& a, const Vec3d& b, double tolerance) {
     CHECK(std::abs(a.z - b.z) < tolerance);
 }
 
+TEST_CASE("simulation animation lookup keeps shared and unloaded bindings") {
+    const test::ScratchDir directory{"animation-bindings"};
+    test::CookOutput output(directory.path());
+    test::addMotion(output);
+    constexpr Guid kAlias{.high = 8, .low = 1};
+    constexpr Guid kRigid{.high = 8, .low = 2};
+    constexpr Guid kMesh{.high = 8, .low = 3};
+    constexpr Guid kClips{.high = 7, .low = 3};
+    constexpr Guid kUnknown{.high = 8, .low = 4};
+    output.add(kMesh, cooked::AssetType::Mesh, {});
+    output.add(kRigid, cooked::AssetType::Model, {}, std::array{kMesh});
+    output.add(kAlias, cooked::AssetType::Model, {}, std::array{kMesh, kClips});
+    output.finish();
+    const auto library = output.open();
+    CHECK(library->findAnimation(kWalker) == nullptr);
+    CHECK(library->findAnimation(kAlias) == nullptr);
+    CHECK(library->findAnimation(kRigid) == nullptr);
+    CHECK(library->findAnimation(kUnknown) == nullptr);
+    const auto loaded = library->animation(kAlias);
+    REQUIRE(loaded.has_value());
+    REQUIRE(*loaded != nullptr);
+    CHECK(library->findAnimation(kAlias) == *loaded);
+    CHECK(library->findAnimation(kWalker) == *loaded);
+    CHECK(library->animation(kWalker).value() == *loaded);
+    CHECK(library->animation(kRigid).value() == nullptr);
+    CHECK_FALSE(library->animation(kUnknown).has_value());
+
+    // Opening a new manifest resolves its own bindings without sharing residency.
+    const auto fresh = output.open();
+    CHECK(fresh->findAnimation(kAlias) == nullptr);
+    CHECK(fresh->findAnimation(kWalker) == nullptr);
+}
+
 TEST_CASE_FIXTURE(Fixture, "P-root: a character walks as far as its clip and stops at a wall") {
     floor();
     const Entity walker =

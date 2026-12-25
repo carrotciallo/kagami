@@ -271,6 +271,10 @@ Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
     return {};
 }
 
+bool Renderer::isMirror(MaterialId id) const {
+    return impl_->isMirror(id);
+}
+
 Result<void> Renderer::removeMaterial(MaterialId id) {
     // Each frame copies the material tables, so the frames in flight keep theirs.
     if (!impl_->materials.remove(id)) {
