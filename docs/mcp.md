@@ -56,7 +56,7 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `ui_describe` | Perception | The live UI: nodes with kind, text, value, visibility and rectangle ([ui.md](./ui.md) §6.6) |
 | `ui_activate` | SceneEdit | Press a visible button, toggle or text field by node id; applies at the next tick; refused inside a transaction |
 | `script_errors` | Perception | Recent script failures |
-| `sim_step` | SceneEdit | Run 1-600 ticks now, for hosts that do not advance the simulation themselves (the offscreen viewer). On physics failure the tool returns an error with the current `tick` and `ticks_done` including the failing tick. A pending physics error prevents further steps. |
+| `sim_step` | SceneEdit | Run 1-600 ticks now, for hosts that do not advance the simulation themselves (the offscreen viewer). On physics failure the tool returns an error with the current `tick` and `ticks_done` including the failing tick. The next call steps again, so fix the scene first. |
 | `scene_save` | AssetWrite | Write the scene as source JSON (§4) |
 
 Lengths are meters, rotations are unit quaternions `[x, y, z, w]`, and light intensities use the

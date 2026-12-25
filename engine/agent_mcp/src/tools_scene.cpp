@@ -466,8 +466,8 @@ ToolOutput Session::step(const ToolCall& call) const {
         }
     };
     int done = 0;
-    for (; done < ticks; ++done) {
-        if (world.physicsError() || world.levelRequest()) {
+    while (done < ticks) {
+        if (world.levelRequest()) {
             break;
         }
         if (targets_.ui != nullptr) {
@@ -476,6 +476,10 @@ ToolOutput Session::step(const ToolCall& call) const {
                                          std::numeric_limits<std::uint64_t>::max()));
         }
         world.tick();
+        ++done;
+        if (world.physicsError()) { // A later tick would clear it. The next call retries.
+            break;
+        }
     }
     if (targets_.ui != nullptr) {
         keep(targets_.ui->syncBindings(world));
