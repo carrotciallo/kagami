@@ -50,8 +50,13 @@ bool clusterSelected(FrameConstants* frame, MeshRecord mesh, uint index, float3x
     ClusterLod c = mesh.clusterLods[index];
     float zNear = -frame.frustumPlanes[4].w;
     float k = gParams.lodScale * scale;
-    float own = max(length(transformPoint(m, c.center)) - c.radius * scale, zNear);
-    float parent = max(length(transformPoint(m, c.parentCenter)) - c.parentRadius * scale, zNear);
+    float own = frame.orthographicDistance;
+    float parent = own;
+    if (!orthographic(frame))
+    {
+        own = max(length(transformPoint(m, c.center)) - c.radius * scale, zNear);
+        parent = max(length(transformPoint(m, c.parentCenter)) - c.parentRadius * scale, zNear);
+    }
     return c.error * k <= own && c.parentError * k > parent;
 }
 
@@ -73,11 +78,11 @@ bool meshletVisible(FrameConstants* frame, InstanceRecord instance, MeshRecord m
     {
         return false;
     }
-    // Backface cone (meshopt_computeMeshletBounds); the camera is at the origin. A cutoff of 1
+    // Backface cone (meshopt_computeMeshletBounds); the viewer is at the origin, or far along eye.xyz. A cutoff of 1
     // marks a cone too wide to cull. Double-sided meshlets show their back faces.
     if (!doubleSided && meshlet.coneCutoff < 1.0)
     {
-        float3 apex = transformPoint(m, meshlet.coneApex);
+        float3 apex = orthographic(frame) ? -frame.eye.xyz : transformPoint(m, meshlet.coneApex);
         float apexLen2 = dot(apex, apex);
         if (apexLen2 > 0.0)
         {

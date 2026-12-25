@@ -60,9 +60,9 @@ DnSurface previousSurface(FrameConstants* frame, DiHistory* surfaces, uint guide
     return s;
 }
 
-bool sameSurface(DnSurface current, DnSurface previous)
+bool sameSurface(FrameConstants* frame, DnSurface current, DnSurface previous)
 {
-    float depth = length(current.position);
+    float depth = footprintDistance(frame, current.position);
     return previous.valid && previous.instance == current.instance &&
            abs(dot(previous.normal, current.position - previous.position)) < kDnPlaneThreshold * depth &&
            dot(previous.normal, current.normal) > kDnCosNormal;
@@ -96,7 +96,7 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         {
             continue;
         }
-        if (!sameSurface(current, previousSurface(frame, surfaces, guide, uint2(q))))
+        if (!sameSurface(frame, current, previousSurface(frame, surfaces, guide, uint2(q))))
         {
             continue;
         }
@@ -130,7 +130,8 @@ float4 fetchTaps(uint texture, DnTaps t)
 // behind the previous camera.
 float2 virtualPrevPixel(FrameConstants* frame, float3 position, float hd)
 {
-    float3 virtualPoint = normalize(position) * (length(position) + hd);
+    float3 virtualPoint = orthographic(frame) ? position - frame.eye.xyz * hd
+                                              : normalize(position) * (length(position) + hd);
     float4 clip = mul(frame.prevViewProjection, float4(virtualPoint, 1.0));
     if (clip.w <= 0.0)
     {
@@ -185,7 +186,7 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
 {
     float r = current.roughness;
     bool mirror = r < kMirrorRoughness;
-    float depth = length(current.position);
+    float depth = footprintDistance(frame, current.position);
     float image = imageDistance(frame, gbuffer, pixel, current, hd);
     float fraction = reflectionFraction(image, depth);
     float wVirtual = 1.0 - smoothstep(0.2, kDnGlossyLimit, r);
@@ -196,8 +197,7 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
     }
     float2 virtualPixel = virtualPrevPixel(frame, current.position, image) - unjitter;
     float2 offset = virtualPixel - surfacePixel;
-    float radius = max(1.0, length(frame.viewProjection[1].xyz) * 0.5 * float(frame.prevInternalExtent.y) *
-                             fraction * r * r);
+    float radius = max(1.0, projectionScale(frame) * 0.5 * float(frame.prevInternalExtent.y) * fraction * r * r);
     float travel = length(offset);
     maxLength = mirror ? 6.0 : clamp(0.5 * radius / max(travel, 1e-3), 4.0, 64.0);
     // The histories live on the unjittered grid. Avoid a bilinear resample for numerical
@@ -227,10 +227,15 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
     return surfacePixel + offset * (wVirtual * confidence);
 }
 
-// Projected size in pixels of a length `size` at view distance `depth`. Row 1 of the view-projection
-// is the projection's y scale times an orthonormal view row, so its length is that scale.
+// Projected size, in half heights of the image, of a length of 1 at footprintDistance 1. Row 1 of the
+// view-projection is the projection's y scale times an orthonormal view row, so its length is that scale.
+float projectionScale(FrameConstants* frame)
+{
+    return length(frame.viewProjection[1].xyz) * (orthographic(frame) ? frame.orthographicDistance : 1.0);
+}
+
+// Projected size in pixels of a length `size` at footprintDistance `depth`.
 float projectedPixels(FrameConstants* frame, float size, float depth)
 {
-    float scale = length(frame.viewProjection[1].xyz);
-    return size * scale * 0.5 * float(frame.extent.y) / max(depth, 1e-4);
+    return size * projectionScale(frame) * 0.5 * float(frame.extent.y) / max(depth, 1e-4);
 }

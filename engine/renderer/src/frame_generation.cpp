@@ -39,7 +39,7 @@ void Renderer::Impl::declareFrameGeneration(const FrameDesc& frame, const FrameT
                                           .extent = frameExtent,
                                           .jitter = {jitter.x, jitter.y},
                                           .nearPlane = camera.nearPlane,
-                                          .verticalFov = camera.verticalFov,
+                                          .verticalFov = equivalentFov(camera),
                                           .position = {static_cast<float>(camera.position.x),
                                                        static_cast<float>(camera.position.y),
                                                        static_cast<float>(camera.position.z)},

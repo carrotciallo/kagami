@@ -583,6 +583,8 @@ Owner decision 2026-12-25: worth adding to the engine, although the showcase gam
 - An orthographic view passes the same reference comparison as a perspective one, still and moving, with zero validation messages.
 - Perspective views do not change and cost no more GPU time.
 
+**Status** (2026-12-25): implemented ([orthographic.md](./orthographic.md)): projection, all passes, components, MCP and camera blends. The owner approved the finite reverse-Z range, and Charter §4 states it.
+
 ---
 
 ## Research Tracks (Continuous)

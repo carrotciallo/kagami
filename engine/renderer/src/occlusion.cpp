@@ -51,7 +51,7 @@ Result<void> Renderer::Impl::prepareCulling(const FrameDesc& frame) {
     // level 0, the geometry its rays see.
     const bool lod = frame.lodPixels > 0.0F && frame.accumulation != Accumulation::Converge;
     lodScale = lod ? static_cast<float>(frameExtent.height) /
-                         (2.0F * std::tan(0.5F * frame.camera.verticalFov) * frame.lodPixels)
+                         (2.0F * std::tan(0.5F * equivalentFov(frame.camera)) * frame.lodPixels)
                    : 0.0F;
     OcclusionState& o = occlusion;
     o.active = frame.occlusionCulling && visCullItems != 0;

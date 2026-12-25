@@ -100,7 +100,9 @@ float LoadInputDepth(int2 p)
     {
         return 0.0;
     }
-    return 1.0 / max(mul(gParams.frame.viewProjection, float4(position.xyz, 1.0)).w, 1e-3);
+    float depth = orthographic(gParams.frame) ? position.w
+                                              : mul(gParams.frame.viewProjection, float4(position.xyz, 1.0)).w;
+    return 1.0 / max(depth, 1e-3);
 }
 
 // Previous minus current position, in uv.
@@ -113,7 +115,7 @@ float2 LoadInputMotionVector(int2 p)
     }
     // Sky: reproject the view direction (a point at infinity).
     float2 raster = float2(p) + 0.5;
-    float4 clip = mul(gParams.frame.prevViewProjection, float4(cameraRay(gParams.frame, raster), 0.0));
+    float4 clip = previousSkyClip(gParams.frame, raster);
     if (clip.w <= 0.0)
     {
         return float2(-1e3);

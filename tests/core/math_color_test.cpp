@@ -64,6 +64,20 @@ TEST_CASE("Infinite reverse-Z projection maps near to 1 and infinity to 0") {
     CHECK(above.y / above.w < 0.0F);
 }
 
+TEST_CASE("Orthographic reverse-Z projection maps its range to [1, 0] and keeps sizes") {
+    const auto proj = kagami::makeReverseZOrthographic(4.0F, 2.0F, 0.5F, 100.0F);
+    const auto atNear = proj * kagami::Vec4{0, 0, -0.5F, 1};
+    CHECK(atNear.z == Approx(1.0));
+    CHECK(atNear.w == 1.0F);
+    CHECK((proj * kagami::Vec4{0, 0, -100.0F, 1}).z == Approx(0.0).epsilon(1e-6));
+    for (const float depth : {-1.0F, -90.0F}) {
+        // The upper right corner of a view 8 m wide and 4 m high; Vulkan NDC +Y is down.
+        const auto corner = proj * kagami::Vec4{4, 2, depth, 1};
+        CHECK(corner.x == Approx(1.0));
+        CHECK(corner.y == Approx(-1.0));
+    }
+}
+
 TEST_CASE("View matrix inverts the camera transform") {
     const auto rotation = kagami::quatFromAxisAngle(kagami::normalize(kagami::Vec3{1, 2, 3}), 0.7F);
     const kagami::Vec3 position{4, -2, 9};

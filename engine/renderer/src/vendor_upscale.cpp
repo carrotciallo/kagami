@@ -63,7 +63,7 @@ void Renderer::Impl::declareVendorUpscale(const CameraDesc& camera, bool valid) 
                     .jitter = {jitter.x, jitter.y},
                     .exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100)),
                     .nearPlane = camera.nearPlane,
-                    .verticalFov = camera.verticalFov,
+                    .verticalFov = equivalentFov(camera),
                     .reset = !valid};
                 if (!reconstructs) {
                     vendorUpscaled = c.commands().tryUpscale(*vendorOf(upscaler), frame);
