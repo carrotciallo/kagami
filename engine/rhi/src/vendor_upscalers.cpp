@@ -92,16 +92,17 @@ Result<bool> Device::prepareUpscaler(VendorUpscaler upscaler, platform::Extent i
 
 Result<void> Device::releaseUpscaler(VendorUpscaler upscaler) {
     auto& feature = impl_->vendorFeature(upscaler);
-    if (feature.failed) { // Kept: these extents are not tried again.
-        return {};
-    }
     if (feature.created) {
         if (auto idle = waitIdle(); !idle) {
             return idle;
         }
         backendOf(upscaler)->release(*impl_, upscaler);
+        feature.created = false;
     }
-    feature = {};
+    // A dispatch can fail after creation. Keep only the failed extents to suppress retries.
+    if (!feature.failed) {
+        feature = {};
+    }
     return {};
 }
 
