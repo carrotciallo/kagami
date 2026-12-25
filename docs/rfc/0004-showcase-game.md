@@ -258,6 +258,8 @@ the main design risk, so it should run early.
   - Only the look and feel. There are no optical-illusion puzzles: every answer stays physically
     plausible (pillar 2), and impossible geometry would contradict the light paths of §4.
   - An isometric view is not required. The orbiting diorama camera (pillar 4) stays.
+  - Physically based realism is set aside, not dropped: a separate realistic piece is to follow later.
+    Its form and date are open.
   - The style is the game's own. No characters, levels, names or assets are taken from other games.
 - **Open, for G1 (art)**: how the style meets the detailed materials of §2 (brass, glass, wax, paper),
   and which rows of §6 (such as "dense brass detail" for cluster LOD) need another place in the game.
