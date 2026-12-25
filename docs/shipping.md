@@ -20,7 +20,7 @@ No stage needs a new dependency.
 
 **Order against Phase 10a.** The roadmap lists 10a as an input. What 10b takes from it is one more setting (which
 upscaler) and one more kind of file in a package (vendor runtimes). Both have their place below, and no
-stage waits for them. So the stages come first, while 10a waits for a Windows machine. The phase closes after 10a, because its exit criteria ask for a run on physical Windows.
+stage waits for them. So the stages came first. Phase 10a closed on 2026-12-25 with runs under Proton in place of a Windows machine, and so did this phase (G-windows, §9).
 
 **Left out**: installers, signing, store integration, delta updates, archives instead of loose files, cloud saves.
 A package is a directory and its archive.
@@ -241,9 +241,18 @@ kagami-diorama-0.1.0-linux-x86_64/
 | G-strip | No ImGui, Tracy, MCP, Slang or build path in any packaged program |
 | G-notices | Notices and credits match dependencies and packaged assets in both directions |
 | G-reproducible | Two exports from one build tree have equal archives |
-| G-windows | The package from MSVC runs `--selftest` on physical Windows (needs the machine of Phase 10a). Unverified until then: MinGW and Wine run the CPU tests of E0 to E2, but neither the GPU path nor a package |
+| G-windows | The package from MSVC, which the `msvc-ship` job of CI uploads, meets G-package under Proton. On 2026-12-25 the owner accepted this in place of a physical Windows machine, which stays unverified |
 
 G-package needs a GPU, so hosted CI builds and checks packages, and the self-hosted machine runs them.
+
+**G-windows, 2026-12-25** (Proton with headless gamescope, RX 7900 XT; package read-only, source and build trees hidden, no user files):
+- `--selftest` passes, and the recorded minute gives `6a6e83cc3fae8d27`, the hash of the Linux development build.
+- The window shows the title menu and starts a new game. Leaving saves it, and the next start offers and loads it.
+- The second start takes all 90 pipelines from the cache. The package is unchanged afterwards.
+- An earlier package also passed `--selftest` on an NVIDIA L4 on a machine without sources. That GPU cannot open a window.
+
+Two faults came up on the way. Windows checkouts had CRLF line endings, so cooked scripts and UI documents differed from those of
+Linux, and the hash with them: `.gitattributes` asks for LF. Nobody created the `saves` directory, so a player's first save failed on every platform: the first write creates it.
 
 ## 10. Menus, unloading and render settings (E6)
 
@@ -264,7 +273,7 @@ G-package needs a GPU, so hosted CI builds and checks packages, and the self-hos
 
 | Risk | Handling |
 | :--- | :--- |
-| No Windows machine | Everything but G-windows is built and tested without it; stated as unverified in the roadmap |
+| No Windows machine | Packages from MSVC run under Proton (G-windows); GPU drivers for Windows are stated as unverified in the roadmap |
 | An asset is reached by name only and missing in the package | G-package plays the whole game; the error names the asset |
 | Static CRT and dependencies that ask for the DLL one | All dependencies are built from source with their switches (§6); the linker refuses a mix |
 | A driver crashes on its own old cache | Key with driver version and hash; deleting `cache/` is always safe and in `README.txt` |

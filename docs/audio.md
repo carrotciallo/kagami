@@ -93,6 +93,10 @@ simulation / frame thread                        audio thread (real time)
   use it. It counts an underrun when a block took longer to render than to play, not when the
   operating system woke it late. Tests that need the samples call `Mixer::render` themselves, which
   makes them deterministic.
+- **WASAPI check** (2026-12-25, by hand): under Proton, against a private PipeWire server with two null
+  sinks and no sound hardware. Ten seconds of a sine per channel arrive with the right pitch, level and
+  channel, and no underrun. After the default device changed, the stream went on at the new one with
+  one gap of about 21 ms. Neither Windows' own mixer nor a real sound card was involved.
 
 ## 6. Runtime, scripting and MCP (P2)
 
