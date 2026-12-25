@@ -33,6 +33,9 @@ TEST_CASE("capabilities scope both tools/list and tools/call") {
     CHECK(list.contains("\"scene_describe\""));
     CHECK_FALSE(list.contains("\"entity_spawn\""));
     CHECK_FALSE(list.contains("\"scene_save\""));
+    CHECK_FALSE(list.contains("\"sim_step\""));
+    CHECK(readOnly.error("sim_step", R"({"ticks":1})").contains("scene edit capability"));
+    CHECK(readOnly.world.tickIndex() == 0);
     CHECK(readOnly.error("txn_begin").contains("scene edit capability"));
     CHECK(readOnly.error("scene_save", R"({"path":"/tmp/kagami-x/a.json"})")
               .contains("asset write capability"));
@@ -314,10 +317,12 @@ TEST_CASE("sim_step runs ticks for hosts that do not advance the simulation") {
     REQUIRE(state != nullptr);
     CHECK(state->values[0] == 3.0);
     CHECK(room.error("sim_step", R"({"ticks":0})").contains("ticks"));
+    CHECK(room.error("sim_step", R"({"ticks":601})").contains("ticks"));
     CHECK(room.error("sim_step", R"({"ticks":1.5})").contains("ticks"));
     room.ok("txn_begin");
     CHECK(room.error("sim_step", R"({"ticks":1})").contains("transaction"));
     room.ok("txn_rollback");
+    CHECK(room.world.tickIndex() == 3);
 
     // Server info reports the project version rather than a hardcoded string.
     const auto init = room.session.handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize"})");

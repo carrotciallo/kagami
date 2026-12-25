@@ -466,7 +466,7 @@ ToolOutput Session::step(const ToolCall& call) const {
         }
     };
     int done = 0;
-    for (; done < ticks; ++done) {
+    while (done < ticks) {
         if (world.levelRequest()) {
             break;
         }
@@ -476,6 +476,10 @@ ToolOutput Session::step(const ToolCall& call) const {
                                          std::numeric_limits<std::uint64_t>::max()));
         }
         world.tick();
+        ++done;
+        if (world.physicsError()) { // A later tick would clear it. The next call retries.
+            break;
+        }
     }
     if (targets_.ui != nullptr) {
         keep(targets_.ui->syncBindings(world));
@@ -499,6 +503,11 @@ ToolOutput Session::step(const ToolCall& call) const {
     if (!uiInput) {
         const std::string& message = uiInput.error().message;
         yyjson_mut_obj_add_strncpy(doc.get(), root, "ui_error", message.data(), message.size());
+    }
+    if (const auto& error = world.physicsError()) {
+        yyjson_mut_obj_add_strncpy(doc.get(), root, "error", error->message.data(),
+                                   error->message.size());
+        return ToolOutput{.json = json::write(doc.get(), root), .isError = true};
     }
     return toolResult(doc.get(), root);
 }

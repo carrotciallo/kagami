@@ -198,7 +198,8 @@ constexpr std::string_view kRotation =
         {"sim_step", Capability::SceneEdit, Handler::Step,
          "Run 1-600 fixed simulation ticks (60 per second: scripts, physics, spin) now, for hosts "
          "whose simulation does not advance on its own, such as an offscreen viewer. Refused "
-         "while a transaction is open, since ticks pause then.",
+         "while a transaction is open. A physics failure stops stepping and reports the error "
+         "and ticks_done, including the failing tick.",
          ""},
         {"ui_describe", Capability::Perception, Handler::DescribeUi,
          "The live UI: its nodes in document order with id, parent, kind, text, value, whether "
