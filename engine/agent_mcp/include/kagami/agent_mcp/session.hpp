@@ -168,8 +168,6 @@ private:
     [[nodiscard]] ToolOutput step(const ToolCall& call) const;
     [[nodiscard]] ToolOutput remove(const ToolCall& call);
     [[nodiscard]] ToolOutput setStruct(std::string_view structName, const ToolCall& call);
-    /// setStruct() of what belongs to no entity.
-    [[nodiscard]] ToolOutput setWorldStruct(std::string_view structName, const ToolCall& call);
     [[nodiscard]] ToolOutput lookAt(const ToolCall& call);
     [[nodiscard]] ToolOutput saveScene(const ToolCall& call) const;
     // Layout (tools_layout.cpp).

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Scene tools: describe, entity edits through the generated struct schemas, camera, save.
+#include "catalog.hpp"
 #include "security.hpp"
 #include "tools.hpp"
 
+#include <kagami/core/assert.hpp>
+
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -10,6 +15,7 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace kagami::agent_mcp {
 namespace {
@@ -120,7 +126,7 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
 
 /// Merges `args.value` over the entity's current T and applies make(entity, merged).
 template <typename T, typename Make, typename Apply>
-[[nodiscard]] ToolOutput setComponent(const runtime::Registry& registry, yyjson_val* args,
+[[nodiscard]] ToolOutput setComponent(const runtime::Registry& registry, const yyjson_val* args,
                                       const reflect::TypeInfo& info, Make make, Apply apply) {
     const auto entity = readId(args, registry);
     const T* current = entity ? registry.get<T>(*entity) : nullptr;
@@ -137,9 +143,10 @@ template <typename T, typename Make, typename Apply>
 /// setComponent() for an entity that may lack the T: then `args.value` is merged over the defaults.
 /// `check(entity, merged)` may refuse it.
 template <typename T, typename Check, typename Make, typename Apply>
-[[nodiscard]] ToolOutput setOrAddComponent(const runtime::Registry& registry, yyjson_val* args,
-                                           const reflect::TypeInfo& info, const Check& check,
-                                           const Make& make, const Apply& apply) {
+[[nodiscard]] ToolOutput setOrAddComponent(const runtime::Registry& registry,
+                                           const yyjson_val* args, const reflect::TypeInfo& info,
+                                           const Check& check, const Make& make,
+                                           const Apply& apply) {
     const auto entity = readId(args, registry);
     if (!entity) {
         return toolError("id must name a live entity");
@@ -213,70 +220,101 @@ template <typename T, typename Check, typename Make, typename Apply>
     return {};
 }
 
+struct SpawnComponentEntry {
+    std::string_view name;
+    const reflect::TypeInfo* info;
+    Result<void> (*read)(const runtime::Registry&, runtime::SpawnEntity&, const reflect::TypeInfo&,
+                         const yyjson_val*);
+};
+
+template <typename T, std::optional<T> runtime::SpawnEntity::* Field>
+[[nodiscard]] Result<void>
+readOptionalComponent(const runtime::Registry& /*registry*/, runtime::SpawnEntity& command,
+                      const reflect::TypeInfo& info, const yyjson_val* value) {
+    return readStruct(info, value, T{}).transform([&](const T& parsed) {
+        command.*Field = parsed;
+    });
+}
+
+constexpr std::array<SpawnComponentEntry, 21> kSpawnComponents{{
+    {"Transform", &runtime::reflection::kTransformInfo,
+     [](const runtime::Registry& /*registry*/, runtime::SpawnEntity& command,
+        const reflect::TypeInfo& info, const yyjson_val* value) {
+         return readStruct(info, value, runtime::Transform{})
+             .transform([&](const runtime::Transform& parsed) { command.transform = parsed; });
+     }},
+    {"Light", &runtime::reflection::kLightInfo,
+     &readOptionalComponent<runtime::Light, &runtime::SpawnEntity::light>},
+    {"Spin", &runtime::reflection::kSpinInfo,
+     &readOptionalComponent<runtime::Spin, &runtime::SpawnEntity::spin>},
+    {"RigidBody", &runtime::reflection::kRigidBodyInfo,
+     &readOptionalComponent<runtime::RigidBody, &runtime::SpawnEntity::rigidBody>},
+    {"Character", &runtime::reflection::kCharacterInfo,
+     &readOptionalComponent<runtime::Character, &runtime::SpawnEntity::character>},
+    {"Script", &runtime::reflection::kScriptInfo,
+     &readOptionalComponent<runtime::Script, &runtime::SpawnEntity::script>},
+    {"ScriptState", &runtime::reflection::kScriptStateInfo,
+     &readOptionalComponent<runtime::ScriptState, &runtime::SpawnEntity::scriptState>},
+    {"ParticleEmitter", &runtime::reflection::kParticleEmitterInfo,
+     &readOptionalComponent<runtime::ParticleEmitter, &runtime::SpawnEntity::particleEmitter>},
+    {"Decal", &runtime::reflection::kDecalInfo,
+     &readOptionalComponent<runtime::Decal, &runtime::SpawnEntity::decal>},
+    {"Animator", &runtime::reflection::kAnimatorInfo,
+     &readOptionalComponent<runtime::Animator, &runtime::SpawnEntity::animator>},
+    {"AnimationGraph", &runtime::reflection::kAnimationGraphInfo,
+     &readOptionalComponent<runtime::AnimationGraph, &runtime::SpawnEntity::animationGraph>},
+    {"FootIk", &runtime::reflection::kFootIkInfo,
+     &readOptionalComponent<runtime::FootIk, &runtime::SpawnEntity::footIk>},
+    {"IkTarget", &runtime::reflection::kIkTargetInfo,
+     [](const runtime::Registry& registry, runtime::SpawnEntity& command,
+        const reflect::TypeInfo& /*info*/, const yyjson_val* value) {
+         return readIkTarget(registry, value, {}).transform([&](const runtime::IkTarget& target) {
+             command.ikTarget = target;
+         });
+     }},
+    {"VirtualCamera", &runtime::reflection::kVirtualCameraInfo,
+     &readOptionalComponent<runtime::VirtualCamera, &runtime::SpawnEntity::virtualCamera>},
+    {"CameraRig", &runtime::reflection::kCameraRigInfo,
+     [](const runtime::Registry& registry, runtime::SpawnEntity& command,
+        const reflect::TypeInfo& /*info*/, const yyjson_val* value) {
+         return readCameraRig(registry, value, {}).transform([&](const runtime::CameraRig& rig) {
+             command.cameraRig = rig;
+         });
+     }},
+    {"Sequence", &runtime::reflection::kSequenceInfo,
+     &readOptionalComponent<runtime::Sequence, &runtime::SpawnEntity::sequence>},
+    {"NavBlocker", &runtime::reflection::kNavBlockerInfo,
+     &readOptionalComponent<runtime::NavBlocker, &runtime::SpawnEntity::navBlocker>},
+    {"NavAgent", &runtime::reflection::kNavAgentInfo,
+     &readOptionalComponent<runtime::NavAgent, &runtime::SpawnEntity::navAgent>},
+    {"AudioSource", &runtime::reflection::kAudioSourceInfo,
+     &readOptionalComponent<runtime::AudioSource, &runtime::SpawnEntity::audioSource>},
+    {"Persistent", &runtime::reflection::kPersistentInfo,
+     &readOptionalComponent<runtime::Persistent, &runtime::SpawnEntity::persistent>},
+    {"Joint", &runtime::reflection::kJointInfo,
+     [](const runtime::Registry& registry, runtime::SpawnEntity& command,
+        const reflect::TypeInfo& /*info*/, const yyjson_val* value) {
+         return readJoint(registry, value, {}).transform([&](const runtime::Joint& joint) {
+             command.joint = joint;
+         });
+     }},
+}};
+
 /// Parses scene-file component `name` from `value` into `command`.
 [[nodiscard]] Result<void> readComponent(const runtime::Registry& registry,
                                          runtime::SpawnEntity& command, std::string_view name,
-                                         yyjson_val* value) {
-    Result<void> read;
-    const auto into = [&read, value](auto& slot, const reflect::TypeInfo& info) {
-        using T = std::remove_cvref_t<decltype(slot)>;
-        auto parsed = readStruct(info, value, T{});
-        read = parsed ? Result<void>{} : std::unexpected(parsed.error());
-        slot = parsed.value_or(T{});
-    };
-    if (name == "Transform") {
-        into(command.transform, runtime::reflection::kTransformInfo);
-    } else if (name == "Light") {
-        into(command.light.emplace(), runtime::reflection::kLightInfo);
-    } else if (name == "Spin") {
-        into(command.spin.emplace(), runtime::reflection::kSpinInfo);
-    } else if (name == "RigidBody") {
-        into(command.rigidBody.emplace(), runtime::reflection::kRigidBodyInfo);
-    } else if (name == "Character") {
-        into(command.character.emplace(), runtime::reflection::kCharacterInfo);
-    } else if (name == "Script") {
-        into(command.script.emplace(), runtime::reflection::kScriptInfo);
-    } else if (name == "ScriptState") {
-        into(command.scriptState.emplace(), runtime::reflection::kScriptStateInfo);
-    } else if (name == "ParticleEmitter") {
-        into(command.particleEmitter.emplace(), runtime::reflection::kParticleEmitterInfo);
-    } else if (name == "Decal") {
-        into(command.decal.emplace(), runtime::reflection::kDecalInfo);
-    } else if (name == "Animator") {
-        into(command.animator.emplace(), runtime::reflection::kAnimatorInfo);
-    } else if (name == "AnimationGraph") {
-        into(command.animationGraph.emplace(), runtime::reflection::kAnimationGraphInfo);
-    } else if (name == "FootIk") {
-        into(command.footIk.emplace(), runtime::reflection::kFootIkInfo);
-    } else if (name == "IkTarget") {
-        return readIkTarget(registry, value, {}).transform([&](const runtime::IkTarget& target) {
-            command.ikTarget = target;
-        });
-    } else if (name == "VirtualCamera") {
-        into(command.virtualCamera.emplace(), runtime::reflection::kVirtualCameraInfo);
-    } else if (name == "CameraRig") {
-        return readCameraRig(registry, value, {}).transform([&](const runtime::CameraRig& rig) {
-            command.cameraRig = rig;
-        });
-    } else if (name == "Sequence") {
-        into(command.sequence.emplace(), runtime::reflection::kSequenceInfo);
-    } else if (name == "NavBlocker") {
-        into(command.navBlocker.emplace(), runtime::reflection::kNavBlockerInfo);
-    } else if (name == "NavAgent") {
-        into(command.navAgent.emplace(), runtime::reflection::kNavAgentInfo);
-    } else if (name == "AudioSource") {
-        into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
-    } else if (name == "Persistent") {
-        into(command.persistent.emplace(), runtime::reflection::kPersistentInfo);
-    } else if (name == "Joint") {
-        return readJoint(registry, value, {}).transform([&](const runtime::Joint& joint) {
-            command.joint = joint;
-        });
-    } else {
+                                         const yyjson_val* value) {
+    // An index, not an iterator: std::array iterators are pointers in libstdc++ and classes in
+    // MSVC.
+    const auto index = static_cast<std::size_t>(
+        std::ranges::find(kSpawnComponents, name, &SpawnComponentEntry::name) -
+        kSpawnComponents.begin());
+    if (index >= kSpawnComponents.size()) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("entity_spawn cannot set component {}", name));
     }
-    return read;
+    const SpawnComponentEntry& entry = kSpawnComponents.at(index);
+    return entry.read(registry, command, *entry.info, value);
 }
 
 /// The clip, IK chain and sound that a spawn names.
@@ -297,7 +335,7 @@ template <typename T, typename Check, typename Make, typename Apply>
 
 /// Applies the command that `make` builds from `current` with the fields of `value`.
 template <typename T, typename Make, typename Apply>
-[[nodiscard]] ToolOutput setResource(const T& current, yyjson_val* args,
+[[nodiscard]] ToolOutput setResource(const T& current, const yyjson_val* args,
                                      const reflect::TypeInfo& info, const Make& make,
                                      const Apply& apply) {
     const auto next = readStruct(info, yyjson_obj_get(args, "value"), current);
@@ -306,7 +344,7 @@ template <typename T, typename Make, typename Apply>
 
 template <typename Apply>
 [[nodiscard]] ToolOutput setIkTarget(const runtime::Registry& registry,
-                                     const runtime::AssetLibrary& assets, yyjson_val* args,
+                                     const runtime::AssetLibrary& assets, const yyjson_val* args,
                                      const Apply& apply) {
     const auto entity = readId(args, registry);
     if (!entity) {
@@ -326,7 +364,7 @@ template <typename Apply>
 }
 
 template <typename Apply>
-[[nodiscard]] ToolOutput setCameraRig(const runtime::Registry& registry, yyjson_val* args,
+[[nodiscard]] ToolOutput setCameraRig(const runtime::Registry& registry, const yyjson_val* args,
                                       const Apply& apply) {
     const auto entity = readId(args, registry);
     if (!entity) {
@@ -341,7 +379,176 @@ template <typename Apply>
     return idResult(apply(runtime::Command{runtime::SetCameraRig{.entity = *entity, .rig = *rig}}));
 }
 
+struct CommandSink {
+    void* context = nullptr;
+    Result<runtime::CommandResult> (*apply)(void*, const runtime::Command&) = nullptr;
+
+    [[nodiscard]] Result<runtime::CommandResult> operator()(const runtime::Command& command) const {
+        return apply(context, command);
+    }
+};
+
+struct SetStructEntry {
+    std::string_view name;
+    const reflect::TypeInfo* info;
+    ToolOutput (*run)(const SessionTargets&, const reflect::TypeInfo&, const yyjson_val*,
+                      CommandSink);
+};
+
+template <typename T, typename Cmd, T Cmd::* Field>
+[[nodiscard]] ToolOutput setExistingEntry(const SessionTargets& targets,
+                                          const reflect::TypeInfo& info, const yyjson_val* args,
+                                          CommandSink apply) {
+    return setComponent<T>(
+        targets.world->registry(), args, info,
+        [](runtime::Entity entity, const T& value) {
+            Cmd cmd{.entity = entity};
+            cmd.*Field = value;
+            return cmd;
+        },
+        apply);
+}
+
+template <typename T, typename Cmd, T Cmd::* Field>
+[[nodiscard]] ToolOutput setOrAddEntry(const SessionTargets& targets, const reflect::TypeInfo& info,
+                                       const yyjson_val* args, CommandSink apply) {
+    return setOrAddComponent<T>(
+        targets.world->registry(), args, info,
+        [](runtime::Entity, const T&) { return Result<void>{}; },
+        [](runtime::Entity entity, const T& value) {
+            Cmd cmd{.entity = entity};
+            cmd.*Field = value;
+            return cmd;
+        },
+        apply);
+}
+
+template <typename T, typename Cmd, T Cmd::* Field>
+[[nodiscard]] ToolOutput setResourceEntry(const SessionTargets& targets,
+                                          const reflect::TypeInfo& info, const yyjson_val* args,
+                                          CommandSink apply) {
+    return setResource(
+        targets.world->registry().template resource<T>(), args, info,
+        [](const T& value) {
+            Cmd cmd{};
+            cmd.*Field = value;
+            return cmd;
+        },
+        apply);
+}
+
+[[nodiscard]] ToolOutput setJointEntry(const SessionTargets& targets,
+                                       const reflect::TypeInfo& /*info*/, const yyjson_val* args,
+                                       CommandSink apply) {
+    const runtime::Registry& registry = targets.world->registry();
+    const auto entity = readId(args, registry);
+    const auto* current = entity ? registry.get<runtime::Joint>(*entity) : nullptr;
+    if (!entity || current == nullptr) {
+        return toolError("id must name a live entity with a Joint");
+    }
+    const auto joint = readJoint(registry, yyjson_obj_get(args, "value"), *current);
+    return joint ? idResult(apply(runtime::SetJoint{.entity = *entity, .joint = *joint}))
+                 : toolError(joint.error().message);
+}
+
+[[nodiscard]] ToolOutput setAnimatorEntry(const SessionTargets& targets,
+                                          const reflect::TypeInfo& info, const yyjson_val* args,
+                                          CommandSink apply) {
+    const runtime::Registry& registry = targets.world->registry();
+    return setOrAddComponent<runtime::Animator>(
+        registry, args, info,
+        [&](runtime::Entity entity, const runtime::Animator& animator) {
+            const auto* model = registry.get<runtime::Model>(entity);
+            return checkClip(*targets.assets,
+                             model != nullptr ? std::optional(model->asset) : std::nullopt,
+                             animator);
+        },
+        [](runtime::Entity entity, const runtime::Animator& animator) {
+            return runtime::SetAnimator{.entity = entity, .animator = animator};
+        },
+        apply);
+}
+
+[[nodiscard]] ToolOutput setAudioSourceEntry(const SessionTargets& targets,
+                                             const reflect::TypeInfo& info, const yyjson_val* args,
+                                             CommandSink apply) {
+    return setOrAddComponent<runtime::AudioSource>(
+        targets.world->registry(), args, info,
+        [&](runtime::Entity, const runtime::AudioSource& source) {
+            return checkSound(*targets.assets, source);
+        },
+        [](runtime::Entity entity, const runtime::AudioSource& source) {
+            return runtime::SetAudioSource{.entity = entity, .source = source};
+        },
+        apply);
+}
+
+/// Structs with a `<key>_set` tool, in catalog listing order: single source of truth for
+/// catalog.cpp schema generation and Session::setStruct() dispatch.
+constexpr std::array<SetStructEntry, 18> kSetters{{
+    {"Navigation", &runtime::reflection::kNavigationInfo,
+     &setResourceEntry<runtime::Navigation, runtime::SetNavigation,
+                       &runtime::SetNavigation::navigation>},
+    {"NavBlocker", &runtime::reflection::kNavBlockerInfo,
+     &setOrAddEntry<runtime::NavBlocker, runtime::SetNavBlocker, &runtime::SetNavBlocker::blocker>},
+    {"NavAgent", &runtime::reflection::kNavAgentInfo,
+     &setOrAddEntry<runtime::NavAgent, runtime::SetNavAgent, &runtime::SetNavAgent::agent>},
+    {"AudioMix", &runtime::reflection::kAudioMixInfo,
+     &setResourceEntry<runtime::AudioMix, runtime::SetAudioMix, &runtime::SetAudioMix::mix>},
+    {"Sequence", &runtime::reflection::kSequenceInfo,
+     &setOrAddEntry<runtime::Sequence, runtime::SetSequence, &runtime::SetSequence::sequence>},
+    {"VirtualCamera", &runtime::reflection::kVirtualCameraInfo,
+     &setOrAddEntry<runtime::VirtualCamera, runtime::SetVirtualCamera,
+                    &runtime::SetVirtualCamera::camera>},
+    {"CameraRig", &runtime::reflection::kCameraRigInfo,
+     [](const SessionTargets& targets, const reflect::TypeInfo& /*info*/, const yyjson_val* args,
+        CommandSink apply) { return setCameraRig(targets.world->registry(), args, apply); }},
+    {"IkTarget", &runtime::reflection::kIkTargetInfo,
+     [](const SessionTargets& targets, const reflect::TypeInfo& /*info*/, const yyjson_val* args,
+        CommandSink apply) {
+         return setIkTarget(targets.world->registry(), *targets.assets, args, apply);
+     }},
+    {"FootIk", &runtime::reflection::kFootIkInfo,
+     &setOrAddEntry<runtime::FootIk, runtime::SetFootIk, &runtime::SetFootIk::feet>},
+    {"AudioSource", &runtime::reflection::kAudioSourceInfo, &setAudioSourceEntry},
+    {"Transform", &runtime::reflection::kTransformInfo,
+     &setExistingEntry<runtime::Transform, runtime::SetTransform,
+                       &runtime::SetTransform::transform>},
+    {"Light", &runtime::reflection::kLightInfo,
+     &setExistingEntry<runtime::Light, runtime::SetLight, &runtime::SetLight::light>},
+    {"RigidBody", &runtime::reflection::kRigidBodyInfo,
+     &setExistingEntry<runtime::RigidBody, runtime::SetRigidBody, &runtime::SetRigidBody::body>},
+    {"Character", &runtime::reflection::kCharacterInfo,
+     &setExistingEntry<runtime::Character, runtime::SetCharacter,
+                       &runtime::SetCharacter::character>},
+    {"CharacterInput", &runtime::reflection::kCharacterInputInfo,
+     &setExistingEntry<runtime::CharacterInput, runtime::SetCharacterInput,
+                       &runtime::SetCharacterInput::input>},
+    {"Joint", &runtime::reflection::kJointInfo, &setJointEntry},
+    {"Animator", &runtime::reflection::kAnimatorInfo, &setAnimatorEntry},
+    {"Camera", &runtime::reflection::kCameraInfo,
+     [](const SessionTargets& targets, const reflect::TypeInfo& info, const yyjson_val* args,
+        CommandSink apply) {
+         return setResource(
+             targets.world->camera(), args, info,
+             [](const runtime::Camera& camera) { return runtime::SetCamera{.camera = camera}; },
+             apply);
+     }},
+}};
+
+template <std::size_t... I>
+constexpr std::array<std::string_view, sizeof...(I)>
+setterNames(std::index_sequence<I...> /*indices*/) noexcept {
+    return {kSetters[I].name...};
+}
+
+constexpr auto kSettableNames = setterNames(std::make_index_sequence<kSetters.size()>{});
+
 } // namespace
+
+std::span<const std::string_view> settableStructs() noexcept {
+    return kSettableNames;
+}
 
 ToolOutput Session::describe() const {
     const runtime::World& world = *targets_.world;
@@ -521,159 +728,18 @@ ToolOutput Session::remove(const ToolCall& call) {
 }
 
 ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call) {
-    const runtime::Registry& registry = targets_.world->registry();
-    const auto applyCommand = [this](const runtime::Command& command) { return apply(command); };
-    if (structName == "Transform") {
-        return setComponent<runtime::Transform>(
-            registry, call.args, runtime::reflection::kTransformInfo,
-            [](runtime::Entity e, const runtime::Transform& t) {
-                return runtime::SetTransform{.entity = e, .transform = t};
+    const auto index = static_cast<std::size_t>(
+        std::ranges::find(kSetters, structName, &SetStructEntry::name) - kSetters.begin());
+    KAGAMI_ASSERT(index < kSetters.size(), "set tool without a command");
+    const CommandSink applyCommand{
+        .context = this,
+        .apply =
+            [](void* self, const runtime::Command& command) {
+                return static_cast<Session*>(self)->apply(command);
             },
-            applyCommand);
-    }
-    if (structName == "Light") {
-        return setComponent<runtime::Light>(
-            registry, call.args, runtime::reflection::kLightInfo,
-            [](runtime::Entity e, const runtime::Light& l) {
-                return runtime::SetLight{.entity = e, .light = l};
-            },
-            applyCommand);
-    }
-    if (structName == "RigidBody") {
-        return setComponent<runtime::RigidBody>(
-            registry, call.args, runtime::reflection::kRigidBodyInfo,
-            [](runtime::Entity e, const runtime::RigidBody& b) {
-                return runtime::SetRigidBody{.entity = e, .body = b};
-            },
-            applyCommand);
-    }
-    if (structName == "Character") {
-        return setComponent<runtime::Character>(
-            registry, call.args, runtime::reflection::kCharacterInfo,
-            [](runtime::Entity e, const runtime::Character& c) {
-                return runtime::SetCharacter{.entity = e, .character = c};
-            },
-            applyCommand);
-    }
-    if (structName == "Joint") {
-        const auto entity = readId(call.args, registry);
-        const auto* current = entity ? registry.get<runtime::Joint>(*entity) : nullptr;
-        if (!entity || current == nullptr) {
-            return toolError("id must name a live entity with a Joint");
-        }
-        const auto joint = readJoint(registry, yyjson_obj_get(call.args, "value"), *current);
-        return joint ? idResult(apply(runtime::SetJoint{.entity = *entity, .joint = *joint}))
-                     : toolError(joint.error().message);
-    }
-    if (structName == "CharacterInput") {
-        return setComponent<runtime::CharacterInput>(
-            registry, call.args, runtime::reflection::kCharacterInputInfo,
-            [](runtime::Entity e, const runtime::CharacterInput& i) {
-                return runtime::SetCharacterInput{.entity = e, .input = i};
-            },
-            applyCommand);
-    }
-    if (structName == "Animator") {
-        return setOrAddComponent<runtime::Animator>(
-            registry, call.args, runtime::reflection::kAnimatorInfo,
-            [&](runtime::Entity e, const runtime::Animator& a) {
-                const auto* model = registry.get<runtime::Model>(e);
-                return checkClip(*targets_.assets,
-                                 model != nullptr ? std::optional(model->asset) : std::nullopt, a);
-            },
-            [](runtime::Entity e, const runtime::Animator& a) {
-                return runtime::SetAnimator{.entity = e, .animator = a};
-            },
-            applyCommand);
-    }
-    if (structName == "IkTarget") {
-        return setIkTarget(registry, *targets_.assets, call.args, applyCommand);
-    }
-    if (structName == "FootIk") {
-        return setOrAddComponent<runtime::FootIk>(
-            registry, call.args, runtime::reflection::kFootIkInfo,
-            [](runtime::Entity, const runtime::FootIk&) { return Result<void>{}; },
-            [](runtime::Entity e, const runtime::FootIk& feet) {
-                return runtime::SetFootIk{.entity = e, .feet = feet};
-            },
-            applyCommand);
-    }
-    if (structName == "VirtualCamera") {
-        return setOrAddComponent<runtime::VirtualCamera>(
-            registry, call.args, runtime::reflection::kVirtualCameraInfo,
-            [](runtime::Entity, const runtime::VirtualCamera&) { return Result<void>{}; },
-            [](runtime::Entity e, const runtime::VirtualCamera& camera) {
-                return runtime::SetVirtualCamera{.entity = e, .camera = camera};
-            },
-            applyCommand);
-    }
-    if (structName == "CameraRig") {
-        return setCameraRig(registry, call.args, applyCommand);
-    }
-    if (structName == "Sequence") {
-        return setOrAddComponent<runtime::Sequence>(
-            registry, call.args, runtime::reflection::kSequenceInfo,
-            [](runtime::Entity, const runtime::Sequence&) { return Result<void>{}; },
-            [](runtime::Entity e, const runtime::Sequence& sequence) {
-                return runtime::SetSequence{.entity = e, .sequence = sequence};
-            },
-            applyCommand);
-    }
-    if (structName == "NavBlocker") {
-        return setOrAddComponent<runtime::NavBlocker>(
-            registry, call.args, runtime::reflection::kNavBlockerInfo,
-            [](runtime::Entity, const runtime::NavBlocker&) { return Result<void>{}; },
-            [](runtime::Entity e, const runtime::NavBlocker& blocker) {
-                return runtime::SetNavBlocker{.entity = e, .blocker = blocker};
-            },
-            applyCommand);
-    }
-    if (structName == "NavAgent") {
-        return setOrAddComponent<runtime::NavAgent>(
-            registry, call.args, runtime::reflection::kNavAgentInfo,
-            [](runtime::Entity, const runtime::NavAgent&) { return Result<void>{}; },
-            [](runtime::Entity e, const runtime::NavAgent& agent) {
-                return runtime::SetNavAgent{.entity = e, .agent = agent};
-            },
-            applyCommand);
-    }
-    if (structName == "AudioSource") {
-        return setOrAddComponent<runtime::AudioSource>(
-            registry, call.args, runtime::reflection::kAudioSourceInfo,
-            [&](runtime::Entity, const runtime::AudioSource& s) {
-                return checkSound(*targets_.assets, s);
-            },
-            [](runtime::Entity e, const runtime::AudioSource& s) {
-                return runtime::SetAudioSource{.entity = e, .source = s};
-            },
-            applyCommand);
-    }
-    return setWorldStruct(structName, call);
-}
-
-ToolOutput Session::setWorldStruct(std::string_view structName, const ToolCall& call) {
-    const runtime::Registry& registry = targets_.world->registry();
-    const auto applyCommand = [this](const runtime::Command& command) { return apply(command); };
-    if (structName == "Navigation") {
-        return setResource(
-            registry.resource<runtime::Navigation>(), call.args,
-            runtime::reflection::kNavigationInfo,
-            [](const runtime::Navigation& navigation) {
-                return runtime::SetNavigation{.navigation = navigation};
-            },
-            applyCommand);
-    }
-    if (structName == "AudioMix") {
-        return setResource(
-            registry.resource<runtime::AudioMix>(), call.args, runtime::reflection::kAudioMixInfo,
-            [](const runtime::AudioMix& mix) { return runtime::SetAudioMix{.mix = mix}; },
-            applyCommand);
-    }
-    KAGAMI_ASSERT(structName == "Camera", "set tool without a command");
-    return setResource(
-        targets_.world->camera(), call.args, runtime::reflection::kCameraInfo,
-        [](const runtime::Camera& camera) { return runtime::SetCamera{.camera = camera}; },
-        applyCommand);
+    };
+    const SetStructEntry& entry = kSetters.at(index);
+    return entry.run(targets_, *entry.info, call.args, applyCommand);
 }
 
 ToolOutput Session::lookAt(const ToolCall& call) {
