@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Fixed-camera glTF rendering with SDR, entity-id, Reverse-Z and per-pass timing exports.
 
+#include "arguments.hpp"
+
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
@@ -296,18 +298,15 @@ int main(int argc, char** argv) try {
     for (std::size_t i = 1; i < arguments.size(); ++i) {
         const std::string_view argument = arguments[i];
         if (i + 1 == arguments.size()) {
-            kagami::logError("expected --output DIR or --validation off|sync|gpuav");
+            kagami::logError("expected --output DIR or --validation off|core|sync|gpuav");
             return 2;
         }
         const std::string_view value = arguments[++i];
         if (argument == "--output") {
             options.output = value;
-        } else if (argument == "--validation" && value == "off") {
-            options.validation = rhi::ValidationMode::Off;
-        } else if (argument == "--validation" && value == "sync") {
-            options.validation = rhi::ValidationMode::Synchronization;
-        } else if (argument == "--validation" && value == "gpuav") {
-            options.validation = rhi::ValidationMode::GpuAssisted;
+        } else if (const auto validation = kagami::app::parseValidation(value);
+                   argument == "--validation" && validation) {
+            options.validation = *validation;
         } else {
             kagami::logError("unknown option or value: {} {}", argument, value);
             return 2;
