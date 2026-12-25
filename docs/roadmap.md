@@ -530,6 +530,8 @@ A prototype samples every directional light and the sky once per frame, adds the
 
 **Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10c), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), takes its art direction from the look and feel of *Monument Valley* (RFC 0004 §11), and starts with the G0 beam prototype as soon as Phase 8b lands.
 
+**G0 (in progress since 2026-12-26)**: the game's puzzles need sunlight that mirrors throw onto walls, which is an engine feature: directional light over flat mirrors ([rendering.md §4.7](./rendering.md#47-directional-light-over-flat-mirrors)). The grey-box cabinets and the agreement test of RFC 0004 §4 live in the game's repository.
+
 **Exit criteria**
 - Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10c, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
 - Exported via Phase 10b into standalone Windows and Linux release packages and verified running end to end on both platforms outside the source tree and dev toolchain.

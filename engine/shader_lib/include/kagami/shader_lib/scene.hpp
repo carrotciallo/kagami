@@ -19,6 +19,12 @@ namespace kagami::gpu {
 
 /// Decals per frame: a flat list every material evaluation tests (docs/rendering.md §14).
 inline constexpr std::uint32_t kMaxDecals = 64U;
+/// Flat mirrors per frame that reflect the directional lights onto other surfaces (docs/rendering.md §4.7).
+inline constexpr std::uint32_t kMaxMirrors = 16U;
+/// MirrorLights per frame.
+inline constexpr std::uint32_t kMaxMirrorLights = 32U;
+/// Mirrors between a directional light and the surface it lights.
+inline constexpr std::uint32_t kMaxMirrorBounces = 3U;
 /// Meshlet limits (meshoptimizer recommendations for mesh shaders).
 inline constexpr std::uint32_t kMeshletMaxVertices = 64U;
 inline constexpr std::uint32_t kMeshletMaxTriangles = 124U;
@@ -527,6 +533,42 @@ static_assert(offsetof(LightRecord, gobo) == 84);
 static_assert(offsetof(LightRecord, solidAngle) == 88);
 static_assert(offsetof(LightRecord, changed) == 92);
 
+/// The rectangle of a flat mirror (docs/rendering.md §4.7), camera-relative.
+struct MirrorRecord {
+    Float3 center;
+    std::uint32_t instance; ///< InstanceRecord index.
+    Float3 normal; ///< Unit, out of the reflecting side.
+    Float3 axisU; ///< Half extent over its squared length: dot with an offset from the center is within [-1, 1] on the mirror.
+    Float3 axisV;
+};
+
+static_assert(kIsGpuPod<MirrorRecord>);
+static_assert(sizeof(MirrorRecord) == 52 && alignof(MirrorRecord) == 4);
+static_assert(offsetof(MirrorRecord, center) == 0);
+static_assert(offsetof(MirrorRecord, instance) == 12);
+static_assert(offsetof(MirrorRecord, normal) == 16);
+static_assert(offsetof(MirrorRecord, axisU) == 28);
+static_assert(offsetof(MirrorRecord, axisV) == 40);
+
+/// A directional light seen in one or more flat mirrors, one after the other (docs/rendering.md §4.7).
+struct MirrorLight {
+    Float3 direction; ///< Unit, of the light after the last mirror.
+    std::uint32_t light; ///< lights[] index.
+    Float3 reflectance; ///< Of the mirrors together.
+    std::uint32_t mirrorCount;
+    std::array<std::uint32_t, 3> mirrors; ///< mirrors[] indices in the order the light meets them (kMaxMirrorBounces).
+    std::uint32_t changed; ///< 1 when one of the mirrors moved, or the light changed, since the previous frame.
+};
+
+static_assert(kIsGpuPod<MirrorLight>);
+static_assert(sizeof(MirrorLight) == 48 && alignof(MirrorLight) == 4);
+static_assert(offsetof(MirrorLight, direction) == 0);
+static_assert(offsetof(MirrorLight, light) == 12);
+static_assert(offsetof(MirrorLight, reflectance) == 16);
+static_assert(offsetof(MirrorLight, mirrorCount) == 28);
+static_assert(offsetof(MirrorLight, mirrors) == 32);
+static_assert(offsetof(MirrorLight, changed) == 44);
+
 /// A projected decal (docs/rendering.md §14). rows map a camera-relative point to the decal box [-1, 1]^3; the decal projects along its local -Z, so rows[2].xyz points back towards the projector.
 struct DecalRecord {
     std::array<Float4, 3> rows; ///< Camera-relative world -> decal box, one row per local axis (axis / half extent, offset in w).
@@ -718,17 +760,23 @@ struct FrameConstants {
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
     std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5).
     std::uint32_t rayLightCount; ///< Number of non-delta analytic lights that BSDF rays can hit.
-    std::uint32_t padding;
+    std::uint32_t padding0;
     DeviceAddress rayLights; ///< Original lights[] indices of the ray-hittable analytic lights, in order.
     Float4 eye; ///< Homogeneous camera position: (0, 0, 0, 1), or for an orthographic view the unit direction towards the camera and 0 (docs/orthographic.md).
     float orthographicDistance; ///< Orthographic views: the distance at which a perspective view of 1 radian has the same pixel size.
+    std::uint32_t padding1;
+    DeviceAddress mirrors; ///< MirrorRecord[mirrorCount], then those of the previous frame.
+    DeviceAddress mirrorLights; ///< MirrorLight[mirrorLightCount], then the formerMirrorLightCount of the previous frame.
+    std::uint32_t mirrorCount; ///< At most kMaxMirrors.
+    std::uint32_t mirrorLightCount; ///< At most kMaxMirrorLights.
+    std::uint32_t formerMirrorLightCount; ///< Mirror lights of the previous frame, for the marks of the denoiser; 0 while no mirror and no light changes.
     std::uint32_t environmentMap; ///< gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4).
     std::uint32_t environmentTable; ///< With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels.
     float environmentRotation; ///< With an environmentMap: its rotation about +Y, radians.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 640 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 672 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -786,13 +834,19 @@ static_assert(offsetof(FrameConstants, fogSampler) == 580);
 static_assert(offsetof(FrameConstants, fogSourceDirection) == 584);
 static_assert(offsetof(FrameConstants, fogSourceIndirect) == 588);
 static_assert(offsetof(FrameConstants, rayLightCount) == 592);
-static_assert(offsetof(FrameConstants, padding) == 596);
+static_assert(offsetof(FrameConstants, padding0) == 596);
 static_assert(offsetof(FrameConstants, rayLights) == 600);
 static_assert(offsetof(FrameConstants, eye) == 608);
 static_assert(offsetof(FrameConstants, orthographicDistance) == 624);
-static_assert(offsetof(FrameConstants, environmentMap) == 628);
-static_assert(offsetof(FrameConstants, environmentTable) == 632);
-static_assert(offsetof(FrameConstants, environmentRotation) == 636);
+static_assert(offsetof(FrameConstants, padding1) == 628);
+static_assert(offsetof(FrameConstants, mirrors) == 632);
+static_assert(offsetof(FrameConstants, mirrorLights) == 640);
+static_assert(offsetof(FrameConstants, mirrorCount) == 648);
+static_assert(offsetof(FrameConstants, mirrorLightCount) == 652);
+static_assert(offsetof(FrameConstants, formerMirrorLightCount) == 656);
+static_assert(offsetof(FrameConstants, environmentMap) == 660);
+static_assert(offsetof(FrameConstants, environmentTable) == 664);
+static_assert(offsetof(FrameConstants, environmentRotation) == 668);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1026,6 +1080,25 @@ inline constexpr std::array<reflect::FieldInfo, 14> kLightRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 96, .alignment = 4, .fields = kLightRecordFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kMirrorRecordFields{{
+    {.name = "center", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "normal", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "axisU", .kind = reflect::FieldKind::Float3, .offset = 28, .size = 12, .count = 0},
+    {.name = "axisV", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kMirrorRecordInfo{.name = "MirrorRecord", .size = 52, .alignment = 4, .fields = kMirrorRecordFields};
+
+inline constexpr std::array<reflect::FieldInfo, 6> kMirrorLightFields{{
+    {.name = "direction", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "light", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "reflectance", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "mirrorCount", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "mirrors", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 12, .count = 3},
+    {.name = "changed", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kMirrorLightInfo{.name = "MirrorLight", .size = 48, .alignment = 4, .fields = kMirrorLightFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kDecalRecordFields{{
     {.name = "rows", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 48, .count = 3},
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
@@ -1094,7 +1167,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 64> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 70> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1152,15 +1225,21 @@ inline constexpr std::array<reflect::FieldInfo, 64> kFrameConstantsFields{{
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 584, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 588, .size = 4, .count = 0},
     {.name = "rayLightCount", .kind = reflect::FieldKind::UInt32, .offset = 592, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
     {.name = "rayLights", .kind = reflect::FieldKind::Address, .offset = 600, .size = 8, .count = 0},
     {.name = "eye", .kind = reflect::FieldKind::Float4, .offset = 608, .size = 16, .count = 0},
     {.name = "orthographicDistance", .kind = reflect::FieldKind::Float, .offset = 624, .size = 4, .count = 0},
-    {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 628, .size = 4, .count = 0},
-    {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 632, .size = 4, .count = 0},
-    {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 636, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 628, .size = 4, .count = 0},
+    {.name = "mirrors", .kind = reflect::FieldKind::Address, .offset = 632, .size = 8, .count = 0},
+    {.name = "mirrorLights", .kind = reflect::FieldKind::Address, .offset = 640, .size = 8, .count = 0},
+    {.name = "mirrorCount", .kind = reflect::FieldKind::UInt32, .offset = 648, .size = 4, .count = 0},
+    {.name = "mirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 652, .size = 4, .count = 0},
+    {.name = "formerMirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 656, .size = 4, .count = 0},
+    {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 660, .size = 4, .count = 0},
+    {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 664, .size = 4, .count = 0},
+    {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 668, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 640, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 672, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -1173,7 +1252,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 21> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 23> kSceneTypes{{
     &kMeshVertexInfo,
     &kSkinInfluenceInfo,
     &kMeshletInfo,
@@ -1185,6 +1264,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 21> kSceneTypes{{
     &kMaterialExtensionInfo,
     &kToonRecordInfo,
     &kLightRecordInfo,
+    &kMirrorRecordInfo,
+    &kMirrorLightInfo,
     &kDecalRecordInfo,
     &kTaskItemInfo,
     &kCullItemInfo,

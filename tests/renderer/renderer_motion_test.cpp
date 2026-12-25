@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Denoiser gate D-d (docs/rendering.md §6.3): a figure runs over a sunlit floor below the physical
 // sky, at a frame rate above the simulation's. The Temporal path with the engine denoiser at
-// 480x270, scale 1.0, TAAU off, against Converge of the same instants. One case upscales with TAAU
-// from scale 0.65 and measures the edges of the shadows.
+// 480x270, scale 1.0, TAAU off, against Converge of the same instants. Three cases upscale with
+// TAAU from scale 0.65 and measure the edges of the shadows: moving ones, still ones under a moving
+// camera, and still ones beside something that moves.
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace kagami::test {
@@ -132,6 +134,19 @@ double rootMeanSquare(const std::vector<double>& values) {
     return std::sqrt(sum / static_cast<double>(values.size()));
 }
 
+/// Luminance of the lit floor, which is most of it.
+double floorMedian(const std::vector<double>& values, const std::vector<std::uint32_t>& ids) {
+    std::vector<double> floor;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (ids[i] == kFloor) {
+            floor.push_back(values[i]);
+        }
+    }
+    const auto middle = floor.begin() + static_cast<std::ptrdiff_t>(floor.size() / 2);
+    std::ranges::nth_element(floor, middle);
+    return *middle;
+}
+
 /// Runs the gate, in a view `orthographicHeight` meters high (0: perspective).
 void runGate(float orthographicHeight) {
     RendererFixture f;
@@ -164,15 +179,7 @@ void runGate(float orthographicHeight) {
         const std::vector<double> temporal = radianceLuminance(last);
         const std::vector<std::uint32_t> ids = pixelInstances(last);
 
-        std::vector<double> floor;
-        for (std::size_t i = 0; i < now.size(); ++i) {
-            if (ids[i] == kFloor) {
-                floor.push_back(now[i]);
-            }
-        }
-        std::ranges::nth_element(floor,
-                                 floor.begin() + static_cast<std::ptrdiff_t>(floor.size() / 2));
-        const double lit = floor[floor.size() / 2];
+        const double lit = floorMedian(now, ids);
         std::vector<double> error(now.size());
         for (std::size_t i = 0; i < now.size(); ++i) {
             error[i] = (temporal[i] - now[i]) / lit;
@@ -204,33 +211,29 @@ void runGate(float orthographicHeight) {
     CHECK(lag <= 0.05);
 }
 
-} // namespace
+/// The frame `at(kFrames - 1)`.
+struct Upscaled {
+    std::vector<double> now;      ///< Luminance of the reference.
+    std::vector<double> temporal; ///< Upscaled by TAAU from scale 0.65.
+    std::vector<std::uint32_t> ids;
+};
 
-TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
-    runGate(0.0F);
-}
-
-TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
-    runGate(5.0F);
-}
-
-TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
-    // Motion vectors do not describe a shadow that runs over a still floor.
-    RendererFixture f;
-    RunScene scene(f);
+template <typename At>
+Upscaled upscale(const RendererFixture& f, const At& at,
+                 std::uint32_t referenceFrames = kGateReferenceFrames / 4) {
     const renderer::FrameTarget target{.extent = kGateExtent};
-    const std::vector<double> now = radianceLuminance(renderConverge(
-        *f.device, *f.renderer, scene.at(kFrames - 1), target, kGateReferenceFrames / 4));
+    std::vector<double> now = radianceLuminance(
+        renderConverge(*f.device, *f.renderer, at(kFrames - 1), target, referenceFrames));
     std::vector<std::uint32_t> ids;
     runTemporal(
-        *f.device, *f.renderer, target, 1, [&](std::uint32_t) { return scene.at(kFrames - 1); },
+        *f.device, *f.renderer, target, 1, [&](std::uint32_t) { return at(kFrames - 1); },
         [](std::uint32_t) { return renderer::Readback::Visibility; },
         [&](std::uint32_t, const renderer::FrameReadback& r) { ids = pixelInstances(r); });
     std::vector<double> temporal;
     runTemporal(
         *f.device, *f.renderer, target, kFrames,
         [&](std::uint32_t i) {
-            renderer::FrameDesc frame = scene.at(i);
+            renderer::FrameDesc frame = at(i);
             frame.upscaling = renderer::Taau{.renderScale = 0.65F};
             return frame;
         },
@@ -238,7 +241,14 @@ TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
             return i + 1 == kFrames ? renderer::Readback::Radiance : renderer::Readback::None;
         },
         [&](std::uint32_t, const renderer::FrameReadback& r) { temporal = radianceLuminance(r); });
+    return {.now = std::move(now), .temporal = std::move(temporal), .ids = std::move(ids)};
+}
 
+/// RMS error of upscale(f, at), relative to the lit floor, over the floor within 2 px of an edge of
+/// a shadow.
+template <typename At>
+double edgeError(const RendererFixture& f, const At& at) {
+    const auto [now, temporal, ids] = upscale(f, at);
     // Floor pixels whose 5x5 neighborhood is all floor and holds both light and shadow.
     double sum = 0.0;
     double count = 0.0;
@@ -265,7 +275,79 @@ TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
     REQUIRE(count > 100.0);
     const double rms = std::sqrt(sum / count);
     MESSAGE("D-d: at the edges of shadows, of the lit floor: " << rms << " over " << count);
-    CHECK(rms <= 0.20); // 0.24 without TAAU's test for lighting that moved.
+    return rms;
+}
+
+} // namespace
+
+TEST_CASE("D-d: sunlight, sky light and shadows around a running figure") {
+    runGate(0.0F);
+}
+
+TEST_CASE("D-d: sunlight, sky light and shadows in an orthographic view") {
+    runGate(5.0F);
+}
+
+TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
+    // Motion vectors do not describe a shadow that runs over a still floor.
+    const RendererFixture f;
+    RunScene scene(f);
+    // 0.15; 0.24 without TAAU's test for lighting that moved, 0.17 with the denoised signal at the
+    // edges.
+    CHECK(edgeError(f, [&](std::uint32_t i) { return scene.at(i); }) <= 0.165);
+}
+
+TEST_CASE("D-d: edges of still shadows upscaled by TAAU under a moving camera") {
+    // The denoiser's history of a narrow edge is a blur of it: 0.21, with raw samples there 0.09.
+    const RendererFixture f;
+    RunScene scene(f);
+    const auto at = [&](std::uint32_t i) {
+        renderer::FrameDesc frame = scene.at(0);
+        const auto along = [&](std::uint32_t k) { return 1.5 * (k / kFramesPerSecond); };
+        frame.camera.position.x += along(i);
+        frame.previousCamera.position.x += along(i == 0 ? 0 : i - 1);
+        return frame;
+    };
+    CHECK(edgeError(f, at) <= 0.12);
+}
+
+TEST_CASE("D-d: still penumbrae beside something that moves") {
+    // The indirect light of the penumbrae changes, their direct light does not: 0.062 with one mark
+    // for both, now 0.042.
+    const RendererFixture f;
+    RunScene scene(f);
+    scene.lights[0].angularRadius = 0.01F;
+    const Quat sun = scene.lights[0].placement.rotation;
+    const Vec3 above = rotate(sun, {0.0F, 0.0F, 12.0F});
+    const renderer::Placement board =
+        placeAt({above.x + 0.5, above.y, above.z + 0.5}, {1.0F, 4.0F, 0.02F}, sun);
+    const auto at = [&](std::uint32_t i) {
+        const renderer::FrameDesc frame = scene.at(0);
+        // The figure's boxes as a board 12 m towards the sun and a slab that swings beside its
+        // shadow, with its own shadow behind it.
+        for (std::size_t part = 5; part < 10; ++part) {
+            scene.instances.at(part).current = scene.instances.at(part).previous = board;
+        }
+        const auto swing = [](std::uint32_t k) {
+            const double t = k / kFramesPerSecond;
+            return placeAt({-3.0, 0.5 + (0.2 * std::sin(12.0 * t)), 1.0}, {0.05F, 1.0F, 2.0F});
+        };
+        scene.instances.back().current = swing(i);
+        scene.instances.back().previous = swing(i == 0 ? 0 : i - 1);
+        return frame;
+    };
+    const auto [now, temporal, ids] = upscale(f, at, 4 * kGateReferenceFrames);
+    const double lit = floorMedian(now, ids);
+    std::vector<double> errors;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (ids[i] == kFloor && now[i] > 0.35 * lit && now[i] < 0.75 * lit) {
+            errors.push_back((temporal[i] - now[i]) / lit);
+        }
+    }
+    REQUIRE(errors.size() > 100);
+    const double rms = rootMeanSquare(errors);
+    MESSAGE("D-d: in still penumbrae, of the lit floor: " << rms << " over " << errors.size());
+    CHECK(rms <= 0.05);
 }
 
 } // namespace kagami::test

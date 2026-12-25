@@ -248,6 +248,39 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
     return {};
 }
 
+Result<void> FrameBuilder::addMirror(Entity entity, const Mirror& mirror, std::size_t firstPart,
+                                     const renderer::Renderer& renderer) {
+    const auto part = std::find_if(instances_.begin() + static_cast<std::ptrdiff_t>(firstPart),
+                                   instances_.end(), [&](const renderer::InstanceDesc& instance) {
+                                       return renderer.isMirror(instance.material);
+                                   });
+    if (part == instances_.end()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("entity {}: a Mirror needs a Model with a smooth metal part",
+                                     entity.packed()));
+    }
+    mirrors_.push_back({.instance = static_cast<std::uint32_t>(part - instances_.begin()),
+                        .center = mirror.center,
+                        .halfU = mirror.halfU,
+                        .halfV = mirror.halfV});
+    return {};
+}
+
+Result<void> FrameBuilder::addParts(const World& world, Entity entity,
+                                    const renderer::Placement& current,
+                                    const renderer::Placement& previous, AssetLibrary& assets,
+                                    renderer::Renderer& renderer) {
+    const std::size_t firstPart = instances_.size();
+    if (const auto* model = world.registry().get<Model>(entity); model != nullptr) {
+        if (auto added = addModel(world, entity, *model, current, previous, assets, renderer);
+            !added) {
+            return added;
+        }
+    }
+    const auto* mirror = world.registry().get<Mirror>(entity);
+    return mirror == nullptr ? Result<void>{} : addMirror(entity, *mirror, firstPart, renderer);
+}
+
 Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                     const renderer::Placement& current,
                                     const renderer::Placement& previous, AssetLibrary& assets,
@@ -378,6 +411,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     lights_.clear();
     next_.clear();
     decals_.clear();
+    mirrors_.clear();
     poses_.clear();
     // A failed build may have marked proxies; only this build's marks decide what goes.
     unmark(skeletons_);
@@ -411,11 +445,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
                 return std::unexpected(added.error());
             }
         }
-        if (const auto* model = registry.get<Model>(entity); model != nullptr) {
-            if (auto added = addModel(world, entity, *model, current, previous, assets, renderer);
-                !added) {
-                return std::unexpected(added.error());
-            }
+        if (auto added = addParts(world, entity, current, previous, assets, renderer); !added) {
+            return std::unexpected(added.error());
         }
         const auto* light = registry.get<Light>(entity);
         if (light == nullptr) {
@@ -457,6 +488,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
         .lights = lights_,
         .particles = particles_,
         .decals = decals_,
+        .mirrors = mirrors_,
         .environment = *environment,
         .fog = fogOf(world.registry().resource<Fog>()),
         .resetHistory = reset || cut,
