@@ -26,6 +26,32 @@ const runtime::Joint& jointOf(const Room& room, std::uint64_t id) {
     return *joint;
 }
 
+TEST_CASE("sim_step reports a physics overflow and stops at the failing tick") {
+    Room room;
+    // 270 overlapping dynamic boxes exceed the default 32,768 contact constraints.
+    for (int i = 0; i < 270; ++i) {
+        room.spawnBox(std::format("crate{}", i), (i % 9) * 0.01, ((i / 9) % 10) * 0.01,
+                      (i / 90) * 0.01, true);
+    }
+    const auto first = room.error("sim_step", R"({"ticks":3})");
+    REQUIRE(room.world.physicsError().has_value());
+    CHECK(first.contains(room.world.physicsError()->message));
+    CHECK(Room::number(first, "tick") == 1);
+    CHECK(Room::number(first, "ticks_done") == 1);
+    CHECK_FALSE(room.world.ticking());
+
+    const auto next = room.error("sim_step", R"({"ticks":1})");
+    CHECK(Room::number(next, "ticks_done") == 0);
+    CHECK(room.world.tickIndex() == 1);
+}
+
+TEST_CASE("sim_step still steps a manually paused world") {
+    Room room;
+    room.world.setPaused(true);
+    CHECK(Room::number(room.ok("sim_step", R"({"ticks":2})"), "ticks_done") == 2);
+    CHECK_FALSE(room.world.ticking());
+}
+
 TEST_CASE("a filter narrows geometric queries") {
     Room room;
     const std::uint64_t floor = floorOf(room);

@@ -467,7 +467,7 @@ ToolOutput Session::step(const ToolCall& call) const {
     };
     int done = 0;
     for (; done < ticks; ++done) {
-        if (world.levelRequest()) {
+        if (world.physicsError() || world.levelRequest()) {
             break;
         }
         if (targets_.ui != nullptr) {
@@ -499,6 +499,11 @@ ToolOutput Session::step(const ToolCall& call) const {
     if (!uiInput) {
         const std::string& message = uiInput.error().message;
         yyjson_mut_obj_add_strncpy(doc.get(), root, "ui_error", message.data(), message.size());
+    }
+    if (const auto& error = world.physicsError()) {
+        yyjson_mut_obj_add_strncpy(doc.get(), root, "error", error->message.data(),
+                                   error->message.size());
+        return ToolOutput{.json = json::write(doc.get(), root), .isError = true};
     }
     return toolResult(doc.get(), root);
 }
