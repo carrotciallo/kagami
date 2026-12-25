@@ -142,6 +142,12 @@ kagami_configure_target(kagami_cooker_tests)
 add_test(NAME cooker.unit COMMAND kagami_cooker_tests)
 
 # --- A4 report semantics (synthetic CPU timestamps; no GPU required) ------------------------------
+add_executable(kagami_app_physics_tests apps/physics_tick_test.cpp)
+target_include_directories(kagami_app_physics_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/common")
+target_link_libraries(kagami_app_physics_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+kagami_configure_target(kagami_app_physics_tests)
+add_test(NAME apps.physics COMMAND kagami_app_physics_tests)
+
 add_executable(kagami_mirror0_perf_tests
     apps/mirror0_perf_test.cpp "${PROJECT_SOURCE_DIR}/apps/mirror0/perf.cpp")
 target_include_directories(kagami_mirror0_perf_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
