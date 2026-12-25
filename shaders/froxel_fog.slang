@@ -264,11 +264,12 @@ float3 froxelCorner(FrameConstants* frame, uint3 id, uint3 grid)
 // volumes cut through cells, and trilinear lookups reach the next one, so a volume within two cells
 // of p counts. The last slice also lights the fog beyond the range (applyFroxelFog): without a
 // medium of its own it moves `p` to the middle of the scattering there.
-FogMedium cellMedium(FrameConstants* frame, uint3 id, uint3 grid, float3 origin, float3 direction, inout float3 p)
+FogMedium cellMedium(FrameConstants* frame, uint3 id, uint3 grid, float3 origin, float3 direction, inout float3 p,
+                     out float margin)
 {
-    float margin = frame.fogVolumeCount > 0
-                       ? 2.0 * distance(froxelCorner(frame, id, grid), froxelCorner(frame, id + 1, grid))
-                       : 0.0;
+    margin = frame.fogVolumeCount > 0
+                 ? 2.0 * distance(froxelCorner(frame, id, grid), froxelCorner(frame, id + 1, grid))
+                 : 0.0;
     FogMedium medium = fogMediumAt(frame, p, margin);
     if (medium.extinction > 0.0 || id.z + 1 < grid.z)
     {
@@ -279,7 +280,8 @@ FogMedium cellMedium(FrameConstants* frame, uint3 id, uint3 grid, float3 origin,
     if (beyond < 1.0)
     {
         p = end + direction * fogFlightQuantile(frame, end, direction, kSkyDistance, beyond, 0.5);
-        medium = fogMediumAt(frame, p, kFogSurfaceMargin);
+        margin = kFogSurfaceMargin;
+        medium = fogMediumAt(frame, p, margin);
     }
     return medium;
 }
@@ -302,7 +304,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float3 direction = cameraRay(frame, screen - frame.jitter);
     float3 origin = cameraRayOrigin(frame, screen - frame.jitter);
     float3 p = origin + direction * froxelDistance(float(id.z) + jitter.z);
-    FogMedium medium = cellMedium(frame, id, grid, origin, direction, p);
+    float margin;
+    FogMedium medium = cellMedium(frame, id, grid, origin, direction, p, margin);
+    float3 mediumPoint = p; // `p` may move in front of a surface below.
     if (medium.extinction <= 0.0)
     {
         gStorageTextures3D[gParams.source][id] = float4(0.0);
@@ -373,7 +377,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     }
     float frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
 
-    // `camera`: the incident radiance weighted by the phase towards the camera, each sample L / q.
+    // `camera`: the incident radiance weighted by the albedo and the phase towards the camera, each
+    // sample L / q.
     // `nee` and `indirect`: the luminance of albedo times the NEE and the indirect light projected
     // onto bands 0 and 1, l0 = E[lum / (4 pi q)] and b = E[3 lum w / (4 pi q)]. They turn the
     // source towards other directions (common/fog.slang fogSourceToward).
@@ -389,7 +394,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             if (ls.valid)
             {
                 float3 estimate = 0.5 * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
-                camera += hgPhase(medium.g, dot(direction, ls.direction)) * estimate;
+                camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, ls.direction)) * estimate;
                 nee += luminance(medium.albedo * estimate) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
             }
         }
@@ -402,10 +407,10 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         uint events = frames <= kFogColdFrames ? kFogColdEvents : 0;
         events = gParams.historyValid != 0 ? events : kFogFirstEvents;
         float3 incident = indirectLight(frame, p, l, events, random);
-        camera += incident * (phase / pdf);
+        camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, l)) * incident / pdf;
         indirect = luminance(medium.albedo * incident) / (4.0 * kPi * pdf) * float4(3.0 * l, 1.0);
     }
-    float3 source = medium.albedo * camera * frame.exposure;
+    float3 source = camera * frame.exposure;
     nee *= frame.exposure;
     indirect *= frame.exposure;
 

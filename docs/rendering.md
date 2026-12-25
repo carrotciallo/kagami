@@ -612,8 +612,9 @@ sky pixels already include it.
 - **Local volumes**: up to 32 `FogVolume` components (`FrameDesc::fogVolumes`), each a medium with the
   fields of `Fog` inside the unit cube of its transform or the ellipsoid in it. The density is that at
   the height of the center. They work with the global fog off, and where media overlap they add up.
-  Rays use the media one by one (§3.3), but a froxel holds one source: its albedo is the media's mean
-  by extinction, its `g` their mean by scattering. A froxel near a volume but outside it takes the
+  Rays use the media one by one (§3.3), but a froxel holds one source. Towards the camera it takes each
+  medium's albedo and phase function; its luminance bands, which serve the other directions, take the
+  mean albedo by extinction and the mean `g` by scattering. A froxel near a volume but outside it takes the
   medium of that volume, up to two cells away, as trilinear lookups and spans that cut a cell's
   corner read it; farther out, froxels hold zero and cost no rays. Volumes have hard edges: a cell
   that an edge crosses has the exact extinction, while its source is as coarse as the grid.

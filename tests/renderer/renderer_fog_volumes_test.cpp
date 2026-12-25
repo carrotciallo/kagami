@@ -114,8 +114,8 @@ TEST_CASE("fog volumes: Beer-Lambert transmittance through a box and an ellipsoi
         CAPTURE(static_cast<int>(shape));
         REQUIRE(absorbed > 0.0);
         MESSAGE("transmitted " << measured / expected << ", absorbed " << removed / absorbed);
-        CHECK(measured / expected == doctest::Approx(1.0).epsilon(0.01));
-        CHECK(removed / absorbed == doctest::Approx(1.0).epsilon(0.03));
+        CHECK(std::abs((measured / expected) - 1.0) <= 0.01);
+        CHECK(std::abs((removed / absorbed) - 1.0) <= 0.01);
     }
 }
 
@@ -191,9 +191,8 @@ TEST_CASE("fog volumes: single scattering in overlapping volumes against quadrat
     const double reference = measure(Accumulation::Converge, 256);
     const double realtime = measure(Accumulation::Temporal, 64);
     MESSAGE("single scattering: reference " << reference << ", real-time " << realtime);
-    CHECK(reference == doctest::Approx(1.0).epsilon(0.02));
-    // The froxels hold one medium: the mean of the two by extinction and scattering.
-    CHECK(realtime == doctest::Approx(1.0).epsilon(0.05));
+    CHECK(std::abs(reference - 1.0) <= 0.01);
+    CHECK(std::abs(realtime - 1.0) <= 0.05);
 }
 
 TEST_CASE("fog volumes: overlapping volumes under a spot light, the real-time path against the "

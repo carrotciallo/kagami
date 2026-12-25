@@ -151,6 +151,21 @@ FogEvent sampleFogEvent(FrameConstants* frame, float3 origin, float3 direction, 
     return event;
 }
 
+// The extinction that a volume adds to the mixture at p. One no farther than `margin` meters counts
+// a little, so points just outside it take its albedo and asymmetry.
+float fogVolumeShare(FogVolumeRecord v, float3 p, float margin)
+{
+    float3 q = abs(fogVolumeLocal(v, float4(p, 1.0)));
+    float3 reach = 1.0 + margin * float3(length(v.rows[0].xyz), length(v.rows[1].xyz), length(v.rows[2].xyz));
+    bool box = v.shape == kFogVolumeBox;
+    if (box ? any(q > reach) : dot(q / reach, q / reach) > 1.0)
+    {
+        return 0.0;
+    }
+    bool inside = box ? all(q <= 1.0) : dot(q, q) <= 1.0;
+    return inside ? fogVolumeExtinction(v, p.y) : 1e-4 * v.density;
+}
+
 // The media at a point as one: the mean albedo by extinction, the mean asymmetry by scattering.
 struct FogMedium
 {
@@ -159,8 +174,7 @@ struct FogMedium
     float g;
 };
 
-// The mixture at the camera-relative point p. A volume no farther than `margin` meters counts a
-// little, so points just outside one take its albedo and asymmetry.
+// The mixture at the camera-relative point p, with `margin` as in fogVolumeShare.
 FogMedium fogMediumAt(FrameConstants* frame, float3 p, float margin)
 {
     float extinction = fogExtinctionAt(frame, p);
@@ -173,15 +187,7 @@ FogMedium fogMediumAt(FrameConstants* frame, float3 p, float margin)
     for (uint i = 0; i < frame.fogVolumeCount; ++i)
     {
         FogVolumeRecord v = frame.fogVolumes[i];
-        float3 q = abs(fogVolumeLocal(v, float4(p, 1.0)));
-        float3 reach = 1.0 + margin * float3(length(v.rows[0].xyz), length(v.rows[1].xyz), length(v.rows[2].xyz));
-        bool box = v.shape == kFogVolumeBox;
-        if (box ? any(q > reach) : dot(q / reach, q / reach) > 1.0)
-        {
-            continue;
-        }
-        bool inside = box ? all(q <= 1.0) : dot(q, q) <= 1.0;
-        float sigma = inside ? fogVolumeExtinction(v, p.y) : 1e-4 * v.density;
+        float sigma = fogVolumeShare(v, p, margin);
         extinction += sigma;
         scattering += sigma * v.albedo;
         asymmetry += luminance(sigma * v.albedo) * v.g;
@@ -192,6 +198,23 @@ FogMedium fogMediumAt(FrameConstants* frame, float3 p, float margin)
     }
     float weight = luminance(scattering);
     return { extinction, scattering / extinction, weight > 0.0 ? asymmetry / weight : 0.0 };
+}
+
+// The albedo times the phase function of the mixture `medium` = fogMediumAt(p, margin), each medium
+// with its own.
+float3 fogScattering(FrameConstants* frame, FogMedium medium, float3 p, float margin, float cosTheta)
+{
+    if (frame.fogVolumeCount == 0)
+    {
+        return medium.albedo * hgPhase(medium.g, cosTheta);
+    }
+    float3 scattering = fogExtinctionAt(frame, p) * hgPhase(frame.fogG, cosTheta) * frame.fogAlbedo;
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        FogVolumeRecord v = frame.fogVolumes[i];
+        scattering += fogVolumeShare(v, p, margin) * hgPhase(v.g, cosTheta) * v.albedo;
+    }
+    return scattering / medium.extinction;
 }
 
 // Rounding may put a point the free flight found on a volume's surface just outside it.
