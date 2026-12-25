@@ -130,7 +130,7 @@ TEST_CASE("the small sun of an environment map lights a wall") {
     constexpr float kAlbedo = 0.5F;
     // A dim sky and a sun of 2 x 2 texels (about 1.4 degrees), 40 degrees off the wall's normal and
     // 30 above the horizon once the map is turned.
-    const double column = ((0.5 * kPiD - (40.0 * kPiD / 180.0) + kRotation) / (2.0 * kPiD)) + 0.5;
+    const double column = (((0.5 * kPiD) - (40.0 * kPiD / 180.0) + kRotation) / (2.0 * kPiD)) + 0.5;
     const int sunX = static_cast<int>(column * kWidth);
     constexpr int kSunY = kHeight / 3;
     const auto radiance = [&](int x, int y) {
@@ -229,7 +229,7 @@ TEST_CASE("an environment map with a small sun: the real-time path against the r
     frame.accumulation = Accumulation::Temporal;
     const auto realtime = flipOf(64);
     MESSAGE("real-time: mean FLIP " << realtime);
-    CHECK(realtime <= 0.05F);
+    CHECK(realtime <= 0.035F);
 }
 
 } // namespace kagami::test

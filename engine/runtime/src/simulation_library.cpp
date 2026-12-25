@@ -44,6 +44,11 @@ Result<SimulationLibrary> SimulationLibrary::open(std::filesystem::path director
     SimulationLibrary library;
     library.directory_ = std::move(directory);
     library.manifest_ = std::move(*manifest);
+    for (const cooked::ManifestEntry& entry : library.manifest_.entries) {
+        if (const auto* clips = library.animationOf(entry); clips != nullptr) {
+            library.animationByModel_.emplace_back(entry.guid, clips->guid);
+        }
+    }
     if (const auto file = platform::readFile(library.directory_ / kNavTilesFile); file) {
         auto tiles = readNavTiles(*file);
         if (tiles) {
@@ -166,9 +171,11 @@ SimulationLibrary::animationOf(const cooked::ManifestEntry& model) const {
 }
 
 const animation::AnimationSet* SimulationLibrary::findAnimation(const Guid& model) const noexcept {
-    const cooked::ManifestEntry* entry = manifest_.find(model);
-    const cooked::ManifestEntry* clips = entry != nullptr ? animationOf(*entry) : nullptr;
-    const auto it = clips != nullptr ? animations_.find(clips->guid) : animations_.end();
+    const auto binding =
+        std::ranges::lower_bound(animationByModel_, model, {}, &std::pair<Guid, Guid>::first);
+    const auto it = binding != animationByModel_.end() && binding->first == model
+                        ? animations_.find(binding->second)
+                        : animations_.end();
     return it != animations_.end() ? &it->second : nullptr;
 }
 

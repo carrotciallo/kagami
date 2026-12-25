@@ -535,7 +535,7 @@ Result<CookedEnvironment> readCookedEnvironment(std::span<const std::byte> bytes
     cooked::EnvironmentHeader header;
     cooked::read(in, header);
     const std::span<const std::byte> table = in.bytes(kEnvironmentCells * sizeof(float));
-    const bool scaled = std::isfinite(header.radianceScale) && header.radianceScale >= 1.0F;
+    const bool scaled = std::isfinite(header.radianceScale) && header.radianceScale > 0.0F;
     if (!in.ok() || in.remaining() != 0 || header.image.isNull() || !scaled) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kenv");
     }

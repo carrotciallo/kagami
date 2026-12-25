@@ -76,7 +76,9 @@ Result<EnvironmentMap> cookEnvironment(std::span<const std::byte> encoded, JobSy
         return makeError(ErrorCode::InvalidArgument,
                          "an environment map needs an equirectangular image twice as wide as high");
     }
-    // BC6H ends at the largest half; the sun of an unclipped map is often brighter.
+    // The peak becomes the largest half, where BC6H ends: the sun of an unclipped map is often
+    // brighter, and the encoder is off by up to 9 % at the bright end of a block with a wide range
+    // unless that end is the largest half.
     float peak = 0.0F;
     for (float& value : pixels->rgb) {
         value = std::isfinite(value) ? std::max(value, 0.0F) : 0.0F;
@@ -85,7 +87,7 @@ Result<EnvironmentMap> cookEnvironment(std::span<const std::byte> encoded, JobSy
     if (!(peak > 0.0F)) {
         return makeError(ErrorCode::InvalidArgument, "the environment map is black");
     }
-    const float scale = std::max(peak / kMaxHalf, 1.0F);
+    const float scale = peak / kMaxHalf;
     for (float& value : pixels->rgb) {
         value /= scale;
     }

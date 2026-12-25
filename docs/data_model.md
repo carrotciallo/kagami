@@ -240,7 +240,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
     (docs/rendering.md §3.5).
   - `.kenv`: an environment map, from an `.hdr` twice as wide as high whose role is `environment`: the
     GUID of its BC6H `.ktx2` (its dependency), the mean luminance times solid angle of 512 x 256 cells
-    for light sampling, and the factor that brought radiance beyond the half range into it.
+    for light sampling, and the factor that brought the peak of the image to the largest half.
   - `.kcol`: a collider (physics.md §3.2). Its physics materials are its dependencies.
   - `.kphysmat`: the friction, restitution and surface name of a physics material.
   - `.kaudio`: a sound at 48 kHz as 16-bit PCM or Opus ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)).
