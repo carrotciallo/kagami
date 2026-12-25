@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "device_impl.hpp"
+#include "frame_generation.hpp"
 #include "queue_selection.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -150,14 +151,15 @@ Result<void> Device::Impl::createSwapchainImages(SwapchainRecord& record, VkSurf
                                                  VkExtent2D size, VkImageUsageFlags usage,
                                                  bool storage) {
     std::uint32_t count = 0;
-    if (const VkResult result = vkGetSwapchainImagesKHR(device, record.swapchain, &count, nullptr);
+    if (const VkResult result =
+            record.functions.getImages(device, record.swapchain, &count, nullptr);
         result != VK_SUCCESS) {
         return std::unexpected(fail(result, "vkGetSwapchainImagesKHR(count)"));
     }
     std::vector<VkImage> images(count);
     // VK_INCOMPLETE is a failure too: the chain's image count cannot change after creation.
     if (const VkResult result =
-            vkGetSwapchainImagesKHR(device, record.swapchain, &count, images.data());
+            record.functions.getImages(device, record.swapchain, &count, images.data());
         result != VK_SUCCESS) {
         return std::unexpected(fail(result, "vkGetSwapchainImagesKHR"));
     }
@@ -178,6 +180,10 @@ Result<void> Device::Impl::createSwapchainImages(SwapchainRecord& record, VkSurf
                               .format = vk::fromVk(format.format),
                               .width = size.width,
                               .height = size.height,
+                              // The library that generates frames samples them.
+                              .presentLayout = record.generator != nullptr
+                                                   ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                                   : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                               .usage = textureUsage,
                               .category = MemoryCategory::TransientTargets};
         const VkImageViewCreateInfo viewInfo{
@@ -237,6 +243,62 @@ void Device::Impl::releaseSwapchainImages(SwapchainRecord& record) {
         vkDestroySemaphore(device, semaphore, nullptr);
     }
     record.presentReady.clear();
+}
+
+Result<void> Device::Impl::createChain(SwapchainRecord& record, VkSwapchainCreateInfoKHR info,
+                                       DisplayEncoding encoding) {
+    // A library's chain neither takes over from another one nor hands over to one.
+    if (record.generator != nullptr || record.desc.frameGeneration) {
+        releaseSwapchainImages(record);
+        destroyChain(record);
+        if (record.desc.frameGeneration) {
+            if (createGeneratedChain(*this, record, info, encoding)) {
+                return {};
+            }
+            record.desc.frameGeneration = false; // Not tried again.
+        }
+    }
+    VkSwapchainKHR old = record.swapchain;
+    info.oldSwapchain = old;
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkResult result = vkCreateSwapchainKHR(device, &info, nullptr, &swapchain);
+    if (result == VK_SUCCESS && record.fault == SwapchainFault::CreateChain) {
+        record.fault = SwapchainFault::None;
+        vkDestroySwapchainKHR(device, swapchain, nullptr);
+        swapchain = VK_NULL_HANDLE;
+        result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    // The old chain is retired even when creation fails, and a retired chain cannot be passed as
+    // oldSwapchain again: drop it either way.
+    releaseSwapchainImages(record);
+    vkDestroySwapchainKHR(device, old, nullptr);
+    record.swapchain = swapchain;
+    if (result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkCreateSwapchainKHR"));
+    }
+    record.functions = {.getImages = vkGetSwapchainImagesKHR,
+                        .acquire = vkAcquireNextImageKHR,
+                        .present = vkQueuePresentKHR,
+                        .setHdrMetadata = vkSetHdrMetadataEXT};
+    setDebugName(VK_OBJECT_TYPE_SWAPCHAIN_KHR, swapchain, record.debugName);
+    return {};
+}
+
+void Device::Impl::destroyChain(SwapchainRecord& record) {
+    if (record.generator != nullptr) {
+        destroyGeneratedChain(*this, record);
+    }
+    vkDestroySwapchainKHR(device, record.swapchain, nullptr);
+    record.swapchain = VK_NULL_HANDLE;
+}
+
+VkResult Device::Impl::waitDevice() {
+    swapchains.forEach([](SwapchainHandle, const SwapchainRecord& record) {
+        if (record.generator != nullptr) {
+            waitForPresents(*record.generator);
+        }
+    });
+    return vkDeviceWaitIdle(device);
 }
 
 Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Extent extent) {
@@ -327,7 +389,6 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
         usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // HDR-aware capture (Charter §21)
     }
 
-    VkSwapchainKHR old = record.swapchain;
     const VkSwapchainCreateInfoKHR info{
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface = record.surface,
@@ -342,25 +403,10 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
         .compositeAlpha = chooseCompositeAlpha(capabilities.supportedCompositeAlpha),
         .presentMode = presentMode,
         .clipped = VK_TRUE,
-        .oldSwapchain = old,
     };
-    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    VkResult result = vkCreateSwapchainKHR(device, &info, nullptr, &swapchain);
-    if (result == VK_SUCCESS && record.fault == SwapchainFault::CreateChain) {
-        record.fault = SwapchainFault::None;
-        vkDestroySwapchainKHR(device, swapchain, nullptr);
-        swapchain = VK_NULL_HANDLE;
-        result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (auto created = createChain(record, info, encoding); !created) {
+        return std::unexpected(created.error());
     }
-    // The old chain is retired even when creation fails, and a retired chain cannot be passed as
-    // oldSwapchain again: drop it either way.
-    releaseSwapchainImages(record);
-    vkDestroySwapchainKHR(device, old, nullptr);
-    record.swapchain = swapchain;
-    if (result != VK_SUCCESS) {
-        return std::unexpected(fail(result, "vkCreateSwapchainKHR"));
-    }
-    setDebugName(VK_OBJECT_TYPE_SWAPCHAIN_KHR, swapchain, record.debugName);
 
     if (auto created = createSwapchainImages(record, *format, size, usage, storage); !created) {
         releaseSwapchainImages(record);
@@ -377,7 +423,8 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
                                 .format = vk::fromVk(format->format),
                                 .extent = {size.width, size.height},
                                 .imageCount = static_cast<std::uint32_t>(record.images.size()),
-                                .storageUsage = storageSlotted};
+                                .storageUsage = storageSlotted,
+                                .frameGeneration = record.generator != nullptr};
     record.outOfDate = false;
     record.acquired = false;
     record.submitted = false;
@@ -394,6 +441,7 @@ Result<SwapchainHandle> Device::createSwapchain(const SwapchainDesc& desc) {
         return makeError(ErrorCode::InvalidArgument,
                          "the device was created without presentation support");
     }
+    const bool generates = desc.frameGeneration && frameGenerationAvailable();
     auto surface = createSurface(d.instance, desc.window);
     if (!surface) {
         return std::unexpected(surface.error());
@@ -414,6 +462,7 @@ Result<SwapchainHandle> Device::createSwapchain(const SwapchainDesc& desc) {
     }
     SwapchainRecord& record = *d.swapchains.get(*handle);
     record.desc = desc;
+    record.desc.frameGeneration = generates;
     record.debugName = std::string(desc.debugName);
     record.desc.debugName = record.debugName;
     record.surface = *surface;
@@ -438,7 +487,7 @@ void Device::Impl::destroySwapchainRecord(SwapchainRecord& record) {
     for (VkSemaphore semaphore : record.acquireReady) {
         vkDestroySemaphore(device, semaphore, nullptr);
     }
-    vkDestroySwapchainKHR(device, record.swapchain, nullptr);
+    destroyChain(record);
     vkDestroySurfaceKHR(instance, record.surface, nullptr);
 }
 
@@ -450,7 +499,7 @@ void Device::destroySwapchain(SwapchainHandle handle) {
     }
     // Presentation engine use of the images is not tracked by the timelines, so wait for the
     // queues before releasing them. Swapchains are destroyed at window close, not per frame.
-    vkDeviceWaitIdle(d.device);
+    (void)d.waitDevice();
     d.destroySwapchainRecord(*record);
     d.swapchains.remove(handle);
 }
@@ -487,7 +536,7 @@ Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle ha
         if (record->outOfDate || extent != record->requestedExtent) {
             // Recreation is a resize hitch, not steady state; the old images may still be
             // presented, so wait for the queues before retiring them.
-            if (const VkResult result = vkDeviceWaitIdle(d.device); result != VK_SUCCESS) {
+            if (const VkResult result = d.waitDevice(); result != VK_SUCCESS) {
                 return std::unexpected(d.fail(result, "vkDeviceWaitIdle(resize)"));
             }
             auto built = d.buildSwapchain(*record, extent);
@@ -499,7 +548,7 @@ Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle ha
             }
         }
         std::uint32_t index = 0;
-        const VkResult result = vkAcquireNextImageKHR(
+        const VkResult result = record->functions.acquire(
             d.device, record->swapchain, ~std::uint64_t{0}, semaphore, VK_NULL_HANDLE, &index);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             record->outOfDate = true;
@@ -539,9 +588,17 @@ Result<void> Device::present(SwapchainHandle handle) {
     if (d.antiLagFrame == d.frameIndex) {
         d.updateAntiLag(VK_ANTI_LAG_STAGE_PRESENT_AMD, d.frameIndex);
     }
-    const VkResult result = vkQueuePresentKHR(d.queues[0].queue, &info);
+    const VkResult result = record->generator != nullptr
+                                ? presentGenerated(*record, d.queues[0].queue, info)
+                                : record->functions.present(d.queues[0].queue, &info);
     record->acquired = false;
     record->submitted = false;
+    if (record->generator != nullptr) {
+        // It worked on the graphics queue. Frames and retired objects wait for that too.
+        if (auto signaled = submit({.queue = QueueType::Graphics}); !signaled) {
+            return std::unexpected(signaled.error());
+        }
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         record->outOfDate = true;
         return {};
@@ -572,7 +629,7 @@ void Device::Impl::applyHdrMetadata(const SwapchainRecord& record) const {
         .maxContentLightLevel = metadata.maxContentLightLevel,
         .maxFrameAverageLightLevel = metadata.maxFrameAverageLightLevel,
     };
-    vkSetHdrMetadataEXT(device, 1, &record.swapchain, &info);
+    record.functions.setHdrMetadata(device, 1, &record.swapchain, &info);
 }
 
 void Device::setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata) {

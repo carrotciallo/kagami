@@ -586,6 +586,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_unloading_test.cpp
         renderer/renderer_memory_fit_test.cpp
         renderer/renderer_upscaler_test.cpp
+        renderer/renderer_frame_generation_test.cpp
         renderer/renderer_streaming_test.cpp
         renderer/renderer_page_streaming_test.cpp
         renderer/renderer_ui_test.cpp

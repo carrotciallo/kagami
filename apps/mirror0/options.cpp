@@ -52,6 +52,9 @@ namespace {
     if (arg == "--hdr") {
         return &options.hdr;
     }
+    if (arg == "--frame-generation") {
+        return &options.frameGeneration;
+    }
     if (arg == "--animate") {
         return &options.animate;
     }

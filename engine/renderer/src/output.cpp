@@ -135,15 +135,23 @@ void Renderer::Impl::declareDrt(const FrameDesc& frame, const OutputSetup& outpu
 }
 
 Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
+    // The UI of such a target joins in Device::present(), over the generated frame as well.
+    const bool generates = generatesFrames(target);
     if (target.overlay) {
-        const rg::TextureId ui = createNativeTarget(
-            rhi::Format::Rgba16Float,
-            rhi::TextureUsage::ColorAttachment | rhi::TextureUsage::Storage, "ui_color_and_alpha");
-        const auto drawn = target.overlay->record(target.overlay->context, graph, ui, nativeExtent);
+        const auto ui = generates ? importPresentUi()
+                                  : createNativeTarget(rhi::Format::Rgba16Float,
+                                                       rhi::TextureUsage::ColorAttachment |
+                                                           rhi::TextureUsage::Storage,
+                                                       "ui_color_and_alpha");
+        if (!ui) {
+            return std::unexpected(ui.error());
+        }
+        const auto drawn =
+            target.overlay->record(target.overlay->context, graph, *ui, nativeExtent);
         if (!drawn) {
             return std::unexpected(drawn.error());
         }
-        if (*drawn != ui) {
+        if (*drawn != *ui) {
             ids.ui = *drawn;
         }
     }
@@ -161,18 +169,25 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
                                .paperWhiteNits = target.encoding == rhi::DisplayEncoding::Sdr
                                                      ? 100.0F
                                                      : target.paperWhiteNits};
-    auto pass = graph.addPass("encode", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-        gpu::EncodeParams p = encode;
-        p.hudless = ids.hudless.isValid() ? storageSlot(c, ids.hudless) : 0;
-        p.ui = ids.ui.isValid() ? storageSlot(c, ids.ui) : 0;
-        p.target = storageSlot(c, ids.target);
-        c.commands().bindPipeline(pipelines.encode);
-        c.commands().pushConstants(p);
-        c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-    });
-    for (const rg::TextureId input : {ids.hudless, ids.ui}) {
-        if (input.isValid()) {
-            pass.read(input, rg::Access::StorageRead, kCompute);
+    auto pass =
+        graph.addPass("encode", rhi::QueueType::Graphics, [this, generates](rg::PassContext& c) {
+            gpu::EncodeParams p = encode;
+            p.hudless = ids.hudless.isValid() ? storageSlot(c, ids.hudless) : 0;
+            p.ui = ids.ui.isValid() && !generates ? storageSlot(c, ids.ui) : 0;
+            p.target = storageSlot(c, ids.target);
+            c.commands().bindPipeline(pipelines.encode);
+            c.commands().pushConstants(p);
+            c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+        });
+    if (ids.hudless.isValid()) {
+        pass.read(ids.hudless, rg::Access::StorageRead, kCompute);
+    }
+    if (ids.ui.isValid()) {
+        const rg::ResourceState read{.access = rg::Access::StorageRead, .stages = kCompute};
+        if (generates) {
+            graph.exportTexture(ids.ui, read);
+        } else {
+            pass.read(ids.ui, read.access, read.stages);
         }
     }
     ids.target = pass.write(ids.target, rg::Access::StorageWrite, kCompute);
@@ -198,6 +213,7 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
     if (auto r = graph.execute(); !r) {
         return r;
     }
+    commitPresentUi(target);
     if (wantsReadback) {
         readback = {.valid = true,
                     .slot = slotIndex,

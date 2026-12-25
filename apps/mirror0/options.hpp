@@ -20,6 +20,7 @@ struct Options {
     bool offscreen = false;
     bool mcp = false;
     bool hdr = false;
+    bool frameGeneration = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
     bool fixedScale = false;  ///< --perf: no dynamic resolution, to compare costs.
     bool animate = false;     ///< --capture: Temporal frames tick the simulation.

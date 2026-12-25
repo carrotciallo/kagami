@@ -19,8 +19,11 @@ void vendorInputsMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float3 color = min(gStorageTextures[gParams.radiance][id.xy].rgb * frame.exposure, float3(6e4));
-    gStorageTextures[gParams.color][id.xy] = float4(color, 1.0);
+    if (gParams.color != 0) // Frame generation alone does not read it.
+    {
+        float3 color = min(gStorageTextures[gParams.radiance][id.xy].rgb * frame.exposure, float3(6e4));
+        gStorageTextures[gParams.color][id.xy] = float4(color, 1.0);
+    }
 
     float4 position = gStorageTextures[gParams.position][id.xy];
     float depth = 0.0;

@@ -64,6 +64,18 @@ float pqEncode(float nits)
     return pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
 }
 
+// SMPTE ST 2084 (PQ) EOTF: code value in [0, 1] -> absolute luminance in cd/m^2.
+float pqDecode(float code)
+{
+    const float m1 = 2610.0 / 16384.0;
+    const float m2 = 2523.0 / 4096.0 * 128.0;
+    const float c1 = 3424.0 / 4096.0;
+    const float c2 = 2413.0 / 4096.0 * 32.0;
+    const float c3 = 2392.0 / 4096.0 * 32.0;
+    float y = pow(saturate(code), 1.0 / m2);
+    return 10000.0 * pow(max(y - c1, 0.0) / (c2 - c3 * y), 1.0 / m1);
+}
+
 // GLSL.std.450 PackHalf2x16 / UnpackHalf2x16: unlike f32tof16, they need no Float16 or Int16
 // capability, which the device does not enable.
 uint packHalfPair(float2 v)

@@ -18,8 +18,8 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6) FSR 4 (§7.7)
-  and XeSS (§7.8) have landed since.
+- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5), DLSS Ray Reconstruction (§7.6), FSR 4 (§7.7),
+  XeSS (§7.8) and FSR frame generation (§7.10) have landed since.
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -2063,6 +2063,62 @@ Captures and performance runs do not call it.
 
 `VK_NV_low_latency2` is not implemented. It works on a swapchain, and the NVIDIA GPU at hand, a cloud
 L4, cannot present.
+
+### 7.10 FSR frame generation (`rhi/src/fsr_frame_generation.cpp`)
+
+AMD's frame generation puts one generated frame before each rendered one. It works with every upscaler
+and is off by default. `SwapchainDesc::frameGeneration` asks for it, `SwapchainInfo::frameGeneration`
+tells the outcome, and without it the swapchain is an ordinary one. Players find it in the settings of
+the diorama, where `Device::frameGenerationAvailable()` holds; the Mirror-0 viewer takes
+`--frame-generation`.
+
+**Build.** As in §7.7, with the same option and SDK. The library is
+`amd_fidelityfx_framegeneration_vk.dll`. The device needs the features of §7.7 and two queues that the
+engine leaves free (`detail::selectPresentQueues()`): one presents, the other signals acquired images.
+
+**Frame.**
+1. `generation_inputs` gives the library depth, motion and camera. They are the depth and motion of
+   §7.5, which are written for this even if the upscaler does not need them.
+2. `encodeMain` writes the image without the UI. The UI goes to `present_ui`, native, Rgba16F, which
+   lives as long as the renderer because `present()` reads it.
+3. `present()` runs the library: it generates the frame in between from two images without UI. For both
+   frames it calls back into the engine, and `composeMain` decodes the image, puts the UI over it in
+   linear light, and encodes the result. The UI is therefore never warped, and it is as old in the
+   generated frame as in the rendered one.
+4. A thread of the library presents the two frames half a frame time apart.
+
+Menu-only frames, and those after a cut or a reset of the history, have no generated frame. SDR and
+HDR10 are tested; scRGB is implemented, not tested.
+
+**Pace.** `waitForInput()` holds rendered frames to half the refresh rate of the monitor, as more could
+not be shown. It does not use `VK_AMD_anti_lag` meanwhile, since a frame of the engine is then not a
+frame of the driver. Generation shows a rendered frame later than it could be shown without, by about
+half a frame time; this delay is not measured.
+
+**Cost.** Viewer of Mirror-0 on the RX 7900 XT under Proton, mean time per rendered frame:
+
+| Output | Without | With | Memory (library's figure) |
+| :--- | :--- | :--- | :--- |
+| 2560×1440 | 8.8 ms | 9.7 ms | 273 MiB |
+| 3840×2160 | 9.1 ms | 11.2 ms | 586 MiB |
+
+The work in `present()` is not part of the render graph, so neither its timings nor the controller
+of §7.3 see it. A frame rate target that leaves no room for it is missed by that much.
+
+**Tests.** "a generated frame moves the scene halfway and keeps the UI" captures both frames: a moving
+box is halfway, and the FLIP error of the UI regions stays under its bound, in SDR and HDR10. It runs
+with `KAGAMI_REQUIRE_FRAME_GENERATION=1`, by hand, under Proton in a headless gamescope. HDR10 needs `--hdr-enabled --hdr-debug-force-support
+--hdr-debug-force-output` for gamescope, and `DXVK_HDR=1 ENABLE_HDR_WSI=1`. The only configuration tested
+is version 3.1.6 of the provider on the RX 7900 XT with RADV 26.3.3.
+
+**Validation.** No hazard, and nothing from the shaders of the engine. These remain, all outside it:
+- `OpImageWrite-08795`, as in §7.7.
+- `vkDestroyDevice-05137`: the library leaks one semaphore per image of each swapchain. A minimal
+  program without the engine shows the same.
+- `presentMode-02839` and messages about extensions, from Wine and gamescope.
+- GPU-assisted validation cannot instrument the shaders of the library: RADV crashes on the result.
+  The run therefore selected the modules of the engine (`gpuav_select_instrumented_shaders`, with
+  `VkValidationFeaturesEXT` in a local change of `pipelines.cpp`).
 
 ## 8. Geometry Features
 

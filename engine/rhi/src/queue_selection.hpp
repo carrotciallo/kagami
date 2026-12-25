@@ -21,6 +21,7 @@ struct QueueFamilyDesc {
     bool graphics = false;
     bool compute = false;
     bool transfer = false;
+    bool present = false; ///< Only needed by selectPresentQueues().
     std::uint32_t queueCount = 0;
     std::uint32_t timestampValidBits = 0;
 };
@@ -43,6 +44,16 @@ using QueueMapping = std::array<QueueAssignment, kQueueTypeCount>;
 
 /// Number of queues to create in `family` for `mapping`.
 [[nodiscard]] std::uint32_t queuesUsedInFamily(const QueueMapping& mapping, std::uint32_t family);
+
+/// Two more queues, for a library that presents from its own threads (frame generation).
+struct PresentQueues {
+    QueueAssignment present; ///< Copies and presents images: compute, the wider supported kind.
+    QueueAssignment acquire; ///< Only signals semaphores.
+};
+
+/// Queues that `mapping` leaves free, or nullopt. Both prefer families without graphics.
+[[nodiscard]] std::optional<PresentQueues>
+selectPresentQueues(std::span<const QueueFamilyDesc> families, const QueueMapping& mapping);
 
 struct CapabilityCheck {
     std::string_view name;

@@ -78,6 +78,8 @@ struct FrameIds {
     rg::TextureId output;
     rg::TextureId taauHistoryIn;
     rg::TextureId taauHistoryOut;
+    rg::TextureId vendorDepth;  ///< What vendors' libraries read (vendor_upscale.cpp).
+    rg::TextureId vendorMotion; ///< Like vendorDepth.
     /// FSR 3.1 (fsr3.cpp); slots of gpu::Fsr3Params.
     struct Fsr3 {
         std::array<rg::TextureId, kFsr3TextureCount> previous;
@@ -413,6 +415,8 @@ struct Renderer::Impl {
     std::uint32_t transmissiveInstances = 0;
     /// Some instance carries gpu::kInstanceMoving, or the lights or environment changed.
     bool dynamicLighting = false;
+    HistoryTexture presentUi; ///< The UI of a swapchain with generated frames.
+    platform::Extent presentUiExtent;
     bool menuShown = false; ///< Menu-only frames followed the last 3D frame.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
@@ -762,6 +766,15 @@ private:
     void declareFsr3(bool valid);
     /// An upscaler of rhi::CommandList (vendor_upscale.cpp): `ids.radiance` to `ids.output`.
     void declareVendorUpscale(const CameraDesc& camera, bool valid);
+    /// Sets ids.vendorDepth and ids.vendorMotion. Returns `color` once written, if it is valid.
+    rg::TextureId declareVendorInputs(rg::TextureId color);
+    // frame_generation.cpp
+    [[nodiscard]] bool generatesFrames(const FrameTarget& target) const;
+    void declareFrameGeneration(const FrameDesc& frame, const FrameTarget& target);
+    /// The texture that the UI is drawn into for a target that generatesFrames().
+    [[nodiscard]] Result<rg::TextureId> importPresentUi();
+    /// After the frame's submission: hands the UI to the next Device::present().
+    void commitPresentUi(const FrameTarget& target);
     [[nodiscard]] Result<void> ensureFsr3History();
     void retireFsr3History();
     /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.

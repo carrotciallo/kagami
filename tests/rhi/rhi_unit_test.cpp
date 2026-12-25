@@ -85,6 +85,45 @@ TEST_CASE("Single family: logical queues take distinct indices while available")
     CHECK(rhi::detail::queuesUsedInFamily(*shared, 0) == 1);
 }
 
+TEST_CASE("Frame generation takes queues that the engine leaves free") {
+    // Radeon: compute queues for both. The video family offers nothing they need.
+    const std::array radeon{
+        QueueFamilyDesc{
+            .graphics = true, .compute = true, .transfer = true, .present = true, .queueCount = 1},
+        QueueFamilyDesc{.queueCount = 2},
+        QueueFamilyDesc{.compute = true, .transfer = true, .present = true, .queueCount = 4},
+    };
+    const auto mapping = rhi::detail::selectQueues(radeon);
+    REQUIRE(mapping.has_value());
+    const auto queues =
+        rhi::detail::selectPresentQueues(radeon, *mapping).value_or(rhi::detail::PresentQueues{});
+    CHECK(queues.present.family == 2);
+    CHECK(queues.present.index == 2);
+    CHECK(queues.acquire.family == 2);
+    CHECK(queues.acquire.index == 3);
+
+    // Its compute family cannot present: the graphics family does.
+    const std::array graphicsOnly{
+        QueueFamilyDesc{
+            .graphics = true, .compute = true, .transfer = true, .present = true, .queueCount = 16},
+        QueueFamilyDesc{.compute = true, .transfer = true, .queueCount = 8},
+    };
+    const auto wide = rhi::detail::selectQueues(graphicsOnly);
+    REQUIRE(wide.has_value());
+    const auto shared = rhi::detail::selectPresentQueues(graphicsOnly, *wide)
+                            .value_or(rhi::detail::PresentQueues{});
+    CHECK(shared.present.family == 0);
+    CHECK(shared.present.index == 1);
+    CHECK(shared.acquire.family == 1);
+    CHECK(shared.acquire.index == 2);
+
+    const std::array one{QueueFamilyDesc{
+        .graphics = true, .compute = true, .transfer = true, .present = true, .queueCount = 1}};
+    const auto single = rhi::detail::selectQueues(one);
+    REQUIRE(single.has_value());
+    CHECK_FALSE(rhi::detail::selectPresentQueues(one, *single).has_value());
+}
+
 TEST_CASE("No graphics+compute family is refused") {
     const std::array families{
         QueueFamilyDesc{.graphics = true, .queueCount = 1},

@@ -15,6 +15,7 @@
 //   vendor_upscalers.cpp  what the optional upscalers share
 //   ngx.cpp, dlss.cpp     NVIDIA NGX features (optional)
 //   fsr4.cpp              AMD FSR 4 (optional)
+//   fsr_frame_generation.cpp  AMD FSR frame generation (optional)
 //   xess.cpp              Intel XeSS (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
@@ -105,6 +106,7 @@ struct TextureRecord {
     std::uint32_t height = 0;
     std::uint32_t mipLevels = 1;
     bool volume = false; ///< 3D: slots come from the 3D allocators.
+    VkImageLayout presentLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; ///< Of TextureLayout::Present.
     TextureUsage usage = TextureUsage::None;
     std::uint32_t sampledSlot = 0;
     std::uint32_t storageSlot = 0;
@@ -177,11 +179,23 @@ struct AccelerationStructureRecord {
     std::uint32_t compactionQuery = 0;
 };
 
+/// The entry points of a chain: Vulkan's, or those of the library that generates frames for it.
+struct ChainFunctions {
+    PFN_vkGetSwapchainImagesKHR getImages = nullptr;
+    PFN_vkAcquireNextImageKHR acquire = nullptr;
+    PFN_vkQueuePresentKHR present = nullptr;
+    PFN_vkSetHdrMetadataEXT setHdrMetadata = nullptr;
+};
+
+struct FrameGenerator;
+
 struct SwapchainRecord {
     SwapchainDesc desc;
     SwapchainInfo info;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    ChainFunctions functions;
+    std::shared_ptr<FrameGenerator> generator; ///< Null unless SwapchainInfo::frameGeneration.
     std::vector<TextureHandle> images;
     std::vector<VkSemaphore> presentReady; ///< Per image: signaled by the rendering submit.
     std::array<VkSemaphore, kFramesInFlight> acquireReady{};
@@ -409,6 +423,13 @@ struct Device::Impl {
     // swapchain.cpp
     /// Returns false, building nothing, while the surface has a zero extent (minimized).
     Result<bool> buildSwapchain(SwapchainRecord& record, platform::Extent extent);
+    /// Replaces the chain of `record` by one that `info` describes.
+    Result<void> createChain(SwapchainRecord& record, VkSwapchainCreateInfoKHR info,
+                             DisplayEncoding encoding);
+    /// The device must be idle.
+    void destroyChain(SwapchainRecord& record);
+    /// waitForPresents() for every swapchain, then vkDeviceWaitIdle().
+    [[nodiscard]] VkResult waitDevice();
     void applyHdrMetadata(const SwapchainRecord& record) const;
     void destroySwapchainRecord(SwapchainRecord& record);
     void releaseSwapchainImages(SwapchainRecord& record);
@@ -451,6 +472,8 @@ struct Device::Impl {
     void releaseNgx();
     struct Fsr4State;
     std::shared_ptr<Fsr4State> fsr4;
+    struct FsrGenerationState;
+    std::shared_ptr<FsrGenerationState> fsrGeneration;
     struct XessState;
     std::shared_ptr<XessState> xess; ///< Null if the build, GPU or driver has no XeSS.
     /// Loads XeSS before the device exists: adds what it needs to the feature chain and extensions.
@@ -473,6 +496,7 @@ struct Device::Impl {
     bool khrDeviceFault = false;
     bool extDeviceFault = false;
     detail::QueueMapping queueMapping{};
+    std::optional<detail::PresentQueues> presentQueues; ///< Only where a library may need them.
 
     VkDevice device = VK_NULL_HANDLE;
     VmaAllocator allocator = VK_NULL_HANDLE;

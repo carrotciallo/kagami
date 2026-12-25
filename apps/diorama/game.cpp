@@ -108,12 +108,14 @@ template <typename T, typename Out>
         if (setup.window && setup.user && setup.input.empty()) {
             slots.emplace(setup.user->data / "saves", std::string(kApplicationId));
         }
-        return Menu::create({.document = json,
-                             .settings = setup.settings,
-                             .slots = std::move(slots),
-                             .systemLocale = platform::userLocale(),
-                             .upscalers = std::move(upscalers)},
-                            *game.fonts, *game.mapper);
+        return Menu::create(
+            {.document = json,
+             .settings = setup.settings,
+             .slots = std::move(slots),
+             .systemLocale = platform::userLocale(),
+             .upscalers = std::move(upscalers),
+             .offersFrameGeneration = setup.window && game.device->frameGenerationAvailable()},
+            *game.fonts, *game.mapper);
     });
     if (!menu) {
         return std::unexpected(menu.error());

@@ -117,6 +117,9 @@ void CommandList::barrier(std::span<const GlobalBarrier> global,
 
     std::vector<VkImageMemoryBarrier2>& imageBarriers = s.scratch.imageBarriers;
     imageBarriers.clear();
+    const auto layoutOf = [](const TextureRecord& texture, TextureLayout layout) {
+        return layout == TextureLayout::Present ? texture.presentLayout : vk::toVk(layout);
+    };
     for (const TextureBarrier& barrier : textures) {
         const OwnershipHalf half = resolveOwnership(d, s.queue, barrier.srcQueue, barrier.dstQueue);
         if (half.skip) {
@@ -132,8 +135,8 @@ void CommandList::barrier(std::span<const GlobalBarrier> global,
             .srcAccessMask = scopes.srcAccess,
             .dstStageMask = scopes.dstStages,
             .dstAccessMask = scopes.dstAccess,
-            .oldLayout = vk::toVk(barrier.oldLayout),
-            .newLayout = vk::toVk(barrier.newLayout),
+            .oldLayout = layoutOf(texture, barrier.oldLayout),
+            .newLayout = layoutOf(texture, barrier.newLayout),
             .srcQueueFamilyIndex = half.srcFamily,
             .dstQueueFamilyIndex = half.dstFamily,
             .image = texture.image,

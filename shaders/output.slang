@@ -7,6 +7,8 @@
 //   encodeMain: the single output encoding: sRGB (SDR, 100 cd/m^2 white), ST 2084 PQ (HDR10) or
 //               scRGB (linear Rec.709, 1.0 per 80 cd/m^2, negative values kept). It first
 //               composites the UI in linear light (docs/ui.md §2.2).
+//   composeMain: the same over an image that is already encoded: the presented frames of a
+//               swapchain that generates some of them (docs/rendering.md §7.10).
 
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/bindless.slang";
@@ -75,6 +77,40 @@ void drtMain(uint3 id : SV_DispatchThreadID)
 
 [[vk::push_constant]] ConstantBuffer<EncodeParams> gEncode;
 
+// `nits` in the encoding's primaries, under the premultiplied UI pixel.
+float3 withUi(float3 nits, float4 ui)
+{
+    float3 uiNits = (gEncode.encoding == kEncodingSrgb ? ui.rgb : rec709ToRec2020(ui.rgb)) * gEncode.paperWhiteNits;
+    return uiNits + nits * (1.0 - ui.a);
+}
+
+float3 encodeDisplay(float3 nits)
+{
+    if (gEncode.encoding == kEncodingPq)
+    {
+        return float3(pqEncode(nits.r), pqEncode(nits.g), pqEncode(nits.b));
+    }
+    if (gEncode.encoding == kEncodingScrgb)
+    {
+        return mul(kRec2020ToRec709, nits) / 80.0;
+    }
+    float3 relative = nits / kAcesRefLuminance;
+    return float3(srgbEncode(relative.r), srgbEncode(relative.g), srgbEncode(relative.b));
+}
+
+float3 decodeDisplay(float3 encoded)
+{
+    if (gEncode.encoding == kEncodingPq)
+    {
+        return float3(pqDecode(encoded.r), pqDecode(encoded.g), pqDecode(encoded.b));
+    }
+    if (gEncode.encoding == kEncodingScrgb)
+    {
+        return rec709ToRec2020(encoded * 80.0);
+    }
+    return srgbDecode(encoded) * kAcesRefLuminance;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void encodeMain(uint3 id : SV_DispatchThreadID)
@@ -95,23 +131,24 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     }
     if (gEncode.ui != 0)
     {
-        float4 ui = gStorageTextures[gEncode.ui][id.xy];
-        float3 uiNits = (gEncode.encoding == kEncodingSrgb ? ui.rgb : rec709ToRec2020(ui.rgb)) * gEncode.paperWhiteNits;
-        nits = uiNits + nits * (1.0 - ui.a);
+        nits = withUi(nits, gStorageTextures[gEncode.ui][id.xy]);
     }
-    float3 encoded;
-    if (gEncode.encoding == kEncodingPq)
+    gStorageTextures[gEncode.target][id.xy] = float4(encodeDisplay(nits), 1.0);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void composeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= gEncode.extent))
     {
-        encoded = float3(pqEncode(nits.r), pqEncode(nits.g), pqEncode(nits.b));
+        return;
     }
-    else if (gEncode.encoding == kEncodingScrgb)
+    float3 encoded = gStorageTextures[gEncode.hudless][id.xy].rgb;
+    float4 ui = gEncode.ui != 0 ? gStorageTextures[gEncode.ui][id.xy] : float4(0.0);
+    if (any(ui != 0.0))
     {
-        encoded = mul(kRec2020ToRec709, nits) / 80.0;
-    }
-    else
-    {
-        float3 relative = nits / kAcesRefLuminance;
-        encoded = float3(srgbEncode(relative.r), srgbEncode(relative.g), srgbEncode(relative.b));
+        encoded = encodeDisplay(withUi(decodeDisplay(encoded), ui));
     }
     gStorageTextures[gEncode.target][id.xy] = float4(encoded, 1.0);
 }

@@ -90,7 +90,10 @@ constexpr std::array<std::string_view, 3> kLocales{"", "en", "zh"};
     if (name == "hdr") {
         return &settings.hdr;
     }
-    return name == "vsync" ? &settings.vsync : nullptr;
+    if (name == "vsync") {
+        return &settings.vsync;
+    }
+    return name == "frame_generation" ? &settings.frameGeneration : nullptr;
 }
 
 /// `left_shift` as "Left Shift".
@@ -212,7 +215,8 @@ Result<std::unique_ptr<Menu>> Menu::create(Desc desc, const runtime::UiFonts& fo
 Menu::Menu(Desc desc, runtime::UiRuntime ui, runtime::ActionMapper& mapper)
     : settings_(std::move(desc.settings)), slots_(std::move(desc.slots)),
       systemLocale_(std::move(desc.systemLocale)), upscalers_(std::move(desc.upscalers)),
-      ui_(std::move(ui)), mapper_(&mapper), defaults_(mapper.map()) {
+      offersFrameGeneration_(desc.offersFrameGeneration), ui_(std::move(ui)), mapper_(&mapper),
+      defaults_(mapper.map()) {
     mapper.setMap(withOverrides(defaults_, settings_.bindings));
     ui_.setLocale(locale());
     ui_.setApp({.read = [this](std::string_view key) { return read(key); },
@@ -335,6 +339,9 @@ UiValue Menu::read(std::string_view key) const {
     }
     if (key == "can.continue") {
         return newestSave() != nullptr;
+    }
+    if (key == "can.generate_frames") {
+        return offersFrameGeneration_;
     }
     if (key == "can.save") {
         return slots_.has_value();

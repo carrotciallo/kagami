@@ -32,6 +32,7 @@ constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
                            .preferredEncoding = game.applied.hdr ? rhi::DisplayEncoding::Hdr10
                                                                  : rhi::DisplayEncoding::Sdr,
                            .vsync = game.applied.vsync,
+                           .frameGeneration = game.applied.frameGeneration,
                            .debugName = "diorama"});
     if (!swapchain) {
         return std::unexpected(swapchain.error());
@@ -111,7 +112,8 @@ void arrive(Game& game) {
     if (wanted.locale != before.locale) {
         game.ui->setLocale(game.menu->locale());
     }
-    if (wanted.hdr == before.hdr && wanted.vsync == before.vsync) {
+    if (wanted.hdr == before.hdr && wanted.vsync == before.vsync &&
+        wanted.frameGeneration == before.frameGeneration) {
         return {};
     }
     game.device->destroySwapchain(game.swapchain);
