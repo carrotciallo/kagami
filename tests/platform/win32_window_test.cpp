@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Win32 window backend against a real window. Native Windows runs this directly; the
 // mingw-cross preset runs it under Wine on a private headless Wayland compositor.
+#include "win32/win32_display_color.hpp"
 #include "win32/win32_ime.hpp"
 
 #include <kagami/platform/input.hpp>
@@ -65,6 +66,50 @@ TEST_CASE("Win32 window reports its backend, extent, scale and native handle") {
         return std::holds_alternative<kagami::platform::ResizeEvent>(event.payload);
     });
     CHECK(sawResize);
+}
+
+TEST_CASE("Win32 display color comes from an HDR monitor only") {
+    using kagami::platform::DisplayColorInfo;
+    using kagami::platform::DisplayColorSource;
+    using kagami::platform::detail::toDisplayColor;
+    DXGI_OUTPUT_DESC1 output{};
+    output.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    output.MinLuminance = 0.25F;
+    output.MaxLuminance = 1200.0F;
+    output.MaxFullFrameLuminance = 600.0F;
+    auto color = toDisplayColor(output);
+    CHECK((color.source == DisplayColorSource::Dxgi));
+    CHECK(color.peakNits == 1200.0);
+    CHECK(color.minNits == 0.25);
+    CHECK_FALSE(color.primaries.has_value());
+
+    output.RedPrimary[0] = 0.6875F;
+    output.RedPrimary[1] = 0.3125F;
+    output.GreenPrimary[0] = 0.25F;
+    output.GreenPrimary[1] = 0.6875F;
+    output.BluePrimary[0] = 0.15625F;
+    output.BluePrimary[1] = 0.0625F;
+    output.WhitePoint[0] = 0.3125F;
+    output.WhitePoint[1] = 0.328125F;
+    color = toDisplayColor(output);
+    REQUIRE(color.primaries.has_value());
+    CHECK(color.primaries->red.x == 0.6875);
+    CHECK(color.primaries->white.y == 0.328125);
+
+    output.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    CHECK((toDisplayColor(output) == DisplayColorInfo{}));
+    output.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    output.MaxLuminance = 0.0F;
+    CHECK((toDisplayColor(output) == DisplayColorInfo{}));
+}
+
+TEST_CASE("Win32 window reports the color of its monitor") {
+    auto window = makeWindow("kagami display color");
+    const auto color = window->displayColorInfo();
+    MESSAGE("peak ", color.peakNits, " nits, min ", color.minNits, ", primaries ",
+            color.primaries.has_value(), ", source ", static_cast<int>(color.source));
+    CHECK(color.peakNits > 0.0);
+    CHECK(color.peakNits > color.minNits);
 }
 
 TEST_CASE("Win32 window title round-trips UTF-8 through UTF-16") {
