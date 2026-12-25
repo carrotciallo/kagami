@@ -106,7 +106,7 @@ private:
     if (!directory) {
         return std::unexpected(directory.error());
     }
-    const runtime::SaveSlots slots(directory->path(), std::string(kApplicationId));
+    const runtime::SaveSlots slots(directory->path() / "saves", std::string(kApplicationId));
     if (auto written = slots.write("selftest", {.about = {}, .state = state}); !written) {
         return std::unexpected(written.error());
     }

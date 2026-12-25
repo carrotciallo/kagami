@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# The same bytes on every system: cooked scripts and UI documents are part of state hashes.
+* text=auto eol=lf

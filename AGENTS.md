@@ -56,6 +56,7 @@ kagami/
 ├── CMakePresets.json         # Standardized out-of-source build/test presets
 ├── .clang-format             # Enforced C++23 formatting rules
 ├── .clang-tidy               # Static analysis & naming checks
+├── .gitattributes            # LF line endings on every system
 ├── .gitignore                # Build, cache, capture & secret exclusions
 ├── .github/workflows/        # Hosted CI (build + CPU tests); GPU suites run on the self-hosted runner
 ├── cmake/                    # CMake modules, compiler flags, Slang compilation helpers
