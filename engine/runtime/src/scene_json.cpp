@@ -356,6 +356,9 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
     if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
         return invalid("resources.Fog", fog.error().message);
     }
+    if (auto environment = validateEnvironment(registry.resource<Environment>()); !environment) {
+        return invalid("resources.Environment", environment.error().message);
+    }
     if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
         return invalid("resources.Camera", camera.error().message);
     }

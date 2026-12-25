@@ -56,7 +56,8 @@ inline constexpr float kMaxSoundDistance = 1.0e4F;
 [[nodiscard]] bool validMusicState(std::string_view name) noexcept;
 /// Keys are not 0, and no two of `keys` are equal.
 [[nodiscard]] Result<void> validateKeys(std::vector<std::uint32_t> keys);
-/// Fog has no command of its own: only the scene boundary validates it.
+/// Fog and Environment have no command of their own: only the scene boundary validates them.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
+[[nodiscard]] Result<void> validateEnvironment(const Environment& environment);
 
 } // namespace kagami::runtime

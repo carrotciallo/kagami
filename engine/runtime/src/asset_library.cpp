@@ -593,6 +593,7 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::Model:
             case cooked::AssetType::LightProfile:
             case cooked::AssetType::Texture:
+            case cooked::AssetType::Environment:
                 out.push_back(dependency);
                 break;
             case cooked::AssetType::Scene:
@@ -623,7 +624,7 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
 
 bool AssetLibrary::resident(const cooked::ManifestEntry& entry) const {
     return byGuid_.contains(entry.guid) || profiles_.contains(entry.guid) ||
-           textures_.contains(entry.guid);
+           textures_.contains(entry.guid) || environments_.contains(entry.guid);
 }
 
 Result<void> AssetLibrary::loadDependency(renderer::Renderer& renderer,
@@ -633,6 +634,9 @@ Result<void> AssetLibrary::loadDependency(renderer::Renderer& renderer,
     }
     if (entry.type == cooked::AssetType::LightProfile) {
         return loadLightProfile(renderer, entry.guid).transform([](const LightProfileAsset&) {});
+    }
+    if (entry.type == cooked::AssetType::Environment) {
+        return loadEnvironment(renderer, entry.guid).transform([](const EnvironmentAsset&) {});
     }
     return loadImage(renderer, entry.guid).transform([](renderer::ImageId) {});
 }

@@ -490,15 +490,19 @@ struct Renderer::Impl {
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
 
-    /// Writes the slot's scene buffer (growing it and the cull buffer) and fills `scene`,
-    /// frameAddress.
-    [[nodiscard]] Result<void> growTlas(FrameSlot& slot, std::uint32_t capacity) const;
+    /// Recreates the slot's TLAS and instance buffers when they hold fewer than `count` instances.
+    [[nodiscard]] Result<void> reserveTlas(FrameSlot& slot, std::uint32_t count) const;
     /// Recreates `buffer` when `capacity` is below desc.size, at least doubling it.
     [[nodiscard]] Result<void> reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,
                                              rhi::BufferDesc desc) const;
     /// Points `constants` at the slot's emitter table copy, rewriting it after a rebuild.
     [[nodiscard]] Result<void> writeEmitters(FrameSlot& slot, gpu::FrameConstants& constants);
     [[nodiscard]] Result<void> uploadEmitterMeshes();
+    /// The environment members of `constants`; InvalidArgument for an unusable map.
+    [[nodiscard]] Result<void> writeEnvironment(const EnvironmentDesc& environment,
+                                                gpu::FrameConstants& constants) const;
+    /// Writes the slot's scene buffer (growing it and the cull buffer) and fills `scene`,
+    /// frameAddress.
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
     /// Fills scratchInstances, scratchCullItems (bucket by bucket, with visDraws) and

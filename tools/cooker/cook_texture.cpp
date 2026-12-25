@@ -168,6 +168,15 @@ struct StbiDeleter {
     void operator()(void* pixels) const noexcept { stbi_image_free(pixels); }
 };
 
+/// stb_image takes the size of its input as an int.
+[[nodiscard]] Result<void> checkSize(std::span<const std::byte> encoded) {
+    if (encoded.empty() ||
+        encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return makeError(ErrorCode::InvalidArgument, "texture source is empty or oversized");
+    }
+    return {};
+}
+
 } // namespace
 
 std::uint16_t toHalf(float value) {
@@ -272,35 +281,51 @@ Ktx2Image encodeRgbFloat(std::uint32_t width, std::uint32_t height, std::span<co
     return image;
 }
 
-Result<Ktx2Image> cookTexture(std::span<const std::byte> encoded, TextureRole role,
-                              JobSystem* jobs) {
-    if (encoded.empty() ||
-        encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        return makeError(ErrorCode::InvalidArgument, "texture source is empty or oversized");
+Result<HdrPixels> decodeHdr(std::span<const std::byte> encoded) {
+    if (auto sized = checkSize(encoded); !sized) {
+        return std::unexpected(sized.error());
     }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): stb_image takes stbi_uc*.
     const auto* bytes = reinterpret_cast<const stbi_uc*>(encoded.data());
     const auto size = static_cast<int>(encoded.size());
+    if (stbi_is_hdr_from_memory(bytes, size) == 0) {
+        return makeError(ErrorCode::InvalidArgument, "HDR textures must be Radiance .hdr files");
+    }
     int width = 0;
     int height = 0;
     int channels = 0;
-    if ((role == TextureRole::Hdr) != (stbi_is_hdr_from_memory(bytes, size) != 0)) {
+    const std::unique_ptr<float, StbiDeleter> pixels(
+        stbi_loadf_from_memory(bytes, size, &width, &height, &channels, 3));
+    if (pixels == nullptr) {
         return makeError(ErrorCode::InvalidArgument,
-                         role == TextureRole::Hdr ? "HDR textures must be Radiance .hdr files"
-                                                  : "LDR textures must be PNG or JPEG");
+                         std::string("texture decode failed: ") + stbi_failure_reason());
     }
+    const std::size_t count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    const std::span<const float> rgb(pixels.get(), count * 3);
+    return HdrPixels{.width = static_cast<std::uint32_t>(width),
+                     .height = static_cast<std::uint32_t>(height),
+                     .rgb = {rgb.begin(), rgb.end()}};
+}
+
+Result<Ktx2Image> cookTexture(std::span<const std::byte> encoded, TextureRole role,
+                              JobSystem* jobs) {
     if (role == TextureRole::Hdr) {
-        const std::unique_ptr<float, StbiDeleter> pixels(
-            stbi_loadf_from_memory(bytes, size, &width, &height, &channels, 3));
-        if (pixels == nullptr) {
-            return makeError(ErrorCode::InvalidArgument,
-                             std::string("texture decode failed: ") + stbi_failure_reason());
-        }
-        const std::size_t count =
-            static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-        return encodeRgbFloat(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
-                              std::span(pixels.get(), count * 3), jobs);
+        return decodeHdr(encoded).transform([&](const HdrPixels& pixels) {
+            return encodeRgbFloat(pixels.width, pixels.height, pixels.rgb, jobs);
+        });
     }
+    if (auto sized = checkSize(encoded); !sized) {
+        return std::unexpected(sized.error());
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): stb_image takes stbi_uc*.
+    const auto* bytes = reinterpret_cast<const stbi_uc*>(encoded.data());
+    const auto size = static_cast<int>(encoded.size());
+    if (stbi_is_hdr_from_memory(bytes, size) != 0) {
+        return makeError(ErrorCode::InvalidArgument, "LDR textures must be PNG or JPEG");
+    }
+    int width = 0;
+    int height = 0;
+    int channels = 0;
     const std::unique_ptr<stbi_uc, StbiDeleter> pixels(
         stbi_load_from_memory(bytes, size, &width, &height, &channels, 4));
     if (pixels == nullptr) {

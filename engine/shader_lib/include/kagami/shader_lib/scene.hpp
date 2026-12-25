@@ -44,6 +44,10 @@ inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;
 /// InstanceRecord::flags: the transform differs from the previous frame's. Rays that meet the
 /// instance mark the pixel's lighting as changing (SignalSlots::emission w).
 inline constexpr std::uint32_t kInstanceMoving = 1U << 1U;
+/// Cells of an environment map's sampling table around +Y.
+inline constexpr std::uint32_t kEnvironmentTableWidth = 512U;
+/// Cells of an environment map's sampling table from the zenith to the nadir, equal in angle.
+inline constexpr std::uint32_t kEnvironmentTableHeight = 256U;
 /// FrameConstants::flags
 inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
@@ -674,7 +678,7 @@ struct FrameConstants {
     DeviceAddress meshEmitters; ///< One alias table per emissive mesh over its LOD0 triangles, weighted by object-space area; null without one.
     DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     DeviceAddress decals; ///< DecalRecord[decalCount], applied in list order (later on top).
-    Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
+    Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits; with an environmentMap, the nits of the image's unit.
     float exposure; ///< 1 / (1.2 * 2^EV100).
     float exposureRatio; ///< exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (denoiser, translucent, fog) to this frame's exposure.
     UInt2 extent; ///< Internal (render) extent: every internal target and dispatch (docs/rendering.md §7).
@@ -714,15 +718,17 @@ struct FrameConstants {
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
     std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5).
     std::uint32_t rayLightCount; ///< Number of non-delta analytic lights that BSDF rays can hit.
-    std::uint32_t padding0;
+    std::uint32_t padding;
     DeviceAddress rayLights; ///< Original lights[] indices of the ray-hittable analytic lights, in order.
     Float4 eye; ///< Homogeneous camera position: (0, 0, 0, 1), or for an orthographic view the unit direction towards the camera and 0 (docs/orthographic.md).
     float orthographicDistance; ///< Orthographic views: the distance at which a perspective view of 1 radian has the same pixel size.
-    std::uint32_t padding1;
+    std::uint32_t environmentMap; ///< gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4).
+    std::uint32_t environmentTable; ///< With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels.
+    float environmentRotation; ///< With an environmentMap: its rotation about +Y, radians.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 632 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 640 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -780,11 +786,13 @@ static_assert(offsetof(FrameConstants, fogSampler) == 580);
 static_assert(offsetof(FrameConstants, fogSourceDirection) == 584);
 static_assert(offsetof(FrameConstants, fogSourceIndirect) == 588);
 static_assert(offsetof(FrameConstants, rayLightCount) == 592);
-static_assert(offsetof(FrameConstants, padding0) == 596);
+static_assert(offsetof(FrameConstants, padding) == 596);
 static_assert(offsetof(FrameConstants, rayLights) == 600);
 static_assert(offsetof(FrameConstants, eye) == 608);
 static_assert(offsetof(FrameConstants, orthographicDistance) == 624);
-static_assert(offsetof(FrameConstants, padding1) == 628);
+static_assert(offsetof(FrameConstants, environmentMap) == 628);
+static_assert(offsetof(FrameConstants, environmentTable) == 632);
+static_assert(offsetof(FrameConstants, environmentRotation) == 636);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1086,7 +1094,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 62> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 64> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1144,13 +1152,15 @@ inline constexpr std::array<reflect::FieldInfo, 62> kFrameConstantsFields{{
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 584, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 588, .size = 4, .count = 0},
     {.name = "rayLightCount", .kind = reflect::FieldKind::UInt32, .offset = 592, .size = 4, .count = 0},
-    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 596, .size = 4, .count = 0},
     {.name = "rayLights", .kind = reflect::FieldKind::Address, .offset = 600, .size = 8, .count = 0},
     {.name = "eye", .kind = reflect::FieldKind::Float4, .offset = 608, .size = 16, .count = 0},
     {.name = "orthographicDistance", .kind = reflect::FieldKind::Float, .offset = 624, .size = 4, .count = 0},
-    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 628, .size = 4, .count = 0},
+    {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 628, .size = 4, .count = 0},
+    {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 632, .size = 4, .count = 0},
+    {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 636, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 632, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 640, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

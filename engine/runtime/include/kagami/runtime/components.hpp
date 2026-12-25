@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 27U;
+inline constexpr std::uint32_t kSchemaVersion = 28U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -56,6 +56,7 @@ enum class LightResponse : std::uint32_t {
 enum class EnvironmentMode : std::uint32_t {
     Uniform = 0, ///< Constant `radiance` in every direction.
     Atmosphere = 1, ///< Physical sky and aerial perspective lit by the Sun light (black without one).
+    Map = 2, ///< The cooked environment `map`, times `strength`.
 };
 
 /// RigidBody::motion.
@@ -1284,25 +1285,37 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Camera& val
     value.orthographicHeight = in.f32();
 }
 
-/// Sky: uniform radiance or the physical atmosphere.
+/// Sky: uniform radiance, the physical atmosphere or an image.
 struct Environment {
     Vec3 radiance{Vec3{0.0F, 0.0F, 0.0F}}; ///< Uniform mode: linear Rec.2020 nits.
     EnvironmentMode mode{EnvironmentMode::Uniform};
+    Guid map{}; ///< Map mode: manifest GUID of a cooked environment (docs/data_model.md §4).
+    float strength{1.0F}; ///< Map mode: nits of the source image's unit, above 0.
+    float rotation{0.0F}; ///< Map mode: about +Y, radians.
 };
 
 static_assert(std::is_trivially_copyable_v<Environment> && std::is_standard_layout_v<Environment>);
-static_assert(sizeof(Environment) == 16 && alignof(Environment) == 4);
+static_assert(sizeof(Environment) == 40 && alignof(Environment) == 8);
 static_assert(offsetof(Environment, radiance) == 0);
 static_assert(offsetof(Environment, mode) == 12);
+static_assert(offsetof(Environment, map) == 16);
+static_assert(offsetof(Environment, strength) == 32);
+static_assert(offsetof(Environment, rotation) == 36);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Environment& value) {
     out.f32(value.radiance.x); out.f32(value.radiance.y); out.f32(value.radiance.z);
     out.u32(static_cast<std::uint32_t>(value.mode));
+    out.u64(value.map.high); out.u64(value.map.low);
+    out.f32(value.strength);
+    out.f32(value.rotation);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Environment& value) {
     value.radiance.x = in.f32(); value.radiance.y = in.f32(); value.radiance.z = in.f32();
-    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.mode = static_cast<EnvironmentMode>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.mode = static_cast<EnvironmentMode>(raw); } }
+    value.map.high = in.u64(); value.map.low = in.u64();
+    value.strength = in.f32();
+    value.rotation = in.f32();
 }
 
 /// Exponential-height participating medium (docs/rendering.md §3.3, §4.5); density 0 disables it.
@@ -1559,9 +1572,10 @@ inline constexpr std::array<reflect::EnumValue, 2> kLightResponseValues{{
 }};
 inline constexpr reflect::EnumInfo kLightResponseEnum{.name = "LightResponse", .values = kLightResponseValues};
 
-inline constexpr std::array<reflect::EnumValue, 2> kEnvironmentModeValues{{
+inline constexpr std::array<reflect::EnumValue, 3> kEnvironmentModeValues{{
     {.name = "Uniform", .value = 0},
     {.name = "Atmosphere", .value = 1},
+    {.name = "Map", .value = 2},
 }};
 inline constexpr reflect::EnumInfo kEnvironmentModeEnum{.name = "EnvironmentMode", .values = kEnvironmentModeValues};
 
@@ -1931,11 +1945,14 @@ inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
 }};
 inline constexpr reflect::TypeInfo kCameraInfo{.name = "Camera", .size = 80, .alignment = 8, .fields = kCameraFields};
 
-inline constexpr std::array<reflect::FieldInfo, 2> kEnvironmentFields{{
+inline constexpr std::array<reflect::FieldInfo, 5> kEnvironmentFields{{
     {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "mode", .kind = reflect::FieldKind::Enum, .offset = 12, .size = 4, .count = 0, .enumInfo = &kEnvironmentModeEnum},
+    {.name = "map", .kind = reflect::FieldKind::Guid, .offset = 16, .size = 16, .count = 0},
+    {.name = "strength", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "rotation", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 16, .alignment = 4, .fields = kEnvironmentFields};
+inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 40, .alignment = 8, .fields = kEnvironmentFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
     {.name = "density", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},

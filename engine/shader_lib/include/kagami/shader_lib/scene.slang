@@ -14,6 +14,8 @@ static const uint kFeedbackBias = 16u;
 static const uint kMotionBlurTile = 20u;
 static const uint kInstanceLightProxy = 1u << 0;
 static const uint kInstanceMoving = 1u << 1;
+static const uint kEnvironmentTableWidth = 512u;
+static const uint kEnvironmentTableHeight = 256u;
 static const uint kFrameDirectLighting = 1u << 0;
 static const uint kFrameIndirectLighting = 1u << 1;
 static const uint kFrameAtmosphere = 1u << 2;
@@ -394,11 +396,13 @@ struct FrameConstants
     uint fogSourceDirection;
     uint fogSourceIndirect;
     uint rayLightCount;
-    uint padding0;
+    uint padding;
     uint* rayLights;
     float4 eye;
     float orthographicDistance;
-    uint padding1;
+    uint environmentMap;
+    uint environmentTable;
+    float environmentRotation;
 };
 
 struct PickResult

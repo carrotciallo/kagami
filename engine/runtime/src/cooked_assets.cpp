@@ -505,4 +505,54 @@ Result<CookedLightProfile> readCookedLightProfile(std::span<const std::byte> byt
                               .texels = {texels.begin(), texels.end()}};
 }
 
+namespace {
+
+constexpr std::size_t kEnvironmentCells =
+    std::size_t{gpu::kEnvironmentTableWidth} * gpu::kEnvironmentTableHeight;
+
+} // namespace
+
+std::vector<std::byte> writeCookedEnvironment(const CookedEnvironment& environment) {
+    KAGAMI_ASSERT(environment.weights.size() == kEnvironmentCells, "environment table size");
+    BinaryWriter out;
+    cooked::write(out, cooked::FileHeader{.magic = cooked::kEnvironmentMagic,
+                                          .version = cooked::kSchemaVersion});
+    cooked::write(out, cooked::EnvironmentHeader{.image = environment.image,
+                                                 .radianceScale = environment.radianceScale});
+    out.bytes(std::as_bytes(std::span(environment.weights)));
+    return out.take();
+}
+
+Result<CookedEnvironment> readCookedEnvironment(std::span<const std::byte> bytes) {
+    BinaryReader in(bytes);
+    cooked::FileHeader file;
+    cooked::read(in, file);
+    if (!in.ok() || file.magic != cooked::kEnvironmentMagic ||
+        file.version != cooked::kSchemaVersion) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "not a .kenv of this cooker version (re-cook the source)");
+    }
+    cooked::EnvironmentHeader header;
+    cooked::read(in, header);
+    const std::span<const std::byte> table = in.bytes(kEnvironmentCells * sizeof(float));
+    const bool scaled = std::isfinite(header.radianceScale) && header.radianceScale >= 1.0F;
+    if (!in.ok() || in.remaining() != 0 || header.image.isNull() || !scaled) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kenv");
+    }
+    CookedEnvironment environment{.image = header.image, .radianceScale = header.radianceScale};
+    environment.weights.resize(kEnvironmentCells);
+    std::memcpy(environment.weights.data(), table.data(), table.size());
+    double total = 0.0;
+    for (const float weight : environment.weights) {
+        if (!(weight >= 0.0F)) {
+            return makeError(ErrorCode::InvalidArgument, "corrupt .kenv: invalid weight");
+        }
+        total += weight;
+    }
+    if (!(total > 0.0) || !std::isfinite(total)) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kenv: no usable weights");
+    }
+    return environment;
+}
+
 } // namespace kagami::runtime

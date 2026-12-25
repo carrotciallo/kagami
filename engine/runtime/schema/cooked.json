@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 16,
+  "version": 17,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -23,6 +23,7 @@
     {"name": "kLightProfileMagic", "type": "uint32", "value": 1397049675, "doc": "'KIES'."},
     {"name": "kColliderMagic", "type": "uint32", "value": 1280262987, "doc": "'KCOL'."},
     {"name": "kPhysicsMaterialMagic", "type": "uint32", "value": 1296584779, "doc": "'KPHM'."},
+    {"name": "kEnvironmentMagic", "type": "uint32", "value": 1447970123, "doc": "'KENV'."},
     {"name": "kMaxClusterLevels", "type": "uint32", "value": 24, "doc": "Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes."},
     {"name": "kNoSkin", "type": "uint32", "value": 4294967295, "doc": "Part::skin of a rigid part."},
     {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
@@ -47,7 +48,8 @@
        {"name": "Music", "doc": ".kmusic (runtime::MusicPiece)"},
        {"name": "Font", "doc": ".font (an OpenType or TrueType file)"},
        {"name": "FontSet", "doc": ".kfontset (runtime::FontSet)"},
-       {"name": "UiDocument", "doc": ".kui (JSON source of a runtime::UiDocument)"}
+       {"name": "UiDocument", "doc": ".kui (JSON source of a runtime::UiDocument)"},
+       {"name": "Environment", "doc": ".kenv"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
@@ -218,6 +220,11 @@
      "fields": [
       {"name": "peakCandela", "type": "float", "doc": "Largest candela value of the source file (multiplier and ballast factor applied)."},
       {"name": "solidAngle", "type": "float", "doc": "Integral of the normalized profile over the sphere, in steradians (light selection weight)."}
+    ]},
+    {"name": "EnvironmentHeader", "doc": "Header of a .kenv; gpu::kEnvironmentTableWidth x gpu::kEnvironmentTableHeight floats follow, rows from the zenith and columns as in the image: the mean luminance of a cell times its solid angle.",
+     "fields": [
+      {"name": "image", "type": "guid", "doc": "The equirectangular BC6H .ktx2, linear Rec.709."},
+      {"name": "radianceScale", "type": "float", "doc": "The source's radiance per unit of the image: above 1 when its peak is beyond the largest half."}
     ]},
     {"name": "ColliderHeader", "doc": "Header of a .kcol (docs/physics.md §3.2); materialCount GUIDs of physics materials follow (null: the friction and restitution of the body), then the shape stream of physics::CookedCollider.",
      "fields": [

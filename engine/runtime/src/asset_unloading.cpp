@@ -119,6 +119,10 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
         return !keep.contains(loaded.first) &&
                renderer.removeImage(loaded.second.image).has_value();
     });
+    std::erase_if(environments_, [&](const auto& loaded) {
+        return !keep.contains(loaded.first) &&
+               renderer.removeImage(loaded.second.table).has_value();
+    });
     std::erase_if(textures_, [&](const auto& loaded) { return !keep.contains(loaded.first); });
     std::unordered_set<renderer::ImageId> standalone;
     for (const auto& [guid, texture] : textures_) {

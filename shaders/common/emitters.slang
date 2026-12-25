@@ -5,7 +5,7 @@
 //   goes to a Vose alias table over the finite emitters (FrameConstants::emitters: the lights,
 //   then the emissive instances), weighted by power, and for an instance on to its mesh's table
 //   over the triangles, weighted by area;
-// - sky (atmosphere mode): the importance map of common/atmosphere.slang;
+// - sky (the atmosphere or an environment map): common/environment.slang;
 // - emissive triangles: spherical-triangle sampling (Arvo 1995), falling back to uniform area
 //   sampling when area / d^2 < kSphericalTriangleMinSolidAngle, where the angle sum loses
 //   precision. A triangle emits from its front face, or both faces when its material is
@@ -14,7 +14,7 @@
 // emitterHitPdf of a BSDF-sampled hit matches what sampleEmitters would have produced.
 
 import "kagami/shader_lib/scene.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
@@ -331,17 +331,17 @@ LightSample sampleEmitters(FrameConstants* frame, EmitterMix mix, float3 p, floa
         if (x < mix.sky)
         {
             kind = kEmitterSky;
-            float3 d = sampleSkyDirection(frame.sky, u.yz);
-            float pdf = mix.sky * skyDirectionPdf(frame.sky, d);
+            SkySample s = sampleSky(frame, u.yz);
+            float pdf = mix.sky * s.pdf;
             if (pdf <= 0.0)
             {
                 return none;
             }
             LightSample ls;
-            ls.direction = d;
+            ls.direction = s.direction;
             ls.distance = 1e30;
             ls.pdf = pdf;
-            ls.value = atmosphereRadiance(frame.sky, d) / pdf;
+            ls.value = environmentRadiance(frame, s.direction) / pdf;
             ls.valid = true;
             return ls;
         }
