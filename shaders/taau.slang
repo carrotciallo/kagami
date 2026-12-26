@@ -10,6 +10,7 @@
 //      range of the samples.
 //   4. Lighting that moved: where the mean of the history differs from that of the 3x3 samples, in units
 //      of their deviation, the history is dropped, and a wider Gaussian makes up for it (movedLighting).
+//      Only where the denoiser found direct light that moves (dn_dynamic).
 //   5. Blend: alpha = max(1 / historyLength, 0.8 * max(reactive, moved)) with the anti-flicker weight
 //      1 / (1 + Y) on each side, Y the pre-exposed luminance.
 // The history holds pre-exposed rgb and the history length; a pixel whose history falls off-screen
@@ -20,6 +21,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 import "common/geometry.slang";
+import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<TaauParams> gParams;
 
@@ -179,7 +181,14 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         float3 high = min(mean + gamma * deviation, highest);
         history = fromYCoCg(clipToBox(toYCoCg(history), 0.5 * (low + high), 0.5 * (high - low)));
         float2 centre = (float2(nearest) + 0.5 + frame.jitter + motion) / internalSize;
-        moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
+        // Only where something that moves changed the direct light. Elsewhere it is the jitter: some of its
+        // phases miss a line thinner than an internal pixel, the clip drops it from the history, and the
+        // next phase that hits it would flash.
+        int2 middle = clamp(nearest, int2(0), int2(frame.extent) - 1);
+        if (unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0)
+        {
+            moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
+        }
         current = lerp(current, singleSum / singleWeights, moved);
     }
     historyLength = min(historyLength + 1.0, gParams.maxHistory);

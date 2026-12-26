@@ -3,7 +3,8 @@
 // sky, at a frame rate above the simulation's. The Temporal path with the engine denoiser at
 // 480x270, scale 1.0, TAAU off, against Converge of the same instants. Three cases upscale with
 // TAAU from scale 0.65 and measure the edges of the shadows: moving ones, still ones under a moving
-// camera, and still ones beside something that moves.
+// camera, and still ones beside something that moves. Another looks at still lines thinner than a
+// pixel.
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -310,6 +311,68 @@ TEST_CASE("D-d: edges of still shadows upscaled by TAAU under a moving camera") 
         return frame;
     };
     CHECK(edgeError(f, at) <= 0.12);
+}
+
+TEST_CASE("D-d: still lines thinner than a pixel stay steady under TAAU") {
+    // Some phases of the jitter miss them, which is not lighting that moved: 0.10, 0.44 when TAAU
+    // takes it for that.
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const auto glowing = [&](float luminance) {
+        return f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                              .emissive = {luminance, luminance, luminance},
+                              .metallic = 0.0F});
+    };
+    const renderer::MaterialId dark = glowing(0.01F);
+    const renderer::MaterialId bright = glowing(0.4F);
+    std::array<renderer::InstanceDesc, 6> instances;
+    for (std::size_t i = 0; i < instances.size(); ++i) {
+        // A wall, and lines 0.4 internal pixels wide in front of it, at several angles.
+        const auto line = static_cast<float>(i) - 1.0F;
+        const renderer::Placement place =
+            i == 0 ? placeAt({}, {10.0F, 10.0F, 1.0F})
+                   : placeAt({-0.8 + (0.4 * line), 0.0, 0.01}, {0.014F, 1.6F, 1.0F},
+                             quatFromAxisAngle({0.0F, 0.0F, 1.0F}, 0.04F + (0.08F * line)));
+        instances.at(i) = {
+            .mesh = quad, .material = i == 0 ? dark : bright, .current = place, .previous = place};
+    }
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0}, 0.7F);
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .instances = instances,
+                                    .directLighting = false,
+                                    .indirectLighting = false,
+                                    .upscaling = renderer::Taau{.renderScale = 0.5F}};
+    constexpr std::uint32_t kPhases = 32; // Of the jitter at half the resolution.
+    constexpr std::uint32_t kSettled = 2 * kPhases;
+    std::vector<double> sum;
+    std::vector<double> squares;
+    runTemporal(
+        *f.device, *f.renderer, {.extent = {.width = 128, .height = 128}}, kSettled + kPhases,
+        [&](std::uint32_t) { return frame; },
+        [](std::uint32_t i) {
+            return i >= kSettled ? renderer::Readback::Radiance : renderer::Readback::None;
+        },
+        [&](std::uint32_t, const renderer::FrameReadback& r) {
+            const std::vector<double> now = radianceLuminance(r);
+            sum.resize(now.size());
+            squares.resize(now.size());
+            for (std::size_t i = 0; i < now.size(); ++i) {
+                sum[i] += now[i];
+                squares[i] += now[i] * now[i];
+            }
+        });
+    double variance = 0.0;
+    double power = 0.0; // Of the lines over the wall.
+    for (std::size_t i = 0; i < sum.size(); ++i) {
+        const double mean = sum[i] / kPhases;
+        variance += std::max((squares[i] / kPhases) - (mean * mean), 0.0);
+        power += (mean - 0.01) * (mean - 0.01);
+    }
+    REQUIRE(power > 0.0);
+    const double flicker = std::sqrt(variance / power);
+    MESSAGE("D-d: flicker of still thin lines, of their light: " << flicker);
+    CHECK(flicker <= 0.15);
 }
 
 TEST_CASE("D-d: still penumbrae beside something that moves") {
