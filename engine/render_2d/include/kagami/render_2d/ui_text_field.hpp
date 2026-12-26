@@ -6,6 +6,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace kagami::render_2d {
 
@@ -30,8 +31,12 @@ public:
     void setText(std::string text);
     bool apply(const platform::TextInputEvent& event, const TextLayout& layout);
     bool apply(const platform::TextEvent& event, const TextLayout& layout);
-    bool key(platform::KeyCode key, const TextLayout& layout);
-    void placeCaret(const TextLayout& layout, float x, float y);
+    /// `extend` keeps the other end of the selection when the caret moves.
+    bool key(platform::KeyCode key, const TextLayout& layout, bool extend = false);
+    void placeCaret(const TextLayout& layout, float x, float y, bool extend = false);
+    void selectAll();
+    /// Bytes [first, second) of the display; equal without a selection.
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> selection() const;
     void clearPreedit();
     /// The caret, or the preedit's own cursor, with the layout's top-left corner at the origin.
     [[nodiscard]] platform::TextInputRect caretRect(const TextLayout& layout, float originX,
@@ -42,7 +47,8 @@ public:
                                                  float originY) const;
 
 private:
-    void insert(std::string_view text);
+    void insert(std::string_view text); ///< In place of the selection.
+    bool eraseSelection();
     /// Bytes that `text` takes in the display.
     [[nodiscard]] std::uint32_t shownSize(std::string_view text) const;
     /// Byte offset in text_ to one in the display, and back while there is no preedit.
@@ -52,6 +58,7 @@ private:
     platform::TextInputPurpose purpose_;
     platform::Preedit preedit_;
     std::uint32_t caret_ = 0;
+    std::uint32_t anchor_ = 0; ///< The other end of the selection.
     CaretAffinity affinity_ = CaretAffinity::Downstream;
 };
 

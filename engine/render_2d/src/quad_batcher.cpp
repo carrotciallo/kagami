@@ -73,6 +73,7 @@ void QuadBatcher::clear() {
     quads_.clear();
     clips_.assign(1, kNoClip);
     clip_ = 0;
+    setGroup(0.0F, 1.0F);
     if (glyphs_ != nullptr) {
         glyphs_->beginFrame();
     }
@@ -85,8 +86,14 @@ void QuadBatcher::setClip(const std::optional<UiRect>& rect) {
     }
     KAGAMI_ASSERT(clips_.size() < kMaxClips, "too many UI clip rectangles");
     clip_ = static_cast<std::uint32_t>(clips_.size());
-    clips_.push_back(gpu::UiClip{.min = {rect->x, rect->y},
-                                 .max = {rect->x + rect->width, rect->y + rect->height}});
+    const float y = rect->y + groupOffset_;
+    clips_.push_back(
+        gpu::UiClip{.min = {rect->x, y}, .max = {rect->x + rect->width, y + rect->height}});
+}
+
+void QuadBatcher::setGroup(float offsetY, float opacity) {
+    groupOffset_ = offsetY;
+    groupOpacity_ = opacity;
 }
 
 void QuadBatcher::add(const UiRect& rect, gpu::UiQuad quad, std::uint32_t kind) {
@@ -95,9 +102,11 @@ void QuadBatcher::add(const UiRect& rect, gpu::UiQuad quad, std::uint32_t kind) 
         return;
     }
     KAGAMI_ASSERT(quads_.size() < kMaxQuads, "too many UI quads for one draw");
-    quad.position = {rect.x, rect.y};
+    quad.position = {rect.x, rect.y + groupOffset_};
     quad.size = {rect.width, rect.height};
     quad.kindClip = kind | (clip_ << 8U);
+    const auto alpha = static_cast<float>(quad.color & 0xFFU) * groupOpacity_;
+    quad.color = (quad.color & ~0xFFU) | static_cast<std::uint32_t>(std::lround(alpha));
     quads_.push_back(quad);
 }
 
@@ -109,6 +118,29 @@ void QuadBatcher::rounded(const UiRect& rect, float radius, std::uint32_t color,
                           float borderWidth) {
     add(rect, gpu::UiQuad{.uv0 = {radius, 0.0F}, .color = color, .param = borderWidth},
         gpu::kUiRounded);
+}
+
+void QuadBatcher::shadow(const UiRect& rect, float radius, float blur, std::uint32_t color) {
+    if (rect.width <= 0.0F || rect.height <= 0.0F) {
+        return;
+    }
+    const float sigma = std::max(blur * 0.5F, 0.25F);
+    const float reach = gpu::kUiShadowReach * sigma;
+    add({rect.x - reach, rect.y - reach, rect.width + (2.0F * reach), rect.height + (2.0F * reach)},
+        gpu::UiQuad{.uv0 = {radius, sigma}, .color = color}, gpu::kUiShadow);
+}
+
+void QuadBatcher::line(float fromX, float fromY, float toX, float toY, float width,
+                       std::uint32_t color) {
+    const float reach = (width * 0.5F) + 1.0F;
+    const float left = std::min(fromX, toX) - reach;
+    const float top = std::min(fromY, toY) - reach;
+    add({left, top, std::max(fromX, toX) + reach - left, std::max(fromY, toY) + reach - top},
+        gpu::UiQuad{.uv0 = {fromX, fromY + groupOffset_},
+                    .uv1 = {toX, toY + groupOffset_},
+                    .color = color,
+                    .param = width},
+        gpu::kUiLine);
 }
 
 void QuadBatcher::image(const UiRect& rect, rhi::TextureHandle texture, const UiRect& uv,

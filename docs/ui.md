@@ -131,10 +131,13 @@ UiQuad (48 B)
 | `rounded` | border width inside the edge; 0 fills the shape |
 | `msdf` | unused; the shader derives the distance range from the quad's texel density |
 | `sdf` | outline or shadow: edge offset in pixels (the A-channel true SDF) |
+| `shadow` | unused; `uv0` = corner radius and sigma of a Gaussian blur, the quad reaches three sigma past the shape |
+| `line` | width; `uv0` and `uv1` are the ends, which are round |
 
 One quad has one color. A bordered rounded box is two quads (fill, then border), and outlined or
 shadowed text is drawn as its `sdf` quads first, then its `msdf` quads, so no quad needs a second
-color. Gradients are not a primitive; they come from images.
+color. Gradients are not a primitive; they come from images. `setGroup()` moves and fades the quads added after it,
+each on its own, so overlapping quads of a fading group show through each other.
 
 Quads are drawn in submission order (painter's algorithm), so there is no depth. Clip rectangles
 live in a per-frame array, and the pixel shader discards outside them with analytic coverage on
@@ -344,10 +347,12 @@ the world, such as settings.
 
 ### 6.3 Input
 
-- **Pointer**: hit test in reverse paint order; hover, press and release with capture.
+- **Pointer**: hit test in reverse paint order; hover, press and release with capture. A `draggable` button reports
+  its drags to the side once the pointer has moved 3 logical pixels, and then no click.
 - **Keyboard**: one focused node. Tab and Shift+Tab move in document order, and the arrow keys as the
   buttons of a gamepad do, once a node has the focus. Text fields consume
-  text and IME events (§5) and, while focused, every key except Escape and F1–F12.
+  text and IME events (§5) and, while focused, every key except Escape and F1–F12. Shift with a caret key or a
+  drag of the pointer selects, Ctrl+A selects all, and what is typed replaces the selection.
 - **Gamepad**: spatial navigation picks the nearest focusable node in the pressed direction,
   weighted by alignment. A node may name explicit neighbors. Left and right move a focused slider.
 - UI input is routed before gameplay actions. A consumed event does not reach the `ActionMapper`.
@@ -373,7 +378,13 @@ rectangle draw nothing; lists only visit visible rows.
 - **Look**: each kind has a built-in dark look. `UiPaint` (`paint` in a document: `fill`, `border`,
   `accent` as `#RRGGBB[AA]`, `radius`, `borderWidth`) overrides parts of it, and `textColor` and
   `textSize` set the text. Hover lightens the fill, press darkens it, and the focused node gets a ring
-  in its accent color. There is no theme object until a second theme needs one.
+  in its accent color. There is no theme object until a second theme needs one. A tool can keep that ring for the
+  keyboard (`setPointerFocusRing(false)`); a text field then shows its focus by its border.
+- **Shadows and icons**: a node may cast a blurred shadow. Icons are lines, frames and boxes on a 16-unit grid in
+  the text color of their node (`UiIcon`), so they need no asset and are sharp at any scale.
+- **Transitions**: with a `transition`, hover, press, a toggle and the appearance of a node take that many seconds.
+  The owner calls `advance()` before it draws; false means that the last quads are still right, so an idle
+  UI records none. Without that call nothing fades.
 - **Images**: a node names an image of the batcher's `ImageStore` (§3.3); an unknown name shows as
   magenta. With a `slice`, the borders keep their size, as many logical pixels wide as they have
   pixels, and the rest stretches between them. The nine quads meet at whole pixels, and the stretched
@@ -408,11 +419,19 @@ application does so yet; the tests do.
 Run `kagami_mirror0 --editor-trial` in a non-shipping build. The trial in `apps/editor/` shares the
 window, input events and linear-light overlay path with Mirror-0. It pauses simulation and replaces
 the F3 panel. Offscreen rendering, MCP and sequence playback are unavailable during the trial.
-The EV100 slider affects only the preview camera. Filter the outliner, select a row
-and compare its inspector with the scene. To check IME, compose Chinese in the filter, check the
-preedit and candidate position, then commit and clear it. For the HDR check, add `--hdr`, confirm
-HDR10 output and compare UI white with paper white. See [RFC 0006 §5.2](rfc/0006-editor.md#52-trial-first-ed0a)
-for the acceptance criteria.
+The interface is Chinese when the locale is.
+
+- **Work view and full view**: F4 changes between docked panels and floating ones over the whole scene.
+- **Outliner**: rows by kind, a filter by name.
+- **Inspector**: transform and light of the selection. Drag a number to the side, with Shift for a tenth and Ctrl for ten
+  times the speed, or click it to type; Enter takes the number, Escape does not. Edits go to the world as commands
+  and are lost at exit; the *Object* menu reverts them. `FrameBuilder::keepHistory()` marks them as
+  motion, so the image stays clean during a drag.
+- **Exposure** affects only the preview camera.
+
+To check IME, compose Chinese in the filter, check the preedit and candidate position, then commit and clear it. For
+the HDR check, add `--hdr`, confirm HDR10 output and compare UI white with paper white. See
+[RFC 0006 §5.2](rfc/0006-editor.md#52-trial-first-ed0a) for the acceptance criteria.
 
 ## 7. Dear ImGui Debug Overlay
 

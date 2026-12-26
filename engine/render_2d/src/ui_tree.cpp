@@ -36,6 +36,7 @@ Result<UiNodeId> UiTree::add(UiNodeId parent, UiNodeDesc desc) {
     if (node.desc.kind == UiKind::TextField) {
         node.field.emplace(node.desc.text, node.desc.purpose);
     }
+    node.on = node.desc.value;
     auto id = impl_->nodes.emplace(std::move(node));
     if (!id) {
         return id;
@@ -74,6 +75,7 @@ void UiTree::Impl::release(UiNodeId id) {
     }
     if (within(capture)) {
         capture = {};
+        dragging = false;
     }
 }
 
@@ -167,6 +169,48 @@ bool UiTree::setText(UiNodeId id, std::string text) {
     return true;
 }
 
+bool UiTree::setTextColor(UiNodeId id, std::uint32_t color) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    if (node->desc.textStyle.color != color) {
+        node->desc.textStyle.color = color;
+        if (uiShowsText(node->desc)) {
+            node->shapedScale = 0.0;
+            impl_->dirty(id);
+        }
+    }
+    return true;
+}
+
+bool UiTree::setPaint(UiNodeId id, const UiPaint& paint) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.paint = paint;
+    return true;
+}
+
+bool UiTree::setShadow(UiNodeId id, const UiShadow& shadow) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.shadow = shadow;
+    return true;
+}
+
+bool UiTree::setIcon(UiNodeId id, UiIcon icon) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.icon = icon;
+    return true;
+}
+
 void UiTree::setFallback(std::span<const FontId> fallback) {
     impl_->fallback.assign(fallback.begin(), fallback.end());
     for (const UiNodeId id : nodes()) {
@@ -186,6 +230,7 @@ bool UiTree::setValue(UiNodeId id, float value) {
     }
     node->desc.value = node->desc.kind == UiKind::Toggle ? static_cast<float>(value != 0.0F)
                                                          : std::clamp(value, 0.0F, 1.0F);
+    impl_->animate(id);
     return true;
 }
 
@@ -197,6 +242,10 @@ bool UiTree::setShown(UiNodeId id, bool shown) {
     if (node->desc.shown != shown) {
         node->desc.shown = shown;
         impl_->dirty(id);
+        if (shown && node->desc.transition > 0.0F) {
+            node->appeared = 0.0F;
+            impl_->animate(id);
+        }
         if (!shown) {
             std::erase(impl_->nodes.get(node->parent)->laidOut, id);
             impl_->release(id);
@@ -242,6 +291,9 @@ UiNodeId UiTree::hovered() const {
 }
 UiNodeId UiTree::captured() const {
     return impl_->capture;
+}
+void UiTree::setPointerFocusRing(bool shown) {
+    impl_->pointerRing = shown;
 }
 std::size_t UiTree::lastLayoutVisits() const {
     return impl_->visits;

@@ -142,6 +142,40 @@ TEST_CASE("UI tree: buttons, toggles and sliders show their state") {
     CHECK(near(displayCode(ui.render(), 150, 60), rgb(kGreen)));
 }
 
+TEST_CASE("UI tree: hover fades in, icons take the text color, a field shows its focus") {
+    UiFixture ui;
+    ui.add(UiKind::Button, "button", {10, 10, 60, 24},
+           {.paint = {.fill = kBlack, .radius = 0.0F, .hover = 0xFFFFFFFFU}, .transition = 0.1F});
+    static constexpr std::array kBar{
+        UiIconPart{.shape = UiIconPart::Shape::Fill, .rect = {4, 4, 8, 8}}};
+    ui.add(UiKind::Box, "icon", {100, 10, 16, 16}, {.textStyle = {kGreen}, .icon = kBar});
+    ui.add(UiKind::TextField, "field", {10, 60, 100, 30}, {.paint = {.accent = kRed}});
+    ui.tree.setPointerFocusRing(false);
+    const auto button = [&] { return displayCode(ui.render(), 40, 22)[0]; };
+    CHECK(button() == 0);
+    ui.move(40, 22);
+    (void)ui.render();
+    CHECK(ui.tree.advance(0.03F));
+    const int part = button();
+    CHECK(part > 0);
+    CHECK(part < 255);
+    CHECK(ui.tree.advance(0.1F));
+    CHECK(button() == 255);
+
+    const auto frame = ui.render();
+    CHECK(near(displayCode(frame, 108, 18), rgb(kGreen)));
+    CHECK(near(displayCode(frame, 102, 12), rgb(kBlack)));
+
+    ui.move(60, 75);
+    ui.press(true);
+    ui.press(false);
+    CHECK(near(displayCode(ui.render(), 60, 60), rgb(kRed)));   // The border.
+    CHECK(near(displayCode(ui.render(), 60, 58), rgb(kBlack))); // No ring around it.
+    ui.key(platform::KeyCode::Tab);
+    ui.key(platform::KeyCode::Tab);
+    CHECK(near(displayCode(ui.render(), 60, 58), rgb(kRed)));
+}
+
 TEST_CASE("UI tree: lists clip their rows and an unknown image is magenta") {
     UiFixture ui;
     const auto list = ui.add(UiKind::List, "list", {20, 20, 60, 50}, {.rowHeight = 20.0F});

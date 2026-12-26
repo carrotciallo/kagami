@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "trial.hpp"
 
-#include <kagami/runtime/world.hpp>
+#include "arguments.hpp"
+
+#include <kagami/core/assert.hpp>
+#include <kagami/core/guid.hpp>
 
 #include <algorithm>
-#include <charconv>
+#include <cmath>
 #include <format>
+#include <numbers>
 #include <utility>
 
 namespace kagami::editor {
 namespace {
 namespace ui = render_2d;
-using ui::UiKind;
-using ui::UiNodeDesc;
 using ui::UiNodeId;
 
-constexpr std::uint32_t kAccent = 0xF0AD45FFU;
-constexpr std::uint32_t kText = 0xD6D6D6FFU;
-constexpr std::uint32_t kMuted = 0xA4A4A4FFU;
-constexpr std::uint32_t kPanel = 0x242424FFU;
-constexpr std::uint32_t kHeader = 0x1C1C1CFFU;
+constexpr double kDegrees = 180.0 / std::numbers::pi;
+constexpr float kStops = 4.0F; ///< The slider goes this far to both sides.
 
 std::string rowId(runtime::Entity entity) {
     return std::format("row-{}", entity.packed());
@@ -29,192 +28,446 @@ std::string label(const runtime::Registry& scene, runtime::Entity entity) {
     const auto name = runtime::nameOf(scene, entity);
     return name.empty() ? std::format("Entity {}", entity.index()) : std::string(name);
 }
+
+ui::UiIcon iconOf(const runtime::Registry& scene, runtime::Entity entity) {
+    if (const auto* light = scene.get<runtime::Light>(entity)) {
+        switch (light->kind) {
+        case runtime::LightKind::Directional:
+        case runtime::LightKind::Sun:
+            return icons::kSun;
+        case runtime::LightKind::Spot:
+            return icons::kSpot;
+        case runtime::LightKind::Rect:
+            return icons::kRect;
+        }
+    }
+    return scene.get<runtime::Model>(entity) != nullptr ? icons::kModel : icons::kEntity;
+}
+
+/// Degrees about X, Y and Z of a rotation that turns about Z first, then X, then Y.
+Vec3d toDegrees(const Quat& q) {
+    const double x = q.x;
+    const double y = q.y;
+    const double z = q.z;
+    const double w = q.w;
+    const double sine = std::clamp(2.0 * ((w * x) - (y * z)), -1.0, 1.0);
+    Vec3d out{std::asin(sine), 0.0, 0.0};
+    if (std::abs(sine) > 0.99999) { // Looking straight up or down, Y and Z turn about one axis.
+        out.y = std::atan2(-2.0 * ((x * z) - (w * y)), 1.0 - (2.0 * ((y * y) + (z * z))));
+    } else {
+        out.y = std::atan2(2.0 * ((x * z) + (w * y)), 1.0 - (2.0 * ((x * x) + (y * y))));
+        out.z = std::atan2(2.0 * ((x * y) + (w * z)), 1.0 - (2.0 * ((x * x) + (z * z))));
+    }
+    return {out.x * kDegrees, out.y * kDegrees, out.z * kDegrees};
+}
+
+Quat fromDegrees(const Vec3d& degrees) {
+    const auto turn = [](const Vec3& axis, double angle) {
+        return quatFromAxisAngle(axis, static_cast<float>(angle / kDegrees));
+    };
+    return normalize(turn({0, 1, 0}, degrees.y) * turn({1, 0, 0}, degrees.x) *
+                     turn({0, 0, 1}, degrees.z));
+}
 } // namespace
 
 Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
-             std::span<const ui::FontId> chain)
-    : scene_(scene), tree_(fonts, chain, scene.size() + 32U) {
-    const auto add = [this](UiNodeId parent, UiNodeDesc desc) {
-        const auto id = tree_.add(parent, std::move(desc));
-        KAGAMI_ASSERT(id.has_value(), "invalid editor trial layout");
-        return *id;
-    };
-    const auto text = [&](UiNodeId parent, std::string id, std::string title,
-                          std::uint32_t color = kText) {
-        return add(parent, {.kind = UiKind::Text,
-                            .id = std::move(id),
-                            .style = {.padding = 3},
-                            .height = 24,
-                            .text = std::move(title),
-                            .textStyle = {color, 12},
-                            .maxLines = 1});
-    };
-    const auto button = [&](UiNodeId parent, std::string id, std::string title, float width = 0) {
-        return add(parent, {.kind = UiKind::Button,
-                            .id = std::move(id),
-                            .width = width,
-                            .height = 24,
-                            .text = std::move(title),
-                            .textStyle = {kText, 12},
-                            .maxLines = 1,
-                            .paint = {.fill = 0x2C2C2CFFU, .accent = kAccent, .radius = 3}});
-    };
-    const auto root = add({}, {.id = "root"});
-    const auto bar =
-        add(root, {.id = "bar",
-                   .style = {.padding = 6, .gap = 12, .direction = ui::UiDirection::Row},
-                   .height = 36,
-                   .paint = {.fill = kHeader}});
-    text(bar, "brand", "KAGAMI", kAccent);
-    button(bar, "view", "View", 72);
-    text(bar, "mode", "Scene preview", kMuted);
-    const auto left = add(
-        root, {.id = "outliner", .style = {.padding = 10, .gap = 5}, .paint = {.fill = kPanel}});
-    text(left, "caption", std::format("OUTLINER    {}", scene.size()), 0xEDEDEDFFU);
-    text(left, "hint", "Filter by name", kMuted);
-    add(left,
-        {.kind = UiKind::TextField,
-         .id = "filter",
-         .style = {.padding = 5},
-         .height = 30,
-         .textStyle = {kText, 12},
-         .paint = {.fill = 0x181818FFU, .border = 0x444444FFU, .accent = kAccent, .radius = 3}});
-    const auto rows =
-        add(left, {.kind = UiKind::Scroll, .id = "rows", .style = {.gap = 2, .grow = 1}});
-    for (const auto entity : scene.entities()) {
-        button(rows, rowId(entity), label(scene, entity));
-    }
-    text(rows, "empty", "No matching entities", kMuted);
-    tree_.setShown(tree_.find("empty"), scene.size() == 0);
-    const auto right = add(root, {.kind = UiKind::Scroll,
-                                  .id = "inspector",
-                                  .style = {.padding = 12, .gap = 4},
-                                  .paint = {.fill = kPanel}});
-    text(right, "heading", "INSPECTOR", 0xEDEDEDFFU);
-    text(right, "selection", "No selection", kAccent);
-    text(right, "kind", "");
-    text(right, "position", "Position   /   m", kMuted);
-    text(right, "x", "", 0xE5736DFFU);
-    text(right, "y", "", 0x86C566FFU);
-    text(right, "z", "", 0x719DF2FFU);
-    text(right, "ev", "EV100 offset      +0.00", kMuted);
-    add(right, {.kind = UiKind::Slider,
-                .id = "exposure",
-                .height = 24,
-                .paint = {.fill = 0x444444FFU, .accent = kAccent},
-                .value = 0.5F});
-    button(right, "reset", "Reset exposure");
-    const auto menu =
-        add(root, {.id = "menu",
-                   .style = {.padding = 6, .gap = 3, .absolute = ui::UiRect{65, 36, 170, 63}},
-                   .paint = {.fill = kHeader, .border = 0x484848FFU, .radius = 4, .borderWidth = 1},
-                   .shown = false});
-    button(menu, "toggle", "Hide inspector");
-    button(menu, "clear", "Clear filter");
+             std::span<const ui::FontId> chain, Language language)
+    : scene_(&scene), language_(language), tree_(fonts, chain, (scene.size() * 3U) + 256U) {
+    tree_.setPointerFocusRing(false);
+    const auto root = Kit(tree_).add({}, {.id = "root"});
+    buildExposure(root);
+    buildOutliner(root);
+    buildInspector(root);
+    buildBar(root);
+    buildMenus(root);
+    KAGAMI_ASSERT(fields_.size() == std::to_underlying(Field::Height) + 1U,
+                  "the number fields must follow Field");
+    filterRows();
     if (scene.size() != 0) {
         select(*scene.entities().begin());
     }
 }
 
+std::string Trial::say(std::string_view english, std::string_view chinese) const {
+    return std::string(language_ == Language::Chinese ? chinese : english);
+}
+
+void Trial::addRow(UiNodeId parent, runtime::Entity entity) {
+    Kit kit(tree_);
+    const auto id = rowId(entity);
+    const auto row = kit.row(parent, id);
+    kit.icon(
+        kit.add(row, {.id = id + "-indent",
+                      .style = {.direction = ui::UiDirection::Row, .mainAlign = ui::UiAlign::End},
+                      .width = 32,
+                      .height = ui::kUiIconGrid}),
+        id + "-icon", iconOf(*scene_, entity));
+    kit.text(row, id + "-name", label(*scene_, entity));
+}
+
+void Trial::mark(runtime::Entity entity, bool selected) {
+    const auto id = rowId(entity);
+    tree_.setPaint(tree_.find(id), {.fill = selected ? theme::kSelected : 0U,
+                                    .accent = theme::kAccent,
+                                    .radius = 0.0F,
+                                    .hover = selected ? theme::kSelected : theme::kRaised});
+    tree_.setTextColor(tree_.find(id + "-name"), selected ? theme::kSelectedText : theme::kText);
+    tree_.setTextColor(tree_.find(id + "-icon"), selected ? theme::kAccent : theme::kSecondary);
+}
+
 void Trial::select(runtime::Entity entity) {
-    const auto mark = [&](runtime::Entity id, bool active) {
-        tree_.setText(tree_.find(rowId(id)), (active ? "●  " : "") + label(scene_, id));
-    };
-    if (selected_.isValid()) {
-        mark(selected_, false);
+    if (current_.entity.isValid()) {
+        mark(current_.entity, false);
     }
-    selected_ = entity;
     mark(entity, true);
-    tree_.setText(tree_.find("selection"), label(scene_, entity));
-    const auto* transform = scene_.get<runtime::Transform>(entity);
-    const std::string_view kind = scene_.get<runtime::Light>(entity)   ? "Light"
-                                  : scene_.get<runtime::Model>(entity) ? "Model"
-                                                                       : "Entity";
-    tree_.setText(tree_.find("kind"), std::format("{}    #{}", kind, entity.index()));
-    for (const auto* id : {"position", "x", "y", "z"}) {
-        tree_.setShown(tree_.find(id), transform != nullptr);
+    current_ = {.entity = entity};
+    if (const auto* transform = scene_->get<runtime::Transform>(entity)) {
+        current_.transform = *transform;
     }
-    if (transform) {
-        const auto p = transform->position;
-        tree_.setText(tree_.find("x"), std::format("X       {:.3f}", p.x));
-        tree_.setText(tree_.find("y"), std::format("Y       {:.3f}", p.y));
-        tree_.setText(tree_.find("z"), std::format("Z       {:.3f}", p.z));
+    if (const auto* light = scene_->get<runtime::Light>(entity)) {
+        current_.light = *light;
+    }
+    // Edits that the world has not taken yet.
+    for (const Edit& edit : pending_) {
+        if (edit.entity == entity) {
+            current_.transform = edit.transform ? edit.transform : current_.transform;
+            current_.light = edit.light ? edit.light : current_.light;
+        }
+    }
+    tree_.setText(tree_.find("selection"), label(*scene_, entity));
+    tree_.setText(tree_.find("kind"), std::format("id {}", entity.index()));
+    tree_.setIcon(tree_.find("selection-icon"), iconOf(*scene_, entity));
+    const auto* model = scene_->get<runtime::Model>(entity);
+    tree_.setText(tree_.find("asset"), model != nullptr ? toString(model->asset) : "");
+    tree_.setShown(tree_.find("transform-section"), current_.transform.has_value());
+    tree_.setShown(tree_.find("light-section"), current_.light.has_value());
+    tree_.setShown(tree_.find("model-section"), model != nullptr);
+    if (current_.light) {
+        const auto kind = current_.light->kind;
+        const bool spot = kind == runtime::LightKind::Spot;
+        const bool rect = kind == runtime::LightKind::Rect;
+        std::string_view unit = spot ? "cd" : "lx";
+        if (rect) {
+            unit = "nits";
+        }
+        tree_.setText(tree_.find("intensity-row-label"),
+                      std::format("{} {}", say("Strength", "强度"), unit));
+        tree_.setShown(tree_.find("cone-row"), spot);
+        tree_.setShown(tree_.find("size-row"), rect);
+    }
+    showFields();
+    moved_ = true;
+}
+
+void Trial::showFields() {
+    const auto set = [&](Field field, double value) {
+        fields_[std::to_underlying(field)].set(value);
+    };
+    if (const auto& transform = current_.transform) {
+        const Vec3d turned = toDegrees(transform->rotation);
+        set(Field::PositionX, transform->position.x);
+        set(Field::PositionY, transform->position.y);
+        set(Field::PositionZ, transform->position.z);
+        set(Field::RotationX, turned.x);
+        set(Field::RotationY, turned.y);
+        set(Field::RotationZ, turned.z);
+        set(Field::ScaleX, transform->scale.x);
+        set(Field::ScaleY, transform->scale.y);
+        set(Field::ScaleZ, transform->scale.z);
+    }
+    if (const auto& light = current_.light) {
+        set(Field::Intensity, light->intensity);
+        set(Field::Red, light->color.x);
+        set(Field::Green, light->color.y);
+        set(Field::Blue, light->color.z);
+        set(Field::InnerCone, light->innerCone * kDegrees);
+        set(Field::OuterCone, light->outerCone * kDegrees);
+        set(Field::Width, light->size.x);
+        set(Field::Height, light->size.y);
     }
 }
 
-void Trial::filter(std::string_view query) {
+void Trial::changed(Field field) {
+    const auto value = [&](Field of) { return fields_[std::to_underlying(of)].value(); };
+    const double now = value(field);
+    const auto narrow = static_cast<float>(now);
+    if (std::ranges::find(originals_, current_.entity, &Edit::entity) == originals_.end()) {
+        originals_.push_back(current_);
+    }
+    // Only the field that changed, since the others show rounded numbers.
+    runtime::Transform transform = current_.transform.value_or(runtime::Transform{});
+    runtime::Light light = current_.light.value_or(runtime::Light{});
+    switch (field) {
+    case Field::PositionX:
+        transform.position.x = now;
+        break;
+    case Field::PositionY:
+        transform.position.y = now;
+        break;
+    case Field::PositionZ:
+        transform.position.z = now;
+        break;
+    case Field::RotationX:
+    case Field::RotationY:
+    case Field::RotationZ:
+        transform.rotation = fromDegrees(
+            {value(Field::RotationX), value(Field::RotationY), value(Field::RotationZ)});
+        break;
+    case Field::ScaleX:
+        transform.scale.x = narrow;
+        break;
+    case Field::ScaleY:
+        transform.scale.y = narrow;
+        break;
+    case Field::ScaleZ:
+        transform.scale.z = narrow;
+        break;
+    case Field::Intensity:
+        light.intensity = narrow;
+        break;
+    case Field::Red:
+        light.color.x = narrow;
+        break;
+    case Field::Green:
+        light.color.y = narrow;
+        break;
+    case Field::Blue:
+        light.color.z = narrow;
+        break;
+    case Field::InnerCone: // The other angle makes way.
+        light.innerCone = static_cast<float>(now / kDegrees);
+        if (light.innerCone > light.outerCone) {
+            light.outerCone = light.innerCone;
+            fields_[std::to_underlying(Field::OuterCone)].set(now);
+        }
+        break;
+    case Field::OuterCone:
+        light.outerCone = static_cast<float>(now / kDegrees);
+        if (light.outerCone < light.innerCone) {
+            light.innerCone = light.outerCone;
+            fields_[std::to_underlying(Field::InnerCone)].set(now);
+        }
+        break;
+    case Field::Width:
+        light.size.x = narrow;
+        break;
+    case Field::Height:
+        light.size.y = narrow;
+        break;
+    }
+    Edit edit{.entity = current_.entity};
+    if (field < Field::Intensity) {
+        current_.transform = edit.transform = transform;
+    } else {
+        current_.light = edit.light = light;
+    }
+    queue(edit);
+}
+
+void Trial::queue(const Edit& edit) {
+    const auto it = std::ranges::find(pending_, edit.entity, &Edit::entity);
+    Edit& waiting = it != pending_.end() ? *it : pending_.emplace_back(Edit{.entity = edit.entity});
+    waiting.transform = edit.transform ? edit.transform : waiting.transform;
+    waiting.light = edit.light ? edit.light : waiting.light;
+}
+
+void Trial::reload() {
+    if (current_.entity.isValid()) {
+        select(current_.entity);
+    }
+}
+
+std::vector<runtime::Command> Trial::takeCommands() {
+    std::vector<runtime::Command> commands;
+    for (const Edit& edit : std::exchange(pending_, {})) {
+        if (edit.transform) {
+            commands.emplace_back(runtime::SetTransform{edit.entity, *edit.transform});
+        }
+        if (edit.light) {
+            commands.emplace_back(runtime::SetLight{edit.entity, *edit.light});
+        }
+    }
+    return commands;
+}
+
+void Trial::filterRows() {
     bool any = false;
-    for (const auto entity : scene_.entities()) {
-        const bool match = label(scene_, entity).contains(query);
-        tree_.setShown(tree_.find(rowId(entity)), match);
-        any = any || match;
+    for (const Group& group : groups_) {
+        bool found = false;
+        for (const auto entity : group.entities) {
+            const bool match = label(*scene_, entity).contains(query_);
+            // A search looks into closed groups too.
+            tree_.setShown(tree_.find(rowId(entity)), match && (group.open || !query_.empty()));
+            found = found || match;
+        }
+        tree_.setShown(tree_.find(group.id), found);
+        tree_.setIcon(tree_.find(group.id + "-icon"),
+                      group.open || !query_.empty() ? icons::kOpen : icons::kClosed);
+        any = any || found;
     }
     tree_.setShown(tree_.find("empty"), !any);
-    tree_.setScroll(tree_.find("rows"), 0);
+}
+
+void Trial::setExposure(float offset) {
+    offset_ = offset;
+    tree_.setText(tree_.find("ev"), std::format("{:+.2f} EV", offset));
+}
+
+void Trial::openMenu(std::string_view id) {
+    if (!menu_.empty()) {
+        tree_.setShown(tree_.find(menu_ + "-menu"), false);
+    }
+    menu_ = id;
+    if (!menu_.empty()) {
+        tree_.setShown(tree_.find(menu_ + "-menu"), true);
+        moved_ = true;
+    }
+}
+
+void Trial::activate(std::string_view id) {
+    if (id == "view" || id == "object") {
+        openMenu(menu_ == id ? "" : id);
+        return;
+    }
+    openMenu("");
+    if (id == "full" || id == "toggle-full") {
+        full_ = !full_;
+        moved_ = true;
+    } else if (id == "toggle-outliner") {
+        bool& shown = outliner_[full_ ? 1 : 0];
+        shown = !shown;
+        moved_ = true;
+    } else if (id == "toggle") {
+        inspector_ = !inspector_;
+        moved_ = true;
+    } else if (id == "reset") {
+        setExposure(0);
+        tree_.setValue(tree_.find("exposure"), 0.5F);
+    } else if (id == "revert" || id == "revert-all") {
+        std::erase_if(originals_, [&](const Edit& original) {
+            const bool chosen = id == "revert-all" || original.entity == current_.entity;
+            if (chosen) {
+                queue(original);
+            }
+            return chosen;
+        });
+        reload();
+    } else if (id.starts_with("row-")) {
+        const auto key = id.substr(4);
+        const auto packed = app::parseNumber<std::uint64_t>(key);
+        KAGAMI_ASSERT(packed.has_value(), "invalid editor row id");
+        select(runtime::entityFromPacked(*packed));
+    } else if (const auto group = std::ranges::find(groups_, id, &Group::id);
+               group != groups_.end()) {
+        group->open = !group->open;
+        filterRows();
+    } else if (const auto section = std::ranges::find(sections_, id, &Section::id);
+               section != sections_.end()) {
+        section->open = !section->open;
+        tree_.setShown(tree_.find(section->id + "-body"), section->open);
+        tree_.setIcon(tree_.find(section->id + "-icon"),
+                      section->open ? icons::kOpen : icons::kClosed);
+        moved_ = true;
+    }
+}
+
+bool Trial::inside(UiNodeId id, std::string_view ancestor) const {
+    const UiNodeId wanted = tree_.find(ancestor);
+    while (id.isValid() && id != wanted) {
+        id = tree_.parent(id);
+    }
+    return id.isValid();
+}
+
+bool Trial::overPanel() const {
+    const UiNodeId hovered = tree_.hovered();
+    return hovered.isValid() && hovered != tree_.find("root");
+}
+
+bool Trial::shortcut(const platform::KeyEvent& key) {
+    using platform::KeyCode;
+    speed_.fine = key.key == KeyCode::LeftShift ? key.pressed : speed_.fine;
+    speed_.coarse = key.key == KeyCode::LeftControl ? key.pressed : speed_.coarse;
+    if (!key.pressed) {
+        return false;
+    }
+    if (key.key == KeyCode::F4) {
+        activate("toggle-full");
+        return true;
+    }
+    if (key.key != KeyCode::Escape) {
+        return false;
+    }
+    if (!menu_.empty()) {
+        openMenu("");
+        return true;
+    }
+    return std::ranges::any_of(fields_, [](NumberField& field) { return field.cancel(); });
 }
 
 bool Trial::route(const platform::WindowEventPayload& event) {
-    const auto hover = tree_.hovered();
-    const bool used = tree_.route(event);
-    dirty_ = dirty_ || used || hover != tree_.hovered() ||
-             std::holds_alternative<platform::FocusEvent>(event);
+    if (const auto* key = std::get_if<platform::KeyEvent>(&event);
+        key != nullptr && shortcut(*key)) {
+        dirty_ = true;
+        return true;
+    }
+    if (const auto* button = std::get_if<platform::MouseButtonEvent>(&event);
+        button != nullptr && button->pressed) {
+        const UiNodeId under = tree_.hovered();
+        if (!menu_.empty() && !inside(under, menu_ + "-menu") && !inside(under, "bar")) {
+            openMenu(""); // The click only closes the menu.
+            dirty_ = true;
+            return true;
+        }
+    }
+    if (std::holds_alternative<platform::FocusEvent>(event)) {
+        speed_ = {};
+        dirty_ = true;
+    }
+    bool used = tree_.route(event);
+    // Buttons and the wheel do not reach the camera through a panel; releases do, for a look that
+    // started over the scene.
+    const auto* button = std::get_if<platform::MouseButtonEvent>(&event);
+    used = used || (((button != nullptr && button->pressed) ||
+                     std::holds_alternative<platform::ScrollEvent>(event)) &&
+                    overPanel());
+    dirty_ = dirty_ || used;
     for (const auto& action : tree_.takeEvents()) {
         dirty_ = true;
-        if (action.kind == ui::UiEventKind::ValueChanged) {
-            if (action.id == "filter") {
-                filter(std::get<std::string>(action.value));
-            } else if (action.id == "exposure") {
-                offset_ = (std::get<float>(action.value) - 0.5F) * 8;
-                tree_.setText(tree_.find("ev"), std::format("EV100 offset      {:+.2f}", offset_));
+        for (std::size_t i = 0; i < fields_.size(); ++i) {
+            if (fields_[i].handle(action, speed_)) {
+                changed(static_cast<Field>(i));
             }
         }
-        if (action.kind != ui::UiEventKind::Activate) {
-            continue;
+        if (action.kind == ui::UiEventKind::Activate) {
+            activate(action.id);
+        } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "filter") {
+            query_ = std::get<std::string>(action.value);
+            filterRows();
+            tree_.setScroll(tree_.find("rows"), 0);
+        } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "exposure") {
+            setExposure((std::get<float>(action.value) - 0.5F) * 2.0F * kStops);
         }
-        if (action.id.starts_with("row-")) {
-            const auto key = std::string_view(action.id).substr(4);
-            std::uint64_t packed = 0;
-            const auto parsed = std::from_chars(key.data(), key.data() + key.size(), packed);
-            KAGAMI_ASSERT(parsed.ec == std::errc{} && parsed.ptr == key.data() + key.size(),
-                          "invalid editor row id");
-            select(runtime::entityFromPacked(packed));
-        } else if (action.id == "reset") {
-            offset_ = 0;
-            tree_.setValue(tree_.find("exposure"), 0.5F);
-            tree_.setText(tree_.find("ev"), "EV100 offset      +0.00");
-        } else if (action.id == "toggle") {
-            inspector_ = !inspector_;
-            tree_.setText(tree_.find("toggle"), inspector_ ? "Hide inspector" : "Show inspector");
-            tree_.setShown(tree_.find("inspector"), inspector_);
-        } else if (action.id == "clear") {
-            tree_.setText(tree_.find("filter"), "");
-            filter({});
-        }
-        menu_ = action.id == "view" && !menu_;
-        tree_.setShown(tree_.find("menu"), menu_);
     }
     return used;
 }
 
-bool Trial::layout(platform::ResizeEvent viewport) {
+bool Trial::layout(platform::ResizeEvent viewport, float seconds) {
     if (viewport.width != viewport_.width || viewport.height != viewport_.height ||
         viewport.scale != viewport_.scale) {
         viewport_ = viewport;
-        const auto width = static_cast<float>(viewport.width / viewport.scale);
-        const auto height = static_cast<float>(viewport.height / viewport.scale);
-        const float side = std::min(224.0F, width * 0.32F);
-        const float h = std::max(0.0F, height - 36);
-        tree_.setStyle(tree_.find("outliner"),
-                       {.padding = 10, .gap = 5, .absolute = ui::UiRect{0, 36, side, h}});
-        tree_.setStyle(
-            tree_.find("inspector"),
-            {.padding = 12, .gap = 4, .absolute = ui::UiRect{width - side, 36, side, h}});
-        dirty_ = true;
+        moved_ = true;
     }
-    if (!std::exchange(dirty_, false)) {
-        return false;
+    const bool moving = tree_.advance(seconds);
+    if (std::exchange(moved_, false)) {
+        dirty_ = false;
+        place();
+        return true;
     }
-    tree_.layout(viewport);
-    return true;
+    if (std::exchange(dirty_, false)) {
+        tree_.layout(viewport);
+        return true;
+    }
+    return moving;
 }
 } // namespace kagami::editor

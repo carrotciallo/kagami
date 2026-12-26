@@ -242,7 +242,7 @@ set_tests_properties(render_2d.line_break_conformance render_2d.grapheme_break_c
 
 # Retained UI is tested without a window or renderer.
 add_executable(kagami_ui_tests render_2d/ui_layout_test.cpp render_2d/ui_text_field_test.cpp
-    render_2d/ui_tree_test.cpp)
+    render_2d/ui_tree_test.cpp render_2d/ui_interaction_test.cpp)
 target_link_libraries(kagami_ui_tests PRIVATE kagami::render_2d doctest::doctest_with_main)
 target_compile_definitions(kagami_ui_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 kagami_configure_target(kagami_ui_tests)
@@ -473,8 +473,10 @@ if(TARGET kagami_diorama_assets)
     add_test(NAME apps.diorama COMMAND kagami_diorama_tests)
 endif()
 
-add_executable(kagami_editor_trial_tests apps/editor_trial_test.cpp ../apps/editor/trial.cpp)
-target_include_directories(kagami_editor_trial_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor")
+add_executable(kagami_editor_trial_tests apps/editor_trial_test.cpp ../apps/editor/trial.cpp
+    ../apps/editor/trial_panels.cpp ../apps/editor/widgets.cpp)
+target_include_directories(kagami_editor_trial_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
+    "${PROJECT_SOURCE_DIR}/apps/common")
 target_compile_definitions(kagami_editor_trial_tests PRIVATE
     KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
 target_link_libraries(kagami_editor_trial_tests PRIVATE kagami::runtime doctest::doctest_with_main)

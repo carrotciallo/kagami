@@ -47,6 +47,13 @@ public:
     /// A rounded rectangle, or only its border of `borderWidth` pixels inside the edge when that
     /// is positive.
     void rounded(const UiRect& rect, float radius, std::uint32_t color, float borderWidth = 0.0F);
+    /// The shadow of a rounded rectangle: its shape blurred over about `blur` pixels to each side.
+    void shadow(const UiRect& rect, float radius, float blur, std::uint32_t color);
+    /// A line with round ends, `width` pixels wide.
+    void line(float fromX, float fromY, float toX, float toY, float width, std::uint32_t color);
+    /// Everything added from now on, clip rectangles too, moves down by `offsetY` pixels and has
+    /// its alpha multiplied by `opacity`, quad by quad. clear() ends it.
+    void setGroup(float offsetY, float opacity);
     /// The part `uv` of a texture with Sampled usage in the shader-read layout, times `color`.
     void image(const UiRect& rect, rhi::TextureHandle texture, const UiRect& uv = {0, 0, 1, 1},
                std::uint32_t color = 0xFFFFFFFFU);
@@ -99,6 +106,8 @@ private:
     std::vector<Page> pages_;        ///< Parallel to the atlas pages.
     std::vector<Copy> copies_;       ///< Of the recorded frame's upload pass.
     std::uint32_t clip_ = 0;         ///< Index in clips_; entry 0 clips nothing.
+    float groupOffset_ = 0.0F;
+    float groupOpacity_ = 1.0F;
 };
 
 } // namespace kagami::render_2d
