@@ -125,6 +125,22 @@ int ScriptHost::luaSpawn(lua_State* state) {
     for (const Spawn& other : host.spawns_) {
         pending += loadOf(*other.prefab);
     }
+    if (std::ranges::any_of(host.writes_,
+                            [](const Write& w) { return w.component == kComponentId<Light>; })) {
+        for (const Entity entity : world.registry->entities()) {
+            const std::byte* light = host.current(entity, kComponentId<Light>);
+            if (light == nullptr) {
+                continue;
+            }
+            Light value;
+            std::memcpy(&value, light, sizeof(Light));
+            const auto* committed = world.registry->get<Light>(entity);
+            if (value.kind == LightKind::Sun &&
+                (committed == nullptr || committed->kind != LightKind::Sun)) {
+                ++pending.suns;
+            }
+        }
+    }
     // Validation and the limits walk over the world, and the commit creates the entities.
     charge(state, 1 + ((world.registry->slotCount() + pending.entities) / kEntitiesPerStep) +
                       spawn.prefab->size());

@@ -204,6 +204,9 @@ Result<void> validateLoaded(const Registry& registry) {
     if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
         return fog;
     }
+    if (auto environment = validateEnvironment(registry.resource<Environment>()); !environment) {
+        return environment;
+    }
     if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
         return camera;
     }
@@ -408,6 +411,19 @@ Result<void> validateFog(const Fog& fog) {
         return makeError(
             ErrorCode::InvalidArgument,
             "fog needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
+    }
+    return {};
+}
+
+Result<void> validateEnvironment(const Environment& environment) {
+    if (environment.mode != EnvironmentMode::Map) {
+        return {};
+    }
+    const bool valid = !environment.map.isNull() && std::isfinite(environment.strength) &&
+                       environment.strength > 0.0F && std::isfinite(environment.rotation);
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "an environment map needs a map, strength > 0 and a finite rotation");
     }
     return {};
 }

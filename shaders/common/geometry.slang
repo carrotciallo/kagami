@@ -291,9 +291,14 @@ Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
 }
 
 // Ray origin pushed off a surface along its geometric normal (Wächter & Binder, Ray Tracing
-// Gems ch. 6), robust in float32 at any camera-relative distance.
-float3 offsetRayOrigin(float3 p, float3 n)
+// Gems ch. 6), robust in float32 at any camera-relative distance. A ray hit at `p` passes the
+// Surface::vertexScale of its triangle, for a further kSelfHitUlps float32 ulps of that: hardware
+// triangle tests round at the scale of the vertices, not of the hit point, so a ray leaving a large
+// triangle can hit it again past the first offset. Rays from the gallery's 1 km floor did on NVIDIA
+// (#163). A G-buffer position is pulled back far enough already.
+float3 offsetRayOrigin(float3 p, float3 n, float vertexScale = 0.0)
 {
+    const float kSelfHitUlps = 16.0;
     const float origin = 1.0 / 32.0;
     const float floatScale = 1.0 / 65536.0;
     const float intScale = 256.0;
@@ -301,9 +306,10 @@ float3 offsetRayOrigin(float3 p, float3 n)
     float3 pi = float3(asfloat(asint(p.x) + (p.x < 0.0 ? -offset.x : offset.x)),
                        asfloat(asint(p.y) + (p.y < 0.0 ? -offset.y : offset.y)),
                        asfloat(asint(p.z) + (p.z < 0.0 ? -offset.z : offset.z)));
-    return float3(abs(p.x) < origin ? p.x + floatScale * n.x : pi.x,
-                  abs(p.y) < origin ? p.y + floatScale * n.y : pi.y,
-                  abs(p.z) < origin ? p.z + floatScale * n.z : pi.z);
+    float3 moved = float3(abs(p.x) < origin ? p.x + floatScale * n.x : pi.x,
+                          abs(p.y) < origin ? p.y + floatScale * n.y : pi.y,
+                          abs(p.z) < origin ? p.z + floatScale * n.z : pi.z);
+    return moved + n * (vertexScale * kSelfHitUlps / 8388608.0);
 }
 
 // The ray from `origin` to where one along `direction` from `p` ends after `distance`: direction in xyz,
@@ -321,13 +327,8 @@ float4 rayToEnd(float3 origin, float3 p, float3 direction, float distance)
     return float4(path / max(pathLength, 1e-12), pathLength);
 }
 
-// offsetRayOrigin from `s`, pushed a further kSelfHitUlps float32 ulps of the triangle's largest
-// vertex coordinate along `n`. Hardware triangle tests round at the scale of the vertices, not of
-// the hit point, so a ray leaving a large triangle can hit it again past the offset above: shadow
-// rays from the gallery's 1 km floor did on NVIDIA (#163). The real-time path's G-buffer pullback
-// already covers this.
+// The origin of a ray that leaves the ray hit `s` along `n`.
 float3 leaveSurface(Surface s, float3 n)
 {
-    const float kSelfHitUlps = 16.0;
-    return offsetRayOrigin(s.position, n) + n * (s.vertexScale * kSelfHitUlps / 8388608.0);
+    return offsetRayOrigin(s.position, n, s.vertexScale);
 }

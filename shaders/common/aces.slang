@@ -21,12 +21,16 @@ static const float kAcesCompressionThreshold = 0.75;
 float acesWrapTo360(float hue)
 {
     float y = fmod(hue, 360.0);
-    return y < 0.0 ? y + 360.0 : y;
+    if (y < 0.0)
+    {
+        y += 360.0;
+    }
+    return (y >= 0.0 && y < 360.0) ? y : 0.0;
 }
 
 int acesHuePosition(float hue, int tableSize)
 {
-    return int(acesWrapTo360(hue) / kAcesTableHues * float(tableSize));
+    return clamp(int(acesWrapTo360(hue) / kAcesTableHues * float(tableSize)), 0, tableSize - 1);
 }
 
 float acesCompressFwd(float v)
@@ -58,7 +62,7 @@ float3 acesRgbToJMh(float3 rgb, AcesParams* p)
         return float3(0.0);
     }
     float j = kAcesJScale * pow(aab.x, p.inputCz);
-    float hue = acesWrapTo360(degrees(atan2(aab.z, aab.y)));
+    float hue = (aab.y == 0.0 && aab.z == 0.0) ? 0.0 : acesWrapTo360(degrees(atan2(aab.z, aab.y)));
     return float3(j, sqrt(aab.y * aab.y + aab.z * aab.z), hue);
 }
 
@@ -195,7 +199,7 @@ float2 acesCusp(float hue, AcesParams* p)
 
 float acesUpperHullGammaInv(float hue, AcesParams* p)
 {
-    int i = kAcesBaseIndex + acesHuePosition(hue, int(kAcesTableSize));
+    int i = min(kAcesBaseIndex + acesHuePosition(hue, int(kAcesTableSize)), int(kAcesTableSize) - 1);
     int lo = max(kAcesBaseIndex, i + p.hueSearchLower);
     int hi = min(kAcesBaseIndex + kAcesUniformSize, i + p.hueSearchUpper);
     while (lo + 1 < hi)

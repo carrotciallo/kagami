@@ -12,7 +12,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
@@ -158,7 +158,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
             float3 direct = float3(0.0);
             for (uint k = 0; k < samples; ++k)
             {
-                direct += vertexDirect(frame, x, random, true);
+                direct += vertexDirect(frame, x, random, continuationSpecularShare(x));
             }
             float jitter = lookupJitter(frame, id.xy, r, x, lobeSpread);
             radiance += direct / float(samples) + vertexIndirect(frame, x, kSpecTextureLod, jitter, random, true);

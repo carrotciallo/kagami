@@ -104,6 +104,7 @@ struct TextureRecord {
     Format format = Format::Undefined;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    std::uint32_t depth = 1;
     std::uint32_t mipLevels = 1;
     bool volume = false; ///< 3D: slots come from the 3D allocators.
     VkImageLayout presentLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; ///< Of TextureLayout::Present.

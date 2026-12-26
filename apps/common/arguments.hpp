@@ -77,4 +77,14 @@ template <typename T>
     return std::nullopt;
 }
 
+[[nodiscard]] inline std::optional<renderer::DrtLook> parseLook(std::string_view text) {
+    if (text == "aces") {
+        return renderer::DrtLook::Aces;
+    }
+    if (text == "agx") {
+        return renderer::DrtLook::Agx;
+    }
+    return std::nullopt;
+}
+
 } // namespace kagami::app

@@ -149,7 +149,7 @@ Each module under `engine/<module>/` MUST separate public headers from private i
    - Flat control flow: early returns; validate external input once at the module boundary (`std::expected`), then trust typed data. Broken invariants use `KAGAMI_ASSERT`, not defensive `if` branches.
    - Model states as `std::variant` or `enum class` with exhaustive `std::visit` / `switch`; no `default:` in enum switches, so `-Wswitch` flags new enumerators.
    - No `NOLINT`, `#pragma ... diagnostic ignored`, `reinterpret_cast` or C-style casts without an inline reason.
-   - File size: hand-written sources aim for ≤ 500 lines. An edit that pushes a file past 800 splits it along a natural boundary in the same change, or states why not. Existing oversized files (e.g. `engine/renderer/src/renderer_impl.hpp`) are flagged, not split unprompted. Generated code and test data are exempt.
+   - File size: hand-written sources aim for ≤ 500 lines. An edit that pushes a file past 800 splits it along a natural boundary in the same change, or states why not. Existing oversized files (e.g. `tests/platform/wayland_color_test.cpp`) are flagged, not split unprompted. Generated code and test data are exempt.
    - Once a change works, do one cleanup pass over its diff: dead branches, unused parameters, single-use helpers.
 
 ---

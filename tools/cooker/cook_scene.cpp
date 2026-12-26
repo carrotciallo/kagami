@@ -21,6 +21,9 @@ Result<std::vector<Guid>> sceneDependencies(const runtime::Registry& scene, yyjs
     if (const Guid& music = scene.resource<runtime::Music>().asset; !music.isNull()) {
         out.push_back(music);
     }
+    if (const Guid& map = scene.resource<runtime::Environment>().map; !map.isNull()) {
+        out.push_back(map);
+    }
 
     yyjson_val const* preload = yyjson_obj_get(meta, "preload");
     if (preload != nullptr && !yyjson_is_arr(preload)) {

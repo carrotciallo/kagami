@@ -90,6 +90,9 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
                                                         FrameSlot& slot) {
     const Readback flags = target.readbacks;
     const ReadbackLayout layout = readbackLayout(nativeExtent, flags, target.encoding);
+    if (layout.size == 0) {
+        return layout;
+    }
     if (slot.readbackCapacity < layout.size) {
         auto buffer = device->createBuffer(
             rhi::BufferDesc{.size = layout.size,
@@ -194,8 +197,10 @@ Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::
 }
 
 void Renderer::Impl::declareDenoiserReadback() {
-    ids.denoiserReadback =
-        graph.importBuffer(denoiserReadback, rg::ImportDesc{.name = "denoiser_readback"});
+    ids.denoiserReadback = graph.importBuffer(
+        denoiserReadback,
+        rg::ImportDesc{.state = rg::ResourceState{.access = rg::Access::TransferDst},
+                       .name = "denoiser_readback"});
     // Callbacks resolve graph ids by resource, not by version.
     auto pass = graph.addPass("dn_readback", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
         const std::uint64_t pixels = std::uint64_t{nativeExtent.width} * nativeExtent.height;
@@ -235,11 +240,20 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
     if (!readback.valid) {
         return makeError(ErrorCode::NotFound, "no frame requested readbacks");
     }
-    if (auto r = device->wait(readback.done); !r) {
-        return std::unexpected(r.error());
+    if (readback.done.value != 0) {
+        if (auto r = device->wait(readback.done); !r) {
+            return std::unexpected(r.error());
+        }
+    }
+    if (readback.denoiserDone.value != 0) {
+        if (auto r = device->wait(readback.denoiserDone); !r) {
+            return std::unexpected(r.error());
+        }
     }
     const ReadbackRequest& req = readback;
-    const std::span<const std::byte> bytes = device->mappedBytes(slots[req.slot].readback);
+    const std::span<const std::byte> bytes = req.layout.size > 0
+                                                 ? device->mappedBytes(slots[req.slot].readback)
+                                                 : std::span<const std::byte>{};
     const std::size_t pixels = std::size_t{req.extent.width} * req.extent.height;
     FrameReadback result;
     result.width = req.extent.width;

@@ -136,13 +136,17 @@ Result<Navmesh> Navmesh::create(const Settings& settings, std::span<const Tile> 
     }
     std::size_t next = 0;
     for (const Tile& tile : tiles) {
+        if (!plausible(tile)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("navigation tile ({}, {}) is damaged", tile.x, tile.z));
+        }
         // Detour takes bytes, whose first ones are its header.
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         auto* data = reinterpret_cast<unsigned char*>(&impl->data[next]);
         next += blocks(tile.data.size());
         std::memcpy(data, tile.data.data(), tile.data.size());
-        if (!plausible(tile) || dtStatusFailed(impl->mesh->addTile(
-                                    data, static_cast<int>(tile.data.size()), 0, 0, nullptr))) {
+        if (dtStatusFailed(
+                impl->mesh->addTile(data, static_cast<int>(tile.data.size()), 0, 0, nullptr))) {
             return makeError(ErrorCode::InvalidArgument,
                              std::format("navigation tile ({}, {}) is damaged", tile.x, tile.z));
         }
@@ -172,8 +176,11 @@ std::optional<Path> Navmesh::findPath(const Vec3d& from, const Vec3d& to) const 
                                        &goal.point.x, &end.x, nullptr);
     }
     int corners = 0;
-    impl.query->findStraightPath(&start.point.x, &end.x, impl.path.data(), polygons,
-                                 &impl.corners.front().x, nullptr, nullptr, &corners, kMaxPolygons);
+    if (dtStatusFailed(impl.query->findStraightPath(&start.point.x, &end.x, impl.path.data(),
+                                                    polygons, &impl.corners.front().x, nullptr,
+                                                    nullptr, &corners, kMaxPolygons))) {
+        return std::nullopt;
+    }
     const auto world = [&impl](const Vec3& point) {
         return impl.settings.min + Vec3d{point.x, point.y, point.z};
     };

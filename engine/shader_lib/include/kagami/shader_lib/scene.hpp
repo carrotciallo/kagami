@@ -50,6 +50,10 @@ inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;
 /// InstanceRecord::flags: the transform differs from the previous frame's. Rays that meet the
 /// instance mark the pixel's lighting as changing (SignalSlots::emission w).
 inline constexpr std::uint32_t kInstanceMoving = 1U << 1U;
+/// Cells of an environment map's sampling table around +Y.
+inline constexpr std::uint32_t kEnvironmentTableWidth = 512U;
+/// Cells of an environment map's sampling table from the zenith to the nadir, equal in angle.
+inline constexpr std::uint32_t kEnvironmentTableHeight = 256U;
 /// FrameConstants::flags
 inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
@@ -716,7 +720,7 @@ struct FrameConstants {
     DeviceAddress meshEmitters; ///< One alias table per emissive mesh over its LOD0 triangles, weighted by object-space area; null without one.
     DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     DeviceAddress decals; ///< DecalRecord[decalCount], applied in list order (later on top).
-    Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
+    Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits; with an environmentMap, the nits of the image's unit.
     float exposure; ///< 1 / (1.2 * 2^EV100).
     float exposureRatio; ///< exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (denoiser, translucent, fog) to this frame's exposure.
     UInt2 extent; ///< Internal (render) extent: every internal target and dispatch (docs/rendering.md §7).
@@ -766,11 +770,13 @@ struct FrameConstants {
     std::uint32_t mirrorCount; ///< At most kMaxMirrors.
     std::uint32_t mirrorLightCount; ///< At most kMaxMirrorLights.
     std::uint32_t formerMirrorLightCount; ///< Mirror lights of the previous frame, for the marks of the denoiser; 0 while no mirror and no light changes.
-    std::uint32_t padding2;
+    std::uint32_t environmentMap; ///< gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4).
+    std::uint32_t environmentTable; ///< With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels.
+    float environmentRotation; ///< With an environmentMap: its rotation about +Y, radians.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 664 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 672 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -838,7 +844,9 @@ static_assert(offsetof(FrameConstants, mirrorLights) == 640);
 static_assert(offsetof(FrameConstants, mirrorCount) == 648);
 static_assert(offsetof(FrameConstants, mirrorLightCount) == 652);
 static_assert(offsetof(FrameConstants, formerMirrorLightCount) == 656);
-static_assert(offsetof(FrameConstants, padding2) == 660);
+static_assert(offsetof(FrameConstants, environmentMap) == 660);
+static_assert(offsetof(FrameConstants, environmentTable) == 664);
+static_assert(offsetof(FrameConstants, environmentRotation) == 668);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1159,7 +1167,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 68> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 70> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1227,9 +1235,11 @@ inline constexpr std::array<reflect::FieldInfo, 68> kFrameConstantsFields{{
     {.name = "mirrorCount", .kind = reflect::FieldKind::UInt32, .offset = 648, .size = 4, .count = 0},
     {.name = "mirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 652, .size = 4, .count = 0},
     {.name = "formerMirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 656, .size = 4, .count = 0},
-    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 660, .size = 4, .count = 0},
+    {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 660, .size = 4, .count = 0},
+    {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 664, .size = 4, .count = 0},
+    {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 668, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 664, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 672, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

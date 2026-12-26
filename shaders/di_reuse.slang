@@ -15,8 +15,8 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
-import "common/atmosphere.slang";
 import "common/bsdf.slang";
+import "common/environment.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
@@ -209,8 +209,9 @@ void shadeSky(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random ran
     {
         DiSample s = noSample();
         s.light = kDiLightSky;
-        s.point = sampleSkyDirection(frame.sky, random.next2());
-        float pdf = skyDirectionPdf(frame.sky, s.point);
+        SkySample sky = sampleSky(frame, random.next2());
+        s.point = sky.direction;
+        float pdf = sky.pdf;
         float target = targetPdf(frame, s, r);
         stream.add(s, pdf > 0.0 ? target / (float(kDiSkyCandidates) * pdf) : 0.0, target, 0.0, random.next());
     }

@@ -73,6 +73,19 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         desc->camera = (*viewCameras_)[0];
         desc->previousCamera = (*viewCameras_)[1];
     }
+    std::vector<renderer::LightDesc> lights;
+    if (viewSun_) {
+        lights.assign(desc->lights.begin(), desc->lights.end());
+        const auto sun = std::ranges::find_if(lights, &renderer::LightDesc::sun);
+        if (sun == lights.end()) {
+            return makeError(ErrorCode::NotFound, "the world has no Sun light to replace");
+        }
+        sun->placement.rotation = viewSun_->rotation;
+        sun->intensity = viewSun_->intensity;
+        sun->color = viewSun_->color;
+        sun->angularRadius = viewSun_->angularRadius;
+        desc->lights = lights;
+    }
     desc->accumulation = accumulation;
     desc->bloom = bloom_;
     desc->flare = flare_;
@@ -258,6 +271,9 @@ ToolOutput Session::capture(const ToolCall& call) {
 }
 
 ToolOutput Session::pick(const ToolCall& call) {
+    if (extent_.width == 0 || extent_.height == 0) {
+        return toolError("view extent is zero");
+    }
     const double u = json::requireNumber(call.args, "u");
     const double v = json::requireNumber(call.args, "v");
     const auto pixel = [](double t, std::uint32_t size) {

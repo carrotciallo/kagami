@@ -3,6 +3,7 @@
 
 #include "cook_audio.hpp"
 #include "cook_collision.hpp"
+#include "cook_environment.hpp"
 #include "cook_font_set.hpp"
 #include "cook_ies.hpp"
 #include "cook_model.hpp"
@@ -140,10 +141,26 @@ resolve(const CookOptions& options, const std::filesystem::path& metaDir, std::s
     if (role == "data") {
         return TextureRole::Data;
     }
-    if (role == "hdr") {
+    if (role == "hdr" || role == "environment") {
         return TextureRole::Hdr;
     }
     return makeError(ErrorCode::InvalidArgument, std::format("unknown texture role '{}'", role));
+}
+
+/// The table that light sampling reads, and the image as its sub-asset.
+[[nodiscard]] Result<void> cookEnvironmentMap(Output& out, const Source& source, JobSystem* jobs) {
+    auto map = cookEnvironment(source.bytes, jobs);
+    if (!map) {
+        return std::unexpected(map.error());
+    }
+    map->environment.image = deriveGuid(source.guid, "image");
+    return out
+        .add(map->environment.image, "image", AssetType::Texture, runtime::writeKtx2(map->image))
+        .and_then([&] {
+            return out.add(source.guid, {}, AssetType::Environment,
+                           runtime::writeCookedEnvironment(map->environment),
+                           {map->environment.image});
+        });
 }
 
 [[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
@@ -316,6 +333,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
                   .name = std::move(stem),
                   .path = std::move(*path),
                   .role = *role,
+                  .environment = roleName == "environment",
                   .bytes = std::move(*bytes),
                   .meta = std::move(*meta),
                   .key = hash128(keyed.view())};
@@ -340,6 +358,10 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
         cooked = cookScene(out, source);
         break;
     case SourceKind::Texture: {
+        if (source.environment) {
+            cooked = cookEnvironmentMap(out, source, options.jobs);
+            break;
+        }
         auto texture = cookTexture(source.bytes, source.role, options.jobs);
         cooked = texture
                      ? out.add(source.guid, {}, AssetType::Texture, runtime::writeKtx2(*texture))

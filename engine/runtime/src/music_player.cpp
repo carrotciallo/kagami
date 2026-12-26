@@ -131,11 +131,20 @@ void MusicPlayer::follow(audio::Mixer& mixer, Piece& piece, float gain) {
 
 void MusicPlayer::update(audio::Mixer& mixer, SoundBank& bank, const AssetLibrary& assets,
                          const Music& music, const Frame& frame) {
+    if (fresh_ && leaving_) {
+        stop(mixer, *leaving_);
+        leaving_.reset();
+    }
     if (current_ && (current_->asset != music.asset || current_->startTick != music.startTick)) {
-        if (leaving_) {
-            stop(mixer, *leaving_);
+        if (fresh_) {
+            stop(mixer, *current_);
+            current_.reset();
+        } else {
+            if (leaving_) {
+                stop(mixer, *leaving_);
+            }
+            leaving_ = std::exchange(current_, std::nullopt);
         }
-        leaving_ = std::exchange(current_, std::nullopt);
     }
     if (!current_ && !music.asset.isNull()) {
         current_ = load(bank, assets, music);

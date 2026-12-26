@@ -138,19 +138,12 @@ constexpr float kMaxPanRate = 6.2831853F;
         options.upscaler = upscaler.value_or(renderer::Upscaler::Taau);
         return upscaler.has_value();
     }
-    using renderer::DrtLook;
-    using renderer::DrtPreset;
     if (arg == "--look") {
-        constexpr std::array<std::pair<std::string_view, DrtLook>, 2> kLooks{
-            {{"aces", DrtLook::Aces}, {"agx", DrtLook::Agx}}};
-        for (const auto& [name, look] : kLooks) {
-            if (name == value) {
-                options.look = look;
-                return true;
-            }
-        }
-        return false;
+        const auto look = app::parseLook(value);
+        options.look = look.value_or(renderer::DrtLook::Aces);
+        return look.has_value();
     }
+    using renderer::DrtPreset;
     if (arg == "--drt") {
         constexpr std::array<std::pair<std::string_view, DrtPreset>, 6> kPresets{
             {{"hdr500", DrtPreset::Hdr500},
@@ -197,6 +190,11 @@ constexpr float kMaxPanRate = 6.2831853F;
     return options;
 }
 
+[[nodiscard]] std::optional<double> parseFiniteDouble(std::string_view text) {
+    const auto value = app::parseNumber<double>(text);
+    return value && std::isfinite(*value) ? value : std::nullopt;
+}
+
 } // namespace
 
 Result<Options> parseOptions(std::span<const char* const> args) {
@@ -218,7 +216,7 @@ Result<Options> parseOptions(std::span<const char* const> args) {
             valid = n.has_value();
             options.frames = n.value_or(0);
         } else if (arg == "--origin-km") {
-            const auto km = app::parseNumber<double>(next);
+            const auto km = parseFiniteDouble(next);
             valid = km.has_value();
             options.originKm = km.value_or(0.0);
         } else if (arg == "--validation") {

@@ -73,7 +73,7 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
             {
                 return 0.0;
             }
-            origin = offsetRayOrigin(s.position, -s.geometricNormal);
+            origin = leaveSurface(s, -s.geometricNormal);
             distance -= hit.distance;
         }
     }
@@ -355,7 +355,8 @@ static const float kMaxFootprintAlpha2 = 0.18;
 // pixel has |change|^2 / (2 pi) (Tokuyoshi and Kaplanyan 2019).
 float3 keySpecular(FrameConstants* frame, ToonRecord t, ToonInputs i, MaterialSample m, float lightRadius)
 {
-    if (t.model == kToonHair || t.specularStrength == 0.0)
+    if (t.model == kToonHair || t.specularStrength == 0.0 ||
+        dot(i.normal, i.l) <= kBsdfMinCos || dot(m.normal, i.v) <= kBsdfMinCos)
     {
         return float3(0.0);
     }

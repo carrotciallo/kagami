@@ -306,21 +306,7 @@ float3 sampleSkyDirection(SkyRecord* sky, float2 u)
     return sphericalDirection(skyImportanceAngles(float2(texel) + saturate(u)));
 }
 
-// --- Frame environment ---------------------------------------------------------------------------
-
-// Environment radiance (Rec.2020 nits) towards `d` without sun disks: the atmosphere, or the
-// uniform environment.
-float3 environmentRadiance(FrameConstants* frame, float3 d)
-{
-    return (frame.flags & kFrameAtmosphere) != 0 ? atmosphereRadiance(frame.sky, d) : frame.environment;
-}
-
-// Solid-angle pdf with which light selection (common/emitters.slang) produces the sky direction
-// `d`, selection included; 0 when the sky has no NEE.
-float skyHitPdf(FrameConstants* frame, float3 d)
-{
-    return frame.skyProbability > 0.0 ? frame.skyProbability * skyDirectionPdf(frame.sky, d) : 0.0;
-}
+// --- Aerial perspective --------------------------------------------------------------------------
 
 // Aerial perspective (§4.4) between the camera and a surface `distance` meters away at screen
 // position `uv`: the surface radiance times the transmittance, plus the in-scattered light.

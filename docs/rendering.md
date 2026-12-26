@@ -574,8 +574,18 @@ solid-angle pdf divides by the `sin θ` Jacobian. Samples are warped hierarchica
 chain. The ground below the horizon is an opaque albedo plane and is not sampled;
 rays that miss the scene bring its light (§5.2).
 
-`Environment` becomes `{ mode: Uniform | Atmosphere, radiance, atmosphere }`. Uniform mode stays
-for the furnace tests. Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
+**Environment map**: `Environment.mode` is `Uniform`, `Atmosphere` or `Map`; Uniform mode stays for the
+furnace tests. A map is an equirectangular image (`map`, linear Rec.709 in the file) times `strength`.
+Its center is +X, +Z is a quarter of its width to the right, and `rotation` turns it about +Y; a
+Blender world with the same image looks alike once its axes are converted (`+Z` up to `+Y` up). Light
+selection treats it as the sky: an alias table over 512×256 cells of equal angle, weighted by mean
+luminance times solid angle, picks a cell and a uniform direction in it, so its pdf is constant per
+cell. The mean takes in one texel around the cell, which keeps the pdf above zero wherever the
+filtered image is. Unlike the atmosphere, the samples cover the whole sphere. A map has no sun disk, no
+aerial perspective, and no shadow of its own beyond what the sky's rays bring; the sun of a scene that
+needs a sharp shadow is a light.
+
+Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
 sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
@@ -635,6 +645,19 @@ sky pixels already include it.
   at 95 % a frame. It was the "+10 left of the shaft" and the bright creases. Decomposed against
   `reference_pt` (camera-segment scattering only, sun NEE only), the camera column left of the
   shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
+  A moving camera reads the history between the cell centers, and the same mixing came back, a little
+  more on every frame (2026-12-26). So the sign of `w` in the camera source marks the cells behind every
+  surface of their column, and a cell carries on only the taps on the side of the nearest one. Fog
+  gallery, camera strafing at 1 m/s, SDR RMSE of 16×16 block means against Converge:
+
+  | Frames in motion | 15 | 30 | 45 | 60 | 75 | 105 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | density 0.02, trilinear | 1.79 | 2.24 | 2.30 | 2.54 | 2.64 | 2.81 |
+  | density 0.02, one side | 1.80 | 2.29 | 2.02 | 1.92 | 1.81 | 1.71 |
+  | density 0.12, trilinear | 3.17 | 4.25 | 3.61 | 4.25 | 4.78 | 5.77 |
+  | density 0.12, one side | 3.26 | 4.52 | 2.96 | 2.60 | 2.57 | 2.67 |
+
+  Cubic weights on top gained at most 0.2 more and are left out. A still camera is unchanged.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -1120,10 +1143,23 @@ only further bounces from the cache.
 - Emissive triangles along specular continuations (#168): in `spec_trace` and `gi_trace`, a
   continuation ray that samples a vertex's specular lobes adds the emission of the emissive
   triangle it hits, and that vertex's NEE weights the specular part of its triangle samples by the
-  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights, the
-  sky and diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
+  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights and
+  diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
   almost never lands in a 0.15-roughness floor's lobe, so the floor a mirror sphere reflects in
   `gallery_night` stayed black in Temporal.
+- The sky, the atmosphere or an environment map, takes the same weights where such a ray misses
+  (2026-12-26, `reflectedEmitters`). No sky
+  sample lands in the lobe of a mirror, so paths that met one lost the sky it reflects: the shade in
+  front of a mirror wall had 68 % of its light, and has 100 % now ("a mirror sends the sky into its
+  shade"), and metal balls were black in each other's reflections. `cache_update`, `fog_inject` and the
+  particles collect both kinds of emitters too. SDR RMSE of 16×16 block means against 1024-frame
+  Converge, at 64 frames: `gallery_metals` 2.29 → 1.11, `gallery_animation` 5.25 → 2.51,
+  `gallery_sunset` 1.00 → 0.82, `gallery_night` 4.17 → 4.13. The first vertex seen through or by a
+  translucent surface keeps its RIS sample at weight 1 and collects none. The sun stays with NEE: its
+  reflection by a mirror is a caustic, which Temporal leaves out (#317).
+- In `gallery_animation` the shade in front of the mirror still has 0.83 of its light while the foxes
+  move, against 0.99 with still ones. Without antilag it was a tenth brighter (measured before this
+  change), so its clamp of short, noisy histories is most of the gap.
 
 **Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
 history reset started dark, while the cache's unbounded fixed point eventually passed the
@@ -3245,10 +3281,13 @@ not fail on these. They stay open as issues:
 - #184, resolved by the three-signal denoiser (measured 2026-12-23): short bright dashes along
   Mirror-0's ceiling–wall creases. A smooth +1.5 % offset remains on the crease rows.
 - #219: the mottling on the anisotropic spheres (view 6) and the blotches at mirror hits
-  (`gallery_sunset`) are gone. Mirror hits still read darker than Converge near the floor contact
-  (57 against 66 SDR).
+  (`gallery_sunset`) are gone. Mirror hits near the floor contact read up to 9 SDR levels under
+  Converge because the paths lost the sky that mirrors reflect; since 2026-12-26 they are within 1.4 (§5.1).
 - #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
   These belong to Phase 10a hardware parity.
+  Rays that left a ray hit on a large triangle could meet it again on NVIDIA: a mirror showed the 1 km
+  floor of the outdoor views with 88 % of its sunlight, in stripes. Such rays now start past the
+  rounding of the triangle's vertices in real time too (`offsetRayOrigin`, 2026-12-26).
 - HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
   but not by the VLM gate. Physical HDR sign-off is in Phase 11.
 

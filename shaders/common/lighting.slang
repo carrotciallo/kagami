@@ -22,15 +22,17 @@ static const float kNeeRouletteExposed = 0.05;
 
 // One NEE sample (§4.1) of the light `lobes` reflect towards `v` at a secondary path vertex `p`:
 // one selection sample over every emitter, the full BSDF and one shadow ray. The sample has weight
-// 1, except on emissive triangles with `specularShare` > 0: a continuation ray that samples the
-// specular lobes with that probability collects those too, so their specular part takes the power
-// heuristic. `geometric` is the geometric normal on the viewer's side, used to offset the shadow
-// ray; light from behind it reaches only a diffuse transmitter (§3.1). The sample is drawn from `mix`
-// and teaches its `cell` (common/light_mix.slang; kNoMixCell: none). `mirrorSide`: the light a flat mirror
-// reflects of the directional lights is left to the NEE of the vertex before (common/mirror_lights.slang).
-float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float3 geometric, float3 n, float3 v,
-                    BsdfLobes lobes, inout Random random, bool interfaceOnly = false, float specularShare = 0.0,
-                    bool mirrorSide = false)
+// 1, except on the sky and emissive triangles with `specularShare` > 0: a continuation ray that
+// samples the specular lobes with that probability collects those too, so their specular part takes
+// the power heuristic. `geometric` is the geometric normal on the viewer's side; with `vertexScale`
+// it offsets the shadow ray (offsetRayOrigin). Light from behind it reaches only a diffuse
+// transmitter (§3.1).
+// The sample is drawn from `mix` and teaches its `cell` (common/light_mix.slang; kNoMixCell: none).
+// `mirrorSide`: the light a flat mirror reflects of the directional lights is left to the NEE of the
+// vertex before (common/mirror_lights.slang).
+float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float vertexScale, float3 geometric,
+                    float3 n, float3 v, BsdfLobes lobes, inout Random random, bool interfaceOnly = false,
+                    float specularShare = 0.0, bool mirrorSide = false)
 {
     uint kind;
     float pick = random.next();
@@ -45,15 +47,15 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     }
     BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
     float specularWeight = 1.0;
-    if (kind == kEmitterTriangle && specularShare > 0.0 && !behind)
+    if ((kind == kEmitterTriangle || kind == kEmitterSky) && specularShare > 0.0 && !behind)
     {
-        // The continuation's specular ray samples the same triangles (vertexIndirect): MIS.
+        // The continuation's specular ray samples the same emitters (vertexIndirect): MIS.
         BsdfLobes b = widenedSpecular(lobes);
         float pdf = specularShare * specularLobePdf(b, specularLobePicks(b, dot(n, v)), n, v, ls.direction);
         specularWeight = pdf > 0.0 ? powerHeuristic(ls.pdf, pdf) : 1.0;
     }
     float3 contribution = (f.diffuse + f.specular * specularWeight) * ls.value;
-    float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
+    float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric, vertexScale);
     float4 ray = rayToEnd(origin, p, ls.direction, ls.distance);
     float unshadowed = luminance(contribution);
     if (!(unshadowed > 0.0))

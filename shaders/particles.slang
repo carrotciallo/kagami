@@ -86,7 +86,8 @@ float3 indirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
     {
         return missRadiance(frame, direction);
     }
-    return vertexDirect(frame, y, random) + vertexIndirect(frame, y, 0.0, 0.0, random);
+    return vertexDirect(frame, y, random, continuationSpecularShare(y)) +
+           vertexIndirect(frame, y, 0.0, 0.0, random, true);
 }
 
 float3 particleLight(FrameConstants* frame, float3 p, float3 n, uint index)
