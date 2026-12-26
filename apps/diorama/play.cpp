@@ -21,8 +21,6 @@
 namespace kagami::diorama {
 namespace {
 
-/// Seconds of loading per frame behind the loading screen.
-constexpr double kLoadPerFrame = 0.008;
 constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 
 [[nodiscard]] Result<void> openSwapchain(Game& game) {
@@ -215,7 +213,7 @@ void noteWindowSize(Game& game, const platform::ResizeEvent& size) {
 /// Loads the level that was asked for, and shows the loading screen until it and the pipelines are
 /// there. The first start builds the pipelines, which takes seconds.
 [[nodiscard]] Result<void> load(Game& game) {
-    if ((!game.physicsStop.stopped() || game.arrival) && updateLevel(game, kLoadPerFrame)) {
+    if ((!game.physicsStop.stopped() || game.arrival) && updateLevel(game, app::kLoadPerFrame)) {
         arrive(game);
     }
     game.progress = game.levels.progress();

@@ -8,12 +8,18 @@
 #include <kagami/runtime/frame_builder.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <utility>
 
 namespace kagami::app {
+
+/// Seconds of loading per frame behind the loading screen.
+inline constexpr double kLoadPerFrame = 0.008;
+/// Without a window nobody waits.
+inline constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
 
 /// Changes the level when a script asks for it (docs/gameplay.md §5): the world stands still while
 /// the assets load.
