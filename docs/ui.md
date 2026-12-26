@@ -403,6 +403,13 @@ application does so yet; the tests do.
 - **`sim_step`** applies pending UI input before each tick and refreshes the bindings afterwards, since
   its host runs no input clock. The first failure of a UI script or binding comes back as `ui_error`.
 
+### 6.7 Editor trial (Phase 12, ED0a)
+
+The first trial will place a menu, an outliner and an inspector over Mirror-0 using the retained
+tree and the existing linear-light composite. Check Chinese preedit, candidate placement and commit
+in a field, paper white on an HDR10 display and quad reuse while idle. The owner reviews the look
+and interaction before ED0b starts. See [RFC 0006 §5.2](rfc/0006-editor.md#52-trial-first-ed0a).
+
 ## 7. Dear ImGui Debug Overlay
 
 Phase 12 replaces this overlay with components of the retained UI and removes Dear ImGui ([RFC 0006 §5.3](./rfc/0006-editor.md#53-dear-imgui-leaves)). Until then this section holds.

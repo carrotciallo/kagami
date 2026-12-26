@@ -178,7 +178,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 | **Engine v1 Core (Phases 0–10c)** | Foundation, Core/Platform, Vulkan 1.4 RHI, Render Graph, Mirror-0, Schema/ECS/Cooker, Jolt Physics & Replay, MCP v1 & Luau, Full RT Lighting/Denoise/TAAU/HDR, Culling/Cluster LOD/Streaming, Text & UI, Physics Completion, Animation & GPU Skinning, Audio & RT Acoustics, Gameplay Foundations & `kagami_diorama`, Vendor Adapters & Windows Parity, Standalone Shipping Export, Lighting & Denoising in Motion | **Complete** |
 | **Post-10c Engine Extensions** | Orthographic camera ([docs/orthographic.md](./docs/orthographic.md)), stylized toon shading core (S1/S2/S2b/S5/S7 of [RFC 0003](./docs/rfc/0003-stylized-lighting.md)), importance-sampled environment maps, local fog volumes, directional light over flat mirrors ([docs/rendering.md §4.7](./docs/rendering.md#47-directional-light-over-flat-mirrors)), Blender camera track export & linear EXR sequence output | **Complete** |
 | **Phase 11 — Showcase Game** | *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes (separate repository) | **In progress** |
-| **Phase 12 — Kagami Editor** | Complete game editor built on Kagami's own retained UI and transaction model ([RFC 0006](./docs/rfc/0006-editor.md)) | **Proposed** |
+| **Phase 12 — Kagami Editor** | Mirror-0 trial of the outliner, inspector and menu using Kagami’s retained UI ([RFC 0006](./docs/rfc/0006-editor.md)) | **Planned · ED0a first** |
 | **Deferred / Optional** | Engine v2 (Pure 2D, HD-2D sprites, Box2D v3), NVIDIA `VK_NV_low_latency2` & DLSS-FG (awaiting display-attached NVIDIA GPU), Tier 2 GPU simulation, Research Tracks ([RFC 0005](./docs/rfc/0005-neural-denoising.md)) | **Deferred** |
 
 ### Hardware & Platform Verification Matrix
@@ -268,7 +268,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 - [docs/rfc/0003-stylized-lighting.md](./docs/rfc/0003-stylized-lighting.md) — Stylized lighting on the ray-traced path (accepted)
 - [docs/rfc/0004-showcase-game.md](./docs/rfc/0004-showcase-game.md) — Showcase game *Prism Atelier* & Phase 9c gameplay foundations (accepted)
 - [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Learned denoiser research track (draft)
-- [docs/rfc/0006-editor.md](./docs/rfc/0006-editor.md) — Kagami Editor on the engine's own UI (Phase 12, proposed)
+- [docs/rfc/0006-editor.md](./docs/rfc/0006-editor.md) — Kagami Editor on the engine's own UI (Phase 12, UI and visual direction decided)
 - [docs/render_demo.md](./docs/render_demo.md) — Offscreen diagnostic demo formats and validation usage
 - [docs/tsan-anv.md](./docs/tsan-anv.md) — TSan validation scope and driver-suppression notes
 

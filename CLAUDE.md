@@ -8,6 +8,8 @@ All mandatory architecture, layering, C++23/Slang, verification, and Git rules l
 
 ## Quick Commands
 
+Use `gh` by default for GitHub work (see AGENTS.md §5). For example, `gh pr checks <number>` shows CI status.
+
 ```bash
 # Build (always out-of-source under build/<preset>)
 cmake --build build/dev --target <target> -j8
@@ -58,7 +60,7 @@ Read the relevant LLD before non-trivial edits. **Context tip**: `docs/rendering
 | Prefabs, levels, anim graphs, IK, cameras, sequences, navmesh (`engine/runtime`, `engine/navigation`, `apps/diorama`) | `docs/gameplay.md` |
 | MCP server, tools, layout, perception (`engine/agent_mcp`) | `docs/mcp.md` |
 | Shipping export, saves, settings, notices, release stripping (`tools/export`, `cmake/KagamiGame.cmake`) | `docs/shipping.md` |
-| Kagami Editor design & Phase 12 roadmap | `docs/rfc/0006-editor.md` |
+| Editor trial (`apps/editor/`, Mirror-0) | `AGENTS.md` §1, `docs/rfc/0006-editor.md` §§4–6, `docs/ui.md` §§5–6, `docs/roadmap.md` Phase 12 |
 
 ---
 
