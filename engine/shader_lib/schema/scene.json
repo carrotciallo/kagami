@@ -97,7 +97,9 @@
     {"name": "kNoFogVolume", "type": "uint32", "value": 4294967295, "doc": "A fog volume slot that is absent (CacheUpdateParams.fogSource)."},
     {"name": "kNoDynamicAge", "type": "uint32", "value": 4294967295, "doc": "DiCandidatesParams.dynamic without a dn_dynamic age, or with one that is 0 everywhere."},
     {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."},
-    {"name": "kLightMixCells", "type": "uint32", "value": 1048576, "doc": "World cells that learn which emitter groups light them (docs/rendering.md \u00a74.1): 2^20."}
+    {"name": "kLightMixCells", "type": "uint32", "value": 1048576, "doc": "World cells that learn which emitter groups light them (docs/rendering.md \u00a74.1): 2^20."},
+    {"name": "kFogRequestBusy", "type": "uint32", "value": 4294967295, "doc": "FogRequest::stamp while the position is written."},
+    {"name": "kFogRequests", "type": "uint32", "value": 65536, "doc": "Fog cells that one frame's lookups can request (docs/rendering.md \u00a74.5)."}
   ],
   "enums": [
     {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
@@ -388,6 +390,12 @@
       {"name": "radianceB", "type": "uint32", "doc": "Blue as f16 (low half); sample count, at most 32 (high half)."},
       {"name": "lastUsed", "type": "uint32", "doc": "Frame index of the last training deposit or lookup."}
     ]},
+    {"name": "FogRequest", "gpu": true,
+     "doc": "A point outside the froxel volume whose fog cell a lookup read (docs/rendering.md \u00a74.5).",
+     "fields": [
+      {"name": "position", "type": "float3", "doc": "Camera-relative in its frame."},
+      {"name": "stamp", "type": "uint32", "doc": "Frame index of the lookup plus 1; 0: empty, kFogRequestBusy: being written."}
+    ]},
     {"name": "FrameConstants", "gpu": true,
      "doc": "Per-frame constants, read through a device address by every pass.", "fields": [
       {"name": "viewProjection", "type": "float4x4", "doc": "Camera-relative world -> clip."},
@@ -428,7 +436,8 @@
       {"name": "finiteProbability", "type": "float", "doc": "Light selection: the alias table; the three sum to 1 (or 0 without emitters)."},
       {"name": "prevOriginDelta", "type": "float3", "doc": "Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions."},
       {"name": "radianceCache", "type": "address", "pointee": "CacheSlot", "doc": "CacheSlot[kCacheSlots]."},
-      {"name": "lightMix", "type": "address", "pointee": "uint", "doc": "uint[kLightMixCells] (common/light_mix.slang), at the end of the radiance cache's buffer."},
+      {"name": "lightMix", "type": "address", "pointee": "uint", "doc": "uint[kLightMixCells] (common/light_mix.slang), after the slots in the radiance cache's buffer."},
+      {"name": "fogRequests", "type": "address", "pointee": "FogRequest", "doc": "FogRequest[kFogRequests] (common/fog.slang), at the end of the radiance cache's buffer."},
       {"name": "cacheCellX", "type": "int32", "doc": "Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double, modulo 2^32 (bit pattern)."},
       {"name": "cacheCellY", "type": "int32"},
       {"name": "cacheCellZ", "type": "int32"},

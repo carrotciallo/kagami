@@ -163,6 +163,13 @@ bool cacheFogLookup(FrameConstants* frame, float3 p, out float3 radiance, out fl
     return samples > 0;
 }
 
+// The samples behind the fog cell at `p`.
+uint cacheFogSamples(FrameConstants* frame, float3 p)
+{
+    float3 mean;
+    return cacheLookupKey(frame, cacheFogKey(frame, p, 0), mean);
+}
+
 void cacheDepositAt(CacheStaging* staging, uint index, uint3 fixed)
 {
     uint deposits;

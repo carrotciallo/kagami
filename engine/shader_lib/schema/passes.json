@@ -180,7 +180,8 @@
        {"name": "FroxelFog"}, {"name": "Particles"}, {"name": "Denoise"},
        {"name": "TranslucentResolve"}, {"name": "Subsurface"}, {"name": "CacheResolve"},
        {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
-       {"name": "DenoisePreBlur"}, {"name": "GiUpsample"}, {"name": "ToonTemporal"}
+       {"name": "DenoisePreBlur"}, {"name": "GiUpsample"}, {"name": "ToonTemporal"},
+       {"name": "FogCells"}
      ]}
   ],
   "structs": [

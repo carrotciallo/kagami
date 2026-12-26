@@ -149,6 +149,56 @@ TEST_CASE("M7 froxel fog: a closed room has the reference's light, soon after a 
     CHECK(std::abs(settled - 1.0) <= 0.05);
 }
 
+// The sunlit air at this room's window is outside the view: only the radiance cache's fog cells
+// hold its light, and after a cut they are empty.
+TEST_CASE("M7 froxel fog: a room lit from beside the view soon has the reference's light") {
+    const RendererFixture f;
+    const renderer::MaterialId white = f.addMaterial(
+        {.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
+    const renderer::MeshId box = f.addMesh(makeBox());
+    std::vector<renderer::InstanceDesc> instances;
+    const auto wall = [&](Vec3d center, Vec3 size) {
+        const auto p = placeAt(center, size);
+        instances.push_back({.mesh = box, .material = white, .current = p, .previous = p});
+    };
+    wall({0.0, 0.0, -3.1}, {6.4F, 6.4F, 0.2F});
+    wall({0.0, 0.0, 3.1}, {6.4F, 6.4F, 0.2F});
+    wall({-3.1, 0.0, 0.0}, {0.2F, 6.4F, 6.4F});
+    wall({0.0, -3.1, 0.0}, {6.4F, 0.2F, 6.4F});
+    wall({0.0, 3.1, 0.0}, {6.4F, 0.2F, 6.4F});
+    // A window of 2 m x 2 m in the wall to the right.
+    wall({3.1, 0.0, -2.1}, {0.2F, 6.4F, 2.2F});
+    wall({3.1, 0.0, 2.1}, {0.2F, 6.4F, 2.2F});
+    wall({3.1, -2.1, 0.0}, {0.2F, 2.2F, 2.0F});
+    wall({3.1, 2.1, 0.0}, {0.2F, 2.2F, 2.0F});
+    const Quat down = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.6F);
+    const renderer::LightDesc sun{
+        .type = renderer::LightType::Directional,
+        .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                             quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.5F * kPi) * down),
+        .intensity = 20.0F};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 0.0});
+    camera.rotation = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.6F); // Away from the window.
+    renderer::FrameDesc frame{
+        .camera = camera,
+        .previousCamera = camera,
+        .instances = instances,
+        .lights = std::span(&sun, 1),
+        .environment = {.radiance = {3.0F, 3.0F, 3.0F}},
+        .fog = {
+            .density = 0.02F, .heightFalloff = 0.05F, .albedo = {0.95F, 0.95F, 0.95F}, .g = 0.6F}};
+    const renderer::FrameTarget target{.extent = {480, 270}, .readbacks = Readback::Radiance};
+    const auto mean = [&](Accumulation accumulation, std::uint32_t frames) {
+        frame.accumulation = accumulation;
+        const std::vector<double> l = radianceLuminance(f.render(frame, target, frames));
+        return std::accumulate(l.begin(), l.end(), 0.0) / static_cast<double>(l.size());
+    };
+    const double ratio = mean(Accumulation::Temporal, 32) / mean(Accumulation::Converge, 1024);
+    MESSAGE("Fog room, window beside the view: frame 32 has " << ratio << " of the light");
+    // Measured 0.999; 1.043 while only the rays that pass by trained the cells.
+    CHECK(std::abs(ratio - 1.0) <= 0.03);
+}
+
 // The history of a moving camera is read between the cells. Air behind a wall must not get into the
 // cells in front of it that way: the wall is oblique, so neighboring columns meet it in other
 // slices.
