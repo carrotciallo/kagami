@@ -102,8 +102,9 @@ struct PatchRoom {
                 sum += l / kTail;
             }
         });
-    // The error of one start varies by a third with its random sequence.
-    constexpr std::uint32_t kStarts = 8;
+    // The error of one start varies by a third with its random sequence: with 8 starts the mean
+    // still moved by 10 % from run to run.
+    constexpr std::uint32_t kStarts = 48;
     constexpr std::uint32_t kEarly = 4;
     double earlyError = 0.0;
     for (std::uint32_t start = 1; start <= kStarts; ++start) {
@@ -131,20 +132,21 @@ TEST_CASE("R-GI: a small bright patch lights its room in full") {
     MESSAGE("patch-lit room: mean ratio " << room.ratio << ", early block error " << room.early);
     CHECK(room.ratio >= 0.96);
     CHECK(room.ratio <= 1.04);
-    // 0.112 on RADV; 0.135 without the widest À-Trous steps of the first frames.
-    CHECK(room.early <= 0.122);
+    // 0.098 on RADV; 0.111 without the widest À-Trous steps of the first frames.
+    CHECK(room.early <= 0.105);
 }
 
-TEST_CASE("R-GI: NEE learns to leave out a sun that does not reach the room") {
-    // The learned selection races on the GPU, so runs differ: early errors of 0.117 to 0.121 on
-    // RADV, and 0.143 with the frame-wide selection. The cache holds few samples of the patch, so
-    // the mean of the one long run wanders by some 5 %.
+TEST_CASE("R-GI: a sun that does not reach the room costs it no light and little noise") {
+    // The learned light selection races on the GPU, so runs differ: early errors of 0.108 to 0.109
+    // on RADV, 0.111 to 0.113 on NVIDIA. Without the widest À-Trous steps it is 0.125. The
+    // selection itself is no part of that: with the frame-wide one the error is 0.112. The cache
+    // holds few samples of the patch, so the mean of the one long run wanders by some 5 %.
     const PatchRoom room = renderPatchRoom(true);
     MESSAGE("patch-lit room with a sun: mean ratio " << room.ratio << ", early block error "
                                                      << room.early);
     CHECK(room.ratio >= 0.9);
     CHECK(room.ratio <= 1.1);
-    CHECK(room.early <= 0.13);
+    CHECK(room.early <= 0.118);
 }
 
 TEST_CASE("Converge disk cache keys fixture sources and frame settings") {

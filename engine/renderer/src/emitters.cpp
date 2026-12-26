@@ -28,6 +28,8 @@ namespace {
 
 constexpr float kDirectionalProbability = 0.25F;
 constexpr float kSkyProbability = 0.15F;
+/// Of the emissive instances, which follow the alias table in the frame slot's buffer.
+constexpr std::uint64_t kInstanceAlignment = 64;
 constexpr float kFiniteProbability = 1.0F - kDirectionalProbability - kSkyProbability;
 /// Rec.709 luminance weights: material emission is stored in Rec.709 primaries.
 constexpr std::array kRec709Luminance{0.2126F, 0.7152F, 0.0722F};
@@ -407,6 +409,41 @@ Result<void> Renderer::Impl::uploadEmitterMeshes() {
     }
     emitterTable.meshTable = next;
     emitterTable.meshTableDirty = false;
+    return {};
+}
+
+Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants& constants) {
+    if (auto uploaded = uploadEmitterMeshes(); !uploaded) {
+        return uploaded;
+    }
+    const std::uint64_t entryBytes =
+        alignUp(std::max<std::uint64_t>(emitterTable.entries.size() * sizeof(gpu::AliasEntry), 1),
+                kInstanceAlignment);
+    const rhi::BufferHandle previousEmitters = slot.emitters;
+    if (auto r = reserveBuffer(
+            slot.emitters, slot.emittersCapacity,
+            rhi::BufferDesc{.size = entryBytes +
+                                    std::max<std::uint64_t>(emitterTable.instances.size() *
+                                                                sizeof(gpu::EmissiveInstance),
+                                                            1),
+                            .usage = rhi::BufferUsage::Storage,
+                            .location = rhi::MemoryLocation::Upload,
+                            .category = rhi::MemoryCategory::Staging,
+                            .debugName = "emitters"});
+        !r) {
+        return r;
+    }
+    if (slot.emitters != previousEmitters || slot.emittersRebuild != emitterTable.rebuilds) {
+        const std::span<std::byte> emitterBytes = device->mappedBytes(slot.emitters);
+        std::ranges::copy(std::as_bytes(std::span(emitterTable.entries)), emitterBytes.begin());
+        std::ranges::copy(std::as_bytes(std::span(emitterTable.instances)),
+                          emitterBytes.subspan(entryBytes).begin());
+        slot.emittersRebuild = emitterTable.rebuilds;
+    }
+    constants.emitters = device->bufferAddress(slot.emitters);
+    constants.emissiveInstances = constants.emitters + entryBytes;
+    constants.meshEmitters =
+        emitterTable.meshTable.isValid() ? device->bufferAddress(emitterTable.meshTable) : 0;
     return {};
 }
 
