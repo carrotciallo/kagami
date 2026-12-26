@@ -158,7 +158,10 @@ AcousticPath startPath(uint number)
 void pathsMain(uint thread : SV_DispatchThreadID)
 {
     FrameConstants* frame = gAcoustics.frame;
-    AcousticSample* samples = gAcoustics.samples + kMaxAcousticSources * kAcousticPoints + thread * kAcousticBounces;
+    // Index gAcoustics.samples directly instead of through an offset pointer: Intel Windows
+    // driver 32.0.101.9261 crashes compiling chained PhysicalStorageBuffer OpPtrAccessChain
+    // (#231).
+    uint sampleBase = kMaxAcousticSources * kAcousticPoints + thread * kAcousticBounces;
     Random random = Random(uint2(thread, 0), gAcoustics.seed, kRandomAcoustics);
     AcousticPath path = gAcoustics.paths[thread];
     path.origin -= gAcoustics.moved;
@@ -182,7 +185,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
         ended = !traceClosest(frame, ray, kRayMaskAll, 0.0, hit);
         if (ended)
         {
-            samples[i] = result;
+            gAcoustics.samples[sampleBase + i] = result;
             continue;
         }
         Surface s = hitSurface(frame, hit.instance, hit.primitive, hit.barycentrics, path.direction);
@@ -190,7 +193,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
         if ((s.flags & kInstanceLightProxy) != 0)
         {
             path.origin = leaveSurface(s, -s.geometricNormal);
-            samples[i] = result;
+            gAcoustics.samples[sampleBase + i] = result;
             continue;
         }
         AcousticMaterial material = acousticMaterial(frame.materials[s.material]);
@@ -215,7 +218,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
                             passedEnergy(frame, path.origin, toSource, distance, source.entity);
             result.tag |= index | (bin << 8);
         }
-        samples[i] = result;
+        gAcoustics.samples[sampleBase + i] = result;
 
         float3 reflected = 1.0 - material.absorption;
         float survival = max(reflected.x, max(reflected.y, reflected.z));
