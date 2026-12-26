@@ -2,13 +2,19 @@
 # Headless Vulkan validation, image-quality, swapchain and end-to-end application GPU suites.
 
 kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
-    rhi/shaders/mesh_triangle.slang
     rhi/shaders/ray_query.slang
     rhi/shaders/ray_query_sphere.slang
     rhi/shaders/bindless_sample.slang
     rhi/shaders/buffer_checksum.slang
     rhi/shaders/volume_texture.slang
     rhi/shaders/indirect.slang)
+# Single-entry mesh and fragment stages for mesh pipelines (#231).
+foreach(_entry IN ITEMS meshMain fragmentMain)
+    kagami_add_slang_spirv(kagami_rhi_test_shaders_${_entry}
+        SOURCES rhi/shaders/mesh_triangle.slang rhi/shaders/indirect.slang
+        ENTRY ${_entry})
+    add_dependencies(kagami_rhi_test_shaders kagami_rhi_test_shaders_${_entry})
+endforeach()
 kagami_add_slang_spirv(kagami_rhi_coop_matrix_shaders SOURCES rhi/shaders/dn_probe.slang
     CAPABILITIES spvCooperativeMatrixKHR)
 

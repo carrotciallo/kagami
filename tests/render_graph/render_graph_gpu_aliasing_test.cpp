@@ -204,11 +204,12 @@ TEST_CASE("aliased transients stay isolated with two frames in flight and reuse 
 TEST_CASE("aliased textures and buffers render exact results, including over a write-only "
           "predecessor") {
     auto device = test::createDevice();
-    const auto spirv = test::loadSpirv("rhi/shaders/mesh_triangle");
+    const auto mesh = test::loadSpirv("rhi/shaders/mesh_triangle_meshMain");
+    const auto fragment = test::loadSpirv("rhi/shaders/mesh_triangle_fragmentMain");
     const std::array formats{rhi::Format::Rgba8Unorm};
     const auto pipeline = test::value(
-        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
-                                                         .fragment = {spirv, "fragmentMain"},
+        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {mesh, "meshMain"},
+                                                         .fragment = {fragment, "fragmentMain"},
                                                          .colorFormats = formats,
                                                          .debugName = "triangle"}),
         "pipeline");

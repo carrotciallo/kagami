@@ -50,10 +50,12 @@ TEST_CASE("indirect dispatch and count-limited mesh draws read GPU-written argum
     };
     const auto writeArgs = compute("writeArgs");
     const auto markGroups = compute("markGroups");
+    const auto mesh = test::loadSpirv("rhi/shaders/indirect_meshMain");
+    const auto fragment = test::loadSpirv("rhi/shaders/indirect_fragmentMain");
     const std::array formats{rhi::Format::Rgba8Unorm};
     const auto draw = test::value(
-        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
-                                                         .fragment = {spirv, "fragmentMain"},
+        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {mesh, "meshMain"},
+                                                         .fragment = {fragment, "fragmentMain"},
                                                          .colorFormats = formats,
                                                          .debugName = "indirect_columns"}),
         "createMeshPipeline");

@@ -101,7 +101,8 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
         auto device = test::createDevice(
             rhi::DeviceDesc{.jobs = jobs->get(), .pipelineCachePath = cacheString});
         const auto compute = test::loadSpirv("rhi/shaders/buffer_checksum");
-        const auto mesh = test::loadSpirv("rhi/shaders/mesh_triangle");
+        const auto mesh = test::loadSpirv("rhi/shaders/mesh_triangle_meshMain");
+        const auto fragment = test::loadSpirv("rhi/shaders/mesh_triangle_fragmentMain");
         const std::array formats{rhi::Format::Rgba8Unorm};
         const auto computePipeline =
             test::value(device->createComputePipelineAsync(rhi::ComputePipelineDesc{
@@ -109,7 +110,7 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
                         "createComputePipelineAsync");
         const auto meshPipeline = test::value(device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
                                                   .mesh = {mesh, "meshMain"},
-                                                  .fragment = {mesh, "fragmentMain"},
+                                                  .fragment = {fragment, "fragmentMain"},
                                                   .colorFormats = formats,
                                                   .debugName = "cached_triangle"}),
                                               "createMeshPipelineAsync");

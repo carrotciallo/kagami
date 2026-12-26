@@ -47,18 +47,22 @@ ImTextureID textureId(const rhi::Device& device, rhi::TextureHandle texture) {
 } // namespace
 
 Result<void> DebugOverlay::Impl::createPipeline(std::string_view shaderDirectory) {
-    const auto spirv = rhi::loadSpirv(shaderDirectory, "ui_triangles");
-    if (!spirv) {
-        return std::unexpected(spirv.error());
+    const auto mesh = rhi::loadSpirv(shaderDirectory, "ui_triangles_uiTriangleMeshMain");
+    if (!mesh) {
+        return std::unexpected(mesh.error());
+    }
+    const auto fragment = rhi::loadSpirv(shaderDirectory, "ui_triangles_uiTriangleFragmentMain");
+    if (!fragment) {
+        return std::unexpected(fragment.error());
     }
     constexpr std::array kFormats{rhi::Format::Rgba16Float};
     constexpr std::array kBlend{rhi::ColorBlend::PremultipliedOver};
-    auto created = device->createMeshPipeline(
-        rhi::MeshPipelineDesc{.mesh = {.spirv = *spirv, .entryPoint = "uiTriangleMeshMain"},
-                              .fragment = {.spirv = *spirv, .entryPoint = "uiTriangleFragmentMain"},
-                              .colorFormats = kFormats,
-                              .colorBlend = kBlend,
-                              .debugName = "ui_triangles"});
+    auto created = device->createMeshPipeline(rhi::MeshPipelineDesc{
+        .mesh = {.spirv = *mesh, .entryPoint = "uiTriangleMeshMain"},
+        .fragment = {.spirv = *fragment, .entryPoint = "uiTriangleFragmentMain"},
+        .colorFormats = kFormats,
+        .colorBlend = kBlend,
+        .debugName = "ui_triangles"});
     if (!created) {
         return std::unexpected(created.error());
     }
