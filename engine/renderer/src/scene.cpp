@@ -743,8 +743,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.toonMaterials = base + toonAt;
     constants.toonKey = *toonKey;
     toonPass = toonInView(constants);
-    constants.tlas = device->accelerationStructureIndex(slot.tlas);
-    constants.tlasTransmissive = device->accelerationStructureIndex(slot.tlasTransmissive);
+    // Pass TLAS device addresses: Intel Windows driver 32.0.101.9261 misses non-zero AS
+    // descriptor array slots (#231).
+    constants.tlas = device->accelerationStructureAddress(slot.tlas);
+    constants.tlasTransmissive = device->accelerationStructureAddress(slot.tlasTransmissive);
     constants.frameIndex = frame.frameIndex;
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |

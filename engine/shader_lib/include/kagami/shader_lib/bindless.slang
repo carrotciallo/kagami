@@ -9,7 +9,8 @@
 [[vk::binding(0, 0)]] Texture2D<float4> gSampledTextures[];
 [[vk::binding(1, 0)]] SamplerState gSamplers[];
 [[vk::binding(2, 0)]] RWTexture2D<float4> gStorageTextures[];
-[[vk::binding(3, 0)]] RaytracingAccelerationStructure gAccelerationStructures[];
+// Binding 3 is unused: TLASes are traced via device address (Intel Windows driver 32.0.101.9261,
+// issue #231).
 // Storage images with integer formats; slots are numbered like gStorageTextures.
 // Unknown format: Slang would otherwise infer Rgba32ui from the element type.
 [[vk::binding(4, 0)]] [format("unknown")] RWTexture2D<uint4> gStorageTexturesUint[];

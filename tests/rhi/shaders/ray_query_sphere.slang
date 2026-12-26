@@ -3,8 +3,6 @@
 // acceleration structure and records the raw committed hit attributes (instance ID, primitive
 // index, barycentrics, front-face flag, and hit distance t) without shading or secondary bounces.
 
-import "kagami/shader_lib/bindless.slang";
-
 struct RayInput
 {
     float3 origin;
@@ -28,8 +26,9 @@ struct RayQuerySphereParams
 {
     RayInput* rays;
     RayHitOutput* hits;
-    uint accelerationStructure;
+    uint64_t accelerationStructure;
     uint rayCount;
+    uint padding;
 };
 
 [[vk::push_constant]] ConstantBuffer<RayQuerySphereParams> gParams;
@@ -50,8 +49,10 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     ray.TMax = input.tMax;
 
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[gParams.accelerationStructure], RAY_FLAG_NONE,
-                         0xFF, ray);
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(gParams.accelerationStructure),
+                         RAY_FLAG_NONE, 0xFF, ray);
     while (query.Proceed())
     {
     }

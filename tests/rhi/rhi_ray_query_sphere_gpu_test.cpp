@@ -71,12 +71,13 @@ struct RayHitOutput {
 static_assert(sizeof(RayHitOutput) == 32);
 
 struct RayQuerySphereParams {
-    std::uint64_t rays;
-    std::uint64_t hits;
-    std::uint32_t accelerationStructure;
-    std::uint32_t rayCount;
+    std::uint64_t rays = 0;
+    std::uint64_t hits = 0;
+    std::uint64_t accelerationStructure = 0;
+    std::uint32_t rayCount = 0;
+    std::uint32_t padding = 0;
 };
-static_assert(sizeof(RayQuerySphereParams) == 24);
+static_assert(sizeof(RayQuerySphereParams) == 32);
 
 enum class RayGroup : std::uint8_t {
     OutsideStatic,
@@ -691,10 +692,12 @@ TEST_CASE("compute RayQuery on GlassView sphere matches CPU double-precision hit
                          rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage, "sphere_hits");
     test::upload(*device, rayBuffer, std::span<const RayInput>(rayInputs));
 
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
     const RayQuerySphereParams params{.rays = device->bufferAddress(rayBuffer),
                                       .hits = device->bufferAddress(hitBuffer),
                                       .accelerationStructure =
-                                          device->accelerationStructureIndex(tlas),
+                                          device->accelerationStructureAddress(tlas),
                                       .rayCount = static_cast<std::uint32_t>(rayInputs.size())};
 
     rg::RenderGraph graph(device.get());

@@ -3,7 +3,6 @@
 // is at the camera, straight through what is between them and by reflection. Every ray and path
 // vertex writes a record of its own; the CPU sums them up (engine/renderer/src/acoustics.cpp).
 
-import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/passes.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/acoustic_materials.slang";
@@ -48,7 +47,9 @@ float3 passedEnergy(FrameConstants* frame, float3 origin, float3 direction, floa
     ray.TMin = 0.0;
     ray.TMax = distance;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE,
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE,
                          kRayMaskAll, ray);
     while (query.Proceed())
     {

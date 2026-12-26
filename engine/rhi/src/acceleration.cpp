@@ -3,7 +3,6 @@
 #include "device_impl.hpp"
 
 #include <kagami/core/assert.hpp>
-#include <kagami/shader_lib/bindless.hpp>
 
 #include <format>
 #include <vector>
@@ -168,41 +167,10 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
         record.compactionQuery = *query;
     }
 
-    // Only top-level structures are traced, so only they occupy bindless slots.
-    if (record.topLevel) {
-        const auto slot = d.accelerationSlots.allocate();
-        if (!slot) {
-            if (record.compactionQuery != 0) {
-                d.compactionSlots.release(record.compactionQuery);
-            }
-            vkDestroyAccelerationStructureKHR(d.device, record.structure, nullptr);
-            releaseStorage();
-            return makeError(ErrorCode::OutOfMemory, "no free acceleration-structure slot");
-        }
-        record.slot = *slot;
-        const VkWriteDescriptorSetAccelerationStructureKHR structureWrite{
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
-            .accelerationStructureCount = 1,
-            .pAccelerationStructures = &record.structure,
-        };
-        const VkWriteDescriptorSet write{
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .pNext = &structureWrite,
-            .dstSet = d.bindlessSet,
-            .dstBinding = gpu::kBindingAccelerationStructures,
-            .dstArrayElement = record.slot,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-        };
-        vkUpdateDescriptorSets(d.device, 1, &write, 0, nullptr);
-    }
-
     VkAccelerationStructureKHR structure = record.structure;
-    const std::uint32_t slot = record.slot;
     const std::uint32_t query = record.compactionQuery;
     auto handle = d.accelerationStructures.emplace(std::move(record));
     if (!handle) {
-        d.accelerationSlots.release(slot);
         d.compactionSlots.release(query);
         vkDestroyAccelerationStructureKHR(d.device, structure, nullptr);
         releaseStorage();
@@ -323,7 +291,6 @@ void Device::destroyAccelerationStructure(AccelerationStructureHandle handle) {
     const BufferHandle storage = record->storage;
     d.retire(RetiredObject{
         .payload = RetiredAccelerationStructure{.structure = record->structure,
-                                                .slot = record->topLevel ? record->slot : 0U,
                                                 .compactionQuery = record->compactionQuery}});
     d.accelerationStructures.remove(handle);
     // Retired after the structure, so it outlives it.
@@ -345,12 +312,6 @@ std::uint64_t Device::accelerationStructureAddress(AccelerationStructureHandle h
 
 std::uint64_t Device::accelerationStructureScratchAlignment() const noexcept {
     return impl_->scratchAlignment();
-}
-
-std::uint32_t Device::accelerationStructureIndex(AccelerationStructureHandle handle) const {
-    const AccelerationStructureRecord* record = impl_->accelerationStructures.get(handle);
-    KAGAMI_ASSERT(record != nullptr, "stale or invalid AccelerationStructureHandle");
-    return record->slot;
 }
 
 // --- Builds (recorded through CommandList) ------------------------------------------------------
