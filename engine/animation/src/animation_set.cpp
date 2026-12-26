@@ -131,6 +131,7 @@ struct Pose::Data {
     ozz::animation::SamplingJob::Context context;
     std::vector<ozz::math::SoaTransform> locals;
     std::vector<std::vector<ozz::math::SoaTransform>> samples; ///< Of a blend.
+    std::vector<ozz::animation::BlendingJob::Layer> layers;
     std::vector<ozz::math::Float4x4> models;
     std::vector<gpu::Float3x4> joints;
 
@@ -420,19 +421,19 @@ void AnimationSet::blend(std::span<const ClipSample> samples, Pose& pose) const 
     Pose::Data& work = *pose.data_;
     const auto rest = data_->skeleton.joint_rest_poses();
     work.samples.resize(std::max(work.samples.size(), samples.size()));
-    std::vector<ozz::animation::BlendingJob::Layer> layers(samples.size());
+    work.layers.resize(samples.size());
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const ClipSample& sample = samples[i];
-        layers[i].weight = sample.weight;
-        layers[i].transform = rest;
+        work.layers[i].weight = sample.weight;
+        work.layers[i].transform = rest;
         if (sample.clip) {
             data_->sample(*sample.clip, sample.seconds, sample.loop, work.context, work.samples[i]);
-            layers[i].transform = ozz::make_span(std::as_const(work.samples[i]));
+            work.layers[i].transform = ozz::make_span(std::as_const(work.samples[i]));
         }
     }
     work.locals.resize(static_cast<std::size_t>(data_->skeleton.num_soa_joints()));
     ozz::animation::BlendingJob job;
-    job.layers = ozz::make_span(std::as_const(layers));
+    job.layers = ozz::make_span(std::as_const(work.layers));
     job.rest_pose = rest;
     job.output = ozz::make_span(work.locals);
     const bool ran = job.Run();
