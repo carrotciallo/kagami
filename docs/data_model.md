@@ -112,7 +112,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `NavAgent` components and the `Navigation` resource ([gameplay.md §9.1](./gameplay.md#91-navigation-g6)),
   v27 `orthographicHeight` in `Camera` and `VirtualCamera` ([orthographic.md](./orthographic.md)), v28 the
   `Mirror` component ([rendering.md §4.7](./rendering.md#47-directional-light-over-flat-mirrors)), at most
-  16 per world.
+  16 per world, v29 the `Map` mode of `Environment` with its `map`, `strength` and `rotation`
+  ([rendering.md §4.4](./rendering.md#44-physical-sky-and-aerial-perspective)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -120,7 +121,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 ## 4. Cooker (`tools/cooker`) and manifest
 
 - **Sources.** Every asset is a sidecar `<name>.meta.json` holding its `"guid"`, optionally a
-  `"source"` file name and import settings (`"role"`: `color|data|hdr` for textures,
+  `"source"` file name and import settings (`"role"`: `color|data|hdr` for textures, or `environment` for an `.hdr` that lights scenes,
   `"sound"`: `{"format": "pcm"|"opus"}` for `.wav`, `"preload"`: a list of GUIDs for `.scene.json`,
   [gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)). Without
   `"source"` the meta describes the file `<name>` beside it; with it, the file is looked up beside
@@ -194,7 +195,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   carries the head of a toon character. `"ik"` names limbs ([gameplay.md §6.3](./gameplay.md#63-inverse-kinematics)), `"clips"` gives clips their events and root motion
   ([gameplay.md §6.1](./gameplay.md#61-clip-events-and-root-motion)). Any of these keys in another meta is an error.
 - **Identity.** Sub-assets get GUIDs derived as XXH3-128 of the parent GUID and the sub-asset
-  path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `collision`, `animation`), so they are stable across re-cooks. Each
+  path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `image` of an environment, `collision`, `animation`), so they are stable across re-cooks. Each
   manifest entry also carries a debug name: the meta's file stem, `<stem>/<sub-path>` for
   sub-assets.
 - **Cache key.** XXH3-128 over `kCookerVersion`, the schema versions, the meta bytes and the source
@@ -237,6 +238,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   - `.kies`: an IES profile (IESNA LM-63, type C, `TILT=NONE`) resampled to 64 x 128 R16F
     values of candela / peak, with the peak candela and the profile's solid-angle integral
     (docs/rendering.md §3.5).
+  - `.kenv`: an environment map, from an `.hdr` twice as wide as high whose role is `environment`: the
+    GUID of its BC6H `.ktx2` (its dependency), the mean luminance times solid angle of 512 x 256 cells
+    for light sampling, and the factor that brought the peak of the image to the largest half.
   - `.kcol`: a collider (physics.md §3.2). Its physics materials are its dependencies.
   - `.kphysmat`: the friction, restitution and surface name of a physics material.
   - `.kaudio`: a sound at 48 kHz as 16-bit PCM or Opus ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)).

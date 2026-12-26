@@ -27,6 +27,8 @@ constexpr std::uint64_t kBytesPerStep = 256;
 constexpr std::uint64_t kElementsPerStep = 8;
 
 enum class CostKind : std::uint8_t {
+    BufferCreate,
+    BufferToString,
     BufferFill,
     BufferCopy,
     TableFind,
@@ -163,7 +165,10 @@ ScriptHost::ScriptHost() : state_((enableLuauFixes(), lua_newstate(&ScriptHost::
     wrap(state_, LUA_STRLIBNAME, "format", &ScriptHost::luaFormat);
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
-    constexpr std::array<ChargedBuiltin, 11> kCharged{{
+    constexpr std::array<ChargedBuiltin, 14> kCharged{{
+        {LUA_BUFFERLIBNAME, "create", CostKind::BufferCreate},
+        {LUA_BUFFERLIBNAME, "tostring", CostKind::BufferToString},
+        {LUA_BUFFERLIBNAME, "fromstring", CostKind::StringArg1},
         {LUA_BUFFERLIBNAME, "fill", CostKind::BufferFill},
         {LUA_BUFFERLIBNAME, "copy", CostKind::BufferCopy},
         {LUA_TABLIBNAME, "find", CostKind::TableFind},
@@ -285,7 +290,11 @@ int ScriptHost::luaFormat(lua_State* state) {
             lua_replace(state, index);
         }
     }
-    return forward(state);
+    const int results = forward(state);
+    if (results > 0 && lua_type(state, -1) == LUA_TSTRING) {
+        charge(state, static_cast<std::uint64_t>(lua_objlen(state, -1)) / kBytesPerStep);
+    }
+    return results;
 }
 
 int ScriptHost::luaFind(lua_State* state) {
@@ -442,8 +451,25 @@ namespace {
     return length / kBytesPerStep;
 }
 
+[[nodiscard]] std::uint64_t bufferCreateSteps(lua_State* state) {
+    if (lua_isnumber(state, 1) == 0) {
+        return 0;
+    }
+    const std::int64_t size = lua_tointeger(state, 1);
+    return size > 0 ? static_cast<std::uint64_t>(size) / kBytesPerStep : 0;
+}
+
+[[nodiscard]] std::uint64_t bufferToStringSteps(lua_State* state) {
+    std::size_t length = 0;
+    return lua_tobuffer(state, 1, &length) != nullptr ? length / kBytesPerStep : 0;
+}
+
 [[nodiscard]] std::uint64_t preCallSteps(lua_State* state, CostKind kind) {
     switch (kind) {
+    case CostKind::BufferCreate:
+        return bufferCreateSteps(state);
+    case CostKind::BufferToString:
+        return bufferToStringSteps(state);
     case CostKind::BufferFill:
         return bufferFillSteps(state);
     case CostKind::BufferCopy:

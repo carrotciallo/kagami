@@ -14,8 +14,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <numbers>
+#include <numeric>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -294,6 +297,27 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
     constants.finiteProbability = pFinite * norm;
 }
 
+std::vector<std::byte> environmentTable(std::span<const float> weights) {
+    KAGAMI_ASSERT(weights.size() ==
+                      std::size_t{gpu::kEnvironmentTableWidth} * gpu::kEnvironmentTableHeight,
+                  "one weight per cell");
+    std::vector<gpu::AliasEntry> entries;
+    buildAliasTable(weights, std::accumulate(weights.begin(), weights.end(), 0.0), entries);
+    std::vector<float> texels;
+    texels.reserve(entries.size() * 4);
+    constexpr double kRow = std::numbers::pi / gpu::kEnvironmentTableHeight;
+    constexpr double kColumn = 2.0 * std::numbers::pi / gpu::kEnvironmentTableWidth;
+    for (std::uint32_t i = 0; i < entries.size(); ++i) {
+        const std::uint32_t row = i / gpu::kEnvironmentTableWidth;
+        const double solidAngle = (std::cos(row * kRow) - std::cos((row + 1) * kRow)) * kColumn;
+        const gpu::AliasEntry& entry = entries[i];
+        texels.insert(texels.end(), {entry.threshold, static_cast<float>(entry.alias),
+                                     static_cast<float>(entry.pdf / solidAngle), 0.0F});
+    }
+    const std::span<const std::byte> bytes = std::as_bytes(std::span(texels));
+    return {bytes.begin(), bytes.end()};
+}
+
 std::uint64_t lightKey(const LightDesc& l) {
     std::uint64_t key = 0;
     const auto add = [&key](const auto& value) {
@@ -328,6 +352,10 @@ std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
     };
     add(environment.mode);
     add(environment.radiance);
+    add(environment.map);
+    add(environment.table);
+    add(environment.scale);
+    add(environment.rotation);
     return key;
 }
 

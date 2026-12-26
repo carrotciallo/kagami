@@ -361,12 +361,24 @@ struct LightDesc {
 enum class EnvironmentMode : std::uint8_t {
     Uniform,    ///< Constant radiance in every direction (furnace tests).
     Atmosphere, ///< Physical sky lit by the `sun` light, with aerial perspective (§4.4).
+    Map,        ///< An equirectangular image.
 };
 
 struct EnvironmentDesc {
     EnvironmentMode mode = EnvironmentMode::Uniform;
     std::array<float, 3> radiance{0.0F, 0.0F, 0.0F}; ///< Uniform mode, Rec.2020 nits.
+    /// Map mode: linear Rec.709, +X in its center and +Z a quarter of its width to the right.
+    ImageId map;
+    ImageId table;         ///< Map mode: an Rgba32Float image of environmentTable().
+    float scale = 1.0F;    ///< Map mode: nits of the image's unit, above 0.
+    float rotation = 0.0F; ///< Map mode: about +Y, radians.
 };
+
+/// The texels that light sampling reads of an environment map: gpu::kEnvironmentTableWidth x
+/// gpu::kEnvironmentTableHeight cells of the image, each the threshold and alias of an alias table
+/// and the solid-angle pdf of the cell. A cell is drawn in proportion to its weight, usually its
+/// mean luminance times its solid angle: at least 0, and above it wherever the filtered image is.
+[[nodiscard]] std::vector<std::byte> environmentTable(std::span<const float> weights);
 
 /// Exponential-height participating medium (docs/rendering.md §3.3): extinction
 /// density * exp(-heightFalloff * y) per meter at world height y, grey. Converge frames trace it;

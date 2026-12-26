@@ -281,17 +281,22 @@ Result<Settings> parseSettings(std::string_view text) {
 }
 
 Settings loadSettings(const std::filesystem::path& path) {
-    const auto bytes = platform::readFile(path);
-    if (!bytes) {
-        if (bytes.error().code != ErrorCode::NotFound) {
-            logWarn("settings: {}", bytes.error().message);
+    std::error_code sizeError;
+    const std::uintmax_t fileSize = std::filesystem::file_size(path, sizeError);
+    Result<Settings> settings = makeError(ErrorCode::InvalidArgument,
+                                          std::format("settings file exceeds {} bytes", kMaxBytes));
+    if (sizeError || fileSize <= kMaxBytes) {
+        const auto bytes = platform::readFile(path);
+        if (!bytes) {
+            if (bytes.error().code != ErrorCode::NotFound) {
+                logWarn("settings: {}", bytes.error().message);
+            }
+            return {};
         }
-        return {};
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes as text
+        const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        settings = parseSettings(text);
     }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes as text
-    const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-    // Longer than any settings: the text of a truncated file does not parse.
-    auto settings = parseSettings(text.substr(0, kMaxBytes));
     if (settings) {
         return std::move(*settings);
     }

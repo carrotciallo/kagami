@@ -33,7 +33,7 @@ using runtime::SoundCue;
 /// A count or a duration, in whole units; what does not fit becomes the largest value, which the
 /// validation refuses.
 [[nodiscard]] std::uint32_t whole(float value) {
-    return value >= 0.0F && value < 4.0e9F ? static_cast<std::uint32_t>(std::lround(value))
+    return value >= 0.0F && value < 4.0e9F ? static_cast<std::uint32_t>(std::llround(value))
                                            : ~std::uint32_t{0};
 }
 

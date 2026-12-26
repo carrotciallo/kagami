@@ -574,8 +574,18 @@ solid-angle pdf divides by the `sin θ` Jacobian. Samples are warped hierarchica
 chain. The ground below the horizon is an opaque albedo plane and is not sampled;
 rays that miss the scene bring its light (§5.2).
 
-`Environment` becomes `{ mode: Uniform | Atmosphere, radiance, atmosphere }`. Uniform mode stays
-for the furnace tests. Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
+**Environment map**: `Environment.mode` is `Uniform`, `Atmosphere` or `Map`; Uniform mode stays for the
+furnace tests. A map is an equirectangular image (`map`, linear Rec.709 in the file) times `strength`.
+Its center is +X, +Z is a quarter of its width to the right, and `rotation` turns it about +Y; a
+Blender world with the same image looks alike once its axes are converted (`+Z` up to `+Y` up). Light
+selection treats it as the sky: an alias table over 512×256 cells of equal angle, weighted by mean
+luminance times solid angle, picks a cell and a uniform direction in it, so its pdf is constant per
+cell. The mean takes in one texel around the cell, which keeps the pdf above zero wherever the
+filtered image is. Unlike the atmosphere, the samples cover the whole sphere. A map has no sun disk, no
+aerial perspective, and no shadow of its own beyond what the sky's rays bring; the sun of a scene that
+needs a sharp shadow is a light.
+
+Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
 sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
@@ -635,6 +645,19 @@ sky pixels already include it.
   at 95 % a frame. It was the "+10 left of the shaft" and the bright creases. Decomposed against
   `reference_pt` (camera-segment scattering only, sun NEE only), the camera column left of the
   shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
+  A moving camera reads the history between the cell centers, and the same mixing came back, a little
+  more on every frame (2026-12-26). So the sign of `w` in the camera source marks the cells behind every
+  surface of their column, and a cell carries on only the taps on the side of the nearest one. Fog
+  gallery, camera strafing at 1 m/s, SDR RMSE of 16×16 block means against Converge:
+
+  | Frames in motion | 15 | 30 | 45 | 60 | 75 | 105 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | density 0.02, trilinear | 1.79 | 2.24 | 2.30 | 2.54 | 2.64 | 2.81 |
+  | density 0.02, one side | 1.80 | 2.29 | 2.02 | 1.92 | 1.81 | 1.71 |
+  | density 0.12, trilinear | 3.17 | 4.25 | 3.61 | 4.25 | 4.78 | 5.77 |
+  | density 0.12, one side | 3.26 | 4.52 | 2.96 | 2.60 | 2.57 | 2.67 |
+
+  Cubic weights on top gained at most 0.2 more and are left out. A still camera is unchanged.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,

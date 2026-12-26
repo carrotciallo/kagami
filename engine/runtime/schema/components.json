@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 28,
+  "version": 29,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -40,7 +40,8 @@
     {"name": "EnvironmentMode", "doc": "Environment::mode.",
      "values": [
        {"name": "Uniform", "doc": "Constant `radiance` in every direction."},
-       {"name": "Atmosphere", "doc": "Physical sky and aerial perspective lit by the Sun light (black without one)."}
+       {"name": "Atmosphere", "doc": "Physical sky and aerial perspective lit by the Sun light (black without one)."},
+       {"name": "Map", "doc": "The cooked environment `map`, times `strength`."}
      ]},
     {"name": "MotionType", "doc": "RigidBody::motion.",
      "values": [
@@ -417,10 +418,13 @@
       {"name": "tiltShift", "type": "float2", "default": [0, 0], "doc": "Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2)."},
       {"name": "orthographicHeight", "type": "float", "default": 0, "doc": "Meters the view is high, in [0.01, 1000]; 0 for a perspective view. An orthographic view uses no verticalFov and has no depth of field (docs/orthographic.md)."}
     ]},
-    {"name": "Environment", "resource": true, "doc": "Sky: uniform radiance or the physical atmosphere.",
+    {"name": "Environment", "resource": true, "doc": "Sky: uniform radiance, the physical atmosphere or an image.",
      "fields": [
       {"name": "radiance", "type": "float3", "default": [0, 0, 0], "doc": "Uniform mode: linear Rec.2020 nits."},
-      {"name": "mode", "type": "EnvironmentMode", "default": "Uniform"}
+      {"name": "mode", "type": "EnvironmentMode", "default": "Uniform"},
+      {"name": "map", "type": "guid", "doc": "Map mode: manifest GUID of a cooked environment (docs/data_model.md §4)."},
+      {"name": "strength", "type": "float", "default": 1, "doc": "Map mode: nits of the source image's unit, above 0."},
+      {"name": "rotation", "type": "float", "default": 0, "doc": "Map mode: about +Y, radians."}
     ]},
     {"name": "Fog", "resource": true, "doc": "Exponential-height participating medium (docs/rendering.md §3.3, §4.5); density 0 disables it.",
      "fields": [

@@ -100,6 +100,7 @@ public:
         if (CreateWindowExW(0, kWindowClass, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,
                             rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
                             instance, window.get()) == nullptr) {
+            window->hwnd_ = nullptr;
             return makeError(ErrorCode::Platform, "CreateWindowExW failed");
         }
         ImmAssociateContextEx(window->hwnd_, nullptr, 0);

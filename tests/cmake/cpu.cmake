@@ -40,7 +40,7 @@ kagami_configure_target(kagami_schemac_tests)
 add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph_test.cpp tools/cook_timeline_test.cpp tools/cook_sound_assets_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
-    tools/cook_mesh_test.cpp
+    tools/cook_mesh_test.cpp tools/cook_environment_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp tools/cook_script_test.cpp tools/cook_font_set_test.cpp
     tools/cook_navigation_test.cpp tools/export_test.cpp)
