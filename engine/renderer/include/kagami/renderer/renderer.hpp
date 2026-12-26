@@ -390,6 +390,17 @@ struct FogDesc {
     float g = 0.0F;                                ///< Henyey-Greenstein anisotropy in (-1, 1).
 };
 
+enum class FogVolumeShape : std::uint8_t { Box, Ellipsoid };
+
+/// A local participating medium next to FogDesc's (docs/rendering.md §4.5): the unit cube
+/// [-0.5, 0.5]^3 scaled by placement.scale (meters), or the ellipsoid in it. The height falloff
+/// counts from its center. Where media overlap, they add up.
+struct FogVolumeDesc {
+    Placement placement;
+    FogVolumeShape shape = FogVolumeShape::Box;
+    FogDesc medium;
+};
+
 /// How the frame's exposure is chosen (docs/rendering.md §11).
 enum class ExposureMode : std::uint8_t {
     Manual, ///< CameraDesc::ev100.
@@ -525,6 +536,7 @@ struct FrameDesc {
     std::span<const MirrorDesc> mirrors; ///< At most gpu::kMaxMirrors.
     EnvironmentDesc environment;
     FogDesc fog;
+    std::span<const FogVolumeDesc> fogVolumes; ///< At most gpu::kMaxFogVolumes.
     bool directLighting = true;
     bool indirectLighting = true;
     Accumulation accumulation = Accumulation::Temporal;

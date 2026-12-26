@@ -113,7 +113,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   v27 `orthographicHeight` in `Camera` and `VirtualCamera` ([orthographic.md](./orthographic.md)), v28 the
   `Mirror` component ([rendering.md §4.7](./rendering.md#47-directional-light-over-flat-mirrors)), at most
   16 per world, v29 the `Map` mode of `Environment` with its `map`, `strength` and `rotation`
-  ([rendering.md §4.4](./rendering.md#44-physical-sky-and-aerial-perspective)).
+  ([rendering.md §4.4](./rendering.md#44-physical-sky-and-aerial-perspective)), v30 the `FogVolume` component, a
+  local medium with the fields of `Fog` in a box or an ellipsoid, at most 32 per world
+  ([rendering.md §4.5](./rendering.md#45-froxel-volumetric-fog-quality-gated)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.

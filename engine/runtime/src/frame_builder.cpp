@@ -56,6 +56,25 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
                              .g = fog.g};
 }
 
+[[nodiscard]] renderer::FogVolumeDesc fogVolumeOf(const FogVolume& volume,
+                                                  const renderer::Placement& placement) {
+    renderer::FogVolumeDesc desc{
+        .placement = placement,
+        .medium = {.density = volume.density,
+                   .heightFalloff = volume.heightFalloff,
+                   .albedo = {volume.albedo.x, volume.albedo.y, volume.albedo.z},
+                   .g = volume.g}};
+    switch (volume.shape) {
+    case FogVolumeShape::Box:
+        desc.shape = renderer::FogVolumeShape::Box;
+        break;
+    case FogVolumeShape::Ellipsoid:
+        desc.shape = renderer::FogVolumeShape::Ellipsoid;
+        break;
+    }
+    return desc;
+}
+
 [[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
     return renderer::CameraDesc{.position = camera.position,
                                 .rotation = camera.rotation,
@@ -412,6 +431,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     next_.clear();
     decals_.clear();
     mirrors_.clear();
+    fogVolumes_.clear();
     poses_.clear();
     // A failed build may have marked proxies; only this build's marks decide what goes.
     unmark(skeletons_);
@@ -431,6 +451,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
                                     .position = world.renderTransform(entity).position});
         });
     std::ranges::sort(limbTargets_, {}, &LimbTarget::entity);
+    registry.each<const FogVolume, const Transform>(
+        [&](Entity entity, const FogVolume& volume, const Transform&) {
+            fogVolumes_.push_back(fogVolumeOf(volume, placementOf(world.renderTransform(entity))));
+        });
     for (const Entity entity : registry.entities()) {
         if (registry.get<Transform>(entity) == nullptr) {
             continue;
@@ -491,6 +515,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
         .mirrors = mirrors_,
         .environment = *environment,
         .fog = fogOf(world.registry().resource<Fog>()),
+        .fogVolumes = fogVolumes_,
         .resetHistory = reset || cut,
         .frameIndex = frameIndex_++,
     };
