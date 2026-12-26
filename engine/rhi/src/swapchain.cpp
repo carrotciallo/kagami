@@ -568,6 +568,16 @@ Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle ha
     return std::optional<AcquiredImage>{};
 }
 
+void Device::abandonAcquiredImage(SwapchainHandle handle) {
+    Impl& d = *impl_;
+    SwapchainRecord* record = d.swapchains.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    if (record->acquired && !record->submitted) {
+        record->acquired = false;
+        record->outOfDate = true;
+    }
+}
+
 Result<void> Device::present(SwapchainHandle handle) {
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
