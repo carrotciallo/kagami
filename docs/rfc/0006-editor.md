@@ -165,8 +165,8 @@ out only visible rows, linear-light composition for SDR and HDR, and MCP tools t
 | Drawing | Soft shadows, gradients, lines and curves, icons in one color, transitions that end and then cost nothing | `render_2d` |
 | Interaction | Layers above the tree for popups and drags, hover, right and double click, pointer capture for any node, drag and drop, cursor shapes, shortcuts | `render_2d`, F3 in `platform` |
 | Text editing | Selection, clipboard, undo in the field, several lines | `render_2d` |
-| Components, basic | Button, icon button, segmented control, check box, tab, menu, context menu, select, tooltip, dialog, toast, scroll bar, search field | `apps/common/widgets/` |
-| Components, data | Tree, table, property grid, number field that drags, slider, vector field, color picker, graph | `apps/common/widgets/` |
+| Components, basic | Button, icon button, segmented control, check box, tab, menu, context menu, select, tooltip, dialog, toast, scroll bar, search field, number field that drags | `apps/common/widgets/` |
+| Components, data | Tree, table, property grid, slider, vector field, color picker, graph | `apps/common/widgets/` |
 | Components, frame | Split panes, docking with saved layout, floating panels, tool bar, command palette | `apps/common/widgets/` |
 | Specialized | Curve editor, time line, node graph view | `apps/editor/`, ED6 |
 

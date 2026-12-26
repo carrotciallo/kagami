@@ -343,9 +343,10 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         agent_mcp/mcp_gpu_test.cpp
         agent_mcp/mcp_long_gpu_test.cpp
         agent_mcp/ui_gallery_gpu_test.cpp
-        agent_mcp/mcp_gate_gpu_test.cpp)
+        agent_mcp/mcp_gate_gpu_test.cpp
+        apps/widgets_gpu_test.cpp)
     target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
-        kagami::agent_mcp kagami_stb kagami_ldr_flip doctest::doctest)
+        kagami_widgets kagami::agent_mcp kagami_stb kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

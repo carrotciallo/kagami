@@ -484,12 +484,20 @@ if(TARGET kagami_diorama_assets)
     add_test(NAME apps.diorama COMMAND kagami_diorama_tests)
 endif()
 
+add_executable(kagami_widgets_tests apps/widgets_test.cpp)
+target_compile_definitions(kagami_widgets_tests PRIVATE
+    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+target_link_libraries(kagami_widgets_tests PRIVATE kagami_widgets doctest::doctest_with_main)
+kagami_configure_target(kagami_widgets_tests)
+add_test(NAME apps.widgets COMMAND kagami_widgets_tests)
+
 add_executable(kagami_editor_trial_tests apps/editor_trial_test.cpp ../apps/editor/trial.cpp
-    ../apps/editor/trial_panels.cpp ../apps/editor/widgets.cpp)
+    ../apps/editor/trial_panels.cpp)
 target_include_directories(kagami_editor_trial_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
     "${PROJECT_SOURCE_DIR}/apps/common")
 target_compile_definitions(kagami_editor_trial_tests PRIVATE
     KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
-target_link_libraries(kagami_editor_trial_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+target_link_libraries(kagami_editor_trial_tests PRIVATE kagami_widgets kagami::runtime
+    doctest::doctest_with_main)
 kagami_configure_target(kagami_editor_trial_tests)
 add_test(NAME apps.editor.trial COMMAND kagami_editor_trial_tests)

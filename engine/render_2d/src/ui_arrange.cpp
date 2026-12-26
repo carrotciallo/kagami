@@ -272,7 +272,9 @@ UiLayoutChild UiTree::Impl::measure(UiNodeId id, float available) {
         }
         const auto& desc = node.desc;
         const bool sized = desc.width > 0.0F && desc.height > 0.0F;
-        const bool scrolls = desc.kind == UiKind::List || desc.kind == UiKind::Scroll;
+        const bool scrolls =
+            desc.kind == UiKind::List ||
+            (desc.kind == UiKind::Scroll && !std::ranges::contains(popups, item, &Popup::id));
         items.push_back(
             {&node, width, !sized && !scrolls && !uiShowsText(desc) && !node.children.empty()});
     };

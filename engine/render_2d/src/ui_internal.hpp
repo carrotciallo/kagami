@@ -41,6 +41,16 @@ struct UiNodeRecord {
     bool hint = false; ///< The pointer passes through.
 };
 
+/// The scroll bar of a node, in pixels.
+struct UiScrollBar {
+    UiRect thumb;
+    float top = 0.0F;    ///< Of the thumb at the start of the content.
+    float travel = 0.0F; ///< Of the thumb to the end of the content.
+    std::uint32_t color = 0;
+};
+/// None for a node without a bar or with all its content in view.
+[[nodiscard]] std::optional<UiScrollBar> uiScrollBar(const UiNodeRecord& node, float scale);
+
 struct UiTree::Impl {
     Impl(const FontLibrary& fontLibrary, std::span<const FontId> chain, std::uint32_t capacity);
 
@@ -77,6 +87,7 @@ struct UiTree::Impl {
     HeldKeys held;
     std::uint8_t clicks = 1; ///< Of the captured press.
     UiNodeId target;         ///< Of what the captured button carries.
+    float grab = 0.0F;       ///< Of a captured scroll bar: the pointer below the top of its thumb.
     struct Shortcut {
         platform::KeyCode key = platform::KeyCode::Unknown;
         UiModifiers modifiers;
@@ -113,10 +124,12 @@ struct UiTree::Impl {
     /// The node under the pointer, unless a dialog keeps it from input.
     [[nodiscard]] UiNodeId underPointer() const;
     [[nodiscard]] bool canFocus(UiNodeId id) const;
+    [[nodiscard]] bool enabled(UiNodeId id) const;
     [[nodiscard]] std::optional<UiRect> pixelsOf(UiNodeId id) const;
     [[nodiscard]] bool visible(UiNodeId id) const;
     /// Ends focus, hover, capture and popups at `id` or below it.
     void release(UiNodeId id);
+    void letGo(UiNodeId id); ///< The same without the popups.
     void erase(UiNodeId id);
     void emit(UiEventKind kind, const UiNodeRecord& node, UiValue value = {});
     void setFocus(UiNodeId id);
@@ -179,6 +192,10 @@ struct UiTree::Impl {
     bool button(const platform::MouseButtonEvent& data);
     bool wheel(const platform::ScrollEvent& data);
     void slide(UiNodeRecord& node);
+    /// The nearest node that scrolls and has its bar under the pointer.
+    [[nodiscard]] UiNodeId scrollBar(UiNodeId under) const;
+    /// Moves the thumb of the captured scroll bar to the pointer.
+    void scrollTo(UiNodeRecord& node);
     void drag(const UiNodeRecord& node);
     void carry(const UiNodeRecord& node);
     void press(UiNodeId under, std::uint8_t count);

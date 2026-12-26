@@ -61,6 +61,10 @@ void UiTree::Impl::dirty(UiNodeId id) {
 
 void UiTree::Impl::release(UiNodeId id) {
     std::erase_if(popups, [&](const Popup& popup) { return within(popup.id, id); });
+    letGo(id);
+}
+
+void UiTree::Impl::letGo(UiNodeId id) {
     if (within(focus, id)) {
         setFocus({});
     }
@@ -142,6 +146,14 @@ std::vector<UiNodeId> UiTree::nodes() const {
 UiNodeId UiTree::parent(UiNodeId id) const {
     const auto* node = impl_->nodes.get(id);
     return node == nullptr ? UiNodeId{} : node->parent;
+}
+
+UiNodeId UiTree::root() const {
+    return impl_->root;
+}
+
+bool UiTree::enabled(UiNodeId id) const {
+    return impl_->enabled(id);
 }
 
 bool UiTree::setStyle(UiNodeId id, const UiStyle& style) {
@@ -262,6 +274,17 @@ void UiTree::Impl::show(UiNodeId id, bool shown) {
         std::erase(nodes.get(node.parent)->laidOut, id);
         release(id);
     }
+}
+
+bool UiTree::setEnabled(UiNodeId id, bool enabled) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    if (std::exchange(node->desc.enabled, enabled) && !enabled) {
+        impl_->letGo(id);
+    }
+    return true;
 }
 
 bool UiTree::setScroll(UiNodeId id, float logicalOffset) {

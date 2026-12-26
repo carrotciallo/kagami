@@ -39,7 +39,7 @@ void UiTree::Impl::focusables(UiNodeId id, std::vector<UiNodeId>& candidates) co
         const auto current = pending.back();
         pending.pop_back();
         const auto* node = nodes.get(current);
-        if (node == nullptr) {
+        if (node == nullptr || !node->desc.enabled) {
             continue;
         }
         const auto visible = intersectUiRects(node->pixels, node->clip);

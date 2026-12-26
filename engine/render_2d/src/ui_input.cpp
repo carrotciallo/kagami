@@ -98,7 +98,38 @@ UiNodeId UiTree::Impl::interactive(UiNodeId id) const {
         id = node->parent;
         node = nodes.get(id);
     }
-    return node == nullptr ? UiNodeId{} : id;
+    return node == nullptr || !enabled(id) ? UiNodeId{} : id;
+}
+
+bool UiTree::Impl::enabled(UiNodeId id) const {
+    const auto* node = nodes.get(id);
+    while (node != nullptr && node->desc.enabled) {
+        node = nodes.get(node->parent);
+    }
+    return node == nullptr;
+}
+
+UiNodeId UiTree::Impl::scrollBar(UiNodeId under) const {
+    constexpr float kReach = 10.0F; // Wider than the thumb.
+    const auto scale = static_cast<float>(viewport.scale);
+    const auto* node = nodes.get(under);
+    while (node != nullptr && !uiScrollBar(*node, scale)) {
+        under = node->parent;
+        node = nodes.get(under);
+    }
+    const bool hit =
+        node != nullptr && mouseX >= node->pixels.x + node->pixels.width - (kReach * scale);
+    return hit && enabled(under) ? under : UiNodeId{};
+}
+
+void UiTree::Impl::scrollTo(UiNodeRecord& node) {
+    const auto bar = uiScrollBar(node, static_cast<float>(viewport.scale));
+    if (!bar || bar->travel <= 0.0F) {
+        return;
+    }
+    const float at = std::clamp((mouseY - grab - bar->top) / bar->travel, 0.0F, 1.0F);
+    node.scroll = at * (node.contentHeight - node.logical.height);
+    dirty(capture);
 }
 
 bool UiTree::Impl::activate(UiNodeId id) {
@@ -173,7 +204,7 @@ UiNodeId UiTree::Impl::accepting(UiNodeId id) const {
         id = node->parent;
         node = nodes.get(id);
     }
-    return node == nullptr || id == capture ? UiNodeId{} : id;
+    return node == nullptr || id == capture || !enabled(id) ? UiNodeId{} : id;
 }
 
 void UiTree::Impl::endDrag() {
@@ -196,6 +227,16 @@ bool UiTree::Impl::contextMenu(UiNodeId under) {
 }
 
 void UiTree::Impl::press(UiNodeId under, std::uint8_t count) {
+    if (auto* scrolled = nodes.get(scrollBar(under))) {
+        const UiRect thumb = uiScrollBar(*scrolled, static_cast<float>(viewport.scale))
+                                 .value_or(UiScrollBar{})
+                                 .thumb;
+        const bool onThumb = mouseY >= thumb.y && mouseY < thumb.y + thumb.height;
+        grab = onThumb ? mouseY - thumb.y : thumb.height / 2.0F;
+        capture = scrollBar(under);
+        scrollTo(*scrolled);
+        return;
+    }
     const auto id = interactive(under);
     auto* node = nodes.get(id);
     if (node == nullptr) {
@@ -271,7 +312,9 @@ bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
     if (node == nullptr) {
         return false;
     }
-    if (node->desc.kind == UiKind::Slider) {
+    if (node->desc.kind == UiKind::Scroll || node->desc.kind == UiKind::List) {
+        scrollTo(*node);
+    } else if (node->desc.kind == UiKind::Slider) {
         slide(*node);
     } else if (node->desc.draggable) {
         drag(*node);
@@ -400,7 +443,7 @@ bool UiTree::Impl::canFocus(UiNodeId id) const {
     while (node != nullptr && node->desc.shown) {
         node = nodes.get(node->parent);
     }
-    return node == nullptr;
+    return node == nullptr && enabled(id);
 }
 
 bool UiTree::focus(UiNodeId id) {
@@ -434,6 +477,10 @@ Result<void> UiTree::activate(UiNodeId id) {
     if (!visible(id)) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("UI node '{}' is not visible", node->desc.id));
+    }
+    if (!enabled(id)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("UI node '{}' is disabled", node->desc.id));
     }
     impl_->setFocus(id);
     impl_->activate(id);

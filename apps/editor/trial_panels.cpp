@@ -57,8 +57,7 @@ void Trial::buildBar(UiNodeId root) {
                              ? std::format("{} 个实体", scene_->size())
                              : std::format("{} entities", scene_->size())),
              theme::kSecondary);
-    const auto full = kit.row(bar, "full");
-    kit.icon(full, "full-icon", icons::kExpand, theme::kText);
+    hints_.add(kit.iconButton(bar, "full", icons::kExpand), say("Full view", "全景视图"), "F4");
 }
 
 void Trial::buildOutliner(UiNodeId root) {
@@ -66,23 +65,12 @@ void Trial::buildOutliner(UiNodeId root) {
     const auto panel = kit.add(
         root, {.id = "outliner", .paint = {.fill = theme::kPanel}, .transition = theme::kFade});
     const auto search = kit.add(panel, {.id = "search", .style = {.padding = 8}});
-    const auto filter = kit.add(
-        search,
-        {.kind = UiKind::TextField,
-         .id = "filter",
-         .style = {.padding = 5, .paddingX = 23},
-         .height = 28,
-         .textStyle = {theme::kPrimary, theme::kFont},
-         .paint = {.fill = theme::kField, .border = 0U, .accent = theme::kAccent, .radius = 3.0F},
-         .placeholder = say("Find by name", "按名称查找")});
-    kit.add(filter, {.id = "filter-icon",
-                     .style = {.absolute = UiRect{4, 4, 20, 20}},
-                     .textStyle = {theme::kSecondary},
-                     .icon = icons::kSearch});
+    filter_ = std::make_unique<widgets::SearchField>(tree_, search, "filter",
+                                                     say("Find by name", "按名称查找"));
     const auto rows = kit.add(panel, {.kind = UiKind::Scroll,
                                       .id = "rows",
                                       .style = {.grow = 1},
-                                      .paint = {.thumb = 0x5A5A5AFFU}});
+                                      .paint = {.thumb = theme::kThumb}});
     groups_ = {{.id = "group-model"}, {.id = "group-light"}, {.id = "group-other"}};
     for (const auto entity : scene_->entities()) {
         std::size_t group = scene_->get<runtime::Model>(entity) != nullptr ? 0 : 2;
@@ -165,7 +153,7 @@ void Trial::buildInspector(UiNodeId root) {
     const auto body = kit.add(panel, {.kind = UiKind::Scroll,
                                       .id = "inspector-body",
                                       .style = {.grow = 1},
-                                      .paint = {.thumb = 0x5A5A5AFFU}});
+                                      .paint = {.thumb = theme::kThumb}});
 
     const auto axes = [](std::string_view prefix, double step, int decimals, double least) {
         std::vector<NumberField::Desc> cells;
@@ -251,39 +239,21 @@ void Trial::buildExposure(UiNodeId root) {
                     .value = 0.5F,
                     .transition = theme::kFade});
     kit.text(strip, "ev", "+0.00 EV", theme::kSelectedText, 62);
-    kit.icon(kit.row(strip, "reset"), "reset-icon", icons::kRevert, theme::kText);
+    hints_.add(kit.iconButton(strip, "reset", icons::kRevert),
+               say("Reset the exposure", "重置曝光"));
 }
 
-void Trial::buildMenus(UiNodeId root) {
-    Kit kit(tree_);
-    const auto menu = [&](std::string id) {
-        return kit.add(root, {.id = std::move(id),
-                              .style = {.padding = 5, .minWidth = 190},
-                              .paint = {.fill = theme::kSection,
-                                        .border = theme::kEdge,
-                                        .radius = 7.0F,
-                                        .borderWidth = 1.0F},
-                              .shadow = theme::kFloating,
-                              .transition = theme::kFade,
-                              .shown = false});
-    };
-    const auto item = [&](UiNodeId parent, const std::string& id, std::string title,
-                          ui::UiIcon icon, std::string key = "") {
-        const auto row = kit.row(parent, id, 26);
-        kit.icon(row, id + "-icon", icon, theme::kAccent);
-        kit.text(row, id + "-title", std::move(title));
-        if (!key.empty()) {
-            kit.spacer(row, id + "-space");
-            kit.text(row, id + "-key", std::move(key), theme::kSecondary);
-        }
-    };
-    const auto view = menu("view-menu");
-    item(view, "toggle-full", say("Full view", "全景视图"), {}, "F4");
-    item(view, "toggle-outliner", say("Outliner", "大纲"), icons::kCheck);
-    item(view, "toggle", say("Inspector", "检查器"), icons::kCheck);
-    const auto object = menu("object-menu");
-    item(object, "revert", say("Revert object", "还原此对象"), icons::kRevert);
-    item(object, "revert-all", say("Revert all", "全部还原"), {});
+std::vector<widgets::MenuItem> Trial::viewItems() const {
+    return {
+        {.id = "toggle-full", .title = say("Full view", "全景视图"), .key = "F4"},
+        {.id = "toggle-outliner", .title = say("Outliner", "大纲")},
+        {.id = "toggle", .title = say("Inspector", "检查器")},
+        {.id = "toggle-gallery", .title = say("Component gallery", "组件展示"), .separated = true}};
+}
+
+std::vector<widgets::MenuItem> Trial::objectItems() const {
+    return {{.id = "revert", .title = say("Revert object", "还原此对象"), .icon = icons::kRevert},
+            {.id = "revert-all", .title = say("Revert all", "全部还原")}};
 }
 
 void Trial::placeWork(float width, float height) {
@@ -293,6 +263,8 @@ void Trial::placeWork(float width, float height) {
     tree_.setStyle(tree_.find("outliner"), placed({}, {0, kBar, left, height - kBar}));
     tree_.setStyle(tree_.find("inspector"),
                    placed({}, {width - right, kBar, right, height - kBar}));
+    tree_.setStyle(tree_.find("gallery"),
+                   placed({}, {left, kBar, width - left - right, height - kBar - kExposure}));
     tree_.setStyle(
         tree_.find("exposure-strip"),
         placed(barStyle(10), {left, height - kExposure, width - left - right, kExposure}));
@@ -307,6 +279,10 @@ void Trial::placeFull(float width, float height) {
     tree_.setStyle(tree_.find("outliner"),
                    placed({}, {kFloatMargin, (2.0F * kFloatMargin) + kFloatHeight, kOutlinerWidth,
                                bottom - (2.0F * kFloatMargin) - kFloatHeight}));
+    const float side = kInspectorWidth + (2.0F * kFloatMargin);
+    const float top = (2.0F * kFloatMargin) + kFloatHeight;
+    tree_.setStyle(tree_.find("gallery"), placed({}, {side, top, width - (2.0F * side),
+                                                      bottom - kFloatMargin - kFloatHeight - top}));
     // The bar and the inspector are as large as what they hold, which only a layout knows.
     const auto scale = static_cast<float>(viewport_.scale);
     const auto end = [&](std::string_view id, bool down) {
@@ -344,16 +320,18 @@ void Trial::place() {
     paint("bar", theme::kHeader);
     paint("outliner", theme::kPanel);
     paint("inspector", theme::kPanel);
+    paint("gallery", theme::kPanel);
     paint("exposure-strip", theme::kHeader);
     for (const std::string_view id : {"bar-space", "mode"}) {
         tree_.setShown(tree_.find(id), !full_);
     }
     tree_.setShown(tree_.find("outliner"), outliner_[full_ ? 1 : 0]);
     tree_.setShown(tree_.find("inspector"), inspector_);
-    tree_.setIcon(tree_.find("toggle-full-icon"), full_ ? icons::kCheck : ui::UiIcon{});
-    tree_.setIcon(tree_.find("toggle-outliner-icon"),
-                  outliner_[full_ ? 1 : 0] ? icons::kCheck : ui::UiIcon{});
-    tree_.setIcon(tree_.find("toggle-icon"), inspector_ ? icons::kCheck : ui::UiIcon{});
+    tree_.setShown(tree_.find("gallery"), galleryShown_);
+    viewMenu_.setChecked("toggle-full", full_);
+    viewMenu_.setChecked("toggle-outliner", outliner_[full_ ? 1 : 0]);
+    viewMenu_.setChecked("toggle", inspector_);
+    viewMenu_.setChecked("toggle-gallery", galleryShown_);
     const auto width = static_cast<float>(viewport_.width / viewport_.scale);
     const auto height = static_cast<float>(viewport_.height / viewport_.scale);
     if (full_) {

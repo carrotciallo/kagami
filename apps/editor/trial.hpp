@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "widgets.hpp"
+#include "fields.hpp"
+#include "floating.hpp"
+#include "gallery.hpp"
+#include "icons.hpp"
+#include "kit.hpp"
+#include "menu.hpp"
 
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace kagami::editor {
+
+namespace icons = widgets::icons;
+namespace theme = widgets::theme;
+using widgets::Kit;
+using widgets::NumberField;
 
 enum class Language : std::uint8_t { English, Chinese };
 
@@ -73,7 +84,8 @@ private:
     void buildOutliner(render_2d::UiNodeId root);
     void buildInspector(render_2d::UiNodeId root);
     void buildExposure(render_2d::UiNodeId root);
-    void buildMenus(render_2d::UiNodeId root);
+    [[nodiscard]] std::vector<widgets::MenuItem> viewItems() const;
+    [[nodiscard]] std::vector<widgets::MenuItem> objectItems() const;
     void addRow(render_2d::UiNodeId parent, runtime::Entity entity);
     render_2d::UiNodeId addSection(render_2d::UiNodeId parent, const std::string& id,
                                    std::string title);
@@ -100,6 +112,13 @@ private:
     const runtime::Registry* scene_;
     Language language_;
     render_2d::UiTree tree_;
+    render_2d::UiNodeId root_ = Kit(tree_).add({}, {.id = "root"});
+    widgets::Hints hints_{tree_};
+    widgets::Toasts toasts_{tree_};
+    widgets::Menu viewMenu_{tree_, "view-menu", viewItems()};
+    widgets::Menu objectMenu_{tree_, "object-menu", objectItems()};
+    std::unique_ptr<widgets::SearchField> filter_;
+    std::unique_ptr<widgets::Gallery> gallery_;
     std::vector<NumberField> fields_; ///< In the order of Field.
     std::vector<Group> groups_;
     std::vector<Section> sections_;
@@ -107,10 +126,10 @@ private:
     std::vector<Edit> pending_;
     Edit current_;
     platform::ResizeEvent viewport_{};
-    std::string query_;
     float offset_ = 0;
     std::array<bool, 2> outliner_{true, false}; ///< Shown in the work view and the full view.
     bool inspector_ = true;
+    bool galleryShown_ = false;
     bool full_ = false;
     bool moved_ = true; ///< The panels need new places.
     bool dirty_ = true;

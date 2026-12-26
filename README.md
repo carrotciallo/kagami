@@ -181,7 +181,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 | **Engine v1 Core (Phases 0–10c)** | Foundation, Core/Platform, Vulkan 1.4 RHI, Render Graph, Mirror-0, Schema/ECS/Cooker, Jolt Physics & Replay, MCP v1 & Luau, Full RT Lighting/Denoise/TAAU/HDR, Culling/Cluster LOD/Streaming, Text & UI, Physics Completion, Animation & GPU Skinning, Audio & RT Acoustics, Gameplay Foundations & `kagami_diorama`, Vendor Adapters & Windows Parity, Standalone Shipping Export, Lighting & Denoising in Motion | **Complete** |
 | **Post-10c Engine Extensions** | Orthographic camera ([docs/orthographic.md](./docs/orthographic.md)), stylized toon shading core (S1/S2/S2b/S5/S7 of [RFC 0003](./docs/rfc/0003-stylized-lighting.md)), importance-sampled environment maps, local fog volumes, directional light over flat mirrors ([docs/rendering.md §4.7](./docs/rendering.md#47-directional-light-over-flat-mirrors)), Blender camera track export & linear EXR sequence output | **Complete** |
 | **Phase 11 — Showcase Game** | *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes (separate repository) | **In progress** |
-| **Phase 12 — Kagami Editor** | Mirror-0 trial of the outliner, inspector and menu using Kagami’s retained UI ([RFC 0006](./docs/rfc/0006-editor.md)) | **ED0a in progress** |
+| **Phase 12 — Kagami Editor** | Component library on Kagami’s retained UI, shown by the Mirror-0 trial of the outliner, inspector and menu ([RFC 0006](./docs/rfc/0006-editor.md)) | **ED0b in progress** |
 | **Deferred / Optional** | Engine v2 (Pure 2D, HD-2D sprites, Box2D v3), NVIDIA `VK_NV_low_latency2` & DLSS-FG (awaiting display-attached NVIDIA GPU), Tier 2 GPU simulation, Research Tracks ([RFC 0005](./docs/rfc/0005-neural-denoising.md)) | **Deferred** |
 
 ### Hardware & Platform Verification Matrix
@@ -231,7 +231,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 ├── engine/      # L0–L5: core, platform, shader_lib, rhi, physics, animation, audio, navigation,
 │                #        render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
-├── apps/        # kagami_diorama gameplay sample, kagami_mirror0 viewer/MCP host, editor/ trial, kagami_render_demo diagnostics
+├── apps/        # kagami_diorama gameplay sample, kagami_mirror0 viewer/MCP host, editor/ trial, common/widgets/ components, kagami_render_demo diagnostics
 ├── tools/       # kagami_schemac (schema generator), kagami_cook (asset cooker), kagami_export (packager), blender, denoiser_train
 ├── assets/      # Uncooked sample content (mirror0, acoustics, diorama, HRTF, Noto fonts) & license manifests
 ├── tests/       # Unit, determinism, Slang ABI, policy/layering, Wayland, and headless Vulkan validation suites

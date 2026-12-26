@@ -22,6 +22,7 @@ constexpr std::uint32_t kWhite = 0xFFFFFFFFU;
 constexpr std::uint32_t kBlack = 0x000000FFU;
 constexpr std::uint32_t kMissingImage = 0xFF00FFFFU;
 constexpr std::uint32_t kKnob = 0xF2F5FAFFU;
+constexpr float kDisabled = 0.4F; ///< Opacity.
 
 struct Look {
     std::uint32_t fill = 0;
@@ -81,13 +82,20 @@ std::uint32_t blend(std::uint32_t from, std::uint32_t to, float amount) {
     return (mix(start, to, amount) & ~0xFFU) | static_cast<std::uint32_t>(std::lround(alpha));
 }
 
+bool shows(std::uint32_t color) {
+    return (color & 0xFFU) != 0;
+}
+
+std::uint32_t fillOf(const Look& look, float hover, float press) {
+    const std::uint32_t lit = shows(look.hover)
+                                  ? blend(look.fill, look.hover, hover)
+                                  : mix(look.fill, kWhite, 0.12F * hover * (1.0F - press));
+    return mix(lit, kBlack, 0.2F * press);
+}
+
 /// Fast at first, then slower.
 float ease(float t) {
     return 1.0F - ((1.0F - t) * (1.0F - t) * (1.0F - t));
-}
-
-bool shows(std::uint32_t color) {
-    return (color & 0xFFU) != 0;
 }
 
 bool empty(const UiRect& rect) {
@@ -135,11 +143,12 @@ public:
     Painter(QuadBatcher& batcher, float scale) : batcher_(&batcher), scale_(scale) {}
 
     /// `appeared` is 1 once a node and its ancestors are there.
-    void group(float appeared) {
-        if (appeared != appeared_) {
+    void group(float appeared, float opacity) {
+        if (appeared != appeared_ || opacity != opacity_) {
             constexpr float kRise = 6.0F;
-            batcher_->setGroup((appeared - 1.0F) * kRise * scale_, appeared);
+            batcher_->setGroup((appeared - 1.0F) * kRise * scale_, appeared * opacity);
             appeared_ = appeared;
+            opacity_ = opacity;
             clip_.reset(); // Moves with the group.
         }
     }
@@ -195,21 +204,10 @@ public:
             }
         }
     }
-    void thumb(const UiNodeRecord& node) {
-        const std::uint32_t color = node.desc.paint.thumb.value_or(0);
-        const float shown = node.logical.height;
-        if (!shows(color) || node.contentHeight <= shown) {
-            return;
+    void thumb(const UiNodeRecord& node, bool held) {
+        if (const auto bar = uiScrollBar(node, scale_)) {
+            box(bar->thumb, kPill, mix(bar->color, kWhite, held ? 0.25F : 0.0F));
         }
-        const float width = pixels(4.0F);
-        const float inset = pixels(2.0F);
-        const UiRect& box = node.pixels;
-        const float track = box.height - (2.0F * inset);
-        const float height = std::max(track * shown / node.contentHeight, pixels(24.0F));
-        const float at = node.scroll / (node.contentHeight - shown);
-        this->box({box.x + box.width - width - inset, box.y + inset + ((track - height) * at),
-                   width, height},
-                  kPill, color);
     }
 
     void toggle(const UiRect& rect, const Look& look, std::uint32_t fill, float on) {
@@ -322,10 +320,35 @@ private:
     QuadBatcher* batcher_;
     float scale_;
     float appeared_ = 1.0F;
+    float opacity_ = 1.0F;
     std::optional<UiRect> clip_;
 };
 
 } // namespace
+
+std::optional<UiScrollBar> uiScrollBar(const UiNodeRecord& node, float scale) {
+    const float shown = node.logical.height;
+    const std::uint32_t color = node.desc.paint.thumb.value_or(0);
+    if (!shows(color) || node.contentHeight <= shown) {
+        return std::nullopt;
+    }
+    const auto pixels = [scale](float logical) {
+        return std::max(1.0F, std::round(logical * scale));
+    };
+    const float width = pixels(4.0F);
+    const float inset = pixels(2.0F);
+    const UiRect& box = node.pixels;
+    const float track = box.height - (2.0F * inset);
+    const float height =
+        std::min(std::max(track * shown / node.contentHeight, pixels(24.0F)), track);
+    const float top = box.y + inset;
+    const float at = node.scroll / (node.contentHeight - shown);
+    return UiScrollBar{
+        .thumb = {box.x + box.width - width - inset, top + ((track - height) * at), width, height},
+        .top = top,
+        .travel = track - height,
+        .color = color};
+}
 
 void UiTree::Impl::animate(UiNodeId id) {
     const auto* node = nodes.get(id);
@@ -383,44 +406,43 @@ void UiTree::draw(QuadBatcher& batcher) const {
     struct Visit {
         UiNodeId id;
         float appeared;
+        float opacity;
         bool thumb = false; ///< Only this part, which lies over the children.
     };
     // Preorder, siblings in order: the reverse of the hit-test order.
-    std::vector pending{Visit{.id = impl_->root, .appeared = 1.0F}};
+    std::vector pending{Visit{.id = impl_->root, .appeared = 1.0F, .opacity = 1.0F}};
     while (!pending.empty()) {
-        const auto [id, above, thumb] = pending.back();
+        const auto [id, above, holder, thumb] = pending.back();
         pending.pop_back();
         const UiNodeRecord* node = impl_->nodes.get(id);
         if (node == nullptr) {
             continue; // Empty tree.
         }
         if (thumb) {
-            painter.group(above);
+            painter.group(above, holder);
             painter.clip(node->clip);
-            painter.thumb(*node);
+            painter.thumb(*node, id == impl_->capture);
             continue;
         }
         const float appeared = above * ease(node->appeared);
+        const float opacity = node->desc.enabled ? holder : kDisabled;
         if (node->desc.paint.thumb) {
-            pending.push_back({.id = id, .appeared = appeared, .thumb = true});
+            pending.push_back({.id = id, .appeared = appeared, .opacity = opacity, .thumb = true});
         }
         for (const UiNodeId child : node->laidOut | std::views::reverse) {
-            pending.push_back({.id = child, .appeared = appeared});
+            pending.push_back({.id = child, .appeared = appeared, .opacity = opacity});
         }
         const UiRect& rect = node->pixels;
         if (empty(intersectUiRects(rect, node->clip))) {
             continue;
         }
-        painter.group(appeared);
+        painter.group(appeared, opacity);
         painter.clip(node->clip);
         const Look look = lookOf(node->desc);
         const bool moves = node->desc.transition > 0.0F;
         const float press = moves ? ease(node->pressed) : static_cast<float>(id == pressed);
         const float hover = moves ? ease(node->hovered) : static_cast<float>(id == hovered);
-        const std::uint32_t fill =
-            mix(shows(look.hover) ? blend(look.fill, look.hover, hover)
-                                  : mix(look.fill, kWhite, 0.12F * hover * (1.0F - press)),
-                kBlack, 0.2F * press);
+        const std::uint32_t fill = fillOf(look, hover, press);
         painter.shadow(rect, look.radius, node->desc.shadow);
         painter.body(rect, *node, look, fill);
         const bool focused = id == impl_->focus;
@@ -429,14 +451,15 @@ void UiTree::draw(QuadBatcher& batcher) const {
                        focused && !ring && node->field ? look.accent : look.border,
                        look.borderWidth);
         if (ring || id == impl_->target) {
-            painter.border(grown(rect, painter.pixels(2.0F)), look.radius + 2.0F, look.accent,
+            // The gap keeps it apart from a fill of its own color.
+            painter.border(grown(rect, painter.pixels(3.0F)), look.radius + 3.0F, look.accent,
                            2.0F);
         }
         painter.icon(rect, node->desc.icon, node->desc.iconSize, node->desc.textStyle.color);
         const auto origin = impl_->textOrigin(*node);
         painter.text(*node, origin.x, origin.y, look.accent, focused);
     }
-    painter.group(1.0F);
+    painter.group(1.0F, 1.0F);
     batcher.setClip(std::nullopt);
 }
 

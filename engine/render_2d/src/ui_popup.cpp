@@ -63,7 +63,10 @@ const UiTree::Impl::Popup* UiTree::Impl::modalPopup() const {
 bool UiTree::Impl::dismiss(UiNodeId under) {
     std::size_t first = 0;
     for (std::size_t i = 0; i < popups.size(); ++i) {
-        if (popups[i].desc.kind == UiPopupKind::Dialog || within(under, popups[i].id)) {
+        // A menu beside its item stays when the item is pressed: the pointer has opened it already.
+        const UiPopup& popup = popups[i].desc;
+        const bool item = popup.placement == UiPlacement::Beside && within(under, popup.anchor);
+        if (popup.kind == UiPopupKind::Dialog || item || within(under, popups[i].id)) {
             first = i + 1;
         }
     }
@@ -106,7 +109,8 @@ std::optional<UiRect> UiTree::Impl::popupRect(const Popup& popup) {
         return std::min(std::clamp(wanted, least, std::max(least, most)), room);
     };
     const bool beside = placement == UiPlacement::Beside;
-    UiRect rect{.width = fit(beside ? size.width : std::max(size.width, anchor.width),
+    const bool wide = placement == UiPlacement::Below && kind == UiPopupKind::Menu;
+    UiRect rect{.width = fit(wide ? std::max(size.width, anchor.width) : size.width,
                              size.style.minWidth, size.style.maxWidth, width),
                 .height = fit(size.height, size.style.minHeight, size.style.maxHeight, height)};
     // After the anchor, or before it if only that has the room.
