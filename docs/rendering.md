@@ -682,6 +682,12 @@ sky pixels already include it.
   | density 0.12, one side | 3.26 | 4.52 | 2.96 | 2.60 | 2.57 | 2.67 |
 
   Cubic weights on top gained at most 0.2 more and are left out. A still camera is unchanged.
+  For moving cameras (2026-12-26, #308), `previousCell` matches the current cell's side (`front` vs
+  `behind`) instead of trusting the previous frame's nearest tap, `centerPoint` clamps its depth to
+  `tileFar` for front slices so a surface crossing a slice does not reproject behind the wall, and
+  the blend rate rises with froxel-space parallax (`clamp(0.05 + 0.15 · moveCells, 0.05, 0.35)`),
+  leaving still cameras unchanged (`moveCells = 0`). `gallery_fog` 105-frame strafe 16×16 block
+  RMSE fell from 2.86 to 1.90 SDR levels, and the wall-leak test fell from 7e-5 to 1.6e-5.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -761,6 +767,11 @@ sky pixels already include it.
   Dense fog of high albedo is still too dark for long (0.95 at frame 3000 for 0.3 / 1.0): light
   scatters there dozens of times, each time through a history, and it starts at 0.55. On a cache miss
   the continued path takes the fog's extinction in its shadow rays but no in-scattering.
+  With stochastic f16 rounding in `fog_inject` and `cache_resolve`, keeping `cache_resolve`'s
+  sample cap at `kCacheMaxSamples` while `kFogNewWeight = 4`, and extra multi-scatter events in
+  high-albedo fog (`maxAlbedo > 0.7`: 2 events half the frames in `fog_inject`, 7 for young fog
+  cells / 4 for settled high-albedo fog cells in `fog_cells`), 0.3 / 1.0 reaches 0.969 by frame 768
+  on NVIDIA L4 with no cost when fog is off (2026-12-26, #308).
 
   Fog gallery, SDR RMSE of 16×16 block means (bias) at frame 768:
 
@@ -1559,9 +1570,12 @@ from cancelling two rounded values.
        block means 18.0 → 10.3, of 16×16 means 14.7 → 6.5).
      - Glossy pixels (`0.035 ≤ r < 0.6`) blend the virtual motion in by the agreement of the
        reflection fraction with the previous frame's (`1 − smoothstep(0.04, 0.2, Δfraction)`)
-       instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
-       distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
-       one sky miss does not pull a nearby reflection to infinity.
+       instead of rejecting on the hit distance, and shorten `maxLength` toward 1 with that same
+       confidence so falling back to surface motion does not drag an old reflection across a moving
+       silhouette (2026-12-26, #308); mirror pixels keep the strict test. The hit distance uses the
+       3×3 spatial reflection fraction directly without surface-motion history smoothing (D-c lamps
+       glossy floor FLIP 0.099 → 0.086; `gallery_night` strafe mirror-ball block RMSE 13.19 → 12.76,
+       max error 71.5 → 59.2).
    - **No firefly limit** (removed 2026-12-16). It was `min(mean + 6σ, 16 · (m1 + σ))` of the
      3×3 neighbors (the second term without the brightest), raised once a pixel had history to
      `16 · (max(m1, stable) + σ_temporal)`. Clipping the tail darkened every view: SDR bias −1.1

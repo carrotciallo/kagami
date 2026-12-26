@@ -429,9 +429,11 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         diffuseTaps = historyTaps(frame, p.surfaces, p.guide, current, surfacePixel);
         momentsIn = fetchMoments(p.momentsIn, diffuseTaps);
         fastIn = fetchTaps(p.fastIn, diffuseTaps);
-        if (glossy && diffuseTaps.count > 0 && !specularInput.restart)
+        if (glossy && !specularInput.restart)
         {
-            float f = lerp(reflectionFraction(fastIn.w, depth), specularInput.fraction, 0.25);
+            // Spatial 3x3 reflection fraction without surface-motion history smoothing, which drags
+            // background hit distances across reflected silhouettes under motion (#308).
+            float f = specularInput.fraction;
             specularInput.value.a = clampHitDistance(depth * f / max(1.0 - f, 1e-6));
         }
         float2 specularPixel = specularPrevPixel(frame, p.gbuffer, id.xy, p.surfaces, surfacePixel, unjitter,
