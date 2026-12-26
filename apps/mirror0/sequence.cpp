@@ -3,6 +3,7 @@
 
 #include "arguments.hpp"
 #include "capture.hpp"
+#include "exr.hpp"
 #include "percentile.hpp"
 #include "png.hpp"
 
@@ -222,6 +223,18 @@ template <std::size_t N>
     return shot;
 }
 
+// The images of one frame, counted from 1.
+[[nodiscard]] Result<void> writeFrame(const SequenceOutput& output, std::size_t number,
+                                      const renderer::FrameReadback& frame) {
+    auto result = app::writeDisplay(output.dir / std::format("{:06}.png", number), frame);
+    if (result && output.exr) {
+        result =
+            platform::writeFileAtomic(output.dir / std::format("{:06}.exr", number),
+                                      app::encodeExr(frame.width, frame.height, frame.radiance));
+    }
+    return result;
+}
+
 // Both built-in upscalers always run. Identify the actual submitted pass once; avoid
 // copying all pass and resource statistics during each benchmark frame.
 [[nodiscard]] bool observePasses(const renderer::Renderer& renderer, renderer::Upscaler upscaler,
@@ -350,10 +363,14 @@ Result<void> prepareSequenceOutput(const std::filesystem::path& dir) {
     return makeError(ErrorCode::Io, "sequence output must be a new or empty directory");
 }
 
-Result<void> playSequence(const Sequence& sequence, const std::filesystem::path& dir,
+Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output,
                           agent_mcp::Session& session, renderer::Renderer& renderer,
                           rhi::Device& device, renderer::Upscaler upscaler) {
-    const bool write = !dir.empty();
+    const bool write = !output.dir.empty();
+    renderer::Readback readbacks = write ? renderer::Readback::Display : renderer::Readback::None;
+    if (output.exr) {
+        readbacks = readbacks | renderer::Readback::Radiance;
+    }
     session.setExtent(kCaptureExtent);
     session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = upscaler});
     const auto start = std::chrono::steady_clock::now();
@@ -371,7 +388,6 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
             observed = observePasses(renderer, upscaler, write);
         }
     };
-    const auto readback = write ? renderer::Readback::Display : renderer::Readback::None;
     for (std::size_t i = 0; i < sequence.frames.size(); ++i) {
         const auto& f = sequence.frames[i];
         const auto& prev = sequence.frames[f.cut ? i : i - 1];
@@ -383,12 +399,12 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
         }
         session.setViewCameras(f.camera, prev.camera);
         const auto image =
-            session.renderView(readback, {}, renderer::Accumulation::Temporal, f.cut);
+            session.renderView(readbacks, {}, renderer::Accumulation::Temporal, f.cut);
         if (!image) {
             return std::unexpected(image.error());
         }
         if (write) {
-            const auto result = app::writeDisplay(dir / std::format("{:06}.png", i + 1), *image);
+            const auto result = writeFrame(output, i + 1, *image);
             if (!result) {
                 return result;
             }
@@ -412,7 +428,7 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
     if (!observed) {
         logInfo("sequence GPU passes unobserved (no timing samples)");
     }
-    return reportTimings(times, sequence.fps, dir, start);
+    return reportTimings(times, sequence.fps, output.dir, start);
 }
 
 } // namespace kagami::mirror0
