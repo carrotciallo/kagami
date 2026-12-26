@@ -313,7 +313,7 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
     children.reserve(node.children.size());
     for (const auto child : node.children) {
         const auto& childNode = *nodes.get(child);
-        if (!childNode.desc.shown) {
+        if (!childNode.desc.shown || std::ranges::contains(popups, child, &Popup::id)) {
             continue;
         }
         node.laidOut.push_back(child);
@@ -355,17 +355,17 @@ void UiTree::layout(platform::ResizeEvent viewport) {
     const auto height = static_cast<float>(viewport.height);
     const auto scale = static_cast<float>(viewport.scale);
     impl_->visitLayout(impl_->root, {0, 0, width / scale, height / scale}, {0, 0, width, height});
+    impl_->layoutPopups();
 }
 
-std::optional<UiRect> UiTree::rect(UiNodeId id) const {
-    const auto* node = impl_->nodes.get(id);
+std::optional<UiRect> UiTree::Impl::pixelsOf(UiNodeId id) const {
+    const auto* node = nodes.get(id);
     if (node == nullptr || node->pixels.width <= 0.0F || node->pixels.height <= 0.0F) {
         return std::nullopt;
     }
-    for (auto child = id; child != impl_->root;) {
-        const auto* current = impl_->nodes.get(child);
-        const auto* parent = impl_->nodes.get(current->parent);
-        if (std::ranges::find(parent->laidOut, child) == parent->laidOut.end()) {
+    for (auto child = id; child != root;) {
+        const auto* current = nodes.get(child);
+        if (!std::ranges::contains(nodes.get(current->parent)->laidOut, child)) {
             return std::nullopt;
         }
         child = current->parent;
@@ -373,13 +373,21 @@ std::optional<UiRect> UiTree::rect(UiNodeId id) const {
     return node->pixels;
 }
 
-bool UiTree::visible(UiNodeId id) const {
-    const auto pixels = rect(id);
+bool UiTree::Impl::visible(UiNodeId id) const {
+    const auto pixels = pixelsOf(id);
     if (!pixels) {
         return false;
     }
-    const auto shown = intersectUiRects(*pixels, impl_->nodes.get(id)->clip);
+    const auto shown = intersectUiRects(*pixels, nodes.get(id)->clip);
     return shown.width > 0.0F && shown.height > 0.0F;
+}
+
+std::optional<UiRect> UiTree::rect(UiNodeId id) const {
+    return impl_->pixelsOf(id);
+}
+
+bool UiTree::visible(UiNodeId id) const {
+    return impl_->visible(id);
 }
 
 } // namespace kagami::render_2d

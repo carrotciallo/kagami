@@ -6,11 +6,15 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <limits>
 #include <optional>
 #include <utility>
 
 namespace kagami::render_2d {
+namespace {
+
+constexpr float kDragStart = 3.0F; ///< Logical pixels; a click may move a little.
+
+} // namespace
 
 bool uiContains(UiRect rect, float x, float y) {
     return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
@@ -20,23 +24,6 @@ bool uiFocusable(UiKind kind) {
     return kind == UiKind::Button || kind == UiKind::Toggle || kind == UiKind::Slider ||
            kind == UiKind::TextField;
 }
-
-namespace {
-
-std::optional<UiNav> arrow(platform::KeyCode key) {
-    if (key == platform::KeyCode::Left) {
-        return UiNav::Left;
-    }
-    if (key == platform::KeyCode::Right) {
-        return UiNav::Right;
-    }
-    if (key == platform::KeyCode::Up) {
-        return UiNav::Up;
-    }
-    return key == platform::KeyCode::Down ? std::optional(UiNav::Down) : std::nullopt;
-}
-
-} // namespace
 
 void UiTree::Impl::emit(UiEventKind kind, const UiNodeRecord& node, UiValue value) {
     events.push_back(UiEvent{kind, node.desc.id, std::move(value)});
@@ -74,7 +61,7 @@ UiNodeId UiTree::Impl::hit(UiNodeId id, float x, float y) const {
         const auto entry = pending.back();
         pending.pop_back();
         const auto* node = nodes.get(entry.id);
-        if (node == nullptr || !uiContains(node->clip, x, y)) {
+        if (node == nullptr || node->hint || !uiContains(node->clip, x, y)) {
             continue;
         }
         if (entry.childrenVisited) {
@@ -95,6 +82,16 @@ UiNodeId UiTree::hitTest(float x, float y) const {
     return impl_->hit(impl_->root, x, y);
 }
 
+UiNodeId UiTree::Impl::underPointer() const {
+    const UiNodeId id = hit(root, mouseX, mouseY);
+    const auto dialog = std::ranges::find(popups.rbegin(), popups.rend(), UiPopupKind::Dialog,
+                                          [](const Popup& popup) { return popup.desc.kind; });
+    const bool reached =
+        dialog == popups.rend() || std::any_of(popups.rbegin(), std::next(dialog),
+                                               [&](auto& popup) { return within(id, popup.id); });
+    return reached ? id : UiNodeId{};
+}
+
 UiNodeId UiTree::Impl::interactive(UiNodeId id) const {
     const auto* node = nodes.get(id);
     while (node != nullptr && !uiFocusable(node->desc.kind)) {
@@ -102,87 +99,6 @@ UiNodeId UiTree::Impl::interactive(UiNodeId id) const {
         node = nodes.get(id);
     }
     return node == nullptr ? UiNodeId{} : id;
-}
-
-void UiTree::Impl::focusables(UiNodeId id, std::vector<UiNodeId>& candidates) const {
-    std::vector pending{id};
-    while (!pending.empty()) {
-        const auto current = pending.back();
-        pending.pop_back();
-        const auto* node = nodes.get(current);
-        if (node == nullptr) {
-            continue;
-        }
-        const auto visible = intersectUiRects(node->pixels, node->clip);
-        if (uiFocusable(node->desc.kind) && visible.width > 0.0F && visible.height > 0.0F) {
-            candidates.push_back(current);
-        }
-        pending.insert(pending.end(), node->laidOut.rbegin(), node->laidOut.rend());
-    }
-}
-
-bool UiTree::Impl::tab(bool backwards) {
-    ring = true;
-    std::vector<UiNodeId> candidates;
-    focusables(root, candidates);
-    if (candidates.empty()) {
-        return false;
-    }
-    const auto position = std::ranges::find(candidates, focus);
-    if (backwards) {
-        setFocus(position == candidates.begin() || position == candidates.end()
-                     ? candidates.back()
-                     : *std::prev(position));
-    } else {
-        setFocus(position == candidates.end() || std::next(position) == candidates.end()
-                     ? candidates.front()
-                     : *std::next(position));
-    }
-    return true;
-}
-
-bool UiTree::Impl::navigate(UiNav direction) {
-    ring = true;
-    auto* from = nodes.get(focus);
-    if (from == nullptr) {
-        return tab(false);
-    }
-    const bool horizontal = direction == UiNav::Left || direction == UiNav::Right;
-    if (from->desc.kind == UiKind::Slider && horizontal) {
-        step(*from, direction);
-        return true;
-    }
-    std::vector<UiNodeId> candidates;
-    focusables(root, candidates);
-    const auto explicitNext = from->neighbors[static_cast<std::size_t>(direction)];
-    if (std::ranges::find(candidates, explicitNext) != candidates.end()) {
-        setFocus(explicitNext);
-        return true;
-    }
-    const bool negative = direction == UiNav::Left || direction == UiNav::Up;
-    UiNodeId nearest;
-    float best = std::numeric_limits<float>::infinity();
-    for (const auto id : candidates) {
-        if (id == focus) {
-            continue;
-        }
-        const auto to = nodes.get(id)->pixels;
-        const auto a = from->pixels;
-        const float dx = (to.x + (to.width * 0.5F)) - (a.x + (a.width * 0.5F));
-        const float dy = (to.y + (to.height * 0.5F)) - (a.y + (a.height * 0.5F));
-        const float primary = (negative ? -1.0F : 1.0F) * (horizontal ? dx : dy);
-        const float cross = horizontal ? dy : dx;
-        // Weight cross-axis displacement so slightly further aligned nodes win.
-        const float score = (primary * primary) + (4.0F * cross * cross);
-        if (primary > 0.0F && score < best) {
-            best = score;
-            nearest = id;
-        }
-    }
-    if (nearest.isValid()) {
-        setFocus(nearest);
-    }
-    return true;
 }
 
 bool UiTree::Impl::activate(UiNodeId id) {
@@ -227,9 +143,8 @@ void UiTree::Impl::slide(UiNodeRecord& node) {
 }
 
 void UiTree::Impl::drag(const UiNodeRecord& node) {
-    constexpr float kStart = 3.0F; // A click may move a little.
     const float moved = (mouseX - dragX) / static_cast<float>(viewport.scale);
-    if (!dragging && std::abs(moved) < kStart) {
+    if (!dragging && std::abs(moved) < kDragStart) {
         return;
     }
     dragging = true;
@@ -239,39 +154,58 @@ void UiTree::Impl::drag(const UiNodeRecord& node) {
     }
 }
 
-void UiTree::Impl::step(UiNodeRecord& slider, UiNav direction) {
-    constexpr float kStep = 0.05F;
-    const float value =
-        std::clamp(slider.desc.value + (direction == UiNav::Left ? -kStep : kStep), 0.0F, 1.0F);
-    if (slider.desc.value != value) {
-        slider.desc.value = value;
-        emit(UiEventKind::ValueChanged, slider, value);
+void UiTree::Impl::carry(const UiNodeRecord& node) {
+    const float moved = std::max(std::abs(mouseX - dragX), std::abs(mouseY - dragY)) /
+                        static_cast<float>(viewport.scale);
+    if (!dragging && moved < kDragStart) {
+        return;
+    }
+    if (!std::exchange(dragging, true)) {
+        emit(UiEventKind::CarryStart, node);
+    }
+    target = accepting(hover);
+}
+
+UiNodeId UiTree::Impl::accepting(UiNodeId id) const {
+    const std::string& carried = nodes.get(capture)->desc.carries;
+    const auto* node = nodes.get(id);
+    while (node != nullptr && node->desc.accepts != carried) {
+        id = node->parent;
+        node = nodes.get(id);
+    }
+    return node == nullptr || id == capture ? UiNodeId{} : id;
+}
+
+void UiTree::Impl::endDrag() {
+    target = {};
+    const auto captured = std::exchange(capture, {});
+    if (std::exchange(dragging, false)) {
+        emit(UiEventKind::DragEnd, *nodes.get(captured));
     }
 }
 
-bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
-    if (data.button != platform::MouseButton::Left) {
-        return false;
+bool UiTree::Impl::contextMenu(UiNodeId under) {
+    const auto* node = nodes.get(under);
+    while (node != nullptr && !node->desc.contextMenu) {
+        node = nodes.get(node->parent);
     }
-    const auto id = interactive(hit(root, mouseX, mouseY));
+    if (node != nullptr) {
+        emit(UiEventKind::ContextMenu, *node);
+    }
+    return node != nullptr;
+}
+
+void UiTree::Impl::press(UiNodeId under, std::uint8_t count) {
+    const auto id = interactive(under);
     auto* node = nodes.get(id);
-    if (!data.pressed) {
-        const auto previous = std::exchange(capture, {});
-        if (std::exchange(dragging, false)) {
-            if (const auto* dragged = nodes.get(previous)) {
-                emit(UiEventKind::DragEnd, *dragged);
-            }
-        } else if (previous == id && node != nullptr && !node->field) {
-            activate(previous);
-        }
-        return previous.isValid();
-    }
     if (node == nullptr) {
         setFocus({});
-        return false;
+        return;
     }
     capture = id;
+    clicks = count;
     dragX = mouseX;
+    dragY = mouseY;
     setFocus(id);
     ring = pointerRing;
     if (node->desc.kind == UiKind::Slider) {
@@ -279,17 +213,60 @@ bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
     } else if (node->field && node->paragraph) {
         const Origin origin = textOrigin(*node);
         node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y,
-                                leftShift || rightShift);
+                                modifiers().shift);
+        if (count == 2) {
+            node->field->selectWord();
+        } else if (count > 2) {
+            node->field->selectAll();
+        }
         revealCaret(*node);
         textStateDirty = true;
     }
-    return true;
+}
+
+void UiTree::Impl::lift(UiNodeId under) {
+    const auto id = capture;
+    const auto* node = nodes.get(id);
+    if (dragging) {
+        if (const auto* onto = nodes.get(target)) {
+            emit(UiEventKind::Drop, *onto, node->desc.id);
+        }
+        endDrag();
+        return;
+    }
+    capture = {};
+    if (node != nullptr && !node->field && interactive(under) == id) {
+        activate(id);
+        if (clicks == 2 && node->desc.kind == UiKind::Button) {
+            emit(UiEventKind::DoubleClick, *node);
+        }
+    }
+}
+
+bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
+    const UiNodeId under = underPointer();
+    if (!data.pressed) {
+        const bool captured = data.button == platform::MouseButton::Left && capture.isValid();
+        if (captured) {
+            lift(under);
+        }
+        return captured;
+    }
+    if (dismiss(under)) {
+        return true;
+    }
+    if (data.button == platform::MouseButton::Left) {
+        press(under, data.clicks);
+        return capture.isValid() || modalPopup() != nullptr;
+    }
+    return (data.button == platform::MouseButton::Right && contextMenu(under)) ||
+           modalPopup() != nullptr;
 }
 
 bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
     mouseX = static_cast<float>(data.x);
     mouseY = static_cast<float>(data.y);
-    hover = hit(root, mouseX, mouseY);
+    hover = underPointer();
     auto* node = nodes.get(capture);
     if (node == nullptr) {
         return false;
@@ -298,7 +275,9 @@ bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
         slide(*node);
     } else if (node->desc.draggable) {
         drag(*node);
-    } else if (node->field && node->paragraph) {
+    } else if (!node->desc.carries.empty()) {
+        carry(*node);
+    } else if (node->field && node->paragraph && clicks == 1) { // Else a word stays selected.
         const Origin origin = textOrigin(*node);
         node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y, true);
         revealCaret(*node);
@@ -308,7 +287,7 @@ bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
 }
 
 bool UiTree::Impl::wheel(const platform::ScrollEvent& data) {
-    auto id = hit(root, mouseX, mouseY);
+    auto id = underPointer();
     while (auto* node = nodes.get(id)) {
         if (node->desc.kind == UiKind::Scroll || node->desc.kind == UiKind::List) {
             constexpr float kWheelStep = 32.0F;
@@ -323,111 +302,7 @@ bool UiTree::Impl::wheel(const platform::ScrollEvent& data) {
         }
         id = node->parent;
     }
-    return false;
-}
-
-bool UiTree::Impl::key(const platform::KeyEvent& data) {
-    using platform::KeyCode;
-    if (data.key == KeyCode::LeftShift || data.key == KeyCode::RightShift) {
-        (data.key == KeyCode::LeftShift ? leftShift : rightShift) = data.pressed;
-        const auto* focused = nodes.get(focus);
-        return focused != nullptr && focused->field.has_value();
-    }
-    if (data.key == KeyCode::LeftControl || data.key == KeyCode::RightControl) {
-        (data.key == KeyCode::LeftControl ? leftControl : rightControl) = data.pressed;
-        return false;
-    }
-    if (data.key == KeyCode::Tab) {
-        return !data.pressed ? focus.isValid() : tab(leftShift || rightShift);
-    }
-    auto* node = nodes.get(focus);
-    if (node == nullptr) {
-        return false;
-    }
-    if (node->field) {
-        return fieldKey(*node, *node->field, data);
-    }
-    if ((node->desc.kind == UiKind::Button || node->desc.kind == UiKind::Toggle) &&
-        (data.key == KeyCode::Enter || data.key == KeyCode::Space)) {
-        return !data.pressed || activate(focus);
-    }
-    if (const auto direction = arrow(data.key)) {
-        return !data.pressed || navigate(*direction);
-    }
-    return false;
-}
-
-bool UiTree::Impl::keyRepeat(platform::KeyCode key) {
-    using platform::KeyCode;
-    const auto* node = nodes.get(focus);
-    if (node == nullptr || key == KeyCode::Tab || key == KeyCode::Enter) {
-        return false;
-    }
-    return (node->field || node->desc.kind == UiKind::Slider) &&
-           this->key({.key = key, .pressed = true});
-}
-
-bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
-                            const platform::KeyEvent& data) {
-    using platform::KeyCode;
-    if (data.key == KeyCode::Enter) {
-        return !data.pressed || !field.preedit().utf8.empty() || activate(focus);
-    }
-    // Typing must not reach gameplay; the keys below never type.
-    if (data.key == KeyCode::Escape || (data.key >= KeyCode::F1 && data.key <= KeyCode::F12)) {
-        return false;
-    }
-    if (!data.pressed) {
-        return true;
-    }
-    if (!node.paragraph) {
-        refreshText(node);
-    }
-    const TextLayout empty;
-    const auto& text = node.paragraph ? *node.paragraph : empty;
-    if (((leftControl || rightControl) && fieldShortcut(field, data.key, text)) ||
-        field.key(data.key, text, leftShift || rightShift)) {
-        fieldEdited(node, field);
-    }
-    return true;
-}
-
-bool UiTree::Impl::fieldShortcut(UiTextField& field, platform::KeyCode key,
-                                 const TextLayout& text) {
-    using platform::KeyCode;
-    const bool shift = leftShift || rightShift;
-    if (key == KeyCode::A) {
-        field.selectAll();
-    } else if (key == KeyCode::C || key == KeyCode::X) {
-        if (std::string selected = field.selectedText(); !selected.empty()) {
-            copied = std::move(selected);
-            if (key == KeyCode::X) {
-                field.key(KeyCode::Delete, text);
-            }
-        }
-    } else if (key == KeyCode::V) {
-        pasteRequested = true;
-        pasting = true;
-    } else if (key == KeyCode::Y || (key == KeyCode::Z && shift)) {
-        field.redo();
-    } else if (key == KeyCode::Z) {
-        field.undo();
-    } else {
-        return false;
-    }
-    return true;
-}
-
-void UiTree::Impl::fieldEdited(UiNodeRecord& node, const UiTextField& field) {
-    if (node.desc.text != field.text()) {
-        node.desc.text = field.text();
-        emit(UiEventKind::ValueChanged, node, node.desc.text);
-    }
-    // The preedit and the caret show even when the committed text is the same.
-    node.shapedScale = 0.0;
-    dirty(focus);
-    refreshText(node);
-    textStateDirty = true;
+    return modalPopup() != nullptr;
 }
 
 bool UiTree::route(const platform::WindowEventPayload& event) {
@@ -438,14 +313,11 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
     }
     if (const auto* focusEvent = std::get_if<FocusEvent>(&event)) {
         if (!focusEvent->focused) {
+            impl_->dismiss({});
             impl_->setFocus({});
-            impl_->capture = {};
-            impl_->dragging = false;
+            impl_->endDrag();
             impl_->hover = {};
-            impl_->leftShift = false;
-            impl_->rightShift = false;
-            impl_->leftControl = false;
-            impl_->rightControl = false;
+            impl_->held = {};
         }
         return false;
     }
@@ -459,14 +331,14 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
         return impl_->wheel(*data);
     }
     if (const auto* repeat = std::get_if<KeyRepeatEvent>(&event)) {
-        return impl_->keyRepeat(repeat->key);
+        return impl_->keyRepeat(*repeat);
     }
     if (const auto* data = std::get_if<KeyEvent>(&event)) {
         return impl_->key(*data);
     }
     auto* node = impl_->nodes.get(impl_->focus);
     if (node == nullptr || !node->field) {
-        return false;
+        return impl_->modalPopup() != nullptr;
     }
     if (!node->paragraph) {
         impl_->refreshText(*node);
@@ -494,6 +366,9 @@ platform::CursorShape UiTree::Impl::cursorShape() const {
     if (node == nullptr) {
         return platform::CursorShape::Arrow;
     }
+    if (dragging && !node->desc.carries.empty() && !target.isValid()) {
+        return platform::CursorShape::NotAllowed;
+    }
     if (node->field) {
         return platform::CursorShape::Text;
     }
@@ -517,52 +392,20 @@ void UiTree::sync(platform::Window& window) {
     }
 }
 
-bool UiTree::gamepad(platform::GamepadButton button) {
-    using platform::GamepadButton;
-    switch (button) {
-    case GamepadButton::DpadLeft:
-        return impl_->navigate(UiNav::Left);
-    case GamepadButton::DpadRight:
-        return impl_->navigate(UiNav::Right);
-    case GamepadButton::DpadUp:
-        return impl_->navigate(UiNav::Up);
-    case GamepadButton::DpadDown:
-        return impl_->navigate(UiNav::Down);
-    case GamepadButton::South:
-        return impl_->activate(impl_->focus);
-    case GamepadButton::East:
-    case GamepadButton::West:
-    case GamepadButton::North:
-    case GamepadButton::Back:
-    case GamepadButton::Guide:
-    case GamepadButton::Start:
-    case GamepadButton::LeftStick:
-    case GamepadButton::RightStick:
-    case GamepadButton::LeftShoulder:
-    case GamepadButton::RightShoulder:
-    case GamepadButton::Misc1:
-    case GamepadButton::RightPaddle1:
-    case GamepadButton::LeftPaddle1:
-    case GamepadButton::RightPaddle2:
-    case GamepadButton::LeftPaddle2:
-    case GamepadButton::Touchpad:
-    case GamepadButton::Count:
-        return false;
-    }
-    std::unreachable();
-}
-
-bool UiTree::focus(UiNodeId id) {
-    const auto* node = impl_->nodes.get(id);
+bool UiTree::Impl::canFocus(UiNodeId id) const {
+    const auto* node = nodes.get(id);
     if (node == nullptr || !uiFocusable(node->desc.kind)) {
         return false;
     }
-    for (UiNodeId cur = id; cur.isValid();) {
-        const auto* current = impl_->nodes.get(cur);
-        if (current == nullptr || !current->desc.shown) {
-            return false;
-        }
-        cur = current->parent;
+    while (node != nullptr && node->desc.shown) {
+        node = nodes.get(node->parent);
+    }
+    return node == nullptr;
+}
+
+bool UiTree::focus(UiNodeId id) {
+    if (!impl_->canFocus(id)) {
+        return false;
     }
     impl_->setFocus(id);
     return true;

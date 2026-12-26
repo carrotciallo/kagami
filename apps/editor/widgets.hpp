@@ -68,12 +68,6 @@ private:
     render_2d::UiTree* tree_;
 };
 
-/// Speeds of a drag: a tenth with Shift, tenfold with Control.
-struct DragSpeed {
-    bool fine = false;
-    bool coarse = false;
-};
-
 /// A number that a drag to the side changes and a click opens as text.
 class NumberField {
 public:
@@ -92,8 +86,9 @@ public:
     [[nodiscard]] double value() const { return value_; }
     /// Also ends typing.
     void set(double value);
-    /// True if the user changed the value.
-    [[nodiscard]] bool handle(const render_2d::UiEvent& event, DragSpeed speed);
+    /// True if the user changed the value. A drag has a tenth of its speed with Shift and tenfold
+    /// speed with Control.
+    [[nodiscard]] bool handle(const render_2d::UiEvent& event);
     /// Ends typing without a change. False if nobody typed.
     bool cancel();
 

@@ -210,7 +210,7 @@ bool NumberField::finish() {
     return typed && std::isfinite(*typed) && change(*typed);
 }
 
-bool NumberField::handle(const ui::UiEvent& event, DragSpeed speed) {
+bool NumberField::handle(const ui::UiEvent& event) {
     if (event.id == desc_.id + "-input") {
         const bool left =
             event.kind == ui::UiEventKind::FocusChanged && !std::get<bool>(event.value);
@@ -224,8 +224,9 @@ bool NumberField::handle(const ui::UiEvent& event, DragSpeed speed) {
         edit();
         return false;
     case ui::UiEventKind::Drag: {
+        const ui::UiModifiers held = tree_->modifiers();
         const double pixels =
-            std::get<float>(event.value) * (speed.fine ? 0.1 : 1.0) * (speed.coarse ? 10.0 : 1.0);
+            std::get<float>(event.value) * (held.shift ? 0.1 : 1.0) * (held.control ? 10.0 : 1.0);
         const double from = dragged_.value_or(value_);
         // A relative drag starts from the smallest step, or it would never leave zero.
         const double size =
@@ -240,6 +241,12 @@ bool NumberField::handle(const ui::UiEvent& event, DragSpeed speed) {
     case ui::UiEventKind::ValueChanged:
     case ui::UiEventKind::FocusChanged:
     case ui::UiEventKind::Submit:
+    case ui::UiEventKind::DoubleClick:
+    case ui::UiEventKind::ContextMenu:
+    case ui::UiEventKind::CarryStart:
+    case ui::UiEventKind::Drop:
+    case ui::UiEventKind::Closed:
+    case ui::UiEventKind::Shortcut:
         return false;
     }
     std::unreachable();

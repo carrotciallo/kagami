@@ -4,6 +4,8 @@
 // Wayland window backend. Private to engine/platform; tests include it to inspect protocol
 // state (keymap, configure, decorations, pointer lock) that the public API does not expose.
 
+#include "backends.hpp"
+
 #include <kagami/platform/window.hpp>
 
 #include <cstdint>
@@ -159,6 +161,8 @@ private:
     void onKeymap(std::uint32_t format, int fd, std::uint32_t size);
     void onKey(std::uint32_t key, bool pressed);
     void emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed);
+    /// KeyEvent::label
+    [[nodiscard]] KeyCode labelOf(std::uint32_t key) const;
     /// The text of a key that went down, after dead keys and compose sequences.
     [[nodiscard]] std::optional<TextEvent> textOf(std::uint32_t key);
     /// Acts for the held key when its time has come; at most once, so a stall brings no burst.
@@ -279,6 +283,9 @@ private:
     std::uint64_t scrollTimestamp_ = 0;
     std::uint32_t pointerSerial_ = 0;
     CursorShape cursorShape_ = CursorShape::Arrow;
+    ClickCounter clicks_;
+    double pointerX_ = 0.0; ///< Logical.
+    double pointerY_ = 0.0;
     double scrollDiscreteX_ = 0.0;
     double scrollDiscreteY_ = 0.0;
     double scrollContinuousX_ = 0.0;

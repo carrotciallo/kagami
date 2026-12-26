@@ -37,7 +37,8 @@ struct UiNodeRecord {
     float hovered = 0.0F;
     float pressed = 0.0F;
     float appeared = 1.0F;
-    float on = 0.0F; ///< Of a toggle.
+    float on = 0.0F;   ///< Of a toggle.
+    bool hint = false; ///< The pointer passes through.
 };
 
 struct UiTree::Impl {
@@ -61,13 +62,35 @@ struct UiTree::Impl {
     UiNodeId shownHover;          ///< Of the last advance().
     UiNodeId shownPress;
     float dragX = 0.0F; ///< Pointer of the press or of the last Drag event.
+    float dragY = 0.0F;
     bool dragging = false;
     bool pointerRing = true;
     bool ring = true; ///< The last input was not the pointer, or it shows the ring as well.
-    bool leftShift = false;
-    bool rightShift = false;
-    bool leftControl = false;
-    bool rightControl = false;
+    struct HeldKeys {
+        bool leftShift = false;
+        bool rightShift = false;
+        bool leftControl = false;
+        bool rightControl = false;
+        bool leftAlt = false;
+        bool rightAlt = false;
+    };
+    HeldKeys held;
+    std::uint8_t clicks = 1; ///< Of the captured press.
+    UiNodeId target;         ///< Of what the captured button carries.
+    struct Shortcut {
+        platform::KeyCode key = platform::KeyCode::Unknown;
+        UiModifiers modifiers;
+        std::string id;
+    };
+    std::vector<Shortcut> shortcuts;
+    struct Popup {
+        UiNodeId id;
+        UiPopup desc;
+        UiNodeId focus; ///< Before it opened.
+        float x = 0.0F; ///< Pointer when it opened, in pixels.
+        float y = 0.0F;
+    };
+    std::vector<Popup> popups; ///< The last one is on top.
     bool textStateDirty = false;
     std::optional<std::string> copied; ///< For the clipboard, at the next sync().
     bool pasteRequested = false;       ///< To ask the window for, at the next sync().
@@ -75,7 +98,24 @@ struct UiTree::Impl {
     platform::CursorShape cursor = platform::CursorShape::Arrow; ///< Of the last sync().
 
     void dirty(UiNodeId id);
-    /// Ends focus, hover and capture at `id` or below it.
+    /// Whether `id` is `ancestor` or below it.
+    [[nodiscard]] bool within(UiNodeId id, UiNodeId ancestor) const;
+    void show(UiNodeId id, bool shown);
+    void layoutPopups();
+    /// Logical, or none if the anchor is gone.
+    [[nodiscard]] std::optional<UiRect> popupRect(const Popup& popup);
+    void closePopup(std::size_t index);
+    void closePopups(std::size_t first); ///< And all above it.
+    /// Closes the menus that a press at `under` is beside. True if the press does nothing else.
+    bool dismiss(UiNodeId under);
+    /// The top menu or dialog, which alone takes keys; null without one.
+    [[nodiscard]] const Popup* modalPopup() const;
+    /// The node under the pointer, unless a dialog keeps it from input.
+    [[nodiscard]] UiNodeId underPointer() const;
+    [[nodiscard]] bool canFocus(UiNodeId id) const;
+    [[nodiscard]] std::optional<UiRect> pixelsOf(UiNodeId id) const;
+    [[nodiscard]] bool visible(UiNodeId id) const;
+    /// Ends focus, hover, capture and popups at `id` or below it.
     void release(UiNodeId id);
     void erase(UiNodeId id);
     void emit(UiEventKind kind, const UiNodeRecord& node, UiValue value = {});
@@ -120,9 +160,17 @@ struct UiTree::Impl {
     bool navigate(UiNav direction);
     bool tab(bool backwards);
     bool key(const platform::KeyEvent& data);
+    /// False if `key` is no modifier.
+    bool modifier(platform::KeyCode key, bool pressed);
+    [[nodiscard]] UiModifiers modifiers() const;
+    /// Of a menu or dialog where nothing has the focus yet.
+    bool firstKey(const platform::KeyEvent& data);
+    bool nodeKey(UiNodeRecord& node, const platform::KeyEvent& data);
+    bool escape();
     /// Held keys edit text and move sliders; they do not press buttons again.
-    bool keyRepeat(platform::KeyCode key);
+    bool keyRepeat(const platform::KeyRepeatEvent& data);
     bool fieldKey(UiNodeRecord& node, UiTextField& field, const platform::KeyEvent& data);
+    [[nodiscard]] const Shortcut* findShortcut(const platform::KeyEvent& data) const;
     /// Copy, cut, paste, undo, redo and select all. False if `key` is none of them.
     bool fieldShortcut(UiTextField& field, platform::KeyCode key, const TextLayout& text);
     [[nodiscard]] platform::CursorShape cursorShape() const;
@@ -132,6 +180,13 @@ struct UiTree::Impl {
     bool wheel(const platform::ScrollEvent& data);
     void slide(UiNodeRecord& node);
     void drag(const UiNodeRecord& node);
+    void carry(const UiNodeRecord& node);
+    void press(UiNodeId under, std::uint8_t count);
+    void lift(UiNodeId under);
+    void endDrag(); ///< Without a drop.
+    /// `id` or its nearest ancestor that accepts what the captured button carries.
+    [[nodiscard]] UiNodeId accepting(UiNodeId id) const;
+    bool contextMenu(UiNodeId under);
     /// Of a slider, by the keyboard and the gamepad.
     void step(UiNodeRecord& slider, UiNav direction);
 };

@@ -252,7 +252,8 @@ set_tests_properties(render_2d.line_break_conformance render_2d.grapheme_break_c
 
 # Retained UI is tested without a window or renderer.
 add_executable(kagami_ui_tests render_2d/ui_layout_test.cpp render_2d/ui_text_field_test.cpp
-    render_2d/ui_tree_test.cpp render_2d/ui_interaction_test.cpp)
+    render_2d/ui_tree_test.cpp render_2d/ui_interaction_test.cpp render_2d/ui_popup_test.cpp
+    render_2d/ui_command_test.cpp)
 target_link_libraries(kagami_ui_tests PRIVATE kagami::render_2d doctest::doctest_with_main)
 target_compile_definitions(kagami_ui_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 kagami_configure_target(kagami_ui_tests)

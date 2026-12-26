@@ -6,6 +6,7 @@
 #include <cursor-shape-v1-server-protocol.h>
 #include <doctest/doctest.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -195,13 +196,17 @@ struct Fixture {
         REQUIRE(created.has_value());
         return std::move(*created);
     }
-    /// Delivers what either side has sent, and returns the text of a paste that arrived.
-    std::optional<std::string> turn() const {
+    /// Delivers what either side has sent.
+    std::vector<WindowEvent> events() const {
         REQUIRE(wl_display_roundtrip(window->display()) >= 0);
         std::vector<WindowEvent> events;
         REQUIRE(window->pollEvents(events).has_value());
+        return events;
+    }
+    /// The same, and returns the text of a paste that arrived.
+    std::optional<std::string> turn() const {
         std::optional<std::string> text;
-        for (WindowEvent& event : events) {
+        for (WindowEvent& event : events()) {
             if (auto* paste = std::get_if<PasteEvent>(&event.payload)) {
                 text = std::move(paste->utf8);
             }
@@ -301,6 +306,42 @@ TEST_CASE("Wayland gives up a paste that its owner never sends") {
     REQUIRE(poll(&descriptor, 1, 0) == 1);
     CHECK((static_cast<unsigned>(descriptor.revents) & unsigned{POLLERR}) != 0);
     close(writer);
+}
+
+TEST_CASE("Wayland keys carry the label of the layout, and presses are counted") {
+    using kagami::platform::KeyCode;
+    Fixture f;
+    f.compositor.focusKeyboard("de", "");
+    const auto send = [&](std::uint32_t key) {
+        wl_keyboard_send_key(f.compositor.keyboard(), 7, 0, key, WL_KEYBOARD_KEY_STATE_PRESSED);
+        wl_keyboard_send_key(f.compositor.keyboard(), 7, 0, key, WL_KEYBOARD_KEY_STATE_RELEASED);
+    };
+    f.compositor.run([&] {
+        send(21); // KEY_Y, labelled Z
+        send(12); // KEY_MINUS, labelled ß
+        send(62); // KEY_F4
+        wl_pointer_send_enter(f.compositor.pointer(), 3, f.compositor.surface(), 0, 0);
+        for (const auto state : {WL_POINTER_BUTTON_STATE_PRESSED, WL_POINTER_BUTTON_STATE_RELEASED,
+                                 WL_POINTER_BUTTON_STATE_PRESSED}) {
+            wl_pointer_send_button(f.compositor.pointer(), 4, 0, BTN_LEFT, state);
+        }
+    });
+    std::vector<std::pair<KeyCode, KeyCode>> keys;
+    std::vector<int> clicks;
+    for (const auto& event : f.events()) {
+        if (const auto* key = std::get_if<kagami::platform::KeyEvent>(&event.payload);
+            key != nullptr && key->pressed) {
+            keys.emplace_back(key->key, key->label);
+        }
+        if (const auto* button = std::get_if<kagami::platform::MouseButtonEvent>(&event.payload);
+            button != nullptr && button->pressed) {
+            clicks.push_back(button->clicks);
+        }
+    }
+    CHECK((keys == std::vector{std::pair{KeyCode::Y, KeyCode::Z},
+                               std::pair{KeyCode::Minus, KeyCode::Minus},
+                               std::pair{KeyCode::F4, KeyCode::F4}}));
+    CHECK((clicks == std::vector{1, 2}));
 }
 
 TEST_CASE("Wayland shows the shape of the pointer, also after it comes back") {

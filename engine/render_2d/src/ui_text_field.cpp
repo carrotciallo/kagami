@@ -253,6 +253,38 @@ void UiTextField::selectAll() {
     }
 }
 
+void UiTextField::selectWord() {
+    if (purpose_ == platform::TextInputPurpose::Password) {
+        selectAll();
+        return;
+    }
+    if (!preedit_.utf8.empty() || text_.empty()) {
+        return;
+    }
+    enum class Kind : std::uint8_t { Letter, Space, Mark };
+    const auto kind = [&](std::uint32_t at) {
+        const auto byte = static_cast<unsigned char>(text_[at]);
+        const bool letter = (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') ||
+                            (byte >= 'A' && byte <= 'Z') || byte == '_' || byte >= 0x80;
+        if (letter) {
+            return Kind::Letter;
+        }
+        return byte == ' ' ? Kind::Space : Kind::Mark;
+    };
+    const auto size = static_cast<std::uint32_t>(text_.size());
+    const std::uint32_t at = std::min(caret_, size - 1);
+    anchor_ = at;
+    caret_ = at;
+    while (anchor_ > 0 && kind(anchor_ - 1) == kind(at)) {
+        --anchor_;
+    }
+    while (caret_ < size && kind(caret_) == kind(at)) {
+        ++caret_;
+    }
+    step_ = Step::None;
+    affinity_ = CaretAffinity::Downstream;
+}
+
 std::pair<std::uint32_t, std::uint32_t> UiTextField::selection() const {
     return {toDisplay(std::min(caret_, anchor_)), toDisplay(std::max(caret_, anchor_))};
 }

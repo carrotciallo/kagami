@@ -84,7 +84,7 @@ struct TextInputState {
 };
 
 /// The system draws each of them in its own theme.
-enum class CursorShape : std::uint8_t { Arrow, Text, ResizeHorizontal };
+enum class CursorShape : std::uint8_t { Arrow, Text, ResizeHorizontal, NotAllowed };
 
 class Window {
 public:

@@ -184,6 +184,41 @@ TEST_CASE("Win32 window holds the mouse until its last button is up and reports 
     CHECK(count(kagami::platform::KeyRepeatEvent{}) == 1);
 }
 
+TEST_CASE("Win32 keys carry the label of the layout, and presses are counted") {
+    using namespace kagami::platform;
+    auto window = makeWindow("kagami win32 label test");
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    events.clear();
+    // The key at the place of Y, on a German keyboard and on a US one, and a key without a
+    // character.
+    SendMessageW(hwnd, WM_KEYDOWN, 'Z', LPARAM{0x15} << 16);
+    SendMessageW(hwnd, WM_KEYDOWN, 'Y', LPARAM{0x15} << 16);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_F4, LPARAM{0x3E} << 16);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, 0);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, 0);
+    REQUIRE(window->pollEvents(events).has_value());
+    std::vector<std::pair<KeyCode, KeyCode>> keys;
+    std::vector<int> clicks;
+    for (const auto& event : events) {
+        if (const auto* key = std::get_if<KeyEvent>(&event.payload)) {
+            keys.emplace_back(key->key, key->label);
+        }
+        const auto* button = std::get_if<MouseButtonEvent>(&event.payload);
+        if (button != nullptr && button->pressed) {
+            clicks.push_back(button->clicks);
+        }
+    }
+    REQUIRE(keys.size() == 3);
+    CHECK((keys[0] == std::pair{KeyCode::Y, KeyCode::Z}));
+    CHECK((keys[1] == std::pair{KeyCode::Y, KeyCode::Y}));
+    CHECK((keys[2] == std::pair{KeyCode::F4, KeyCode::F4}));
+    CHECK((clicks == std::vector{1, 2}));
+}
+
 TEST_CASE("Win32 pointer lock request and release leave the cursor free") {
     auto window = makeWindow("kagami win32 lock test");
     REQUIRE(window->setPointerLocked(true).has_value());
