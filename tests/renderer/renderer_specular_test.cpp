@@ -443,4 +443,50 @@ TEST_CASE("D-c: reflections of many lamps stay sharp under a strafe") {
     CHECK(onBall <= 0.15);
 }
 
+// Shadow rays from ray hits must not meet the large triangle they leave again (#163): the mirror
+// showed such a floor with 88 % of its sunlight on NVIDIA, in stripes.
+TEST_CASE("a mirror shows a 1 km floor in full sunlight") {
+    const RendererFixture f;
+    const renderer::MeshId plane = f.addMesh(makeQuad(1000.0F));
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
+    const renderer::MaterialId mirror = f.addMaterial(
+        {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+    const renderer::Placement floor =
+        placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi));
+    const renderer::Placement panel = placeAt({0.0, 1.0, -0.5}, {4.0F, 2.0F, 1.0F});
+    const std::array instances{
+        renderer::InstanceDesc{
+            .mesh = plane, .material = gray, .current = floor, .previous = floor},
+        renderer::InstanceDesc{
+            .mesh = quad, .material = mirror, .current = panel, .previous = panel}};
+    // From the upper left, along the mirror: neither its shadow nor its reflection of the sun is on
+    // the floor.
+    constexpr float kHalf = 0.70710678F; // sqrt(1 / 2)
+    const renderer::LightDesc sun{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({-kHalf, -kHalf, 0.0F}, 0.5F * kPi)),
+        .intensity = 10.0F};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.9, 0.0});
+    camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F);
+    const auto inMirror = [&](renderer::Accumulation accumulation, std::uint32_t frames) {
+        const renderer::FrameReadback r =
+            f.render({.camera = camera,
+                      .previousCamera = camera,
+                      .instances = instances,
+                      .lights = std::span(&sun, 1),
+                      .accumulation = accumulation},
+                     {.extent = {160, 90},
+                      .readbacks = renderer::Readback::Radiance | renderer::Readback::Visibility},
+                     frames);
+        return maskedMean(radianceLuminance(r), instanceMask(r, 1));
+    };
+    const double ratio = inMirror(renderer::Accumulation::Temporal, 16) /
+                         inMirror(renderer::Accumulation::Converge, 64);
+    MESSAGE("Sunlit floor in a mirror: " << ratio << " of the reference");
+    CHECK(std::abs(ratio - 1.0) <= 0.02);
+}
+
 } // namespace kagami::test
