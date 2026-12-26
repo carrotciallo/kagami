@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace kagami::cooker {
 
@@ -19,6 +20,15 @@ enum class TextureRole : std::uint8_t {
     Data,  ///< Linear LDR data (normals, metal/rough) -> BC7 UNORM.
     Hdr,   ///< Linear float radiance (.hdr) -> BC6H.
 };
+
+/// Linear RGB radiance, rows from the top.
+struct HdrPixels {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<float> rgb;
+};
+/// Decodes a Radiance .hdr.
+[[nodiscard]] Result<HdrPixels> decodeHdr(std::span<const std::byte> encoded);
 
 /// Decodes PNG/JPEG (LDR roles) or Radiance HDR (Hdr role) and encodes the mip chain.
 /// `jobs` may be null (serial); output is identical either way.

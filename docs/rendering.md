@@ -574,8 +574,18 @@ solid-angle pdf divides by the `sin θ` Jacobian. Samples are warped hierarchica
 chain. The ground below the horizon is an opaque albedo plane and is not sampled;
 rays that miss the scene bring its light (§5.2).
 
-`Environment` becomes `{ mode: Uniform | Atmosphere, radiance, atmosphere }`. Uniform mode stays
-for the furnace tests. Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
+**Environment map**: `Environment.mode` is `Uniform`, `Atmosphere` or `Map`; Uniform mode stays for the
+furnace tests. A map is an equirectangular image (`map`, linear Rec.709 in the file) times `strength`.
+Its center is +X, +Z is a quarter of its width to the right, and `rotation` turns it about +Y; a
+Blender world with the same image looks alike once its axes are converted (`+Z` up to `+Y` up). Light
+selection treats it as the sky: an alias table over 512×256 cells of equal angle, weighted by mean
+luminance times solid angle, picks a cell and a uniform direction in it, so its pdf is constant per
+cell. The mean takes in one texel around the cell, which keeps the pdf above zero wherever the
+filtered image is. Unlike the atmosphere, the samples cover the whole sphere. A map has no sun disk, no
+aerial perspective, and no shadow of its own beyond what the sky's rays bring; the sun of a scene that
+needs a sharp shadow is a light.
+
+Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
 sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
@@ -1137,7 +1147,8 @@ only further bounces from the cache.
   diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
   almost never lands in a 0.15-roughness floor's lobe, so the floor a mirror sphere reflects in
   `gallery_night` stayed black in Temporal.
-- The sky takes the same weights where such a ray misses (2026-12-26, `reflectedEmitters`). No sky
+- The sky, the atmosphere or an environment map, takes the same weights where such a ray misses
+  (2026-12-26, `reflectedEmitters`). No sky
   sample lands in the lobe of a mirror, so paths that met one lost the sky it reflects: the shade in
   front of a mirror wall had 68 % of its light, and has 100 % now ("a mirror sends the sky into its
   shade"), and metal balls were black in each other's reflections. `cache_update`, `fog_inject` and the

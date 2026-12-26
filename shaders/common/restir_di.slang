@@ -15,7 +15,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
@@ -277,7 +277,7 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
     {
         e.direction = s.point;
         e.distance = 1e30;
-        incident = atmosphereRadiance(frame.sky, s.point);
+        incident = environmentRadiance(frame, s.point);
     }
     else if (s.light < frame.lightCount && frame.lights[s.light].type == kLightDirectional)
     {

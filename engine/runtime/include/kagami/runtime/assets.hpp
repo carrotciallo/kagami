@@ -96,6 +96,13 @@ struct LightProfileAsset {
     float solidAngle = 0.0F; ///< Integral of the normalized profile, steradians.
 };
 
+/// A resident environment map (docs/rendering.md §4.4).
+struct EnvironmentAsset {
+    renderer::ImageId image;
+    renderer::ImageId table;    ///< renderer::EnvironmentDesc::table.
+    float radianceScale = 1.0F; ///< Radiance of the source per unit of the image.
+};
+
 /// How far AssetLibrary::preload() is, in assets.
 struct LoadProgress {
     std::size_t loaded = 0;
@@ -115,6 +122,9 @@ public:
     /// Makes a cooked IES profile resident.
     [[nodiscard]] Result<LightProfileAsset> loadLightProfile(renderer::Renderer& renderer,
                                                              const Guid& guid);
+    /// Makes a cooked environment map resident, or the new one that reload() published.
+    [[nodiscard]] Result<EnvironmentAsset> loadEnvironment(renderer::Renderer& renderer,
+                                                           const Guid& guid);
     /// Makes a cooked texture resident by GUID (gobos, particles; materials load theirs with
     /// their model). findImage keeps returning it until reload publishes a changed artifact.
     [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
@@ -250,6 +260,13 @@ private:
     };
     std::map<Hash128, ResidentMesh> meshes_; ///< By cooked mesh content hash.
     std::map<Guid, LightProfileAsset> profiles_;
+    struct EnvironmentMap {
+        Hash128 hash; ///< Content hash of the loaded artifact.
+        Guid image;   ///< In `textures_`.
+        renderer::ImageId table;
+        float radianceScale = 1.0F;
+    };
+    std::map<Guid, EnvironmentMap> environments_;
     struct Texture {
         Hash128 hash; ///< Content hash of the published artifact.
         renderer::ImageId image;

@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 16U;
+inline constexpr std::uint32_t kSchemaVersion = 17U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -39,6 +39,8 @@ inline constexpr std::uint32_t kLightProfileMagic = 1397049675U;
 inline constexpr std::uint32_t kColliderMagic = 1280262987U;
 /// 'KPHM'.
 inline constexpr std::uint32_t kPhysicsMaterialMagic = 1296584779U;
+/// 'KENV'.
+inline constexpr std::uint32_t kEnvironmentMagic = 1447970123U;
 /// Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes.
 inline constexpr std::uint32_t kMaxClusterLevels = 24U;
 /// Part::skin of a rigid part.
@@ -68,6 +70,7 @@ enum class AssetType : std::uint32_t {
     Font = 14, ///< .font (an OpenType or TrueType file)
     FontSet = 15, ///< .kfontset (runtime::FontSet)
     UiDocument = 16, ///< .kui (JSON source of a runtime::UiDocument)
+    Environment = 17, ///< .kenv
 };
 
 /// glTF alphaMode.
@@ -147,7 +150,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 17U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 18U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -760,6 +763,29 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] LightProfil
     value.solidAngle = in.f32();
 }
 
+/// Header of a .kenv; gpu::kEnvironmentTableWidth x gpu::kEnvironmentTableHeight floats follow, rows from the zenith and columns as in the image: the mean luminance of a cell times its solid angle.
+struct EnvironmentHeader {
+    Guid image{}; ///< The equirectangular BC6H .ktx2, linear Rec.709.
+    float radianceScale{}; ///< The source's radiance per unit of the image, whose peak is the largest half.
+    std::uint32_t padding{};
+};
+
+static_assert(std::is_trivially_copyable_v<EnvironmentHeader> && std::is_standard_layout_v<EnvironmentHeader>);
+static_assert(sizeof(EnvironmentHeader) == 24 && alignof(EnvironmentHeader) == 8);
+static_assert(offsetof(EnvironmentHeader, image) == 0);
+static_assert(offsetof(EnvironmentHeader, radianceScale) == 16);
+static_assert(offsetof(EnvironmentHeader, padding) == 20);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const EnvironmentHeader& value) {
+    out.u64(value.image.high); out.u64(value.image.low);
+    out.f32(value.radianceScale);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] EnvironmentHeader& value) {
+    value.image.high = in.u64(); value.image.low = in.u64();
+    value.radianceScale = in.f32();
+}
+
 /// Header of a .kcol (docs/physics.md §3.2); materialCount GUIDs of physics materials follow (null: the friction and restitution of the body), then the shape stream of physics::CookedCollider.
 struct ColliderHeader {
     std::uint32_t format{}; ///< physics::colliderFormat() of the cook.
@@ -808,7 +834,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PhysicsMate
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 17> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 18> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
@@ -826,6 +852,7 @@ inline constexpr std::array<reflect::EnumValue, 17> kAssetTypeValues{{
     {.name = "Font", .value = 14},
     {.name = "FontSet", .value = 15},
     {.name = "UiDocument", .value = 16},
+    {.name = "Environment", .value = 17},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 
@@ -1019,6 +1046,13 @@ inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
 }};
 inline constexpr reflect::TypeInfo kLightProfileHeaderInfo{.name = "LightProfileHeader", .size = 8, .alignment = 4, .fields = kLightProfileHeaderFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kEnvironmentHeaderFields{{
+    {.name = "image", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "radianceScale", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kEnvironmentHeaderInfo{.name = "EnvironmentHeader", .size = 24, .alignment = 8, .fields = kEnvironmentHeaderFields};
+
 inline constexpr std::array<reflect::FieldInfo, 2> kColliderHeaderFields{{
     {.name = "format", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "materialCount", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
@@ -1033,7 +1067,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPhysicsMaterialFields{{
 inline constexpr reflect::TypeInfo kPhysicsMaterialInfo{.name = "PhysicsMaterial", .size = 72, .alignment = 4, .fields = kPhysicsMaterialFields};
 
 /// Every struct of engine/runtime/schema/cooked.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 12> kCookedTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 13> kCookedTypes{{
     &kFileHeaderInfo,
     &kManifestEntryInfo,
     &kMeshHeaderInfo,
@@ -1044,6 +1078,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 12> kCookedTypes{{
     &kPartInfo,
     &kModelHeaderInfo,
     &kLightProfileHeaderInfo,
+    &kEnvironmentHeaderInfo,
     &kColliderHeaderInfo,
     &kPhysicsMaterialInfo,
 }};

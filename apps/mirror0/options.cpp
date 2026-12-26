@@ -138,19 +138,12 @@ constexpr float kMaxPanRate = 6.2831853F;
         options.upscaler = upscaler.value_or(renderer::Upscaler::Taau);
         return upscaler.has_value();
     }
-    using renderer::DrtLook;
-    using renderer::DrtPreset;
     if (arg == "--look") {
-        constexpr std::array<std::pair<std::string_view, DrtLook>, 2> kLooks{
-            {{"aces", DrtLook::Aces}, {"agx", DrtLook::Agx}}};
-        for (const auto& [name, look] : kLooks) {
-            if (name == value) {
-                options.look = look;
-                return true;
-            }
-        }
-        return false;
+        const auto look = app::parseLook(value);
+        options.look = look.value_or(renderer::DrtLook::Aces);
+        return look.has_value();
     }
+    using renderer::DrtPreset;
     if (arg == "--drt") {
         constexpr std::array<std::pair<std::string_view, DrtPreset>, 6> kPresets{
             {{"hdr500", DrtPreset::Hdr500},

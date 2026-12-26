@@ -6,7 +6,7 @@
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
