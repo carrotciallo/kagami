@@ -546,6 +546,12 @@ emitters stay with DI: their small solid angle suits light sampling. No MIS is n
 estimator covers a disjoint part of the integrand. The cutoff must not exceed the spec_trace
 cutoff (§5.3).
 
+An environment map can hold a sun of its own, which the VNDF ray meets by chance alone: its highlight on
+smooth metal was a scatter of fireflies. With a map, DI keeps these lobes for its sky samples and both
+estimators take their power-heuristic share, from the density of DI's four sky candidates
+(`glossySkyPdf`) and of the lobe (2026-12-26, #233). The uniform and the physical sky stay with the split
+above.
+
 **Forward-shaded fragments** (§9) cannot read the screen reservoirs. They run RIS with `M = 4`
 over §4.1, plus one shadow ray.
 
@@ -3243,7 +3249,7 @@ A `Decal` component (schema v9): an oriented-box projector, a material and an an
 
 ## 15. Optical Gallery and VLM Gate
 
-The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 16 views:
+The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 17 views:
 1. mirror and rough metals;
 2. a glass prism with TIR;
 3. a glass of water (volume absorption);
@@ -3259,7 +3265,8 @@ The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. 
 13. IES and gobo spotlights;
 14. SSS and decals;
 15. particles over glass;
-16. post-processing: DoF, tilt-shift, motion blur, bloom, glare, flare, vignette.
+16. post-processing: DoF, tilt-shift, motion blur, bloom, glare, flare, vignette;
+17. an environment map with a small sun.
 
 Every view is also rendered under SDR, ACES HDR 1000, Matched, AgX and AgX-HDR.
 
@@ -3312,6 +3319,13 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   They are not self-hits: the sun lies behind the mirror, and all 46 dots of a 1024-frame reference lie
   where its back and its side face reflect sunlight onto the floor. A path finds this caustic only when
   a diffuse bounce meets the mirror in the direction of the sun, so few pixels do (#317).
+- `gallery_environment` (view 17): five spheres on a floor (a mirror, gold with r = 0.15, red paint, iron and
+  aluminium) under `environment_sky.hdr`, a computed 512 × 256 sky with clouds and a sun a few texels
+  wide. Against the 4096-frame reference, Temporal64 has a mean FLIP of 0.035 and an RMSE of 16×16 block
+  means of 1.69 SDR levels (NVIDIA L4, 2026-12-26). Before the MIS of §4.3 these were 0.037 and 2.14, and the
+  sun's highlight on the gold sphere was a ragged patch with stray sparks. The white dots of the reference,
+  most of the remaining FLIP, are the caustics of the spheres: a diffuse bounce finds the sun in one of them
+  by chance alone, and Temporal leaves them out (§9.5).
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle
