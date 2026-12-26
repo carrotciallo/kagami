@@ -405,6 +405,8 @@ application does so yet; the tests do.
 
 ## 7. Dear ImGui Debug Overlay
 
+Phase 12 replaces this overlay with components of the retained UI and removes Dear ImGui ([RFC 0006 §5.3](./rfc/0006-editor.md#53-dear-imgui-leaves)). Until then this section holds.
+
 - Pinned Dear ImGui 1.93.1 (MIT, approved 2026-12-15), private to a `kagami_debug_overlay`
   target. The CMake option `KAGAMI_DEBUG_OVERLAY` defaults to ON unless `CMAKE_BUILD_TYPE` is
   `Release`, so every non-release preset (dev, gcc-dev, asan, tsan, msvc-dev, mingw-cross,

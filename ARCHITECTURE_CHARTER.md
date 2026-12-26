@@ -56,8 +56,8 @@ Third-party libraries named in this Charter are **selected candidates**; each on
 - **No Networked Multiplayer in Early Milestones**  
   Determinism (§4) and snapshot/rollback (§21) keep a rollback-netcode path open, but no network transport, replication or lobby code is written until a milestone requires it.
 
-- **No Monolithic WYSIWYG Editor Suite in Early Milestones**  
-  Scene authoring, inspection, and manipulation prioritize data-driven schemas, lightweight in-engine debug overlays, and the MCP control plane rather than maintaining a heavy standalone desktop GUI editor framework upfront.
+- **No Second Way to Change Content in the Editor**  
+  The editor (Phase 12, docs/rfc/0006-editor.md) is a program in `apps/` over the same schema, text sources, cooker and transactions that agents use. It adds no private scene format, no edits that bypass them, and nothing to shipping builds. Everything it makes stays readable, diffable text that can be written without it.
 
 ---
 
@@ -304,7 +304,8 @@ flowchart TD
 - IME composition via `text-input-v3` (Wayland) and IMM/TSF (Windows), surfaced through `platform`.
 
 ### 14.4 UI
-- Game UI is a retained, data-driven layer over `render_2d`. Dear ImGui is permitted for developer debug overlays only, never ships in game UI, and is stripped from shipping Release builds.
+- Game UI, developer debug overlays and the editor share one retained, data-driven layer over `render_2d`. No second GUI library is added. Debug overlays and the editor are stripped from shipping Release builds.
+- Dear ImGui remains only for the existing debug overlay, under the same stripping rule, until Phase 12 (ED0b) replaces that overlay and removes it.
 
 ---
 
