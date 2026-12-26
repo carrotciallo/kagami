@@ -56,6 +56,23 @@
       "doc": "A glyph outline or shadow: the true distance in the page's alpha."
     },
     {
+      "name": "kUiShadow",
+      "type": "uint32",
+      "value": 5,
+      "doc": "A rounded rectangle blurred by a Gaussian; the quad reaches kUiShadowReach deviations past it."
+    },
+    {
+      "name": "kUiLine",
+      "type": "uint32",
+      "value": 6,
+      "doc": "A line with round ends."
+    },
+    {
+      "name": "kUiShadowReach",
+      "type": "float",
+      "value": 3.0
+    },
+    {
       "name": "kUiGlyphRange",
       "type": "float",
       "value": 12.0,
@@ -98,12 +115,12 @@
         {
           "name": "uv0",
           "type": "float2",
-          "doc": "Image, glyph: texture coordinate of the top-left corner. Rounded: x is the corner radius."
+          "doc": "Image, glyph: texture coordinate of the top-left corner. Rounded, shadow: x is the corner radius; shadow: y is the standard deviation. Line: its start."
         },
         {
           "name": "uv1",
           "type": "float2",
-          "doc": "Image, glyph: texture coordinate of the bottom-right corner."
+          "doc": "Image, glyph: texture coordinate of the bottom-right corner. Line: its end."
         },
         {
           "name": "color",
@@ -123,7 +140,7 @@
         {
           "name": "param",
           "type": "float",
-          "doc": "Rounded: border width, drawn inside the edge; 0 fills the shape. Sdf: pixels the edge moves outward."
+          "doc": "Rounded: border width, drawn inside the edge; 0 fills the shape. Line: its width. Sdf: pixels the edge moves outward."
         }
       ]
     },

@@ -4,6 +4,7 @@
 #include <kagami/core/error.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <optional>
@@ -120,6 +121,7 @@ void UiTree::Impl::focusables(UiNodeId id, std::vector<UiNodeId>& candidates) co
 }
 
 bool UiTree::Impl::tab(bool backwards) {
+    ring = true;
     std::vector<UiNodeId> candidates;
     focusables(root, candidates);
     if (candidates.empty()) {
@@ -139,6 +141,7 @@ bool UiTree::Impl::tab(bool backwards) {
 }
 
 bool UiTree::Impl::navigate(UiNav direction) {
+    ring = true;
     auto* from = nodes.get(focus);
     if (from == nullptr) {
         return tab(false);
@@ -193,6 +196,7 @@ bool UiTree::Impl::activate(UiNodeId id) {
     case UiKind::Toggle: {
         const bool on = node->desc.value == 0.0F;
         node->desc.value = static_cast<float>(on);
+        animate(id);
         emit(UiEventKind::ValueChanged, *node, on);
         return true;
     }
@@ -221,6 +225,19 @@ void UiTree::Impl::slide(UiNodeRecord& node) {
     }
 }
 
+void UiTree::Impl::drag(const UiNodeRecord& node) {
+    constexpr float kStart = 3.0F; // A click may move a little.
+    const float moved = (mouseX - dragX) / static_cast<float>(viewport.scale);
+    if (!dragging && std::abs(moved) < kStart) {
+        return;
+    }
+    dragging = true;
+    if (moved != 0.0F) {
+        dragX = mouseX;
+        emit(UiEventKind::Drag, node, moved);
+    }
+}
+
 void UiTree::Impl::step(UiNodeRecord& slider, UiNav direction) {
     constexpr float kStep = 0.05F;
     const float value =
@@ -239,7 +256,11 @@ bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
     auto* node = nodes.get(id);
     if (!data.pressed) {
         const auto previous = std::exchange(capture, {});
-        if (previous == id && node != nullptr && !node->field) {
+        if (std::exchange(dragging, false)) {
+            if (const auto* dragged = nodes.get(previous)) {
+                emit(UiEventKind::DragEnd, *dragged);
+            }
+        } else if (previous == id && node != nullptr && !node->field) {
             activate(previous);
         }
         return previous.isValid();
@@ -249,12 +270,15 @@ bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
         return false;
     }
     capture = id;
+    dragX = mouseX;
     setFocus(id);
+    ring = pointerRing;
     if (node->desc.kind == UiKind::Slider) {
         slide(*node);
     } else if (node->field && node->paragraph) {
         const Origin origin = textOrigin(*node);
-        node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y);
+        node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y,
+                                leftShift || rightShift);
         revealCaret(*node);
         textStateDirty = true;
     }
@@ -286,6 +310,10 @@ bool UiTree::Impl::key(const platform::KeyEvent& data) {
         (data.key == KeyCode::LeftShift ? leftShift : rightShift) = data.pressed;
         const auto* focused = nodes.get(focus);
         return focused != nullptr && focused->field.has_value();
+    }
+    if (data.key == KeyCode::LeftControl || data.key == KeyCode::RightControl) {
+        (data.key == KeyCode::LeftControl ? leftControl : rightControl) = data.pressed;
+        return false;
     }
     if (data.key == KeyCode::Tab) {
         return !data.pressed ? focus.isValid() : tab(leftShift || rightShift);
@@ -334,7 +362,11 @@ bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
         refreshText(node);
     }
     const TextLayout empty;
-    if (field.key(data.key, node.paragraph ? *node.paragraph : empty)) {
+    if (data.key == KeyCode::A && (leftControl || rightControl)) {
+        field.selectAll();
+        fieldEdited(node, field);
+    } else if (field.key(data.key, node.paragraph ? *node.paragraph : empty,
+                         leftShift || rightShift)) {
         fieldEdited(node, field);
     }
     return true;
@@ -362,9 +394,12 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
         if (!focusEvent->focused) {
             impl_->setFocus({});
             impl_->capture = {};
+            impl_->dragging = false;
             impl_->hover = {};
             impl_->leftShift = false;
             impl_->rightShift = false;
+            impl_->leftControl = false;
+            impl_->rightControl = false;
         }
         return false;
     }
@@ -372,9 +407,18 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
         impl_->mouseX = static_cast<float>(move->x);
         impl_->mouseY = static_cast<float>(move->y);
         impl_->hover = hitTest(impl_->mouseX, impl_->mouseY);
-        if (auto* node = impl_->nodes.get(impl_->capture);
-            node != nullptr && node->desc.kind == UiKind::Slider) {
-            impl_->slide(*node);
+        if (auto* node = impl_->nodes.get(impl_->capture)) {
+            if (node->desc.kind == UiKind::Slider) {
+                impl_->slide(*node);
+            } else if (node->desc.draggable) {
+                impl_->drag(*node);
+            } else if (node->field && node->paragraph) {
+                const auto origin = impl_->textOrigin(*node);
+                node->field->placeCaret(*node->paragraph, impl_->mouseX - origin.x,
+                                        impl_->mouseY - origin.y, true);
+                impl_->revealCaret(*node);
+                impl_->textStateDirty = true;
+            }
         }
         return impl_->capture.isValid();
     }
@@ -459,6 +503,15 @@ bool UiTree::focus(UiNodeId id) {
         cur = current->parent;
     }
     impl_->setFocus(id);
+    return true;
+}
+
+bool UiTree::selectAll(UiNodeId id) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr || !node->field) {
+        return false;
+    }
+    node->field->selectAll();
     return true;
 }
 

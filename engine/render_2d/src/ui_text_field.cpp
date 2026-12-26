@@ -111,11 +111,13 @@ CaretStop moveCaret(const TextLayout& layout, TextCaret caret, platform::KeyCode
 } // namespace
 
 UiTextField::UiTextField(std::string text, platform::TextInputPurpose purpose)
-    : text_(std::move(text)), purpose_(purpose), caret_(static_cast<std::uint32_t>(text_.size())) {}
+    : text_(std::move(text)), purpose_(purpose), caret_(static_cast<std::uint32_t>(text_.size())),
+      anchor_(caret_) {}
 
 void UiTextField::setText(std::string text) {
     text_ = std::move(text);
     caret_ = static_cast<std::uint32_t>(text_.size());
+    anchor_ = caret_;
     affinity_ = CaretAffinity::Downstream;
     clearPreedit();
 }
@@ -160,13 +162,43 @@ UiFieldDisplay UiTextField::display() const {
 }
 
 void UiTextField::insert(std::string_view text) {
+    eraseSelection();
     text_.insert(caret_, text);
     caret_ += static_cast<std::uint32_t>(text.size());
+    anchor_ = caret_;
     affinity_ = CaretAffinity::Downstream;
+}
+
+bool UiTextField::eraseSelection() {
+    const std::uint32_t begin = std::min(caret_, anchor_);
+    const std::uint32_t end = std::max(caret_, anchor_);
+    if (begin == end) {
+        return false;
+    }
+    text_.erase(begin, end - begin);
+    caret_ = begin;
+    anchor_ = begin;
+    affinity_ = CaretAffinity::Downstream;
+    return true;
+}
+
+void UiTextField::selectAll() {
+    if (preedit_.utf8.empty()) {
+        anchor_ = 0;
+        caret_ = static_cast<std::uint32_t>(text_.size());
+        affinity_ = CaretAffinity::Downstream;
+    }
+}
+
+std::pair<std::uint32_t, std::uint32_t> UiTextField::selection() const {
+    return {toDisplay(std::min(caret_, anchor_)), toDisplay(std::max(caret_, anchor_))};
 }
 
 bool UiTextField::apply(const platform::TextInputEvent& event, const TextLayout& layout) {
     if (const auto* preedit = std::get_if<platform::Preedit>(&event.change)) {
+        if (!preedit->utf8.empty()) {
+            eraseSelection();
+        }
         preedit_ = *preedit;
     } else if (const auto* commit = std::get_if<platform::Commit>(&event.change)) {
         insert(commit->utf8);
@@ -192,6 +224,7 @@ bool UiTextField::apply(const platform::TextInputEvent& event, const TextLayout&
         }
         text_.erase(begin, end - begin);
         caret_ = begin;
+        anchor_ = begin;
         affinity_ = CaretAffinity::Downstream;
     }
     return true;
@@ -205,10 +238,10 @@ bool UiTextField::apply(const platform::TextEvent& event, const TextLayout& /*la
     return true;
 }
 
-bool UiTextField::key(platform::KeyCode key, const TextLayout& layout) {
+bool UiTextField::key(platform::KeyCode key, const TextLayout& layout, bool extend) {
     using platform::KeyCode;
     if (key == KeyCode::Backspace || key == KeyCode::Delete) {
-        if (preedit_.utf8.empty()) {
+        if (preedit_.utf8.empty() && !eraseSelection()) {
             auto range = ByteRange{previousCharacter(text_, caret_), nextCharacter(text_, caret_)};
             if (!layout.lines.empty()) {
                 const auto shown = adjacent(layout, toDisplay(caret_), shownSize(text_));
@@ -218,6 +251,7 @@ bool UiTextField::key(platform::KeyCode key, const TextLayout& layout) {
             const auto end = key == KeyCode::Delete ? range.end : caret_;
             text_.erase(begin, end - begin);
             caret_ = begin;
+            anchor_ = begin;
             affinity_ = CaretAffinity::Downstream;
         }
         return true;
@@ -230,22 +264,30 @@ bool UiTextField::key(platform::KeyCode key, const TextLayout& layout) {
     if (!preedit_.utf8.empty()) {
         return true;
     }
+    if (!extend && caret_ != anchor_ && (key == KeyCode::Left || key == KeyCode::Right)) {
+        caret_ = key == KeyCode::Left ? std::min(caret_, anchor_) : std::max(caret_, anchor_);
+        anchor_ = caret_;
+        affinity_ = CaretAffinity::Downstream;
+        return true;
+    }
     const auto caret = layout.caretAt(toDisplay(caret_), affinity_);
     if (!caret) {
         return true;
     }
     const auto next = moveCaret(layout, *caret, key);
     caret_ = fromDisplay(next.byteOffset);
+    anchor_ = extend ? anchor_ : caret_;
     affinity_ = next.affinity;
     return true;
 }
 
-void UiTextField::placeCaret(const TextLayout& layout, float x, float y) {
+void UiTextField::placeCaret(const TextLayout& layout, float x, float y, bool extend) {
     if (!preedit_.utf8.empty()) {
         return; // The input method owns the caret until it commits.
     }
     const auto caret = layout.hitTest(x, y);
     caret_ = fromDisplay(caret.stop.byteOffset);
+    anchor_ = extend ? anchor_ : caret_;
     affinity_ = caret.stop.affinity;
 }
 

@@ -23,6 +23,7 @@ enum class UiAlign : std::uint8_t { Start, Center, End, Stretch };
 
 struct UiStyle {
     float padding = 0.0F;
+    float paddingX = 0.0F; ///< More room at the left and right, on top of `padding`.
     float gap = 0.0F;
     float grow = 0.0F;
     float minWidth = 0.0F;
@@ -35,6 +36,11 @@ struct UiStyle {
     /// Positioned relative to the parent's origin, outside normal flow.
     std::optional<UiRect> absolute;
 };
+
+/// Room at the left, and the same at the right, of the content.
+[[nodiscard]] constexpr float uiInsetX(const UiStyle& style) {
+    return style.padding + style.paddingX;
+}
 
 struct UiLayoutChild {
     UiStyle style;

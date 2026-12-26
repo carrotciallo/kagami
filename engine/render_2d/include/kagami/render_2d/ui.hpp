@@ -4,6 +4,7 @@
 #include <kagami/core/handle.hpp>
 #include <kagami/platform/gamepad.hpp>
 #include <kagami/platform/input.hpp>
+#include <kagami/render_2d/ui_icon.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
 #include <kagami/render_2d/ui_text_field.hpp>
 
@@ -47,6 +48,15 @@ struct UiPaint {
     std::optional<std::uint32_t> accent; ///< "On" part of a toggle or slider; ring of the focus.
     std::optional<float> radius;
     std::optional<float> borderWidth;
+    std::optional<std::uint32_t> hover; ///< Fill under the pointer; none is a lighter fill.
+    std::optional<std::uint32_t> thumb; ///< Shows how far a list or scroll node is scrolled.
+};
+
+/// Falls below the node, blurred over `blur` logical pixels.
+struct UiShadow {
+    std::uint32_t color = 0;
+    float blur = 0.0F;
+    float offsetY = 0.0F;
 };
 
 /// The parts of an image that keep their size, in pixels of the image. They draw as many logical
@@ -76,11 +86,26 @@ struct UiNodeDesc {
     platform::TextInputPurpose purpose = platform::TextInputPurpose::Normal;
     float value = 0.0F;      ///< Toggle 0/1, slider normalized to [0,1].
     float rowHeight = 24.0F; ///< Logical height of fixed list rows.
+    std::string placeholder; ///< Of an empty text field.
+    std::uint32_t placeholderColor = 0x808080FFU;
+    UiShadow shadow;
+    UiIcon icon; ///< In the middle of the node, in the color of textStyle.
+    float iconSize = kUiIconGrid;
+    /// Seconds in which hover, press and a toggle change and the node appears; see advance().
+    float transition = 0.0F;
+    bool draggable = false; ///< Of a button: the pointer drags it (UiEventKind::Drag).
     bool shown =
         true; ///< Otherwise it takes no space, no input and draws nothing. Not of the root.
 };
 
-enum class UiEventKind : std::uint8_t { Activate, ValueChanged, FocusChanged, Submit };
+enum class UiEventKind : std::uint8_t {
+    Activate,
+    ValueChanged,
+    FocusChanged,
+    Submit,
+    Drag,   ///< The value is the way to the right since the last event, in logical pixels.
+    DragEnd ///< Comes in place of Activate.
+};
 using UiValue = std::variant<std::monostate, bool, float, std::string>;
 
 struct UiEvent {
@@ -109,6 +134,10 @@ public:
     [[nodiscard]] UiNodeId parent(UiNodeId id) const;
     bool setStyle(UiNodeId id, const UiStyle& style);
     bool setText(UiNodeId id, std::string text);
+    bool setTextColor(UiNodeId id, std::uint32_t color);
+    bool setPaint(UiNodeId id, const UiPaint& paint);
+    bool setShadow(UiNodeId id, const UiShadow& shadow);
+    bool setIcon(UiNodeId id, UiIcon icon);
     /// Lays every text out again with another font chain, which is copied.
     void setFallback(std::span<const FontId> fallback);
     bool setValue(UiNodeId id, float value);
@@ -129,9 +158,14 @@ public:
     [[nodiscard]] UiNodeId focused() const;
     [[nodiscard]] UiNodeId hovered() const;
     [[nodiscard]] UiNodeId captured() const;
+    /// Without it, only the keyboard and the gamepad show the ring of the focus, and a text field
+    /// shows its focus by the color of its border.
+    void setPointerFocusRing(bool shown);
     [[nodiscard]] std::size_t lastLayoutVisits() const;
     [[nodiscard]] std::size_t lastLayoutShapes() const;
 
+    /// Moves the transitions on by `seconds`. True while draw() gives another picture than before.
+    bool advance(float seconds);
     /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image the
     /// batcher does not have shows as magenta.
     void draw(QuadBatcher& batcher) const;
@@ -141,6 +175,8 @@ public:
     bool gamepad(platform::GamepadButton button);
     /// Without an event of input, as for the first button of a page. False if `id` cannot have it.
     bool focus(UiNodeId id);
+    /// Selects all text of a text field.
+    bool selectAll(UiNodeId id);
     /// Focuses a visible button, toggle or text field and presses it, as gamepad South would.
     [[nodiscard]] Result<void> activate(UiNodeId id);
     [[nodiscard]] std::vector<UiEvent> takeEvents();

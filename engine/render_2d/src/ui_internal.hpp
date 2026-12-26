@@ -15,8 +15,9 @@ struct UiNodeRecord {
     std::array<UiNodeId, 4> neighbors{};
     std::optional<UiTextField> field;
     std::optional<TextLayout> paragraph;
-    double shapedScale = 0.0;   ///< Content scale of `paragraph` (0 = stale).
-    float shapedWidthPx = 0.0F; ///< Clamped wrap width in pixels of `paragraph`.
+    std::optional<TextLayout> placeholder; ///< While the field shows no text.
+    double shapedScale = 0.0;              ///< Content scale of `paragraph` (0 = stale).
+    float shapedWidthPx = 0.0F;            ///< Clamped wrap width in pixels of `paragraph`.
     UiRect logical;
     UiRect pixels;
     UiRect clip;
@@ -32,6 +33,11 @@ struct UiNodeRecord {
     Measured measured;
     double laidOutScale = 0.0; ///< Content scale of `pixels` and `paragraph`.
     bool dirty = true;
+    /// Transitions, each from 0 to 1.
+    float hovered = 0.0F;
+    float pressed = 0.0F;
+    float appeared = 1.0F;
+    float on = 0.0F; ///< Of a toggle.
 };
 
 struct UiTree::Impl {
@@ -51,8 +57,17 @@ struct UiTree::Impl {
     float mouseY = 0.0F;
     std::size_t visits = 0;
     std::size_t shapes = 0;
+    std::vector<UiNodeId> moving; ///< Nodes with a transition under way.
+    UiNodeId shownHover;          ///< Of the last advance().
+    UiNodeId shownPress;
+    float dragX = 0.0F; ///< Pointer of the press or of the last Drag event.
+    bool dragging = false;
+    bool pointerRing = true;
+    bool ring = true; ///< The last input was not the pointer, or it shows the ring as well.
     bool leftShift = false;
     bool rightShift = false;
+    bool leftControl = false;
+    bool rightControl = false;
     bool textStateDirty = false;
 
     void dirty(UiNodeId id);
@@ -61,6 +76,10 @@ struct UiTree::Impl {
     void erase(UiNodeId id);
     void emit(UiEventKind kind, const UiNodeRecord& node, UiValue value = {});
     void setFocus(UiNodeId id);
+    void animate(UiNodeId id); ///< Has advance() visit the node.
+    /// The node whose fill shows the press of the pointer.
+    [[nodiscard]] UiNodeId pressedNode() const;
+    [[nodiscard]] UiNodeId hoveredNode() const;
     struct Placement {
         UiNodeId id;
         UiRect logical;
@@ -104,6 +123,7 @@ struct UiTree::Impl {
     bool button(const platform::MouseButtonEvent& data);
     bool wheel(const platform::ScrollEvent& data);
     void slide(UiNodeRecord& node);
+    void drag(const UiNodeRecord& node);
     /// Of a slider, by the keyboard and the gamepad.
     void step(UiNodeRecord& slider, UiNav direction);
 };
