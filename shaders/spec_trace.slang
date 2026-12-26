@@ -72,7 +72,13 @@ bool showsMirror(BsdfLobes lobes)
 void specTraceMain(uint3 id : SV_DispatchThreadID)
 {
     FrameConstants* frame = gParams.frame;
-    if (any(id.xy >= frame.extent) || (frame.flags & kFrameIndirectLighting) == 0)
+    if (any(id.xy >= frame.extent))
+    {
+        return;
+    }
+    float3 imageMotion = float3(0.0);
+    gStorageTextures[gParams.imageMotion][id.xy] = float4(0.0);
+    if ((frame.flags & kFrameIndirectLighting) == 0)
     {
         return;
     }
@@ -172,6 +178,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         if (i == 0 && found)
         {
             hitDistance = length(x.position - r.position);
+            // The mirror shows the hit's displacement reflected (§6.2).
+            imageMotion = mirror && !coat ? reflect(x.displacement, lobeNormal) : float3(0.0);
         }
         float3 value = weight * fogAlong(frame, origin, direction, found ? length(x.position - origin) : kSkyDistance,
                                          radiance,
@@ -182,5 +190,6 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     if (count > 0.0)
     {
         addSpecular(gParams.signals, id.xy, sum / count, hitDistance, frame.exposure);
+        gStorageTextures[gParams.imageMotion][id.xy] = float4(imageMotion, 0.0);
     }
 }

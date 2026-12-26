@@ -1536,6 +1536,13 @@ from cancelling two rounded values.
        to surface motion. The test reads the texel under the unjittered virtual position, the
        grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
+     - The virtual point of a mirror pixel also moves with what it shows (2026-12-26): `spec_trace`
+       writes the displacement of the hit since the previous frame, reflected across the mirror, to
+       `image_motion` (Rgba16Float), and the reprojection adds it, times the magnification `image / hd` of
+       a convex mirror. Without it a moving object kept its hit distance, passed the test above and
+       blurred its own image over six frames (#317). Wider lobes take no such motion. Stripes that
+       slide past a mirror by a fifth of their width per frame keep 1.00 of their contrast instead of
+       0.82, and 0.95 instead of 0.71 under TAAU (§7.2). It costs nothing measurable on an NVIDIA L4.
      - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
        otherwise `clamp(0.5 · radius / travel, 4, 64)`, the frames in which the virtual point
        drifts half a footprint against the surface. `travel` is its motion in pixels and `radius`
@@ -1932,6 +1939,10 @@ How the jittered and unjittered matrices are used:
    (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
+   - Where a mirror's specular albedo exceeds its diffuse one, `dn_temporal` replaces `motion` with that
+     of the image (§6.2), as `translucent_temporal` does behind refracting surfaces (2026-12-26). FSR,
+     motion blur and frame generation read the same motion. When a vendor's upscaler denoises,
+     `dn_temporal` does not run and the motion stays that of the mirror.
 3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8,
    intersected with the range of the 3×3 samples. Beside a hard edge the variance box alone reaches past
    both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
@@ -3297,6 +3308,10 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - `gallery_animation` is the view of Phase 9a: two foxes, one running and one walking, in front of a
   mirror under the sun. It needs `--animate`. With that option Converge comes after the Temporal
   frames, so both show the same pose.
+  Converge shows white dots on the floor to the right of the mirror, and a line of them to its left.
+  They are not self-hits: the sun lies behind the mirror, and all 46 dots of a 1024-frame reference lie
+  where its back and its side face reflect sunlight onto the floor. A path finds this caustic only when
+  a diffuse bounce meets the mirror in the direction of the sun, so few pixels do (#317).
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle

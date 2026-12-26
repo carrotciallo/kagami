@@ -139,6 +139,7 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
     ids.motion =
         createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable | U::Sampled, "motion");
+    ids.imageMotion = createTarget(rhi::Format::Rgba16Float, U::Storage, "image_motion");
     ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage | U::Sampled,
                                 "reactive");
     // Sampled: fog_tiles reads it (docs/rendering.md §4.5).
