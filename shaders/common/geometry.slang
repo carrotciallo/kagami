@@ -87,6 +87,31 @@ float3 previousPosition(MeshRecord mesh, uint index)
     return skinned(mesh) ? mesh.prevPositions[index] : mesh.vertices[index].position;
 }
 
+// Whether the points of `instance` have moved since the previous frame.
+bool hasMoved(InstanceRecord instance, MeshRecord mesh)
+{
+    float3x4 delta = instance.prevObjectToWorld - instance.objectToWorld;
+    return skinned(mesh) || any(delta[0] != 0.0) || any(delta[1] != 0.0) || any(delta[2] != 0.0);
+}
+
+// Previous minus current world position of the point `w` of triangle `indices`: the motion of its
+// instance and, on a skinned mesh, of its vertices.
+float3 pointDisplacement(InstanceRecord instance, MeshRecord mesh, uint3 indices, float3 w)
+{
+    float3 o0 = mesh.vertices[indices.x].position;
+    float3 o1 = mesh.vertices[indices.y].position;
+    float3 o2 = mesh.vertices[indices.z].position;
+    float3x4 delta = instance.prevObjectToWorld - instance.objectToWorld;
+    float3 displacement = transformPoint(delta, o0 * w.x + o1 * w.y + o2 * w.z);
+    if (skinned(mesh))
+    {
+        float3 moved = (mesh.prevPositions[indices.x] - o0) * w.x + (mesh.prevPositions[indices.y] - o1) * w.y +
+                       (mesh.prevPositions[indices.z] - o2) * w.z;
+        displacement += transformDirection(instance.prevObjectToWorld, moved);
+    }
+    return displacement;
+}
+
 struct Surface
 {
     float3 position;        // Camera-relative world space.

@@ -370,13 +370,17 @@ void Renderer::Impl::declareIndirectLighting() {
         auto pass =
             graph.addPass("spec_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.specTrace);
-                c.commands().pushConstants(gpu::SpecTraceParams{
-                    .frame = frameAddress, .gbuffer = gbufferSlots(c), .signals = signalSlots(c)});
+                c.commands().pushConstants(
+                    gpu::SpecTraceParams{.frame = frameAddress,
+                                         .gbuffer = gbufferSlots(c),
+                                         .signals = signalSlots(c),
+                                         .imageMotion = storageSlot(c, ids.imageMotion)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
         readFog(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
+        ids.imageMotion = pass.write(ids.imageMotion, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);
     }
     if (subsurfacePass) {
