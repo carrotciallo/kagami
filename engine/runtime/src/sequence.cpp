@@ -10,9 +10,11 @@
 #include <kagami/runtime/timeline.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -30,19 +32,6 @@ constexpr float kMaxSpeed = 100.0F;
     return *timeline;
 }
 
-/// The world of a tick, and the Sequence that plays in it.
-struct Stage {
-    const ScriptWorld* world = nullptr;
-    std::vector<ScriptError>* errors = nullptr;
-    Entity self;
-
-    [[nodiscard]] Registry& registry() const { return *world->registry; }
-    [[nodiscard]] const SimulationLibrary& library() const { return *world->physics->library; }
-    void complain(std::string message) const {
-        pushError(*errors, {.tick = world->tick, .entity = self, .message = std::move(message)});
-    }
-};
-
 /// The entity that `name` stands for in the tracks and shots of a sequence, or an invalid one.
 [[nodiscard]] Entity entityNamed(const Registry& registry, std::string_view name) {
     for (const Entity entity : registry.entities()) {
@@ -52,6 +41,50 @@ struct Stage {
     }
     return {};
 }
+
+using NamedEntity = std::pair<std::string_view, Entity>;
+
+/// Resolve tracks in registry order, stopping when each has its first match.
+void resolveTracks(const Registry& registry, const Timeline& timeline,
+                   std::span<NamedEntity> names) {
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        names[i].first = timeline.tracks[i].entity;
+    }
+    std::ranges::sort(names, {}, &NamedEntity::first);
+    std::size_t missing = names.size();
+    for (const Entity entity : registry.entities()) {
+        const auto name = nameOf(registry, entity);
+        const auto found = std::ranges::lower_bound(names, name, {}, &NamedEntity::first);
+        if (found != names.end() && found->first == name && !found->second.isValid()) {
+            found->second = entity;
+            if (--missing == 0) {
+                break;
+            }
+        }
+    }
+}
+
+/// The world of a tick, and the Sequence that plays in it.
+struct Stage {
+    const ScriptWorld* world = nullptr;
+    std::vector<ScriptError>* errors = nullptr;
+    Entity self;
+    std::span<const NamedEntity> names;
+
+    [[nodiscard]] Registry& registry() const { return *world->registry; }
+    [[nodiscard]] const SimulationLibrary& library() const { return *world->physics->library; }
+    [[nodiscard]] Entity named(std::string_view name) const {
+        if (names.empty()) {
+            return entityNamed(registry(), name);
+        }
+        const auto found = std::ranges::lower_bound(names, name, {}, &NamedEntity::first);
+        KAGAMI_ASSERT(found != names.end() && found->first == name, "track names resolved");
+        return found->second;
+    }
+    void complain(std::string message) const {
+        pushError(*errors, {.tick = world->tick, .entity = self, .message = std::move(message)});
+    }
+};
 
 [[nodiscard]] bool isCamera(const Registry& registry, Entity entity) {
     return registry.get<VirtualCamera>(entity) != nullptr &&
@@ -106,7 +139,7 @@ void report(const Stage& stage, const Timeline& timeline) {
     }
     for (const Timeline::Track& track : timeline.tracks) {
         const std::string problem =
-            missing(registry, stage.library(), entityNamed(registry, track.entity), track);
+            missing(registry, stage.library(), stage.named(track.entity), track);
         if (!problem.empty()) {
             stage.complain(std::format("sequence: '{}' {}", track.entity, problem));
         }
@@ -186,7 +219,7 @@ void send(const Stage& stage, Entity to, std::string name, double value) {
 
 void playTrack(const Stage& stage, const Timeline::Track& track, const Interval& interval,
                bool seek) {
-    const Entity entity = entityNamed(stage.registry(), track.entity);
+    const Entity entity = stage.named(track.entity);
     if (!entity.isValid()) {
         return;
     }
@@ -248,10 +281,17 @@ void stepSequences(const ScriptWorld& world, std::vector<ScriptError>& errors) {
         if (sequence == nullptr || sequence->playing == 0) {
             continue;
         }
-        const Stage stage{.world = &world, .errors = &errors, .self = self};
         const Timeline& timeline = timelineOf(world.physics->library, *sequence);
         const auto duration = static_cast<double>(timeline.duration);
         const bool seek = sequence->time != sequence->reached;
+        // A few tracks are cheaper to resolve directly. Larger batches share one ordered scan.
+        std::array<NamedEntity, kMaxTimelineTracks> storage{};
+        std::span<NamedEntity> names;
+        if (timeline.tracks.size() >= 4) {
+            names = std::span(storage).first(timeline.tracks.size());
+            resolveTracks(registry, timeline, names);
+        }
+        const Stage stage{.world = &world, .errors = &errors, .self = self, .names = names};
         Interval interval{.from = std::min(sequence->time, duration)};
         interval.to = std::min(
             interval.from + (static_cast<double>(sequence->speed) * kTickSeconds), duration);

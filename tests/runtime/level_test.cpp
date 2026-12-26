@@ -166,6 +166,21 @@ TEST_CASE_FIXTURE(Levels, "the music of a level goes on in a level with the same
     CHECK(music.asset.isNull());
 }
 
+TEST_CASE_FIXTURE(Levels, "UI name resolution follows a level replacement") {
+    const auto name = [this](std::string_view entity) {
+        return world.readUiValue(UiBindingSource::Ecs, entity, "Name.value");
+    };
+    apply(LoadLevel{.scene = kHall});
+    CHECK(name("clock").value() == UiValue{std::string("clock")});
+    REQUIRE_FALSE(name("gate").has_value());
+    apply(LoadLevel{.scene = kYard});
+    CHECK(name("gate").value() == UiValue{std::string("gate")});
+    REQUIRE_FALSE(name("clock").has_value());
+    apply(LoadLevel{.scene = kHall});
+    CHECK(name("clock").value() == UiValue{std::string("clock")});
+    REQUIRE_FALSE(name("gate").has_value());
+}
+
 TEST_CASE_FIXTURE(Levels, "P-level: a loaded level equals a world made from its scene") {
     // Slots with holes, bodies and a pending message from before.
     for (int i = 0; i < 20; ++i) {

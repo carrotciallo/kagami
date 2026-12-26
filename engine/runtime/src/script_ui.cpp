@@ -48,16 +48,19 @@ struct ComponentField {
 
 [[nodiscard]] Result<Entity> uiEntity(const Registry& registry, std::string_view name) {
     Entity result;
-    for (const Entity entity : registry.entities()) {
-        if (!name.empty() && nameOf(registry, entity) == name) {
-            if (registry.alive(result)) {
-                return makeError(ErrorCode::InvalidArgument,
-                                 std::format("ambiguous UI entity '{}'", name));
+    bool ambiguous = false;
+    if (!name.empty()) {
+        registry.each<const Name>([&](Entity entity, const Name& candidate) {
+            if (!ambiguous && textOf(candidate.value) == name) {
+                ambiguous = result.isValid();
+                result = entity;
             }
-            result = entity;
-        }
+        });
     }
-    if (!registry.alive(result)) {
+    if (ambiguous) {
+        return makeError(ErrorCode::InvalidArgument, std::format("ambiguous UI entity '{}'", name));
+    }
+    if (!result.isValid()) {
         return makeError(ErrorCode::NotFound, std::format("no UI entity named '{}'", name));
     }
     return result;

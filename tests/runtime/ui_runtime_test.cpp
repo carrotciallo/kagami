@@ -434,4 +434,37 @@ TEST_CASE("UI text uses the font chain of the locale and the face of its node") 
     CHECK(unknown.error().message.starts_with("$.root.children[0].font:"));
 }
 
+TEST_CASE("UI entity resolution distinguishes missing, ambiguous and replacement names") {
+    auto created = World::create(Registry{});
+    REQUIRE(created.has_value());
+    World& world = *created;
+    const auto value = [&](std::string_view name) {
+        return world.readUiValue(UiBindingSource::Ecs, name, "Spin.radiansPerSecond");
+    };
+    REQUIRE(world.apply(SpawnEntity{.spin = Spin{.radiansPerSecond = 3.0F}}));
+    const auto first =
+        world.apply(SpawnEntity{.name = "meter", .spin = Spin{.radiansPerSecond = 1.0F}});
+    REQUIRE(first.has_value());
+    CHECK(value("meter").value() == UiValue{1.0F});
+    REQUIRE_FALSE(value("").has_value());
+    CHECK((value("").error().code == ErrorCode::NotFound));
+    REQUIRE_FALSE(value("missing").has_value());
+    CHECK((value("missing").error().code == ErrorCode::NotFound));
+    const auto second = world.apply(SpawnEntity{.name = "meter",
+                                                .spin = Spin{.radiansPerSecond = 2.0F},
+                                                .virtualCamera = VirtualCamera{.active = 0}});
+    REQUIRE(second.has_value());
+    const auto ambiguous = value("meter");
+    REQUIRE_FALSE(ambiguous.has_value());
+    CHECK((ambiguous.error().code == ErrorCode::InvalidArgument));
+    CHECK(ambiguous.error().message == "ambiguous UI entity 'meter'");
+    REQUIRE(world.apply(RemoveEntity{.entity = first->entity}));
+    CHECK(value("meter").value() == UiValue{2.0F});
+    REQUIRE(world.apply(RemoveEntity{.entity = second->entity}));
+    REQUIRE_FALSE(value("meter").has_value());
+    CHECK((value("meter").error().code == ErrorCode::NotFound));
+    REQUIRE(world.apply(SpawnEntity{.name = "meter", .spin = Spin{.radiansPerSecond = 4.0F}}));
+    CHECK(value("meter").value() == UiValue{4.0F});
+}
+
 } // namespace kagami::runtime

@@ -314,4 +314,27 @@ TEST_CASE("sequence components need an asset, a library and values in range") {
     CHECK_FALSE(bare->apply(SpawnEntity{.sequence = Sequence{.asset = kIntro}}).has_value());
 }
 
+TEST_CASE("sequence track names keep first entity order and resolve again after replacement") {
+    Stage stage;
+    const Entity duplicate =
+        stage.spawn({.name = "door", .transform = {.position = {0.0, 9.0, 0.0}}});
+    stage.set(1.0, 0.0F);
+    stage.run(1);
+    CHECK(stage.position(stage.door).y == 2.0);
+    CHECK(stage.position(duplicate).y == 9.0);
+
+    REQUIRE(stage.world.apply(RemoveEntity{.entity = stage.door}));
+    stage.set(0.0, 0.0F);
+    stage.run(1);
+    CHECK(stage.position(duplicate).y == 0.0);
+
+    const Entity replacement =
+        stage.spawn({.name = "door", .transform = {.position = {0.0, 7.0, 0.0}}});
+    REQUIRE(replacement.index() < duplicate.index());
+    stage.set(1.0, 0.0F);
+    stage.run(1);
+    CHECK(stage.position(replacement).y == 2.0);
+    CHECK(stage.position(duplicate).y == 0.0);
+}
+
 } // namespace kagami::runtime
