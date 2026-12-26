@@ -52,6 +52,8 @@ using runtime::cooked::AssetType;
         return "kfontset";
     case AssetType::UiDocument:
         return "kui";
+    case AssetType::Environment:
+        return "kenv";
     }
     return "bin";
 }

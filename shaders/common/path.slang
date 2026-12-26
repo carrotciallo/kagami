@@ -11,7 +11,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
@@ -100,11 +100,10 @@ bool directLightingOn(FrameConstants* frame)
 }
 
 // Radiance a ray that left the scene in `direction` collects past its first bounce: what no light
-// sampling at its origin covers. The sky's samples stop at the horizon (skyDirectionPdf); the planet's
-// ground below it is left to the rays.
+// sampling at its origin covers: below the horizon of the atmosphere, that is the planet's ground.
 float3 missRadiance(FrameConstants* frame, float3 direction)
 {
-    bool sampled = directLightingOn(frame) && frame.skyProbability > 0.0 && direction.y > 0.0;
+    bool sampled = directLightingOn(frame) && skySampled(frame, direction);
     return sampled ? float3(0.0) : environmentRadiance(frame, direction);
 }
 

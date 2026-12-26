@@ -133,6 +133,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_reference_test.cpp
         renderer/renderer_analytic_lights_test.cpp
         renderer/renderer_sky_test.cpp
+        renderer/renderer_environment_test.cpp
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
@@ -171,9 +172,9 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_ui_image_test.cpp
         renderer/renderer_ui_budget_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
-    # kagami_cooker for the IES cooker that feeds the profile gates.
+    # kagami_cooker for the IES and environment cookers that feed their gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::render_2d kagami::runtime
-        kagami_cooker kagami_ldr_flip kagami_glyph_raster doctest::doctest)
+        kagami_cooker kagami_stb kagami_ldr_flip kagami_glyph_raster doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
@@ -243,7 +244,8 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/asset_lifetime_gpu_test.cpp
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/environment_gpu_test.cpp
+        runtime/asset_lifetime_gpu_test.cpp
         runtime/acoustics_gpu_test.cpp
         runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp runtime/mirror_gpu_test.cpp
         runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)

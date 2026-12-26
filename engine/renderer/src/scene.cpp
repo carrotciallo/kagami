@@ -320,7 +320,11 @@ void compactTranslucentSlots(std::unordered_map<std::uint64_t, std::uint32_t>& s
 
 } // namespace
 
-Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) const {
+Result<void> Renderer::Impl::reserveTlas(FrameSlot& slot, std::uint32_t count) const {
+    if (slot.tlasCapacity >= std::max(count, 1U)) {
+        return {};
+    }
+    const std::uint32_t capacity = std::max({count, slot.tlasCapacity * 2, kMinTlasInstances});
     device->destroyAccelerationStructure(slot.tlas);
     device->destroyAccelerationStructure(slot.tlasTransmissive);
     device->destroyBuffer(slot.instanceStaging);
@@ -586,6 +590,30 @@ void Renderer::Impl::gatherMeshes() {
     }
 }
 
+Result<void> Renderer::Impl::writeEnvironment(const EnvironmentDesc& environment,
+                                              gpu::FrameConstants& constants) const {
+    if (environment.mode != EnvironmentMode::Map) {
+        const auto& radiance = environment.radiance;
+        constants.environment = {radiance[0], radiance[1], radiance[2]};
+        return {};
+    }
+    const ImageResource* map = images.get(environment.map);
+    const ImageResource* table = images.get(environment.table);
+    const bool scaled = std::isfinite(environment.scale) && environment.scale > 0.0F;
+    if (map == nullptr || table == nullptr || table->width != gpu::kEnvironmentTableWidth ||
+        table->height != gpu::kEnvironmentTableHeight || !scaled ||
+        !std::isfinite(environment.rotation)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "an environment map needs a known image, its sampling table, a positive "
+                         "scale and a finite rotation");
+    }
+    constants.environment = {environment.scale, environment.scale, environment.scale};
+    constants.environmentMap = map->sampled;
+    constants.environmentTable = table->sampled;
+    constants.environmentRotation = environment.rotation;
+    return {};
+}
+
 Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
                                         std::uint32_t slotIndex) {
     FrameSlot& slot = slots[slotIndex];
@@ -628,7 +656,11 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     if (auto gathered = gatherMirrors(frame, origin, lights, constants); !gathered) {
         return gathered;
     }
-    const bool sky = atmosphereMode && sun && sun->intensity > 0.0F;
+    if (auto mapped = writeEnvironment(frame.environment, constants); !mapped) {
+        return mapped;
+    }
+    const bool sky =
+        constants.environmentMap != 0 || (atmosphereMode && sun && sun->intensity > 0.0F);
     buildEmitters(instances, frame.instances, lights, sky, constants);
     const auto skyData = prepareSky(atmosphereMode, sun, viewRadius);
     if (!skyData) {
@@ -697,12 +729,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     const auto instanceCount32 = static_cast<std::uint32_t>(instances.size());
-    if (slot.tlasCapacity < std::max(instanceCount32, 1U)) {
-        if (auto r = growTlas(
-                slot, std::max({instanceCount32, slot.tlasCapacity * 2, kMinTlasInstances}));
-            !r) {
-            return r;
-        }
+    if (auto r = reserveTlas(slot, instanceCount32); !r) {
+        return r;
     }
 
     // The native aspect: the internal extent is rounded to 8 px, so its pixels may be non-square.
@@ -745,8 +773,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
     constants.mirrors = base + mirrorsAt;
     constants.mirrorLights = base + mirrorLightsAt;
-    const auto& environment = frame.environment.radiance;
-    constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
     // Pre-exposed histories hold the previous frame's exposure (Manual EV100 edits, Auto).
     const float previous = std::exchange(autoExposure.previousExposure, constants.exposure);

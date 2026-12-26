@@ -446,6 +446,9 @@ TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(
         errorOf(R"({"schema_version": 2, "entities": [{"id": 1}, {"id": 1}]})").find("duplicate") !=
         std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 28, "resources": {"Environment": {"mode": "Map"}},
+                    "entities": []})")
+              .find("resources.Environment") != std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [], "extra": 0})").find("extra") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 1, "entities": [{"id": 1, "light": {"type": "area"}}]})")

@@ -39,7 +39,7 @@
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/emitters.slang";
 import "common/fog.slang";
@@ -448,7 +448,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             }
         }
         bool environmentNee = indirectOn && opaqueVertex && (frame.flags & kFrameAtmosphere) == 0 &&
-                              any(frame.environment > 0.0);
+                              frame.environmentMap == 0 && any(frame.environment > 0.0);
         if (environmentNee)
         {
             // About the shading normal, like the BSDF's diffuse lobe: for a Lambertian surface both
