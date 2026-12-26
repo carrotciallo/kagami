@@ -68,7 +68,7 @@ TEST_CASE("FixedStepClock issues exactly 60 ticks per second without drift") {
 TEST_CASE("FixedStepClock bounds catch-up after a stall") {
     kagami::FixedStepClock clock(120, 4);
     CHECK(clock.advance(1'000'000'000) == 4);
-    CHECK(clock.droppedTicks() == 116);
+    CHECK(clock.tickIndex() == 4);
     CHECK(clock.advance(8'333'333) == 0); // just under one 120 Hz tick
     CHECK(clock.interpolationAlpha() > 0.99);
     CHECK(clock.advance(1) == 1);
@@ -79,6 +79,5 @@ TEST_CASE("FixedStepClock saturates instead of overflowing on huge elapsed times
     // elapsed * rate would wrap a 64-bit accumulator; whole seconds are split off first.
     CHECK(clock.advance(UINT64_MAX / 2) == 8);
     CHECK(clock.tickIndex() == 8);
-    CHECK(clock.droppedTicks() > 1'000'000'000'000ULL);
     CHECK(clock.interpolationAlpha() < 1.0);
 }

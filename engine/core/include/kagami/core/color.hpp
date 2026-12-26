@@ -106,10 +106,4 @@ inline constexpr double kPaperWhiteNits = 203.0;
     return lumens / (2.0 * kPiD * (1.0 - std::cos(outerConeAngle)));
 }
 
-/// glTF emissive -> luminance in nits: glTF values are interpreted as cd/m².
-[[nodiscard]] constexpr double emissiveNits(double emissiveFactor,
-                                            double emissiveStrength) noexcept {
-    return emissiveFactor * emissiveStrength;
-}
-
 } // namespace kagami::color

@@ -48,7 +48,6 @@ static const uint kTlasMaskTransmissive = 1u << 1;
 static const uint kTlasMaskAlphaBlend = 1u << 2;
 static const uint kTlasMaskSubsurface = 1u << 3;
 static const uint kTlasMaskThroughHair = 1u << 4;
-static const uint kRayMaskShadow = 3u;
 static const uint kRayMaskAll = 255u;
 static const uint kBsdfLutSize = 32u;
 static const uint kBsdfLutIorCount = 16u;
@@ -406,7 +405,6 @@ struct FrameConstants
     uint frameIndex;
     uint flags;
     uint linearSampler;
-    uint taskCount;
     uint emitterCount;
     uint directionalCount;
     float directionalProbability;
