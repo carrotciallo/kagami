@@ -206,7 +206,7 @@ Result<std::string> migrateSceneJson(std::string_view json) {
         return std::string(json);
     }
     // Add a step here per schema version bump.
-    static_assert(kSchemaVersion == 29, "add a migration step for the new schema version");
+    static_assert(kSchemaVersion == 30, "add a migration step for the new schema version");
     json::MutDoc migrated(yyjson_doc_mut_copy(doc->get(), nullptr));
     if (version == 1) {
         auto v2 = migrateV1(root);
@@ -231,8 +231,9 @@ Result<std::string> migrateSceneJson(std::string_view json) {
     // resources), v23 → v24 (the Sequence component, CameraView `sequence` and `jump`), v24 →
     // v25 (AudioSource `bus`, the AudioMix and Music resources), v25 → v26 (the NavBlocker
     // and NavAgent components, the Navigation resource), v26 → v27 (Camera and VirtualCamera
-    // `orthographicHeight`), v27 → v28 (the Mirror component) and v28 → v29 (Environment `map`,
-    // `strength` and `rotation`) add optional fields, components, resources and enumerators only,
+    // `orthographicHeight`), v27 → v28 (the Mirror component), v28 → v29 (Environment `map`,
+    // `strength` and `rotation`) and v29 → v30 (the FogVolume component) add optional fields,
+    // components, resources and enumerators only,
     // so only the version changes.
     yyjson_mut_val* out = yyjson_mut_doc_get_root(migrated.get());
     yyjson_mut_obj_put(out, yyjson_mut_str(migrated.get(), "schema_version"),

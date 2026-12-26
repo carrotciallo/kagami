@@ -3,6 +3,9 @@
 // Scalar layout, row-major matrices; the C++ mirror is the .hpp of the same name.
 
 static const uint kMaxDecals = 64u;
+static const uint kMaxFogVolumes = 32u;
+static const uint kFogVolumeBox = 0u;
+static const uint kFogVolumeEllipsoid = 1u;
 static const uint kMaxMirrors = 16u;
 static const uint kMaxMirrorLights = 32u;
 static const uint kMaxMirrorBounces = 3u;
@@ -299,6 +302,17 @@ struct DecalRecord
     float cosFade;
 };
 
+struct FogVolumeRecord
+{
+    float4 rows[3];
+    float3 albedo;
+    float density;
+    float heightFalloff;
+    float centerY;
+    float g;
+    uint shape;
+};
+
 struct TaskItem
 {
     uint instance;
@@ -379,6 +393,7 @@ struct FrameConstants
     AliasEntry* meshEmitters;
     SkyRecord* sky;
     DecalRecord* decals;
+    FogVolumeRecord* fogVolumes;
     float3 environment;
     float exposure;
     float exposureRatio;
@@ -386,6 +401,7 @@ struct FrameConstants
     uint lightCount;
     uint toonKey;
     uint decalCount;
+    uint fogVolumeCount;
     uint tlas;
     uint tlasTransmissive;
     uint frameIndex;
@@ -398,6 +414,7 @@ struct FrameConstants
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
+    uint padding0;
     CacheSlot* radianceCache;
     uint* lightMix;
     int cacheCellX;
@@ -419,11 +436,11 @@ struct FrameConstants
     uint fogSourceDirection;
     uint fogSourceIndirect;
     uint rayLightCount;
-    uint padding0;
+    uint padding1;
     uint* rayLights;
     float4 eye;
     float orthographicDistance;
-    uint padding1;
+    uint padding2;
     MirrorRecord* mirrors;
     MirrorLight* mirrorLights;
     uint mirrorCount;

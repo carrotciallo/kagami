@@ -3,12 +3,15 @@
 // sigma(y) = fogDensity * exp(-fogHeightFalloff * y) at world height y = cameraHeight + p.y.
 // Along origin + t * direction the optical depth has the closed form
 // tau(t) = sigma(origin) * t * (1 - exp(-a)) / a with a = fogHeightFalloff * direction.y * t.
+// The local fog volumes (FrameConstants::fogVolumes) add media of the same form inside boxes and
+// ellipsoids: a ray meets each over one span, so their optical depths stay closed forms and add up.
 
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/bindless.slang";
 import "common/color.slang";
 import "common/geometry.slang";
 import "common/radiance_cache.slang";
+import "common/random.slang";
 import "common/sampling.slang";
 
 static const float kNoScatter = 3.0e38;
@@ -27,36 +30,229 @@ float negLogOneMinusRatio(float x)
 
 bool fogActive(FrameConstants* frame)
 {
-    return frame.fogDensity > 0.0;
+    return frame.fogDensity > 0.0 || frame.fogVolumeCount > 0;
 }
 
+// Extinction of the global medium at p; 1/m.
 float fogExtinctionAt(FrameConstants* frame, float3 p)
 {
-    return frame.fogDensity * exp(-frame.fogHeightFalloff * (frame.cameraHeight + p.y));
+    return frame.fogDensity > 0.0 ? frame.fogDensity * exp(-frame.fogHeightFalloff * (frame.cameraHeight + p.y)) : 0.0;
 }
 
-float fogTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
+// Optical depth over `distance` meters of a medium of extinction `sigma` at the start that falls
+// off with `slope` = height falloff * direction.y along the ray.
+float exponentialDepth(float sigma, float slope, float distance)
 {
-    if (!fogActive(frame))
-    {
-        return 1.0;
-    }
-    float a = frame.fogHeightFalloff * direction.y * distance;
-    return exp(-fogExtinctionAt(frame, origin) * distance * oneMinusExpRatio(a));
+    return sigma > 0.0 ? sigma * distance * oneMinusExpRatio(slope * distance) : 0.0;
 }
 
-// Distance to the next scattering event for uniform u, by inverting tau(t) = -log(1 - u);
-// kNoScatter when the path leaves the medium (thinning upwards, its total depth is finite).
-float fogFreeFlight(FrameConstants* frame, float3 origin, float3 direction, float u)
+// The distance at which exponentialDepth reaches `depth`; kNoScatter when it never does (thinning
+// upwards, the total depth is finite).
+float exponentialFlight(float sigma, float slope, float depth)
 {
-    float sigma = fogExtinctionAt(frame, origin);
     if (sigma <= 0.0)
     {
         return kNoScatter;
     }
-    float depth = -log(1.0 - u);
-    float x = depth * frame.fogHeightFalloff * direction.y / sigma;
+    float x = depth * slope / sigma;
     return x >= 1.0 ? kNoScatter : depth / sigma * negLogOneMinusRatio(x);
+}
+
+float3 fogVolumeLocal(FogVolumeRecord v, float4 q)
+{
+    return float3(dot(v.rows[0], q), dot(v.rows[1], q), dot(v.rows[2], q));
+}
+
+// The part of the segment from `origin` along `direction` inside the volume, as distances from
+// `origin`; false when there is none.
+bool fogVolumeSpan(FogVolumeRecord v, float3 origin, float3 direction, float distance, out float2 span)
+{
+    float3 o = fogVolumeLocal(v, float4(origin, 1.0));
+    float3 d = fogVolumeLocal(v, float4(direction, 0.0));
+    if (v.shape == kFogVolumeEllipsoid)
+    {
+        float a = dot(d, d);
+        float middle = -dot(o, d) / a;
+        float3 closest = o + d * middle;
+        float halfSpan = sqrt(max(1.0 - dot(closest, closest), 0.0) / a);
+        span = float2(middle - halfSpan, middle + halfSpan);
+    }
+    else
+    {
+        float3 inverse = 1.0 / select(abs(d) > 1e-12, d, float3(1e-12));
+        float3 t0 = (-1.0 - o) * inverse;
+        float3 t1 = (1.0 - o) * inverse;
+        float3 enter = min(t0, t1);
+        float3 leave = max(t0, t1);
+        span = float2(max(max(enter.x, enter.y), enter.z), min(min(leave.x, leave.y), leave.z));
+    }
+    span = float2(max(span.x, 0.0), min(span.y, distance));
+    return span.y > span.x;
+}
+
+// Extinction of a volume at the camera-relative height y, inside its shape; 1/m.
+float fogVolumeExtinction(FogVolumeRecord v, float y)
+{
+    return v.density * exp(-v.heightFalloff * (y - v.centerY));
+}
+
+float fogOpticalDepth(FrameConstants* frame, float3 origin, float3 direction, float distance)
+{
+    float depth = exponentialDepth(fogExtinctionAt(frame, origin), frame.fogHeightFalloff * direction.y, distance);
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        FogVolumeRecord v = frame.fogVolumes[i];
+        float2 span;
+        if (fogVolumeSpan(v, origin, direction, distance, span))
+        {
+            depth += exponentialDepth(fogVolumeExtinction(v, origin.y + direction.y * span.x),
+                                      v.heightFalloff * direction.y, span.y - span.x);
+        }
+    }
+    return depth;
+}
+
+float fogTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
+{
+    return fogActive(frame) ? exp(-fogOpticalDepth(frame, origin, direction, distance)) : 1.0;
+}
+
+// A scattering event: its distance (kNoScatter when the path leaves the fog) and the medium that
+// scatters there.
+struct FogEvent
+{
+    float distance;
+    float3 albedo;
+    float g;
+};
+
+// Samples the next scattering event. Overlapping media are independent, so each draws its own free
+// flight and the nearest one scatters, which picks a medium by its share of the extinction there.
+FogEvent sampleFogEvent(FrameConstants* frame, float3 origin, float3 direction, inout Random random)
+{
+    float depth = -log(1.0 - random.next());
+    FogEvent event = { exponentialFlight(fogExtinctionAt(frame, origin), frame.fogHeightFalloff * direction.y, depth),
+                       frame.fogAlbedo, frame.fogG };
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        FogVolumeRecord v = frame.fogVolumes[i];
+        float2 span;
+        if (!fogVolumeSpan(v, origin, direction, event.distance, span))
+        {
+            continue;
+        }
+        float flight = span.x + exponentialFlight(fogVolumeExtinction(v, origin.y + direction.y * span.x),
+                                                  v.heightFalloff * direction.y, -log(1.0 - random.next()));
+        if (flight < span.y)
+        {
+            event = { flight, v.albedo, v.g };
+        }
+    }
+    return event;
+}
+
+// The extinction that a volume adds to the mixture at p. One no farther than `margin` meters counts
+// a little, so points just outside it take its albedo and asymmetry.
+float fogVolumeShare(FogVolumeRecord v, float3 p, float margin)
+{
+    float3 q = abs(fogVolumeLocal(v, float4(p, 1.0)));
+    float3 reach = 1.0 + margin * float3(length(v.rows[0].xyz), length(v.rows[1].xyz), length(v.rows[2].xyz));
+    bool box = v.shape == kFogVolumeBox;
+    if (box ? any(q > reach) : dot(q / reach, q / reach) > 1.0)
+    {
+        return 0.0;
+    }
+    bool inside = box ? all(q <= 1.0) : dot(q, q) <= 1.0;
+    return inside ? fogVolumeExtinction(v, p.y) : 1e-4 * v.density;
+}
+
+// The media at a point as one: the mean albedo by extinction, the mean asymmetry by scattering.
+struct FogMedium
+{
+    float extinction; // 0: no medium.
+    float3 albedo;
+    float g;
+};
+
+// The mixture at the camera-relative point p, with `margin` as in fogVolumeShare.
+FogMedium fogMediumAt(FrameConstants* frame, float3 p, float margin)
+{
+    float extinction = fogExtinctionAt(frame, p);
+    if (frame.fogVolumeCount == 0)
+    {
+        return { extinction, frame.fogAlbedo, frame.fogG };
+    }
+    float3 scattering = extinction * frame.fogAlbedo;
+    float asymmetry = luminance(scattering) * frame.fogG;
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        FogVolumeRecord v = frame.fogVolumes[i];
+        float sigma = fogVolumeShare(v, p, margin);
+        extinction += sigma;
+        scattering += sigma * v.albedo;
+        asymmetry += luminance(sigma * v.albedo) * v.g;
+    }
+    if (extinction <= 0.0)
+    {
+        return { 0.0, float3(0.0), 0.0 };
+    }
+    float weight = luminance(scattering);
+    return { extinction, scattering / extinction, weight > 0.0 ? asymmetry / weight : 0.0 };
+}
+
+// The albedo times the phase function of the mixture `medium` = fogMediumAt(p, margin), each medium
+// with its own.
+float3 fogScattering(FrameConstants* frame, FogMedium medium, float3 p, float margin, float cosTheta)
+{
+    if (frame.fogVolumeCount == 0)
+    {
+        return medium.albedo * hgPhase(medium.g, cosTheta);
+    }
+    float3 scattering = fogExtinctionAt(frame, p) * hgPhase(frame.fogG, cosTheta) * frame.fogAlbedo;
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        FogVolumeRecord v = frame.fogVolumes[i];
+        scattering += fogVolumeShare(v, p, margin) * hgPhase(v.g, cosTheta) * v.albedo;
+    }
+    return scattering / medium.extinction;
+}
+
+// Rounding may put a point the free flight found on a volume's surface just outside it.
+static const float kFogSurfaceMargin = 0.01;
+
+// The quantile `at` in [0, 1) of the free flights that end within `distance`, for the segment's
+// transmittance; in meters from `origin`.
+float fogFlightQuantile(FrameConstants* frame, float3 origin, float3 direction, float distance, float transmittance,
+                        float at)
+{
+    float depth = -log(1.0 - at * (1.0 - transmittance));
+    float slope = frame.fogHeightFalloff * direction.y;
+    float last = 0.0; // Where the segment leaves its last volume.
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        float2 span;
+        if (fogVolumeSpan(frame.fogVolumes[i], origin, direction, distance, span))
+        {
+            last = max(last, span.y);
+        }
+    }
+    float before = last > 0.0 ? fogOpticalDepth(frame, origin, direction, last) : 0.0;
+    if (before <= depth)
+    {
+        // Only the global medium is left.
+        float sigma = fogExtinctionAt(frame, origin + direction * last);
+        return min(last + exponentialFlight(sigma, slope, depth - before), distance);
+    }
+    float low = 0.0;
+    float high = last;
+    for (uint step = 0; step < 16; ++step)
+    {
+        float middle = 0.5 * (low + high);
+        bool nearer = fogOpticalDepth(frame, origin, direction, middle) < depth;
+        low = nearer ? middle : low;
+        high = nearer ? high : middle;
+    }
+    return high;
 }
 
 // Henyey-Greenstein phase function of the angle between propagation directions; 1/sr.
@@ -195,7 +391,7 @@ bool fogCellToward(FrameConstants* frame, float3 q, float3 u, out float3 radianc
     {
         return false;
     }
-    radiance *= bands.w > 0.0 ? fogRestToward(frame.fogG, bands, u) / bands.w : 0.0;
+    radiance *= bands.w > 0.0 ? fogRestToward(fogMediumAt(frame, q, kFogSurfaceMargin).g, bands, u) / bands.w : 0.0;
     return true;
 }
 
@@ -222,7 +418,7 @@ float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indire
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
     float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
     float4 i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(frame.fogG, camera, n, i, u) / exposure;
+    return fogSourceToward(fogMediumAt(frame, q, kFogSurfaceMargin).g, camera, n, i, u) / exposure;
 }
 
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
@@ -249,7 +445,7 @@ float3 fogAlongIn(FrameConstants* frame, uint source, uint nee, uint indirect, f
     {
         return radiance * transmittance;
     }
-    float flight = min(fogFreeFlight(frame, origin, direction, at * (1.0 - transmittance)), distance);
+    float flight = fogFlightQuantile(frame, origin, direction, distance, transmittance, at);
     float3 inScattered = sampleFogSource(frame, source, nee, indirect, exposure, origin + direction * flight, direction);
     return radiance * transmittance + inScattered * (1.0 - transmittance);
 }

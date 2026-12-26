@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 29,
+  "version": 30,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -43,6 +43,8 @@
        {"name": "Atmosphere", "doc": "Physical sky and aerial perspective lit by the Sun light (black without one)."},
        {"name": "Map", "doc": "The cooked environment `map`, times `strength`."}
      ]},
+    {"name": "FogVolumeShape", "doc": "FogVolume::shape, inside the volume's box.",
+     "values": [{"name": "Box"}, {"name": "Ellipsoid"}]},
     {"name": "MotionType", "doc": "RigidBody::motion.",
      "values": [
        {"name": "Static", "doc": "Never moves; Transform edits teleport it."},
@@ -248,6 +250,17 @@
       {"name": "center", "type": "float3", "default": [0, 0, 0.5]},
       {"name": "halfU", "type": "float3", "default": [0.5, 0, 0], "doc": "From the center to the middle of a side."},
       {"name": "halfV", "type": "float3", "default": [0, 0.5, 0], "doc": "To the middle of the next side, at right angles to halfU."}
+    ]},
+    {"name": "FogVolume", "component": true,
+     "doc": ["A local bank of fog, steam or smoke (docs/rendering.md §4.5) next to the Fog resource. Its",
+             "box is the entity's Transform: the unit cube [-0.5, 0.5]^3 scaled by Transform.scale",
+             "(meters). Where volumes overlap, their media add up; at most 32 per world."],
+     "fields": [
+      {"name": "shape", "type": "FogVolumeShape", "default": "Box"},
+      {"name": "density", "type": "float", "default": 0.1, "doc": "Extinction coefficient at the height of the center, 1/m."},
+      {"name": "heightFalloff", "type": "float", "default": 0, "doc": "k in 1/m: extinction is density * exp(-k * height above the center); 0 is homogeneous."},
+      {"name": "albedo", "type": "float3", "default": [1, 1, 1], "doc": "Single-scattering albedo, linear Rec.2020."},
+      {"name": "g", "type": "float", "default": 0, "doc": "Henyey-Greenstein anisotropy in (-1, 1)."}
     ]},
     {"name": "Joint", "component": true,
      "doc": ["Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6).",

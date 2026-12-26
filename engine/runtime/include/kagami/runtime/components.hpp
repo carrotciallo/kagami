@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 29U;
+inline constexpr std::uint32_t kSchemaVersion = 30U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -57,6 +57,13 @@ enum class EnvironmentMode : std::uint32_t {
     Uniform = 0, ///< Constant `radiance` in every direction.
     Atmosphere = 1, ///< Physical sky and aerial perspective lit by the Sun light (black without one).
     Map = 2, ///< The cooked environment `map`, times `strength`.
+};
+
+/// FogVolume::shape, inside the volume's box.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class FogVolumeShape : std::uint32_t {
+    Box = 0,
+    Ellipsoid = 1,
 };
 
 /// RigidBody::motion.
@@ -659,6 +666,41 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Mirror& val
     value.center.x = in.f32(); value.center.y = in.f32(); value.center.z = in.f32();
     value.halfU.x = in.f32(); value.halfU.y = in.f32(); value.halfU.z = in.f32();
     value.halfV.x = in.f32(); value.halfV.y = in.f32(); value.halfV.z = in.f32();
+}
+
+/// A local bank of fog, steam or smoke (docs/rendering.md §4.5) next to the Fog resource. Its
+/// box is the entity's Transform: the unit cube [-0.5, 0.5]^3 scaled by Transform.scale
+/// (meters). Where volumes overlap, their media add up; at most 32 per world.
+struct FogVolume {
+    FogVolumeShape shape{FogVolumeShape::Box};
+    float density{0.1F}; ///< Extinction coefficient at the height of the center, 1/m.
+    float heightFalloff{0.0F}; ///< k in 1/m: extinction is density * exp(-k * height above the center); 0 is homogeneous.
+    Vec3 albedo{Vec3{1.0F, 1.0F, 1.0F}}; ///< Single-scattering albedo, linear Rec.2020.
+    float g{0.0F}; ///< Henyey-Greenstein anisotropy in (-1, 1).
+};
+
+static_assert(std::is_trivially_copyable_v<FogVolume> && std::is_standard_layout_v<FogVolume>);
+static_assert(sizeof(FogVolume) == 28 && alignof(FogVolume) == 4);
+static_assert(offsetof(FogVolume, shape) == 0);
+static_assert(offsetof(FogVolume, density) == 4);
+static_assert(offsetof(FogVolume, heightFalloff) == 8);
+static_assert(offsetof(FogVolume, albedo) == 12);
+static_assert(offsetof(FogVolume, g) == 24);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const FogVolume& value) {
+    out.u32(static_cast<std::uint32_t>(value.shape));
+    out.f32(value.density);
+    out.f32(value.heightFalloff);
+    out.f32(value.albedo.x); out.f32(value.albedo.y); out.f32(value.albedo.z);
+    out.f32(value.g);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] FogVolume& value) {
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.shape = static_cast<FogVolumeShape>(raw); } }
+    value.density = in.f32();
+    value.heightFalloff = in.f32();
+    value.albedo.x = in.f32(); value.albedo.y = in.f32(); value.albedo.z = in.f32();
+    value.g = in.f32();
 }
 
 /// Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6).
@@ -1607,6 +1649,12 @@ inline constexpr std::array<reflect::EnumValue, 3> kEnvironmentModeValues{{
 }};
 inline constexpr reflect::EnumInfo kEnvironmentModeEnum{.name = "EnvironmentMode", .values = kEnvironmentModeValues};
 
+inline constexpr std::array<reflect::EnumValue, 2> kFogVolumeShapeValues{{
+    {.name = "Box", .value = 0},
+    {.name = "Ellipsoid", .value = 1},
+}};
+inline constexpr reflect::EnumInfo kFogVolumeShapeEnum{.name = "FogVolumeShape", .values = kFogVolumeShapeValues};
+
 inline constexpr std::array<reflect::EnumValue, 3> kMotionTypeValues{{
     {.name = "Static", .value = 0},
     {.name = "Kinematic", .value = 1},
@@ -1817,6 +1865,15 @@ inline constexpr std::array<reflect::FieldInfo, 3> kMirrorFields{{
     {.name = "halfV", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kMirrorInfo{.name = "Mirror", .size = 36, .alignment = 4, .fields = kMirrorFields};
+
+inline constexpr std::array<reflect::FieldInfo, 5> kFogVolumeFields{{
+    {.name = "shape", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kFogVolumeShapeEnum},
+    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "heightFalloff", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+    {.name = "albedo", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
+    {.name = "g", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kFogVolumeInfo{.name = "FogVolume", .size = 28, .alignment = 4, .fields = kFogVolumeFields};
 
 inline constexpr std::array<reflect::FieldInfo, 18> kJointFields{{
     {.name = "a", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
@@ -2054,7 +2111,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 35> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 36> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -2069,6 +2126,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 35> kComponentsTypes{{
     &kParticleEmitterInfo,
     &kDecalInfo,
     &kMirrorInfo,
+    &kFogVolumeInfo,
     &kJointInfo,
     &kAnimatorInfo,
     &kAnimationGraphInfo,
@@ -2094,7 +2152,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 35> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 26> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 27> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -2151,6 +2209,10 @@ inline constexpr std::array<reflect::TypeOps, 26> kComponents{{
      .construct = [](void* target) { new (target) Mirror{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Mirror*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Mirror*>(value)); }},
+    {.info = &reflection::kFogVolumeInfo,
+     .construct = [](void* target) { new (target) FogVolume{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const FogVolume*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<FogVolume*>(value)); }},
     {.info = &reflection::kJointInfo,
      .construct = [](void* target) { new (target) Joint{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Joint*>(value)); },
@@ -2230,29 +2292,31 @@ inline constexpr std::uint32_t kComponentId<Decal> = 12;
 template <>
 inline constexpr std::uint32_t kComponentId<Mirror> = 13;
 template <>
-inline constexpr std::uint32_t kComponentId<Joint> = 14;
+inline constexpr std::uint32_t kComponentId<FogVolume> = 14;
 template <>
-inline constexpr std::uint32_t kComponentId<Animator> = 15;
+inline constexpr std::uint32_t kComponentId<Joint> = 15;
 template <>
-inline constexpr std::uint32_t kComponentId<AnimationGraph> = 16;
+inline constexpr std::uint32_t kComponentId<Animator> = 16;
 template <>
-inline constexpr std::uint32_t kComponentId<AudioSource> = 17;
+inline constexpr std::uint32_t kComponentId<AnimationGraph> = 17;
 template <>
-inline constexpr std::uint32_t kComponentId<Persistent> = 18;
+inline constexpr std::uint32_t kComponentId<AudioSource> = 18;
 template <>
-inline constexpr std::uint32_t kComponentId<IkTarget> = 19;
+inline constexpr std::uint32_t kComponentId<Persistent> = 19;
 template <>
-inline constexpr std::uint32_t kComponentId<FootIk> = 20;
+inline constexpr std::uint32_t kComponentId<IkTarget> = 20;
 template <>
-inline constexpr std::uint32_t kComponentId<VirtualCamera> = 21;
+inline constexpr std::uint32_t kComponentId<FootIk> = 21;
 template <>
-inline constexpr std::uint32_t kComponentId<CameraRig> = 22;
+inline constexpr std::uint32_t kComponentId<VirtualCamera> = 22;
 template <>
-inline constexpr std::uint32_t kComponentId<NavBlocker> = 23;
+inline constexpr std::uint32_t kComponentId<CameraRig> = 23;
 template <>
-inline constexpr std::uint32_t kComponentId<NavAgent> = 24;
+inline constexpr std::uint32_t kComponentId<NavBlocker> = 24;
 template <>
-inline constexpr std::uint32_t kComponentId<Sequence> = 25;
+inline constexpr std::uint32_t kComponentId<NavAgent> = 25;
+template <>
+inline constexpr std::uint32_t kComponentId<Sequence> = 26;
 
 inline constexpr std::array<reflect::TypeOps, 9> kResources{{
     {.info = &reflection::kCameraInfo,

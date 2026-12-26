@@ -371,6 +371,38 @@ TEST_CASE("v28 Mirror components round-trip and reject what is no rectangle and 
     CHECK(errorOf(many).find("16 mirrors") != std::string::npos);
 }
 
+TEST_CASE("v30 FogVolume components round-trip and reject out-of-range values and a 33rd volume") {
+    const auto scene = runtime::parseSceneJson(R"({"schema_version": 30, "entities": [{"id": 1,
+        "components": {"Transform": {"scale": [4, 1, 4]},
+                       "FogVolume": {"shape": "Ellipsoid", "density": 0.3, "heightFalloff": 0.5,
+                                     "albedo": [0.9, 0.8, 0.7], "g": 0.4}}}]})");
+    REQUIRE(scene.has_value());
+    const auto* volume = scene->get<runtime::FogVolume>(scene->entityAt(0));
+    REQUIRE(volume != nullptr);
+    CHECK(volume->shape == runtime::FogVolumeShape::Ellipsoid);
+    CHECK(volume->density == 0.3F);
+    CHECK(volume->albedo.z == 0.7F);
+    const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*scene));
+    REQUIRE(again.has_value());
+    CHECK(again->stateHash() == scene->stateHash());
+
+    for (const std::string_view bad : {R"({"density": -1})", R"({"heightFalloff": -0.1})",
+                                       R"({"albedo": [2, 0, 0]})", R"({"g": -1})"}) {
+        CAPTURE(bad);
+        CHECK(errorOf(std::format(R"({{"schema_version": 30, "entities": [{{"id": 1,
+                                    "components": {{"FogVolume": {}}}}}]}})",
+                                  bad))
+                  .find("FogVolume") != std::string::npos);
+    }
+    std::string many = R"({"schema_version": 30, "entities": [)";
+    for (int i = 1; i <= 33; ++i) {
+        many += std::format(R"({}{{"id": {}, "components": {{"FogVolume": {{}}}}}})",
+                            i > 1 ? "," : "", i);
+    }
+    many += "]}";
+    CHECK(errorOf(many).find("32 fog volumes") != std::string::npos);
+}
+
 TEST_CASE("v10 Light camera visibility round-trips and rejects unknown names") {
     const auto scene = runtime::parseSceneJson(R"({"schema_version": 10, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Rect", "intensity": 10, "camera": "Hidden"}}}]})");
@@ -446,7 +478,7 @@ TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(
         errorOf(R"({"schema_version": 2, "entities": [{"id": 1}, {"id": 1}]})").find("duplicate") !=
         std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 28, "resources": {"Environment": {"mode": "Map"}},
+    CHECK(errorOf(R"({"schema_version": 29, "resources": {"Environment": {"mode": "Map"}},
                     "entities": []})")
               .find("resources.Environment") != std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [], "extra": 0})").find("extra") !=

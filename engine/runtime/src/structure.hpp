@@ -21,13 +21,14 @@ struct PrefabLoad {
     std::size_t characters = 0;
     std::size_t decals = 0;
     std::size_t mirrors = 0;
+    std::size_t fogVolumes = 0;
     std::size_t suns = 0;
 
     PrefabLoad& operator+=(const PrefabLoad& other) noexcept;
 };
 [[nodiscard]] PrefabLoad loadOf(const Registry& prefab);
 [[nodiscard]] PrefabLoad loadOf(const Registry& registry, std::span<const Entity> entities);
-/// Whether a world may hold the suns, decals and mirrors of `load`.
+/// Whether a world may hold the suns, decals, mirrors and fog volumes of `load`.
 [[nodiscard]] Result<void> validateLights(const PrefabLoad& load);
 
 /// Entities of a world past which nothing spawns prefabs.
