@@ -8,6 +8,7 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -17,8 +18,7 @@ class FixedStepClock {
 public:
     static constexpr std::uint64_t kNanosecondsPerSecond = 1'000'000'000ULL;
 
-    /// `maxTicksPerAdvance` bounds catch-up work after a stall; excess ticks are dropped and
-    /// counted in droppedTicks().
+    /// `maxTicksPerAdvance` bounds catch-up work after a stall; excess ticks are dropped.
     explicit constexpr FixedStepClock(std::uint32_t ticksPerSecond,
                                       std::uint32_t maxTicksPerAdvance = 8) noexcept
         : ticksPerSecond_(ticksPerSecond), maxTicksPerAdvance_(maxTicksPerAdvance) {
@@ -36,11 +36,8 @@ public:
         accumulator_ %= kNanosecondsPerSecond;
         const std::uint64_t wholeTicks =
             wholeSeconds > kMax / ticksPerSecond_ ? kMax : wholeSeconds * ticksPerSecond_;
-        ticks = wholeTicks > kMax - ticks ? kMax : ticks + wholeTicks;
-        if (ticks > maxTicksPerAdvance_) {
-            droppedTicks_ += ticks - maxTicksPerAdvance_;
-            ticks = maxTicksPerAdvance_;
-        }
+        ticks = std::min<std::uint64_t>(wholeTicks > kMax - ticks ? kMax : ticks + wholeTicks,
+                                        maxTicksPerAdvance_);
         tickIndex_ += ticks;
         return static_cast<std::uint32_t>(ticks);
     }
@@ -58,12 +55,10 @@ public:
     }
     /// Total ticks issued so far (the simulation tick counter).
     [[nodiscard]] constexpr std::uint64_t tickIndex() const noexcept { return tickIndex_; }
-    [[nodiscard]] constexpr std::uint64_t droppedTicks() const noexcept { return droppedTicks_; }
 
 private:
     std::uint64_t accumulator_ = 0;
     std::uint64_t tickIndex_ = 0;
-    std::uint64_t droppedTicks_ = 0;
     std::uint32_t ticksPerSecond_;
     std::uint32_t maxTicksPerAdvance_;
 };

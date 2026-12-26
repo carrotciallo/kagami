@@ -152,7 +152,6 @@ TEST_CASE("Photometric conversions follow Charter §4") {
     CHECK(pointLightCandelaFromLumens(4.0 * kagami::kPiD) == Approx(1.0));
     // A 90-degree outer cone is a hemisphere: 2π sr.
     CHECK(spotLightCandelaFromLumens(2.0 * kagami::kPiD, kagami::kPiD / 2) == Approx(1.0));
-    CHECK(emissiveNits(1.0, kPaperWhiteNits) == Approx(203.0));
 }
 
 namespace {
