@@ -29,6 +29,24 @@ TEST_CASE("XXH3 hashes match the reference vectors") {
     CHECK(kagami::hash128("kagami", 1) != kagami::hash128("kagami", 2));
 }
 
+TEST_CASE("XXH3 segmented hashing matches a contiguous stream") {
+    std::array<std::byte, 1297> bytes{};
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<std::byte>((i * 17U) % 251U);
+    }
+    for (const std::size_t size : {0U, 16U, 240U, 241U, 1297U}) {
+        const auto stream = std::span<const std::byte>(bytes).first(size);
+        const auto split = size / 3;
+        const std::array parts{stream.first(split), std::span<const std::byte>{},
+                               stream.subspan(split, split), stream.subspan(2 * split)};
+        for (const std::uint64_t seed : {0U, 42U}) {
+            CAPTURE(size);
+            CAPTURE(seed);
+            CHECK(kagami::hash128(parts, seed) == kagami::hash128(stream, seed));
+        }
+    }
+}
+
 TEST_CASE("GUIDs round-trip through canonical text and reject malformed input") {
     const Guid guid{.high = 0x0123456789ABCDEFULL, .low = 0xFEDCBA9876543210ULL};
     const std::string text = kagami::toString(guid);
