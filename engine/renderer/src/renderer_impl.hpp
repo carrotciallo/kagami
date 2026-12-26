@@ -360,13 +360,15 @@ struct Renderer::Impl {
     /// it was found for.
     std::uint32_t fitSteps = kNativeFitSteps;
     platform::Extent fitExtent;
-    std::uint64_t fitOtherBytes = 0; ///< TransientTargets use without the extent's targets.
+    std::uint32_t translucentSlotCount = 0; ///< Fills the 4-byte hole before fitOtherBytes.
+    std::uint64_t fitOtherBytes = 0;        ///< TransientTargets use without the extent's targets.
     /// What the targets of the last search's result took: the scale to start the next one at.
     struct FitUse {
         std::uint64_t bytes = 0; ///< 0 before the first search.
         TargetExtents extents;
         bool taau = false; ///< With TAAU's histories.
     } fitUse;
+    std::unordered_map<std::uint64_t, std::uint32_t> translucentSlots;
     /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
     /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
     /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
@@ -374,7 +376,8 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> translucentHistory{};
     std::array<HistoryTexture, 2> translucentInstances{};
     std::array<HistoryTexture, 2> translucentAnchors{};
-    /// Per instance (float), for translucentGainCapacity instances; valid with translucentValid.
+    /// Per stable translucent slot (float), for translucentGainCapacity slots; valid with
+    /// translucentValid.
     HistoryBuffer translucentGain;
     std::uint32_t translucentGainCapacity = 0;
     bool translucentValid = false;
