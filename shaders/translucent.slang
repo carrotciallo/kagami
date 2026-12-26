@@ -172,7 +172,7 @@ float4 refractionAnchor(FrameConstants* frame, uint instance, float3 position, b
     InstanceRecord record = frame.instances[instance];
     float3x4 m = record.objectToWorld;
     float3 local = mul(transpose(record.normalToWorld), position - float3(m[0][3], m[1][3], m[2][3]));
-    return float4(local, (self ? -1.0 : 1.0) * float(instance + 1));
+    return float4(local, (self ? -1.0 : 1.0) * float(record.historyId + 1));
 }
 
 static const uint kChainSurface = 0;    // x itself; no ray.

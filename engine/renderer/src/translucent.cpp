@@ -71,7 +71,8 @@ Result<void> Renderer::Impl::gatherParticles(const FrameDesc& frame, const Vec3d
 }
 
 Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
-    const bool growGain = translucentGainCapacity < std::max(instanceCount, 1U);
+    const std::uint32_t slotCount = std::max(translucentSlotCount, 1U);
+    const bool growGain = translucentGainCapacity < slotCount;
     const bool createTextures = !translucentHistory[0].texture.isValid();
     if (!growGain && !createTextures) {
         return {};
@@ -100,14 +101,14 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
         }
     }
     if (growGain) {
-        // The gain buffer is a float per instance: replacing it after its successor exists costs
-        // no meaningful budget, and a failure keeps the complete texture set for the retry.
-        const std::uint32_t capacity = std::max(instanceCount * 2, 64U);
-        auto buffer =
-            device->createBuffer(rhi::BufferDesc{.size = std::uint64_t{capacity} * sizeof(float),
-                                                 .usage = rhi::BufferUsage::Storage,
-                                                 .category = rhi::MemoryCategory::TransientTargets,
-                                                 .debugName = "translucent_gain"});
+        // The gain buffer is a float per stable slot: replacing it after its successor exists
+        // costs no meaningful budget, and a failure keeps the complete texture set for the retry.
+        const std::uint32_t capacity = std::max(slotCount * 2U, 64U);
+        auto buffer = device->createBuffer(
+            rhi::BufferDesc{.size = std::uint64_t{capacity} * sizeof(float),
+                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
+                            .category = rhi::MemoryCategory::TransientTargets,
+                            .debugName = "translucent_gain"});
         if (!buffer) {
             return std::unexpected(buffer.error());
         }
@@ -207,8 +208,8 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
     r.instancesIn = import(translucentInstances.at(historyParity), "translucent_instances");
     r.instancesOut = import(translucentInstances.at(out), "translucent_instances");
     r.scratch = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_scratch");
-    const std::uint64_t energyBytes =
-        std::uint64_t{std::max(instanceCount, 1U)} * 2 * sizeof(std::uint32_t);
+    const std::uint32_t slotCount = std::max(translucentSlotCount, 1U);
+    const std::uint64_t energyBytes = std::uint64_t{slotCount} * 2 * sizeof(std::uint32_t);
     r.energy = graph.createBuffer(
         rhi::BufferDesc{.size = energyBytes,
                         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
@@ -224,7 +225,7 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                         frameExtent.height == prevInternalExtent.height
                                     ? 1U
                                     : 0U;
-    const auto params = [this, valid](const rg::PassContext& c, std::uint32_t step) {
+    const auto params = [this, valid, slotCount](const rg::PassContext& c, std::uint32_t step) {
         const auto& t = ids.refraction;
         return gpu::TranslucentDenoiseParams{.frame = frameAddress,
                                              .visibility = storageSlot(c, t.visibility),
@@ -241,11 +242,21 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                              .reflection = storageSlot(c, t.reflection),
                                              .energy = device->bufferAddress(c.buffer(t.energy)),
                                              .gain = device->bufferAddress(c.buffer(t.gain)),
-                                             .instanceCount = instanceCount,
+                                             .instanceCount = slotCount,
                                              .step = step,
                                              .anchorIn = storageSlot(c, t.anchorsIn),
                                              .anchorOut = storageSlot(c, t.anchorsOut)};
     };
+    if (!translucentGain.written) {
+        const std::uint64_t gainBytes = std::uint64_t{translucentGainCapacity} * sizeof(float);
+        auto pass =
+            graph.addPass("translucent_gain_init", rhi::QueueType::Graphics,
+                          [this, gainBytes](rg::PassContext& c) {
+                              c.commands().fillBuffer(c.buffer(ids.refraction.gain), 0, gainBytes,
+                                                      std::bit_cast<std::uint32_t>(1.0F));
+                          });
+        r.gain = pass.write(r.gain, rg::Access::TransferDst);
+    }
     {
         auto pass = graph.addPass("translucent_energy_clear", rhi::QueueType::Graphics,
                                   [this, energyBytes](rg::PassContext& c) {
@@ -274,12 +285,12 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         r.energy = pass.write(r.energy, rg::Access::StorageWrite, kCompute);
     }
     {
-        auto pass = graph.addPass(
-            "translucent_gain", rhi::QueueType::Graphics, [this, params](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.translucentGain);
-                c.commands().pushConstants(params(c, 0));
-                c.commands().dispatch((std::max(instanceCount, 1U) + 63) / 64, 1, 1);
-            });
+        auto pass = graph.addPass("translucent_gain", rhi::QueueType::Graphics,
+                                  [this, params, slotCount](rg::PassContext& c) {
+                                      c.commands().bindPipeline(pipelines.translucentGain);
+                                      c.commands().pushConstants(params(c, 0));
+                                      c.commands().dispatch((slotCount + 63) / 64, 1, 1);
+                                  });
         pass.read(r.energy, rg::Access::StorageRead, kCompute);
         r.gain = pass.write(r.gain, rg::Access::StorageWrite, kCompute);
     }

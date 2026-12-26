@@ -51,6 +51,8 @@ def main():
             assert result.returncode and "other playback or capture option" in result.stderr, (
                 result.stderr
             )
+        result = run(track, "--benchmark", "--exr", "--assets", "/path-that-does-not-exist")
+        assert result.returncode and "--exr requires --out" in result.stderr, result.stderr
         for vendor in ("dlss", "dlss-rr", "fsr4", "xess"):
             for playback in ("--benchmark", "--out"):
                 mode = [playback] if playback == "--benchmark" else [playback, root / vendor]

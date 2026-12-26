@@ -198,6 +198,8 @@ cameras and lens shifts are errors. The sequence renders 16:9, so other film for
 image at the sides.
 
 Export writes `000001.png`, etc., and `timings.csv` to a new or empty directory.
+With `--exr` it also writes `000001.exr`, etc.: the scene radiance before the DRT in linear
+Rec.2020 nits, as uncompressed 32-bit float R, G and B (24 MB per 1080p frame).
 CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
 assigned by device submission frame and missing observations have blank cells.
 Both modes use native render scale and honor `--upscaler taau|fsr3` (default TAAU).
