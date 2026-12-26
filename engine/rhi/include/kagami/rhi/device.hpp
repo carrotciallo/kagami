@@ -509,6 +509,9 @@ public:
                                                           platform::Extent extent);
     /// Before every present() of a swapchain whose SwapchainInfo::frameGeneration is set.
     void setPresentOverlay(SwapchainHandle handle, const PresentOverlay& overlay);
+    /// Abandons an acquired image that was never submitted (e.g. after a frame-build error),
+    /// marking the swapchain out of date so the next acquireNextImage() rebuilds cleanly.
+    void abandonAcquiredImage(SwapchainHandle handle);
     /// Presents the acquired image on the graphics queue after the submission that named it.
     Result<void> present(SwapchainHandle handle);
     /// Describes the content to the display, a hint: it reaches the display while the swapchain is

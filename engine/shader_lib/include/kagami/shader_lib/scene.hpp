@@ -319,10 +319,11 @@ struct InstanceRecord {
     std::uint32_t flags; ///< kInstance* bits.
     std::uint32_t emitter; ///< Number of the instance's first emissive triangle (a light id is lightCount + emitter + primitive), or kInvalidInstance.
     std::uint32_t blasLod; ///< BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod].
+    std::uint32_t historyId; ///< Stable slot across frames keyed by entity and occurrence (translucent history and gain).
 };
 
 static_assert(kIsGpuPod<InstanceRecord>);
-static_assert(sizeof(InstanceRecord) == 156 && alignof(InstanceRecord) == 4);
+static_assert(sizeof(InstanceRecord) == 160 && alignof(InstanceRecord) == 4);
 static_assert(offsetof(InstanceRecord, objectToWorld) == 0);
 static_assert(offsetof(InstanceRecord, prevObjectToWorld) == 48);
 static_assert(offsetof(InstanceRecord, normalToWorld) == 96);
@@ -332,6 +333,7 @@ static_assert(offsetof(InstanceRecord, entity) == 140);
 static_assert(offsetof(InstanceRecord, flags) == 144);
 static_assert(offsetof(InstanceRecord, emitter) == 148);
 static_assert(offsetof(InstanceRecord, blasLod) == 152);
+static_assert(offsetof(InstanceRecord, historyId) == 156);
 
 /// glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to
 /// Rec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are
@@ -1011,7 +1013,7 @@ inline constexpr std::array<reflect::FieldInfo, 19> kMeshRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 168, .alignment = 8, .fields = kMeshRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 9> kInstanceRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 10> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},
     {.name = "prevObjectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 48, .size = 48, .count = 0},
     {.name = "normalToWorld", .kind = reflect::FieldKind::Float3x3, .offset = 96, .size = 36, .count = 0},
@@ -1021,8 +1023,9 @@ inline constexpr std::array<reflect::FieldInfo, 9> kInstanceRecordFields{{
     {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
     {.name = "emitter", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
     {.name = "blasLod", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
+    {.name = "historyId", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 156, .alignment = 4, .fields = kInstanceRecordFields};
+inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 160, .alignment = 4, .fields = kInstanceRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},

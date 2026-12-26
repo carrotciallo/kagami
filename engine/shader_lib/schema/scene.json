@@ -191,7 +191,8 @@
       {"name": "entity", "type": "uint32"},
       {"name": "flags", "type": "uint32", "doc": "kInstance* bits."},
       {"name": "emitter", "type": "uint32", "doc": "Number of the instance's first emissive triangle (a light id is lightCount + emitter + primitive), or kInvalidInstance."},
-      {"name": "blasLod", "type": "uint32", "doc": "BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod]."}
+      {"name": "blasLod", "type": "uint32", "doc": "BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod]."},
+      {"name": "historyId", "type": "uint32", "doc": "Stable slot across frames keyed by entity and occurrence (translucent history and gain)."}
     ]},
     {"name": "MaterialRecord", "gpu": true,
      "doc": "glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to\nRec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are\nabsent.",
