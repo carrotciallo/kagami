@@ -133,10 +133,10 @@ public:
     [[nodiscard]] Result<LoadProgress> preload(renderer::Renderer& renderer, const Guid& scene,
                                                double budgetSeconds);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
-    /// model and standalone texture whose artifacts changed and returns how many were replaced;
-    /// on failure nothing is replaced, and a manifest that was read is not tried again until the
-    /// file is written again. The images and meshes that were replaced stay allocated until the
-    /// next unload().
+    /// model and standalone texture whose artifacts changed, releases any meshes, images and
+    /// materials that nothing live references anymore, and returns how many were replaced; on
+    /// failure nothing is replaced and staged resources are released, and a manifest that was read
+    /// is not tried again until the file is written again.
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
 
     /// The assets in the manifest that the scene `scene` and the entities `keep` of `registry`
@@ -225,6 +225,9 @@ private:
     [[nodiscard]] Result<void> uploadModel(renderer::Renderer& renderer,
                                            const cooked::ManifestEntry& model, Asset& asset);
     [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;
+    /// Releases every mesh and image in the library's caches that no live asset, standalone texture
+    /// or renderer material references anymore.
+    void releaseUnused(renderer::Renderer& renderer);
     /// Makes `asset` resident and indexes it by GUID (the first asset with a GUID wins).
     std::uint32_t append(Asset asset);
 

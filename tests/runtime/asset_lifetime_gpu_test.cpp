@@ -244,14 +244,30 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
 
     const std::uint32_t index = assets.find(box).value_or(0);
     const renderer::MeshId before = assets.at(index).parts.front().mesh;
+    // A standalone texture changes alongside the model so both release paths are exercised.
+    const Guid decal = deriveGuid(Guid{}, "hot-reload-decal");
+    unwrap(platform::writeFileAtomic(source / "decal.png", pngOf(16)), "write decal");
+    write("decal.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(decal)));
+    CHECK(cook().misses == 1);
+    writtenLater(out / "manifest.bin");
+    CHECK(value(assets.reload(*fixture.renderer), "reload manifest") == 0);
+    const renderer::ImageId beforeImage = value(assets.loadImage(*fixture.renderer, decal), "load");
+
     write("box.procmesh.json", R"({"shape": "box", "min": [-1, -1, -1], "max": [1, 1, 1]})");
+    unwrap(platform::writeFileAtomic(source / "decal.png", pngOf(32)), "rewrite decal");
     const cooker::CookStats stats = cook();
-    CHECK(stats.misses == 1);
+    CHECK(stats.misses == 2);
     CHECK(stats.hits == 1);
     writtenLater(out / "manifest.bin");
-    // The edit lands between two frames: the next frame draws the re-uploaded mesh.
-    CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
+    // The edit lands between two frames: the next frame draws the re-uploaded mesh and the
+    // replaced mesh and standalone image are released.
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 2);
     CHECK(assets.at(index).parts.front().mesh != before);
+    CHECK(fixture.renderer->triangleCount(before) == 0);
+    const auto afterImage = assets.findImage(decal);
+    REQUIRE(afterImage.has_value());
+    CHECK(afterImage != beforeImage);
+    CHECK_FALSE(fixture.renderer->removeImage(beforeImage).has_value());
     CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);

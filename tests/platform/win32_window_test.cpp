@@ -466,10 +466,15 @@ TEST_CASE("Win32 text services edit the document of an active text field only") 
     using namespace kagami::platform;
     auto window = makeWindow("kagami win32 TSF test");
     const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
-    SetFocus(hwnd);
-    REQUIRE(GetFocus() == hwnd);
+    // The focus of the framework moves at once only in a window with the keyboard focus, which any
+    // window that opens on the desktop during the test takes away.
+    const auto setFocusedTextInput = [&](const TextInputState& state) {
+        SetFocus(hwnd);
+        REQUIRE(GetFocus() == hwnd);
+        window->setTextInput(state);
+    };
     const TextService service;
-    window->setTextInput(kTextField);
+    setFocusedTextInput(kTextField);
     const ComPtr<ITfContext> context = service.focusedContext();
     REQUIRE(context);
 
@@ -511,12 +516,23 @@ TEST_CASE("Win32 text services edit the document of an active text field only") 
 
     TextInputState password = kTextField;
     password.purpose = TextInputPurpose::Password;
-    window->setTextInput(password);
+    setFocusedTextInput(password);
     CHECK(service.focusedContext() != context);
-    window->setTextInput(kTextField);
+    setFocusedTextInput(kTextField);
     CHECK(service.focusedContext() == context);
-    window->setTextInput({});
+    setFocusedTextInput({});
     CHECK(service.focusedContext() != context);
+
+    // A change without the keyboard focus counts once the focus is back.
+    setFocusedTextInput(kTextField);
+    SetFocus(nullptr);
+    window->setTextInput(password);
+    SetFocus(hwnd);
+    CHECK(service.focusedContext() != context);
+    SetFocus(nullptr);
+    window->setTextInput(kTextField);
+    SetFocus(hwnd);
+    CHECK(service.focusedContext() == context);
     CHECK(textChanges(*window).empty());
 }
 

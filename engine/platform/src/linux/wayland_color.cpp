@@ -139,9 +139,12 @@ void WaylandWindow::readDisplayColor(wp_image_description_v1* description) {
 }
 
 void WaylandWindow::finishDisplayColor() {
+    const bool changed = pendingColor_ != displayColor_;
     displayColor_ = pendingColor_;
     destroyColorQuery();
-    push(DisplayColorChanged{});
+    if (changed) {
+        push(DisplayColorChanged{});
+    }
 }
 
 void WaylandWindow::destroyColorQuery() noexcept {
