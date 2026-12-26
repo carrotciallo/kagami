@@ -46,6 +46,7 @@ void UiTree::Impl::setFocus(UiNodeId id) {
     if (id == focus) {
         return;
     }
+    pasting = false;
     if (auto* old = nodes.get(focus)) {
         if (old->field) {
             old->field->clearPreedit();
@@ -285,6 +286,27 @@ bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
     return true;
 }
 
+bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
+    mouseX = static_cast<float>(data.x);
+    mouseY = static_cast<float>(data.y);
+    hover = hit(root, mouseX, mouseY);
+    auto* node = nodes.get(capture);
+    if (node == nullptr) {
+        return false;
+    }
+    if (node->desc.kind == UiKind::Slider) {
+        slide(*node);
+    } else if (node->desc.draggable) {
+        drag(*node);
+    } else if (node->field && node->paragraph) {
+        const Origin origin = textOrigin(*node);
+        node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y, true);
+        revealCaret(*node);
+        textStateDirty = true;
+    }
+    return true;
+}
+
 bool UiTree::Impl::wheel(const platform::ScrollEvent& data) {
     auto id = hit(root, mouseX, mouseY);
     while (auto* node = nodes.get(id)) {
@@ -362,12 +384,36 @@ bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
         refreshText(node);
     }
     const TextLayout empty;
-    if (data.key == KeyCode::A && (leftControl || rightControl)) {
+    const auto& text = node.paragraph ? *node.paragraph : empty;
+    if (((leftControl || rightControl) && fieldShortcut(field, data.key, text)) ||
+        field.key(data.key, text, leftShift || rightShift)) {
+        fieldEdited(node, field);
+    }
+    return true;
+}
+
+bool UiTree::Impl::fieldShortcut(UiTextField& field, platform::KeyCode key,
+                                 const TextLayout& text) {
+    using platform::KeyCode;
+    const bool shift = leftShift || rightShift;
+    if (key == KeyCode::A) {
         field.selectAll();
-        fieldEdited(node, field);
-    } else if (field.key(data.key, node.paragraph ? *node.paragraph : empty,
-                         leftShift || rightShift)) {
-        fieldEdited(node, field);
+    } else if (key == KeyCode::C || key == KeyCode::X) {
+        if (std::string selected = field.selectedText(); !selected.empty()) {
+            copied = std::move(selected);
+            if (key == KeyCode::X) {
+                field.key(KeyCode::Delete, text);
+            }
+        }
+    } else if (key == KeyCode::V) {
+        pasteRequested = true;
+        pasting = true;
+    } else if (key == KeyCode::Y || (key == KeyCode::Z && shift)) {
+        field.redo();
+    } else if (key == KeyCode::Z) {
+        field.undo();
+    } else {
+        return false;
     }
     return true;
 }
@@ -404,23 +450,7 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
         return false;
     }
     if (const auto* move = std::get_if<MouseMoveEvent>(&event)) {
-        impl_->mouseX = static_cast<float>(move->x);
-        impl_->mouseY = static_cast<float>(move->y);
-        impl_->hover = hitTest(impl_->mouseX, impl_->mouseY);
-        if (auto* node = impl_->nodes.get(impl_->capture)) {
-            if (node->desc.kind == UiKind::Slider) {
-                impl_->slide(*node);
-            } else if (node->desc.draggable) {
-                impl_->drag(*node);
-            } else if (node->field && node->paragraph) {
-                const auto origin = impl_->textOrigin(*node);
-                node->field->placeCaret(*node->paragraph, impl_->mouseX - origin.x,
-                                        impl_->mouseY - origin.y, true);
-                impl_->revealCaret(*node);
-                impl_->textStateDirty = true;
-            }
-        }
-        return impl_->capture.isValid();
+        return impl_->pointer(*move);
     }
     if (const auto* data = std::get_if<MouseButtonEvent>(&event)) {
         return impl_->button(*data);
@@ -448,11 +478,43 @@ bool UiTree::route(const platform::WindowEventPayload& event) {
         handled = node->field->apply(*ime, text);
     } else if (const auto* plain = std::get_if<TextEvent>(&event)) {
         handled = node->field->apply(*plain, text);
+    } else if (const auto* paste = std::get_if<PasteEvent>(&event);
+               paste != nullptr && std::exchange(impl_->pasting, false)) {
+        node->field->paste(paste->utf8);
+        handled = true;
     }
     if (handled) {
         impl_->fieldEdited(*node, *node->field);
     }
     return handled;
+}
+
+platform::CursorShape UiTree::Impl::cursorShape() const {
+    const auto* node = nodes.get(capture.isValid() ? capture : interactive(hover));
+    if (node == nullptr) {
+        return platform::CursorShape::Arrow;
+    }
+    if (node->field) {
+        return platform::CursorShape::Text;
+    }
+    return node->desc.draggable ? platform::CursorShape::ResizeHorizontal
+                                : platform::CursorShape::Arrow;
+}
+
+void UiTree::sync(platform::Window& window) {
+    if (const auto state = takeTextInputState()) {
+        window.setTextInput(*state);
+    }
+    if (auto text = std::exchange(impl_->copied, {})) {
+        window.setClipboard(std::move(*text));
+    }
+    if (std::exchange(impl_->pasteRequested, false)) {
+        window.requestPaste();
+    }
+    if (const auto shape = impl_->cursorShape(); shape != impl_->cursor) {
+        impl_->cursor = shape;
+        window.setCursor(shape);
+    }
 }
 
 bool UiTree::gamepad(platform::GamepadButton button) {

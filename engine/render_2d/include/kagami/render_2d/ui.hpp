@@ -4,6 +4,7 @@
 #include <kagami/core/handle.hpp>
 #include <kagami/platform/gamepad.hpp>
 #include <kagami/platform/input.hpp>
+#include <kagami/platform/window.hpp>
 #include <kagami/render_2d/ui_icon.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
 #include <kagami/render_2d/ui_text_field.hpp>
@@ -180,7 +181,10 @@ public:
     /// Focuses a visible button, toggle or text field and presses it, as gamepad South would.
     [[nodiscard]] Result<void> activate(UiNodeId id);
     [[nodiscard]] std::vector<UiEvent> takeEvents();
-    /// When present, pass the state to Window::setTextInput; layout/route never call the window.
+    /// Once a frame, after layout(): hands text input, copied text, the wish to paste and the shape
+    /// of the pointer to the window. No other function calls the window.
+    void sync(platform::Window& window);
+    /// The part of sync() for text input; present after a change.
     [[nodiscard]] std::optional<platform::TextInputState> takeTextInputState();
 
 private:

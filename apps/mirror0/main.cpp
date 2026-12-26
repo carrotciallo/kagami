@@ -340,9 +340,7 @@ void showEditor(Viewer& v, platform::Extent extent, renderer::FrameTarget& targe
     }
     target.overlay = v.editorUi->build({extent.width, extent.height, v.window->contentScale()});
     frame.camera.ev100 += v.editorUi->trial->exposureOffset();
-    if (const auto state = v.editorUi->trial->tree().takeTextInputState()) {
-        v.window->setTextInput(*state);
-    }
+    v.editorUi->trial->tree().sync(*v.window);
 }
 #endif
 

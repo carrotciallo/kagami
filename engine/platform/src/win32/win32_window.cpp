@@ -8,6 +8,7 @@
 #define UNICODE
 #endif
 #include "backends.hpp"
+#include "win32_clipboard.hpp"
 #include "win32_display_color.hpp"
 #include "win32_ime.hpp"
 #include "win32_text.hpp"
@@ -44,6 +45,18 @@ std::optional<std::wstring> readComposition(HIMC context, DWORD index) {
         return std::nullopt;
     }
     return result;
+}
+
+HCURSOR systemCursor(CursorShape shape) {
+    switch (shape) {
+    case CursorShape::Arrow:
+        return LoadCursorW(nullptr, IDC_ARROW);
+    case CursorShape::Text:
+        return LoadCursorW(nullptr, IDC_IBEAM);
+    case CursorShape::ResizeHorizontal:
+        return LoadCursorW(nullptr, IDC_SIZEWE);
+    }
+    std::unreachable();
 }
 
 /// Encodes one Unicode code point as UTF-8.
@@ -209,6 +222,21 @@ public:
         }
     }
 
+    void setClipboard(std::string text) override { writeClipboard(hwnd_, text); }
+
+    void requestPaste() override {
+        if (auto text = readClipboard(hwnd_)) {
+            push(PasteEvent{std::move(*text)});
+        }
+    }
+
+    void setCursor(CursorShape shape) override {
+        if (shape != cursorShape_) {
+            cursorShape_ = shape;
+            SetCursor(systemCursor(shape)); // WM_SETCURSOR waits for the next move of the mouse.
+        }
+    }
+
     /// Matches the Wayland semantics: the request persists, while the lock is only active
     /// (cursor hidden and clipped, PointerLockEvent{true}) while the window has focus.
     Result<void> setPointerLocked(bool locked) override {
@@ -360,6 +388,12 @@ private:
                 onChar(static_cast<wchar_t>(wParam));
             }
             return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) != HTCLIENT) {
+                return std::nullopt; // The frame has cursors of its own.
+            }
+            SetCursor(systemCursor(cursorShape_));
+            return TRUE;
         case WM_MOUSEMOVE:
             if (!locked_) {
                 push(MouseMoveEvent{static_cast<double>(GET_X_LPARAM(lParam)),
@@ -578,6 +612,7 @@ private:
     DisplayColorInfo displayColor_;
     bool fullscreen_ = false;
     WINDOWPLACEMENT windowed_{}; ///< Valid while fullscreen.
+    CursorShape cursorShape_ = CursorShape::Arrow;
     bool lockRequested_ = false;
     bool locked_ = false;
     bool imeActive_ = false;

@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace kagami::render_2d {
 
@@ -35,6 +36,13 @@ public:
     bool key(platform::KeyCode key, const TextLayout& layout, bool extend = false);
     void placeCaret(const TextLayout& layout, float x, float y, bool extend = false);
     void selectAll();
+    /// Copy and cut; empty for a password.
+    [[nodiscard]] std::string selectedText() const;
+    /// A field has one line: line ends and tabs become spaces.
+    void paste(std::string_view text);
+    /// Typing without a move of the caret in between is one step. Return false without a step.
+    bool undo();
+    bool redo();
     /// Bytes [first, second) of the display; equal without a selection.
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> selection() const;
     void clearPreedit();
@@ -47,8 +55,19 @@ public:
                                                  float originY) const;
 
 private:
+    /// What the current step of undo collects.
+    enum class Step : std::uint8_t { None, Insert, Erase };
+    struct Snapshot {
+        std::string text;
+        std::uint32_t caret = 0;
+        std::uint32_t anchor = 0;
+    };
     void insert(std::string_view text); ///< In place of the selection.
-    bool eraseSelection();
+    /// Call before a change: starts a step, unless the change continues the current one.
+    void record(Step step);
+    bool restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to);
+    void eraseSelection();
+    void erase(bool forward, const TextLayout& layout); ///< The Delete key, or Backspace.
     /// Bytes that `text` takes in the display.
     [[nodiscard]] std::uint32_t shownSize(std::string_view text) const;
     /// Byte offset in text_ to one in the display, and back while there is no preedit.
@@ -60,6 +79,9 @@ private:
     std::uint32_t caret_ = 0;
     std::uint32_t anchor_ = 0; ///< The other end of the selection.
     CaretAffinity affinity_ = CaretAffinity::Downstream;
+    std::vector<Snapshot> undo_;
+    std::vector<Snapshot> redo_;
+    Step step_ = Step::None;
 };
 
 } // namespace kagami::render_2d

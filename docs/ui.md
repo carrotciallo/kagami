@@ -316,6 +316,20 @@ The TSF tests act as a text service on the window's thread. On Windows they cove
 positions and compositions; Wine's framework has neither views nor compositions, so there they cover
 inserted text and focus. No test types through an installed input method.
 
+### 5.4 Clipboard and pointer shapes
+
+`Window::setClipboard()` puts UTF-8 text on the clipboard. `Window::requestPaste()` asks for its text, and a
+`PasteEvent` brings it with LF line ends; nothing comes if the clipboard holds no text. The answer is an event because
+on Wayland another program has to send it.
+- **Wayland**: `wl_data_device` from the core protocol. Copies and pastes go through pipes, which `pollEvents()`
+  serves without waiting: a transfer without a byte for 2 s ends, a paste over 16 MiB or not in UTF-8 is dropped.
+  The window answers its own paste itself. The text leaves the clipboard when the program ends, unless the desktop
+  keeps it. Drops of files are not taken yet (ED0c).
+- **Win32**: `CF_UNICODETEXT`; the event is there at the next `pollEvents()`.
+
+`Window::setCursor()` picks a shape of the system's theme, on Wayland through `wp_cursor_shape_v1`. Without that protocol the
+shape stays that of the compositor.
+
 ## 6. Retained UI
 
 ### 6.1 Split across layers
@@ -352,7 +366,13 @@ the world, such as settings.
 - **Keyboard**: one focused node. Tab and Shift+Tab move in document order, and the arrow keys as the
   buttons of a gamepad do, once a node has the focus. Text fields consume
   text and IME events (§5) and, while focused, every key except Escape and F1–F12. Shift with a caret key or a
-  drag of the pointer selects, Ctrl+A selects all, and what is typed replaces the selection.
+  drag of the pointer selects, Ctrl+A selects all, and what is typed replaces the selection. Ctrl+C, X and V copy,
+  cut and paste; a password is never copied, and line ends become spaces. Ctrl+Z undoes, Ctrl+Y or
+  Ctrl+Shift+Z redoes, up to 100 steps; typing without a move of the caret is one step. These keys go by
+  their place on a US keyboard, as all key codes do.
+- **Window**: once a frame `UiTree::sync()` hands the window the text input state (§5.1), copied text, the wish to paste
+  and the shape of the pointer: a text cursor over text fields, a horizontal arrow over draggable buttons. A paste
+  whose field has lost the focus meanwhile is dropped.
 - **Gamepad**: spatial navigation picks the nearest focusable node in the pressed direction,
   weighted by alignment. A node may name explicit neighbors. Left and right move a focused slider.
 - UI input is routed before gameplay actions. A consumed event does not reach the `ActionMapper`.
@@ -471,6 +491,7 @@ a private headless compositor, never the live desktop.
 | G-text | Latin 12/16/32 px, CJK 12/14/24 px (dense characters included), Arabic, Hebrew, mixed-direction paragraphs, white on black and black on white | against a CPU 16×16-supersampled rasterization of the `hb-draw` outlines: geometry, with the coverage remap inverted and blended linearly: mean FLIP over the inked pixels ≤ 0.06 (measured 0.015–0.055); weight, with the remap: mean stem coverage within 5 % of the reference blended in sRGB space (measured within 1.3 %) |
 | G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences to a window whose frame loop feeds a `text_field`; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; commits stop once the text settles. The live Hyprland check is opt-in and was not run |
+| G-clip | mock compositor with `wl_data_device_manager` and `wp_cursor_shape_manager_v1`; the real clipboard and cursor under Wine | a copy larger than a pipe arrives whole; a reader that leaves does not end the process; broken text and an owner that never answers are dropped |
 | G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
 | G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
 | G-budget | `renderer.gpu.perf`: 5,000 rounded quads that cover the frame once and 2,000 glyphs at 24 px, over a lit frame at 1440p, without validation | median GPU time of stages 7+8 ≤ 0.15 ms on RX 7900 XT (measured 0.099: 0.065 for stage 7, 0.034 for stage 8, which takes 0.021 without UI), inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling. Other GPUs report their time until they have a limit |

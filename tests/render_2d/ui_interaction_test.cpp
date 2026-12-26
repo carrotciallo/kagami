@@ -9,6 +9,8 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ui = kagami::render_2d;
 namespace p = kagami::platform;
@@ -38,7 +40,98 @@ struct Fixture {
     [[nodiscard]] std::string text(ui::UiNodeId id) const { return tree.describe(id)->text; }
 };
 
+/// Records what UiTree::sync() asks of it.
+class RecordingWindow final : public p::Window {
+public:
+    kagami::Result<void> pollEvents(std::vector<p::WindowEvent>& /*out*/) override { return {}; }
+    [[nodiscard]] p::Extent framebufferExtent() const override { return {}; }
+    [[nodiscard]] double contentScale() const override { return 1.0; }
+    [[nodiscard]] p::NativeWindowHandle nativeHandle() const override { return {}; }
+    [[nodiscard]] p::WindowBackend backend() const override { return p::WindowBackend::Auto; }
+    void setFullscreen(bool /*fullscreen*/) override {}
+    [[nodiscard]] bool fullscreen() const override { return false; }
+    void setTextInput(const p::TextInputState& state) override { textInput = state.enabled; }
+    void setClipboard(std::string text) override { clipboard = std::move(text); }
+    void requestPaste() override { ++pastes; }
+    void setCursor(p::CursorShape shape) override { cursor = shape; }
+    kagami::Result<void> setPointerLocked(bool /*locked*/) override { return {}; }
+    [[nodiscard]] bool pointerLocked() const override { return false; }
+
+    bool textInput = false;
+    std::string clipboard;
+    int pastes = 0;
+    p::CursorShape cursor = p::CursorShape::Arrow;
+};
+
 } // namespace
+
+TEST_CASE("UI text fields copy, cut, paste and undo with the keyboard") {
+    Fixture f;
+    RecordingWindow window;
+    const auto field = f.add({.kind = ui::UiKind::TextField, .id = "field", .height = 30});
+    const auto other = f.add({.kind = ui::UiKind::TextField, .id = "other", .height = 30});
+    f.tree.layout(kViewport);
+    REQUIRE(f.tree.focus(field));
+    f.type("你好");
+    const auto control = [&](p::KeyCode key) {
+        f.press(p::KeyCode::LeftControl);
+        CHECK(f.press(key));
+        f.release(p::KeyCode::LeftControl);
+        f.tree.sync(window);
+    };
+    control(p::KeyCode::C); // Nothing is selected.
+    CHECK(window.textInput);
+    CHECK(window.clipboard.empty());
+    control(p::KeyCode::A);
+    control(p::KeyCode::C);
+    CHECK(window.clipboard == "你好");
+    CHECK(f.text(field) == "你好");
+    control(p::KeyCode::X);
+    CHECK(f.text(field).empty());
+
+    CHECK_FALSE(f.tree.route(p::PasteEvent{"unasked"}));
+    control(p::KeyCode::V);
+    CHECK(window.pastes == 1);
+    CHECK(f.tree.route(p::PasteEvent{"one\ntwo"}));
+    CHECK(f.text(field) == "one two");
+    control(p::KeyCode::Z);
+    CHECK(f.text(field).empty());
+    f.press(p::KeyCode::LeftShift);
+    control(p::KeyCode::Z);
+    f.release(p::KeyCode::LeftShift);
+    CHECK(f.text(field) == "one two");
+    control(p::KeyCode::Z);
+    control(p::KeyCode::Y);
+    CHECK(f.text(field) == "one two");
+
+    // The answer comes later; it belongs to the field that asked.
+    control(p::KeyCode::V);
+    REQUIRE(f.tree.focus(other));
+    CHECK_FALSE(f.tree.route(p::PasteEvent{"late"}));
+    CHECK(f.text(other).empty());
+}
+
+TEST_CASE("UI chooses the shape of the pointer, and a drag keeps it") {
+    Fixture f;
+    RecordingWindow window;
+    f.add({.kind = ui::UiKind::TextField, .id = "field", .height = 20});
+    f.add({.kind = ui::UiKind::Button, .id = "number", .height = 20, .draggable = true});
+    f.add({.kind = ui::UiKind::Button, .id = "button", .height = 20});
+    f.tree.layout(kViewport);
+    const auto at = [&](double y) {
+        f.move(20, y);
+        f.tree.sync(window);
+        return window.cursor;
+    };
+    CHECK((at(20) == p::CursorShape::Text));
+    CHECK((at(60) == p::CursorShape::ResizeHorizontal));
+    CHECK((at(100) == p::CursorShape::Arrow));
+    CHECK((at(60) == p::CursorShape::ResizeHorizontal));
+    f.button(true);
+    CHECK((at(100) == p::CursorShape::ResizeHorizontal));
+    f.button(false);
+    CHECK((at(100) == p::CursorShape::Arrow));
+}
 
 TEST_CASE("UI text fields select with Shift, Ctrl+A and the pointer, and typing replaces it") {
     Fixture f;

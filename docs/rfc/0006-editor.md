@@ -43,7 +43,7 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 | :--- | :--- | :--- | :--- |
 | F1 | Every applied command raises `World::revision()`, and `FrameBuilder` resets all temporal history on any change of it (`engine/runtime/src/frame_builder.cpp`) | Dragging an object shows a noisy image until the button is released, and particles restart | ED0c |
 | F2 | A frame fills its whole target (`FrameTarget::extent`) | The scene cannot be drawn into a part of the window | ED0c |
-| F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b, ED0c |
+| F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b (done: clipboard and cursors), ED0c |
 | F4 | `World` has rollback to one snapshot, no undo | A snapshot per edit would copy the registry and the physics state each time | ED1 |
 | F5 | `writeSceneJson()` renumbers ids and writes every field | A small edit rewrites the file; diffs and merges become useless | ED1 |
 | F6 | `SpawnPrefab` creates plain entities, and entities have neither parent nor group | A changed prefab does not reach the scenes that use it; large scenes are a flat list | ED4 |

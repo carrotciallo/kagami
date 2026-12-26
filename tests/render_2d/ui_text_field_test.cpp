@@ -149,3 +149,62 @@ TEST_CASE("UI password fields show one bullet per character and edit the text be
     CHECK(field.display().preeditBegin == 3);
     CHECK(field.display().preeditEnd == 9);
 }
+
+TEST_CASE("UI text field undoes typing, replacing and erasing in steps") {
+    ui::UiTextField field("ab");
+    const auto shaped = layout(field.text());
+    CHECK_FALSE(field.undo());
+    CHECK(field.apply(p::TextEvent{{'c'}}, shaped));
+    CHECK(field.apply(p::TextInputEvent{p::Commit{"你"}}, shaped));
+    CHECK(field.key(p::KeyCode::Backspace, layout(field.text())));
+    CHECK(field.key(p::KeyCode::Backspace, layout(field.text())));
+    CHECK(field.text() == "ab");
+    CHECK(field.undo());
+    CHECK(field.text() == "abc你");
+    CHECK(field.undo());
+    CHECK(field.text() == "ab");
+    CHECK_FALSE(field.undo());
+    CHECK(field.redo());
+    CHECK(field.redo());
+    CHECK_FALSE(field.redo());
+    CHECK(field.undo());
+    CHECK(field.text() == "abc你");
+
+    // A composition over the selection is one step with its commit, and cannot be undone midway.
+    field.selectAll();
+    CHECK(field.apply(p::TextInputEvent{p::Preedit{"候", 0, 3}}, shaped));
+    CHECK_FALSE(field.undo());
+    CHECK(field.apply(p::TextInputEvent{p::Commit{"好"}}, shaped));
+    CHECK(field.text() == "好");
+    CHECK_FALSE(field.redo()); // A change ends it.
+    CHECK(field.undo());
+    CHECK(field.text() == "abc你");
+    CHECK(field.selectedText() == "abc你");
+
+    // Typing after a move of the caret is another step.
+    CHECK(field.key(p::KeyCode::End, layout(field.text())));
+    CHECK(field.apply(p::TextEvent{{'1'}}, shaped));
+    CHECK(field.key(p::KeyCode::Home, layout(field.text())));
+    CHECK(field.apply(p::TextEvent{{'2'}}, shaped));
+    CHECK(field.undo());
+    CHECK(field.text() == "abc你1");
+
+    field.setText("other");
+    CHECK_FALSE(field.undo());
+}
+
+TEST_CASE("UI text field pastes one line and never copies a password") {
+    ui::UiTextField field("x");
+    field.selectAll();
+    field.paste("a\nb\tc\x01\x7F");
+    CHECK(field.text() == "a b c");
+    field.paste("");
+    CHECK(field.undo());
+    CHECK(field.selectedText() == "x");
+
+    ui::UiTextField password("secret", p::TextInputPurpose::Password);
+    password.selectAll();
+    CHECK(password.selectedText().empty());
+    password.paste("new");
+    CHECK(password.text() == "new");
+}

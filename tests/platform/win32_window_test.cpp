@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <ostream> // doctest prints string_view with it
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -620,4 +621,41 @@ TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
     changes = textChanges(*window);
     REQUIRE(changes.size() == 1);
     checkPreedit(changes[0], "y", 1);
+}
+
+TEST_CASE("Win32 window copies and pastes Unicode text with LF line ends") {
+    auto window = makeWindow("kagami win32 clipboard test");
+    const auto paste = [&] {
+        std::vector<WindowEvent> events;
+        REQUIRE(window->pollEvents(events).has_value());
+        events.clear();
+        window->requestPaste();
+        REQUIRE(window->pollEvents(events).has_value());
+        std::string text;
+        for (const WindowEvent& event : events) {
+            if (const auto* pasted = std::get_if<kagami::platform::PasteEvent>(&event.payload)) {
+                text = pasted->utf8;
+            }
+        }
+        return text;
+    };
+    window->setClipboard("\u4e2d\U0001F63A");
+    CHECK(paste() == "\u4e2d\U0001F63A");
+    window->setClipboard("one\r\ntwo\n");
+    CHECK(paste() == "one\ntwo\n");
+    REQUIRE(OpenClipboard(nullptr) != FALSE);
+    EmptyClipboard();
+    CloseClipboard();
+    CHECK(paste().empty());
+}
+
+TEST_CASE("Win32 window shows the shape of the pointer over its client area") {
+    auto window = makeWindow("kagami win32 cursor test");
+    auto* hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    auto* const textCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32513)); // IDC_IBEAM
+    window->setCursor(kagami::platform::CursorShape::Text);
+    CHECK(GetCursor() == textCursor);
+    SetCursor(nullptr);
+    CHECK(SendMessageW(hwnd, WM_SETCURSOR, 0, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE)) == TRUE);
+    CHECK(GetCursor() == textCursor);
 }

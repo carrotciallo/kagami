@@ -85,7 +85,7 @@ foreach(_xml IN LISTS _kagami_wayland_protocols)
         COMMENT "wayland-scanner: ${_name}"
         VERBATIM)
     list(APPEND _kagami_protocol_sources "${_code}" "${_header}")
-    if(KAGAMI_BUILD_TESTS AND _name MATCHES "^(color-management-v1|xdg-shell|xdg-decoration-unstable-v1|text-input-unstable-v3)$")
+    if(KAGAMI_BUILD_TESTS AND _name MATCHES "^(color-management-v1|cursor-shape-v1|xdg-shell|xdg-decoration-unstable-v1|text-input-unstable-v3)$")
         add_custom_command(
             OUTPUT "${_server_header}"
             COMMAND "${_kagami_wayland_scanner}" server-header "${_xml_abs}" "${_server_header}"

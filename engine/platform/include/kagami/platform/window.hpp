@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -82,6 +83,9 @@ struct TextInputState {
     friend bool operator==(const TextInputState&, const TextInputState&) = default;
 };
 
+/// The system draws each of them in its own theme.
+enum class CursorShape : std::uint8_t { Arrow, Text, ResizeHorizontal };
+
 class Window {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
@@ -112,6 +116,16 @@ public:
     [[nodiscard]] virtual bool fullscreen() const = 0;
 
     virtual void setTextInput(const TextInputState& state) = 0;
+
+    /// Puts UTF-8 text on the clipboard. Wayland accepts it only as the answer to a key or a
+    /// button.
+    virtual void setClipboard(std::string text) = 0;
+    /// Asks for the text of the clipboard. A PasteEvent brings it, on Wayland after its owner has
+    /// sent it; none comes if the clipboard holds no text.
+    virtual void requestPaste() = 0;
+
+    /// The shape of the pointer over the window. Pointer lock hides it.
+    virtual void setCursor(CursorShape shape) = 0;
 
     /// Requests relative-mouse mode: the cursor is hidden and confined, and motion arrives as
     /// MouseDeltaEvent. The compositor may grant or revoke the lock later (PointerLockEvent).
