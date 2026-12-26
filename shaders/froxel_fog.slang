@@ -81,7 +81,7 @@ float4 clampBands(float4 bands)
     return largest > kMaxSignal ? bands * (kMaxSignal / largest) : bands;
 }
 
-// The previous frame's camera source (w: frames accumulated), NEE and indirect luminance bands at
+// The previous frame's camera source (w unused), NEE and indirect luminance bands at
 // `uvw`, rescaled from that frame's exposure.
 void previousSource(float3 uvw, out float4 camera, out float4 nee, out float4 indirect)
 {
@@ -93,6 +93,47 @@ void previousSource(float3 uvw, out float4 camera, out float4 nee, out float4 in
           ratio;
     indirect =
         gSampledTextures3D[NonUniformResourceIndex(gParams.historyIndirect)].SampleLevel(s, saturate(uvw), 0.0) * ratio;
+}
+
+// The previous frame's volumes at `uvw` for a cell to carry on, from the taps on the same side of the
+// surfaces as the nearest one (`camera.w` is negative behind them): between cell centers, plain
+// filtering would mix the air behind a wall into the air in front of it again on every frame.
+void previousCell(float3 uvw, out float4 camera, out float4 nee, out float4 indirect)
+{
+    uint3 grid;
+    gStorageTextures3D[gParams.source].GetDimensions(grid.x, grid.y, grid.z);
+    Texture3D<float4> cameras = gSampledTextures3D[NonUniformResourceIndex(gParams.history)];
+    Texture3D<float4> nees = gSampledTextures3D[NonUniformResourceIndex(gParams.historyDirection)];
+    Texture3D<float4> indirects = gSampledTextures3D[NonUniformResourceIndex(gParams.historyIndirect)];
+    float3 x = uvw * float3(grid) - 0.5;
+    int3 base = int3(floor(x));
+    float3 f = x - float3(base);
+    int3 last = int3(grid) - 1;
+    bool behind = cameras.Load(int4(clamp(int3(floor(x + 0.5)), int3(0), last), 0)).w < 0.0;
+    camera = float4(0.0);
+    nee = float4(0.0);
+    indirect = float4(0.0);
+    float weight = 0.0;
+    for (uint i = 0; i < 8; ++i)
+    {
+        int3 corner = int3(i & 1u, (i >> 1u) & 1u, i >> 2u);
+        float3 w3 = lerp(1.0 - f, f, float3(corner));
+        float w = w3.x * w3.y * w3.z;
+        int4 c = int4(clamp(base + corner, int3(0), last), 0);
+        float4 tap = cameras.Load(c);
+        if ((tap.w < 0.0) != behind)
+        {
+            continue;
+        }
+        camera += w * float4(tap.rgb, abs(tap.w));
+        nee += w * nees.Load(c);
+        indirect += w * indirects.Load(c);
+        weight += w;
+    }
+    float scale = gParams.frame.exposureRatio / weight;
+    camera = float4(camera.rgb * scale, camera.w / weight);
+    nee *= scale;
+    indirect *= scale;
 }
 
 // Whether the segment from `p` to the camera, along `towards`, first meets the back face of a
@@ -280,6 +321,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float3 centerPoint = cameraRayOrigin(frame, center) + cameraRay(frame, center) * froxelDistance(float(id.z) + 0.5);
     bool reprojected = gParams.historyValid != 0 &&
                        previousFroxel(frame, centerPoint, uvw);
+    // Behind every surface of its own column: the air there may be lit very differently.
+    float side = froxelDistance(float(id.z)) > gStorageTextures[gParams.tiles][id.xy].x ? -1.0 : 1.0;
     float alpha = kFogHistoryAlpha;
     if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
     {
@@ -288,8 +331,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             float4 camera;
             float4 nee;
             float4 indirect;
-            previousSource(uvw, camera, nee, indirect);
-            gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), camera.w);
+            previousCell(uvw, camera, nee, indirect);
+            gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), side * camera.w);
             gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
             gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
             return;
@@ -330,7 +373,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float4 previousIndirect = float4(0.0);
     if (reprojected)
     {
-        previousSource(uvw, previousCamera, previousNee, previousIndirect);
+        previousCell(uvw, previousCamera, previousNee, previousIndirect);
     }
     float frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
 
@@ -386,7 +429,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         nee = float4(0.0);
         indirect = float4(0.0);
     }
-    gStorageTextures3D[gParams.source][id] = float4(min(source, float3(kMaxSignal)), frames);
+    gStorageTextures3D[gParams.source][id] = float4(min(source, float3(kMaxSignal)), side * frames);
     gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
     gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
 }
@@ -415,6 +458,7 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
         float segment = fogTransmittance(frame, origin + direction * start, direction, end - start);
         // Non-negative, so the center tap always keeps its weight and `weight` stays above zero.
         float4 own = gStorageTextures3D[gParams.source][uint3(id.xy, slice)];
+        own.w = abs(own.w);
         float center = max(luminance(own.rgb), 0.0);
         // A young froxel holds a few heavy-tailed samples: hardly a gate, or each outlier would stay a
         // dot. It closes as the history grows. Until kFogColdFrames the taps also lie twice as far

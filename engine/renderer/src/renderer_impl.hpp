@@ -170,6 +170,7 @@ struct ReadbackRequest {
     ReadbackLayout layout;
     Vec3d origin;
     rhi::SyncPoint done;
+    rhi::SyncPoint denoiserDone;
 };
 
 struct Renderer::Impl {

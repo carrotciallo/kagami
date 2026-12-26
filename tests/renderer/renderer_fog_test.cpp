@@ -149,6 +149,49 @@ TEST_CASE("M7 froxel fog: a closed room has the reference's light, soon after a 
     CHECK(std::abs(settled - 1.0) <= 0.05);
 }
 
+// The history of a moving camera is read between the cells. Air behind a wall must not get into the
+// cells in front of it that way: the wall is oblique, so neighboring columns meet it in other
+// slices.
+TEST_CASE("M7 froxel fog: sunlit air behind a wall stays there when the camera moves") {
+    const RendererFixture f;
+    const auto placement = placeAt({0.0, 0.0, -6.0}, {40.0F, 40.0F, 0.2F},
+                                   quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.7F));
+    const renderer::InstanceDesc wall{.mesh = f.addMesh(makeBox()),
+                                      .material = f.addMaterial({}),
+                                      .current = placement,
+                                      .previous = placement};
+    // From behind the wall, down towards the camera.
+    const renderer::LightDesc sun{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -2.676F)),
+        .intensity = 3.0F};
+    // Sideways at 1 m/s and 60 Hz.
+    const auto mean = [&](std::span<const renderer::InstanceDesc> instances) {
+        const auto frameAt = [&](std::uint32_t i) {
+            const auto cameraOf = [](std::uint32_t k) {
+                return cameraAt({static_cast<double>(k) / -60.0, 0.0, 0.0});
+            };
+            return renderer::FrameDesc{.camera = cameraOf(i),
+                                       .previousCamera = cameraOf(i == 0 ? 0 : i - 1),
+                                       .instances = instances,
+                                       .lights = std::span(&sun, 1),
+                                       .fog = kFog,
+                                       .indirectLighting = false};
+        };
+        constexpr std::uint32_t kFrames = 60;
+        std::vector<double> l;
+        runTemporal(
+            *f.device, *f.renderer, {.extent = kViewExtent}, kFrames, frameAt,
+            [](std::uint32_t i) { return i + 1 == kFrames ? Readback::Radiance : Readback::None; },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { l = radianceLuminance(r); });
+        return std::accumulate(l.begin(), l.end(), 0.0) / static_cast<double>(l.size());
+    };
+    const double leak = mean(std::span(&wall, 1)) / mean({});
+    MESSAGE("Fog in the shade of a wall has " << leak << " of the sunlit fog's light");
+    CHECK(leak <= 2e-4); // Measured 7e-5; 5.7e-4 with a trilinear history.
+}
+
 TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *
           doctest::test_suite("gpu-smoke")) {
     for (const auto grid :
