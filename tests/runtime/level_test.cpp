@@ -237,6 +237,39 @@ TEST_CASE_FIXTURE(Levels,
     apply(LoadLevel{.scene = kSunny});
 }
 
+TEST_CASE_FIXTURE(Levels, "kept references clear only when their old target is removed") {
+    apply(LoadLevel{.scene = kHall});
+    const Entity keptBody = find("box1");
+    const Entity removedBody = find("box2");
+    apply(SpawnEntity{.name = "kept joint", .joint = Joint{.a = keptBody, .b = removedBody}});
+    const auto joint = find("kept joint");
+    apply(SpawnEntity{.name = "old target",
+                      .ikTarget = IkTarget{.model = removedBody},
+                      .virtualCamera = VirtualCamera{},
+                      .cameraRig = CameraRig{.target = removedBody}});
+    const auto lostTarget = find("old target");
+    apply(SpawnEntity{.name = "live target",
+                      .ikTarget = IkTarget{.model = keptBody},
+                      .virtualCamera = VirtualCamera{},
+                      .cameraRig = CameraRig{.target = keptBody}});
+    const auto keptTarget = find("live target");
+    apply(LoadLevel{.scene = kYard, .keep = {keptBody, joint, lostTarget, keptTarget}});
+
+    const Registry& registry = world.registry();
+    CHECK_FALSE(registry.alive(removedBody));
+    REQUIRE(registry.get<Joint>(joint) != nullptr);
+    CHECK_FALSE(registry.get<Joint>(joint)->a.isValid());
+    CHECK_FALSE(registry.get<Joint>(joint)->b.isValid());
+    REQUIRE(registry.get<CameraRig>(lostTarget) != nullptr);
+    REQUIRE(registry.get<IkTarget>(lostTarget) != nullptr);
+    REQUIRE(registry.get<CameraRig>(keptTarget) != nullptr);
+    REQUIRE(registry.get<IkTarget>(keptTarget) != nullptr);
+    CHECK_FALSE(registry.get<CameraRig>(lostTarget)->target.isValid());
+    CHECK_FALSE(registry.get<IkTarget>(lostTarget)->model.isValid());
+    CHECK(registry.get<CameraRig>(keptTarget)->target == keptBody);
+    CHECK(registry.get<IkTarget>(keptTarget)->model == keptBody);
+}
+
 TEST_CASE_FIXTURE(Levels, "a kept entity takes the place of the one with its key") {
     apply(LoadLevel{.scene = kVault}); // On its own it has all that it needs.
     CHECK(world.registry().size() == 3);

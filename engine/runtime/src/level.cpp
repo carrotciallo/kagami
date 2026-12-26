@@ -98,15 +98,31 @@ Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message
         return std::ranges::contains(command.keep, entity);
     };
     std::erase_if(messages, [&kept](const Message& message) { return !kept(message.to); });
-    // Removal invalidates the view.
-    for (const Entity entity : std::ranges::to<std::vector>(registry.entities())) {
-        if (!kept(entity)) {
-            removeEntity(registry, physics, messages, entity);
-        }
-    }
+    // Only kept entities survive to use these references. Resolve them before destroying slots.
+    const auto removed = [&](Entity entity) { return registry.alive(entity) && !kept(entity); };
     for (const Entity entity : command.keep) {
+        if (auto* joint = registry.get<Joint>(entity);
+            joint != nullptr && (removed(joint->a) || removed(joint->b))) {
+            joint->a = {};
+            joint->b = {};
+        }
+        if (auto* target = registry.get<IkTarget>(entity);
+            target != nullptr && removed(target->model)) {
+            target->model = {};
+        }
+        if (auto* rig = registry.get<CameraRig>(entity); rig != nullptr && removed(rig->target)) {
+            rig->target = {};
+        }
         if (auto* agent = registry.get<NavAgent>(entity); agent != nullptr) {
             agent->replan = 0;
+        }
+    }
+    // Preserve the entity-index order of physics removal and slot recycling. Scene resources
+    // replace the entire old CameraView below.
+    for (const Entity entity : std::ranges::to<std::vector>(registry.entities())) {
+        if (!kept(entity)) {
+            removePhysics(physics, registry, entity);
+            registry.destroy(entity);
         }
     }
     // Scripts run and characters move in index order: keep that of the scene.
