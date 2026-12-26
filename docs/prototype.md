@@ -167,15 +167,21 @@ kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark
 kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark --upscaler fsr3
 ```
 
+`--sequence` takes the path of a JSON track or, without `.json`, the name of a cooked one in
+`--assets`. `kagami_cook` cooks `<name>.track.json` with a meta into a `.ktrack`
+(`runtime::CameraTrack`), which plays the same frames.
+
 Sequence JSON version 1 has `version: 1`, optional `fps` (24 by default), and
 `shots`, an ordered nonempty array of objects with nonempty `frames` arrays.
 Each camera frame supplies `position` (meters), `rotation` (unit xyzw quaternion),
 `verticalFov` and `shutterAngle` (radians), `focalLength` and `focusDistance`
 (meters), `fNumber` (0 for a pinhole), and `ev100` (manual exposure). Optional
 `bladeCount` and `tiltShift` use the scene Camera units. The app validates the
-entire track before initializing Vulkan. Each record drives exactly one rendered
-frame, with simulation held fixed. At the start of each shot the previous view
-equals the current view and temporal history resets.
+entire track before initializing Vulkan, and the cooker rejects an invalid one.
+Each record drives exactly one rendered frame. The simulation stands still, or with `--animate` runs
+on by `1 / fps` seconds from each frame to the next, so particles and moving bodies are the same at the
+same frame each time. At the start of each shot the previous view equals the current view and temporal
+history resets.
 
 A shot can also hold settings for all of its frames:
 
@@ -188,7 +194,7 @@ A shot can also hold settings for all of its frames:
 `tools/blender/camera_track.py` writes such a track from the camera of a Blender scene:
 
 ```sh
-blender -b film.blend --python tools/blender/camera_track.py -- --out track.json --ev100 9
+blender -b film.blend --python tools/blender/camera_track.py -- --out film.track.json --ev100 9
 ```
 
 It samples every frame of the scene's range after constraints, drivers and frame handlers. A shot

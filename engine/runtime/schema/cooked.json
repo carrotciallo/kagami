@@ -49,7 +49,8 @@
        {"name": "Font", "doc": ".font (an OpenType or TrueType file)"},
        {"name": "FontSet", "doc": ".kfontset (runtime::FontSet)"},
        {"name": "UiDocument", "doc": ".kui (JSON source of a runtime::UiDocument)"},
-       {"name": "Environment", "doc": ".kenv"}
+       {"name": "Environment", "doc": ".kenv"},
+       {"name": "CameraTrack", "doc": ".ktrack (runtime::CameraTrack)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},

@@ -450,10 +450,11 @@ endforeach()
 # Camera tracks are validated before creating a device.
 add_executable(kagami_mirror0_sequence_tests runtime/mirror0_sequence_test.cpp
     ../apps/mirror0/sequence.cpp)
-target_link_libraries(kagami_mirror0_sequence_tests PRIVATE kagami::agent_mcp
+target_link_libraries(kagami_mirror0_sequence_tests PRIVATE kagami::agent_mcp kagami_cooker kagami_stb
     doctest::doctest_with_main)
 target_include_directories(kagami_mirror0_sequence_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0"
-    "${PROJECT_SOURCE_DIR}/apps/common")
+    "${PROJECT_SOURCE_DIR}/apps/common" "${CMAKE_CURRENT_SOURCE_DIR}/support"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 kagami_configure_target(kagami_mirror0_sequence_tests)
 add_test(NAME apps.mirror0.sequence COMMAND kagami_mirror0_sequence_tests)
 

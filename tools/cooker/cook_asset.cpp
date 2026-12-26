@@ -19,6 +19,7 @@
 #include <kagami/physics/collider.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/render_2d/text.hpp>
+#include <kagami/runtime/camera_track.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/motion_graph.hpp>
@@ -52,6 +53,7 @@ enum class SourceKind : std::uint8_t {
     Script,
     MotionGraph,
     Sequence,
+    CameraTrack,
     SoundCue,
     Music,
     Font,
@@ -90,6 +92,9 @@ enum class SourceKind : std::uint8_t {
     }
     if (name.ends_with(".sequence.json")) {
         return SourceKind::Sequence;
+    }
+    if (name.ends_with(".track.json")) {
+        return SourceKind::CameraTrack;
     }
     if (name.ends_with(".sound.json")) {
         return SourceKind::SoundCue;
@@ -402,6 +407,13 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
     case SourceKind::Sequence:
         cooked = cookJson(out, source, AssetType::Sequence, parseTimeline, runtime::writeTimeline,
                           timelineDependencies);
+        break;
+    case SourceKind::CameraTrack:
+        cooked = runtime::parseCameraTrack(asText(source.bytes))
+                     .and_then([&](const runtime::CameraTrack& track) {
+                         return out.add(source.guid, {}, AssetType::CameraTrack,
+                                        runtime::writeCameraTrack(track));
+                     });
         break;
     case SourceKind::SoundCue:
         cooked = cookJson(out, source, AssetType::SoundCue, parseCue, runtime::writeCue,

@@ -5,16 +5,15 @@
 #include <kagami/core/error.hpp>
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
+#include <kagami/runtime/camera_track.hpp>
+#include <kagami/runtime/world.hpp>
 
-#include <cstddef>
 #include <filesystem>
-#include <optional>
-#include <string_view>
-#include <vector>
+#include <string>
 
 namespace kagami::mirror0 {
 
-/// Post-processing of a shot; what its track leaves out comes from the command line.
+/// Post-processing of the shots whose track leaves it out: the command line's.
 struct SequencePost {
     float bloom = 0.0F;
     float flare = 0.0F;
@@ -23,34 +22,21 @@ struct SequencePost {
     renderer::DrtLook look = renderer::DrtLook::Aces;
 };
 
-struct SequenceShot {
-    SequencePost post;
-    std::optional<agent_mcp::Session::ViewSun> sun; ///< Absent: the scene's.
-};
-
-struct SequenceFrame {
-    renderer::CameraDesc camera;
-    std::size_t shot = 0; ///< Index into Sequence::shots.
-    bool cut = false;
-};
-
-struct Sequence {
-    double fps = 24.0;
-    std::vector<SequenceShot> shots;
-    std::vector<SequenceFrame> frames;
-};
-
-[[nodiscard]] Result<Sequence> parseSequence(std::string_view json, const SequencePost& defaults);
-[[nodiscard]] Result<Sequence> loadSequence(const std::filesystem::path& path,
-                                            const SequencePost& defaults);
+/// `track` is the path of a JSON source (`*.json`) or the name of a cooked track in `assets`.
+[[nodiscard]] Result<runtime::CameraTrack> loadTrack(const std::string& track,
+                                                     const std::filesystem::path& assets);
 [[nodiscard]] Result<void> prepareSequenceOutput(const std::filesystem::path& dir);
 
 struct SequenceOutput {
     std::filesystem::path dir; ///< Of the display PNGs and the timings; empty: a benchmark.
     bool exr = false;          ///< Writes the scene radiance before the DRT as linear EXRs too.
 };
-[[nodiscard]] Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output,
+/// Each record of the track is a frame. With `animated`, that world runs on by the time of a frame
+/// between two of them; without, everything stays where it is.
+[[nodiscard]] Result<void> playSequence(const runtime::CameraTrack& track,
+                                        const SequencePost& defaults, const SequenceOutput& output,
                                         agent_mcp::Session& session, renderer::Renderer& renderer,
-                                        rhi::Device& device, renderer::Upscaler upscaler);
+                                        rhi::Device& device, renderer::Upscaler upscaler,
+                                        runtime::World* animated);
 
 } // namespace kagami::mirror0

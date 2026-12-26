@@ -198,9 +198,8 @@ constexpr float kMaxPanRate = 6.2831853F;
         }
     } else {
         if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
-            !options.capture.empty() || options.frames != 0 || options.hdr || options.animate ||
-            options.pan != 0.0F || !options.cameraPath.empty() || !options.dumpSeed.empty() ||
-            options.drtSet) {
+            !options.capture.empty() || options.frames != 0 || options.hdr || options.pan != 0.0F ||
+            !options.cameraPath.empty() || !options.dumpSeed.empty() || options.drtSet) {
             return makeError(ErrorCode::InvalidArgument,
                              "--sequence requires exactly one of --out or --benchmark, and no "
                              "other playback or capture option");

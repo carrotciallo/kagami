@@ -54,6 +54,8 @@ using runtime::cooked::AssetType;
         return "kui";
     case AssetType::Environment:
         return "kenv";
+    case AssetType::CameraTrack:
+        return "ktrack";
     }
     return "bin";
 }
