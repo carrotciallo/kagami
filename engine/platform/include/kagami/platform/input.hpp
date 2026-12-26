@@ -156,6 +156,11 @@ struct TextInputEvent {
     std::variant<Preedit, Commit, DeleteSurrounding> change;
 };
 
+/// The text of the clipboard, some time after Window::requestPaste(). Valid UTF-8; lines end in LF.
+struct PasteEvent {
+    std::string utf8;
+};
+
 /// Absolute pointer position in framebuffer pixels.
 struct MouseMoveEvent {
     double x = 0.0;
@@ -188,8 +193,8 @@ struct DisplayColorChanged {};
 
 using WindowEventPayload =
     std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, KeyRepeatEvent, TextEvent,
-                 TextInputEvent, MouseMoveEvent, MouseDeltaEvent, MouseButtonEvent, ScrollEvent,
-                 PointerLockEvent, DisplayColorChanged>;
+                 TextInputEvent, PasteEvent, MouseMoveEvent, MouseDeltaEvent, MouseButtonEvent,
+                 ScrollEvent, PointerLockEvent, DisplayColorChanged>;
 
 struct WindowEvent {
     std::uint64_t timestampNs = 0;

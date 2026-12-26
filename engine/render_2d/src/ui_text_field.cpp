@@ -15,6 +15,7 @@ bool continuation(char byte) {
 }
 
 constexpr std::string_view kBullet = "\u2022";
+constexpr std::size_t kUndoSteps = 100;
 
 std::size_t characters(std::string_view text) {
     return text.size() - static_cast<std::size_t>(std::ranges::count_if(text, continuation));
@@ -120,6 +121,9 @@ void UiTextField::setText(std::string text) {
     anchor_ = caret_;
     affinity_ = CaretAffinity::Downstream;
     clearPreedit();
+    undo_.clear();
+    redo_.clear();
+    step_ = Step::None;
 }
 
 std::uint32_t UiTextField::shownSize(std::string_view text) const {
@@ -161,7 +165,66 @@ UiFieldDisplay UiTextField::display() const {
     return out;
 }
 
+void UiTextField::record(Step step) {
+    if (step_ != step || caret_ != anchor_) {
+        if (undo_.size() == kUndoSteps) {
+            undo_.erase(undo_.begin());
+        }
+        undo_.push_back({.text = text_, .caret = caret_, .anchor = anchor_});
+    }
+    step_ = step;
+    redo_.clear();
+}
+
+bool UiTextField::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to) {
+    if (from.empty() || !preedit_.utf8.empty()) {
+        return false;
+    }
+    to.push_back({.text = std::move(text_), .caret = caret_, .anchor = anchor_});
+    text_ = std::move(from.back().text);
+    caret_ = from.back().caret;
+    anchor_ = from.back().anchor;
+    from.pop_back();
+    affinity_ = CaretAffinity::Downstream;
+    step_ = Step::None;
+    return true;
+}
+
+bool UiTextField::undo() {
+    return restore(undo_, redo_);
+}
+
+bool UiTextField::redo() {
+    return restore(redo_, undo_);
+}
+
+std::string UiTextField::selectedText() const {
+    if (purpose_ == platform::TextInputPurpose::Password) {
+        return {};
+    }
+    const std::uint32_t begin = std::min(caret_, anchor_);
+    return text_.substr(begin, std::max(caret_, anchor_) - begin);
+}
+
+void UiTextField::paste(std::string_view text) {
+    if (text.empty() || !preedit_.utf8.empty()) {
+        return;
+    }
+    std::string line(text);
+    std::ranges::replace_if(
+        line, [](char byte) { return byte == '\n' || byte == '\r' || byte == '\t'; }, ' ');
+    std::erase_if(
+        line, [](char byte) { return static_cast<unsigned char>(byte) < 0x20 || byte == '\x7F'; });
+    step_ = Step::None;
+    insert(line);
+    step_ = Step::None;
+}
+
 void UiTextField::insert(std::string_view text) {
+    if (text.empty()) {
+        return;
+    }
+    record(Step::Insert);
     eraseSelection();
     text_.insert(caret_, text);
     caret_ += static_cast<std::uint32_t>(text.size());
@@ -169,21 +232,21 @@ void UiTextField::insert(std::string_view text) {
     affinity_ = CaretAffinity::Downstream;
 }
 
-bool UiTextField::eraseSelection() {
+void UiTextField::eraseSelection() {
     const std::uint32_t begin = std::min(caret_, anchor_);
     const std::uint32_t end = std::max(caret_, anchor_);
     if (begin == end) {
-        return false;
+        return;
     }
     text_.erase(begin, end - begin);
     caret_ = begin;
     anchor_ = begin;
     affinity_ = CaretAffinity::Downstream;
-    return true;
 }
 
 void UiTextField::selectAll() {
     if (preedit_.utf8.empty()) {
+        step_ = Step::None;
         anchor_ = 0;
         caret_ = static_cast<std::uint32_t>(text_.size());
         affinity_ = CaretAffinity::Downstream;
@@ -196,7 +259,8 @@ std::pair<std::uint32_t, std::uint32_t> UiTextField::selection() const {
 
 bool UiTextField::apply(const platform::TextInputEvent& event, const TextLayout& layout) {
     if (const auto* preedit = std::get_if<platform::Preedit>(&event.change)) {
-        if (!preedit->utf8.empty()) {
+        if (!preedit->utf8.empty() && caret_ != anchor_) {
+            record(Step::Insert); // The commit continues it.
             eraseSelection();
         }
         preedit_ = *preedit;
@@ -222,6 +286,9 @@ bool UiTextField::apply(const platform::TextInputEvent& event, const TextLayout&
         while (end > caret_ && !layout.caretAt(toDisplay(end))) {
             --end;
         }
+        if (begin != end) {
+            record(Step::Insert); // An input method replaces text it has committed.
+        }
         text_.erase(begin, end - begin);
         caret_ = begin;
         anchor_ = begin;
@@ -238,25 +305,38 @@ bool UiTextField::apply(const platform::TextEvent& event, const TextLayout& /*la
     return true;
 }
 
+void UiTextField::erase(bool forward, const TextLayout& layout) {
+    if (!preedit_.utf8.empty()) {
+        return;
+    }
+    if (caret_ != anchor_) {
+        record(Step::Erase);
+        eraseSelection();
+        return;
+    }
+    auto range = ByteRange{previousCharacter(text_, caret_), nextCharacter(text_, caret_)};
+    if (!layout.lines.empty()) {
+        const auto shown = adjacent(layout, toDisplay(caret_), shownSize(text_));
+        range = {fromDisplay(shown.begin), fromDisplay(shown.end)};
+    }
+    const auto begin = forward ? caret_ : range.begin;
+    const auto end = forward ? range.end : caret_;
+    if (begin == end) {
+        return;
+    }
+    record(Step::Erase);
+    text_.erase(begin, end - begin);
+    caret_ = begin;
+    anchor_ = begin;
+    affinity_ = CaretAffinity::Downstream;
+}
+
 bool UiTextField::key(platform::KeyCode key, const TextLayout& layout, bool extend) {
     using platform::KeyCode;
     if (key == KeyCode::Backspace || key == KeyCode::Delete) {
-        if (preedit_.utf8.empty() && !eraseSelection()) {
-            auto range = ByteRange{previousCharacter(text_, caret_), nextCharacter(text_, caret_)};
-            if (!layout.lines.empty()) {
-                const auto shown = adjacent(layout, toDisplay(caret_), shownSize(text_));
-                range = {fromDisplay(shown.begin), fromDisplay(shown.end)};
-            }
-            const auto begin = key == KeyCode::Backspace ? range.begin : caret_;
-            const auto end = key == KeyCode::Delete ? range.end : caret_;
-            text_.erase(begin, end - begin);
-            caret_ = begin;
-            anchor_ = begin;
-            affinity_ = CaretAffinity::Downstream;
-        }
+        erase(key == KeyCode::Delete, layout);
         return true;
     }
-
     if (key != KeyCode::Left && key != KeyCode::Right && key != KeyCode::Up &&
         key != KeyCode::Down && key != KeyCode::Home && key != KeyCode::End) {
         return false;
@@ -264,6 +344,7 @@ bool UiTextField::key(platform::KeyCode key, const TextLayout& layout, bool exte
     if (!preedit_.utf8.empty()) {
         return true;
     }
+    step_ = Step::None;
     if (!extend && caret_ != anchor_ && (key == KeyCode::Left || key == KeyCode::Right)) {
         caret_ = key == KeyCode::Left ? std::min(caret_, anchor_) : std::max(caret_, anchor_);
         anchor_ = caret_;
@@ -285,6 +366,7 @@ void UiTextField::placeCaret(const TextLayout& layout, float x, float y, bool ex
     if (!preedit_.utf8.empty()) {
         return; // The input method owns the caret until it commits.
     }
+    step_ = Step::None;
     const auto caret = layout.hitTest(x, y);
     caret_ = fromDisplay(caret.stop.byteOffset);
     anchor_ = extend ? anchor_ : caret_;

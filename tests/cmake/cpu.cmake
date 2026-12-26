@@ -126,6 +126,16 @@ if(UNIX)
     add_test(NAME platform.wayland.color COMMAND kagami_wayland_color_tests)
     set_tests_properties(platform.wayland.color PROPERTIES TIMEOUT 10)
 
+    add_executable(kagami_wayland_clipboard_tests platform/wayland_clipboard_test.cpp)
+    target_link_libraries(kagami_wayland_clipboard_tests PRIVATE kagami::platform
+        doctest::doctest_with_main kagami_wayland_protocols PkgConfig::KAGAMI_WAYLAND_SERVER
+        PkgConfig::KAGAMI_XKBCOMMON)
+    target_include_directories(kagami_wayland_clipboard_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/platform/src")
+    kagami_configure_target(kagami_wayland_clipboard_tests)
+    add_test(NAME platform.wayland.clipboard COMMAND kagami_wayland_clipboard_tests)
+    set_tests_properties(platform.wayland.clipboard PROPERTIES TIMEOUT 10)
+
     # Maps a real window on the running compositor; skipped (exit 77) without WAYLAND_DISPLAY.
     add_executable(kagami_wayland_tests platform/wayland_window_test.cpp)
     target_link_libraries(kagami_wayland_tests PRIVATE

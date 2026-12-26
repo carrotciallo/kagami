@@ -69,6 +69,10 @@ struct UiTree::Impl {
     bool leftControl = false;
     bool rightControl = false;
     bool textStateDirty = false;
+    std::optional<std::string> copied; ///< For the clipboard, at the next sync().
+    bool pasteRequested = false;       ///< To ask the window for, at the next sync().
+    bool pasting = false;              ///< The focused field waits for the PasteEvent.
+    platform::CursorShape cursor = platform::CursorShape::Arrow; ///< Of the last sync().
 
     void dirty(UiNodeId id);
     /// Ends focus, hover and capture at `id` or below it.
@@ -119,7 +123,11 @@ struct UiTree::Impl {
     /// Held keys edit text and move sliders; they do not press buttons again.
     bool keyRepeat(platform::KeyCode key);
     bool fieldKey(UiNodeRecord& node, UiTextField& field, const platform::KeyEvent& data);
+    /// Copy, cut, paste, undo, redo and select all. False if `key` is none of them.
+    bool fieldShortcut(UiTextField& field, platform::KeyCode key, const TextLayout& text);
+    [[nodiscard]] platform::CursorShape cursorShape() const;
     void fieldEdited(UiNodeRecord& node, const UiTextField& field);
+    bool pointer(const platform::MouseMoveEvent& data);
     bool button(const platform::MouseButtonEvent& data);
     bool wheel(const platform::ScrollEvent& data);
     void slide(UiNodeRecord& node);

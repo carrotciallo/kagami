@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <optional>
 #include <system_error>
+#include <utility>
 
 namespace kagami::platform::detail {
 namespace {
@@ -55,6 +56,18 @@ constexpr std::uint32_t kXkbOffset = 8;
 
 /// Continuous wl_pointer axis units per wheel notch (libinput's default).
 constexpr double kAxisUnitsPerNotch = 15.0;
+
+wp_cursor_shape_device_v1_shape protocolShape(CursorShape shape) noexcept {
+    switch (shape) {
+    case CursorShape::Arrow:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    case CursorShape::Text:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
+    case CursorShape::ResizeHorizontal:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+    }
+    std::unreachable();
+}
 
 std::uint64_t timestampFromParts(std::uint32_t secHi, std::uint32_t secLo,
                                  std::uint32_t nsec) noexcept {
@@ -95,8 +108,9 @@ void WaylandWindow::attachKeyboard() {
         .keymap = [](void* data, wl_keyboard*, std::uint32_t format, std::int32_t fd,
                      std::uint32_t size) { self(data)->onKeymap(format, fd, size); },
         .enter =
-            [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
+            [](void* data, wl_keyboard*, std::uint32_t serial, wl_surface* surface, wl_array*) {
                 if (surface == self(data)->surface_) {
+                    self(data)->inputSerial_ = serial;
                     self(data)->keyboardFocused_ = true;
                     self(data)->push(FocusEvent{true});
                 }
@@ -113,8 +127,9 @@ void WaylandWindow::attachKeyboard() {
                 }
             },
         .key =
-            [](void* data, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t key,
+            [](void* data, wl_keyboard*, std::uint32_t serial, std::uint32_t, std::uint32_t key,
                std::uint32_t state) {
+                self(data)->inputSerial_ = serial;
                 self(data)->onKey(key, state != WL_KEYBOARD_KEY_STATE_RELEASED);
             },
         .modifiers =
@@ -175,8 +190,9 @@ void WaylandWindow::attachPointer() {
         listener.motion = [](void* data, wl_pointer*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
             self(data)->onPointerMotion(wl_fixed_to_double(x), wl_fixed_to_double(y));
         };
-        listener.button = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t,
+        listener.button = [](void* data, wl_pointer*, std::uint32_t serial, std::uint32_t,
                              std::uint32_t button, std::uint32_t state) {
+            self(data)->inputSerial_ = serial;
             self(data)->onPointerButton(button, state == WL_POINTER_BUTTON_STATE_PRESSED);
         };
         listener.axis = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t axis,
@@ -421,7 +437,14 @@ void WaylandWindow::updateCursor() {
         wl_pointer_set_cursor(pointer_, pointerSerial_, nullptr, 0, 0);
     } else if (cursorShapeDevice_ != nullptr) {
         wp_cursor_shape_device_v1_set_shape(cursorShapeDevice_, pointerSerial_,
-                                            WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+                                            protocolShape(cursorShape_));
+    }
+}
+
+void WaylandWindow::setCursor(CursorShape shape) {
+    if (shape != cursorShape_) {
+        cursorShape_ = shape;
+        updateCursor();
     }
 }
 

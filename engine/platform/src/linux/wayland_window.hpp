@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,10 @@ struct wl_surface;
 struct wl_seat;
 struct wl_keyboard;
 struct wl_pointer;
+struct wl_data_device_manager;
+struct wl_data_device;
+struct wl_data_offer;
+struct wl_data_source;
 struct xdg_wm_base;
 struct xdg_surface;
 struct xdg_toplevel;
@@ -58,6 +63,21 @@ struct LibdecorApiDeleter {
     void operator()(LibdecorApi* api) const noexcept;
 };
 
+// Not inside WaylandWindow: clang 19 cannot default-construct a nested class with member
+// initializers from a std::optional member of its enclosing class.
+struct ClipboardTransfer {
+    int fd = -1;
+    std::uint64_t deadlineNs = 0; ///< Moves on with each byte.
+};
+/// Another client pastes what the window has copied.
+struct ClipboardCopy : ClipboardTransfer {
+    std::shared_ptr<const std::string> text;
+    std::size_t sent = 0;
+};
+struct ClipboardPaste : ClipboardTransfer {
+    std::string text;
+};
+
 class WaylandWindow final : public Window {
 public:
     [[nodiscard]] static Result<std::unique_ptr<WaylandWindow>> create(const WindowDesc& desc);
@@ -77,6 +97,9 @@ public:
     void setFullscreen(bool fullscreen) override;
     [[nodiscard]] bool fullscreen() const override { return sizing_ == Sizing::Fullscreen; }
     void setTextInput(const TextInputState& state) override;
+    void setClipboard(std::string text) override;
+    void requestPaste() override;
+    void setCursor(CursorShape shape) override;
     Result<void> setPointerLocked(bool locked) override;
     [[nodiscard]] bool pointerLocked() const override { return pointerLocked_; }
 
@@ -110,6 +133,14 @@ private:
     void destroyTextInput() noexcept;
     void syncTextInput();
     void onTextInputDone(std::uint32_t serial);
+    void createDataDevice();
+    void destroyClipboard() noexcept;
+    /// A new offer of another client; its types follow.
+    void onDataOffer(wl_data_offer* offer);
+    void onSelection(wl_data_offer* offer);
+    void dropOffer(wl_data_offer* offer) noexcept;
+    /// Moves the bytes that the pipes of copies and of the paste take without blocking.
+    void pumpClipboard();
     void bindColorManager(wl_registry* registry, std::uint32_t name, std::uint32_t version);
     void createColorFeedback();
     void queryDisplayColor();
@@ -182,6 +213,21 @@ private:
     bool textInputDirty_ = false;
     bool textInputHasPreedit_ = false;
 
+    wl_data_device_manager* dataDeviceManager_ = nullptr;
+    wl_data_device* dataDevice_ = nullptr;
+    struct DataOffer {
+        wl_data_offer* offer = nullptr;
+        std::size_t type = SIZE_MAX; ///< Index of its best text type.
+    };
+    std::vector<DataOffer> dataOffers_;
+    wl_data_offer* selection_ = nullptr; ///< The clipboard of another client; in dataOffers_.
+    wl_data_source* dataSource_ = nullptr;
+    /// Set while the clipboard is ours: its owner could not wait for itself to send it.
+    std::shared_ptr<const std::string> copied_;
+    std::vector<ClipboardCopy> copies_;
+    std::optional<ClipboardPaste> paste_;
+    std::uint32_t inputSerial_ = 0; ///< Of the last key or button, or of the keyboard's focus.
+
     wl_surface* surface_ = nullptr;
     wp_color_manager_v1* colorManager_ = nullptr;
     wp_color_management_surface_feedback_v1* colorFeedback_ = nullptr;
@@ -232,6 +278,7 @@ private:
     std::uint64_t pendingPointerTimestamp_ = 0;
     std::uint64_t scrollTimestamp_ = 0;
     std::uint32_t pointerSerial_ = 0;
+    CursorShape cursorShape_ = CursorShape::Arrow;
     double scrollDiscreteX_ = 0.0;
     double scrollDiscreteY_ = 0.0;
     double scrollContinuousX_ = 0.0;
