@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace kagami::runtime {
 namespace {
@@ -99,17 +98,17 @@ void moveAgent(NavAgent& agent, const Vec3d& offset) noexcept {
     agent.replan = 0;
 }
 
-void stepAgents(Registry& registry, const EntityPhysics& physics, Navigator& navigator,
-                float seconds) {
-    std::vector<Entity> agents; // Adding a component moves the others.
+void Navigator::stepAgents(Registry& registry, const EntityPhysics& physics, float seconds) {
+    // Adding CharacterInput may move the other components, so gather handles before editing.
+    agents_.clear();
     registry.each<const NavAgent, const Character, const Transform>(
-        [&agents](Entity entity, const NavAgent& agent, const Character&, const Transform&) {
+        [this](Entity entity, const NavAgent& agent, const Character&, const Transform&) {
             if (agent.active != 0 || agent.status != NavStatus::Idle) {
-                agents.push_back(entity);
+                agents_.push_back(entity);
             }
         });
     const double height = registry.resource<Navigation>().agentHeight;
-    for (const Entity entity : agents) {
+    for (const Entity entity : agents_) {
         const auto* present = registry.get<CharacterInput>(entity);
         CharacterInput input = present != nullptr ? *present : CharacterInput{};
         NavAgent& agent = *registry.get<NavAgent>(entity);
@@ -118,7 +117,7 @@ void stepAgents(Registry& registry, const EntityPhysics& physics, Navigator& nav
         input.facing = {};
         if (agent.active == 0) {
             agent.status = NavStatus::Idle; // Stops once.
-        } else if (advance(agent, entity, at, height, registry, physics, navigator)) {
+        } else if (advance(agent, entity, at, height, registry, physics, *this)) {
             const double distance = std::max(across(at, agent.corner), 1e-6);
             const Vec3 direction{static_cast<float>((agent.corner.x - at.x) / distance), 0.0F,
                                  static_cast<float>((agent.corner.z - at.z) / distance)};

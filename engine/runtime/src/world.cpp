@@ -557,7 +557,7 @@ void World::tick() {
     stepSequences(scriptWorld(), scriptErrors_);
     advanceGraphs(registry_, physics_.library);
     host_->run(scriptWorld(), scriptErrors_);
-    stepAgents(registry_, physics_, *navigator_, kTickSeconds);
+    navigator_->stepAgents(registry_, physics_, kTickSeconds);
     moveByRoot(registry_, physics_.library);
     if (auto stepped = stepPhysics(physics_, registry_, kTickSeconds, moves_); !stepped) {
         physicsError_ = stepped.error();
