@@ -379,6 +379,23 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
     return result;
 }
 
+/// RMS relative error of `image` that the four neighbors of a pixel do not share.
+double grainOf(std::span<const double> image, std::span<const double> reference) {
+    constexpr std::size_t kRow = kGateExtent.width;
+    double squares = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = kRow; i + kRow < reference.size(); ++i) {
+        const auto error = [&](std::size_t k) { return (image[k] - reference[k]) / reference[i]; };
+        const double grain =
+            error(i) - (0.25 * (error(i - 1) + error(i + 1) + error(i - kRow) + error(i + kRow)));
+        if (std::abs(grain) < 1.0) { // Not at silhouettes, nor NaN where it is black.
+            squares += grain * grain;
+            ++count;
+        }
+    }
+    return std::sqrt(squares / static_cast<double>(count));
+}
+
 } // namespace
 
 TEST_CASE("D-b: antilag after a light is toggled and moved") {
@@ -565,6 +582,7 @@ TEST_CASE("D-b: lighting follows emitters that keep moving") {
                 CHECK(nonFinite(r) == 0);
                 temporal = radianceLuminance(r);
             });
+        const double grain = grainOf(temporal, now);
         // How much of the image kLagFrames earlier remains: the error projected on the change,
         // both relative to the brighter image, where the change exceeds 10 %.
         double along = 0.0;
@@ -579,8 +597,9 @@ TEST_CASE("D-b: lighting follows emitters that keep moving") {
         }
         REQUIRE(change > 0.0);
         const double lag = along / change;
-        MESSAGE("D-b moving " << c.name << ": " << lag << " of the lighting 16 frames earlier");
-        // Measured 0.11, 0.14 and 0.17; 1.41, 0.82 and 0.67 before the renderer tracked emitters.
+        MESSAGE("D-b moving " << c.name << ": " << lag
+                              << " of the lighting 16 frames earlier, grain " << grain);
+        // Measured 0.13, 0.11 and 0.12; 1.41, 0.82 and 0.67 before the renderer tracked emitters.
         CHECK(std::abs(lag) <= 0.25);
     }
 }

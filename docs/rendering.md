@@ -499,6 +499,14 @@ lights and the sky are sampled apart from them (step 6).
      pattern of 0.6–0.8 % between 4 and 16 pixels in the diorama's garden at 4K; now it is 0.03–0.12 %.
      Two approximations: penumbrae lose the difference of the darkening between the channels, and a disk
      of radius `R` is dimmed by `0.22 R²`, which is 5e-6 for the sun.
+   - **Penumbrae** (2026-12-26, #494): one ray per frame is noise of 0 or 1 there. Light thrown by mirrors
+     (§4.7) has the penumbra of its whole way, several pixels wide, and its edge was ragged while a mirror
+     turned and shimmered at rest. So the first rays of each 8×8 group vote. Where one of the first 8
+     lights has both lit pixels and pixels in a penumbra of at least 2.25 px, every pixel of the group
+     takes 3 more rays for it, spread by the R2 sequence. The vote hangs on 64 pixels and so hardly on a
+     pixel's own first ray. Glossy receivers and those with subsurface scattering keep one ray. In a
+     penumbra of 12 px, frame 3 after a reset is off by 6.5 % of the lit side (RMS), and by 23.7 % with one
+     ray. `di_reuse` stays at 0.65 ms in the showcase game (2304×1296 internal).
    - The sky takes one shadow ray towards the winner of 4 samples of its importance map (§4.4). Its light
      goes to the `diffuse` and `specular` signals (§6), as it is as noisy as indirect light.
    - The sky's ray does not mark its pixel dynamic (§6.2). Under an open sky some ray meets a mover
@@ -702,6 +710,13 @@ sky pixels already include it.
   the taps also lie twice as far apart, odd slices filling the gaps of the even ones. Fog gallery,
   RMSE of 16×16 block means: 6.7 → 5.5 at frame 4, 2.1 → 1.8 at frame 16. The rest at frame 4 was a
   dark bias (−5.0 levels), which the next item removes.
+  An old froxel has outliers too (2026-12-26, #494): in a dark room, few indirect rays that hit a small
+  sunlit patch also sample the sun there, and one that did left a froxel far above all others for dozens of
+  frames, which the cutoff kept as a dot. So the center is first capped at twice the second brightest of
+  10 neighbors: the 8 in its slice and the ones before and behind it. The froxels of a light shaft
+  have neighbors on two sides, also where it runs along the view. The largest flash in such a room fell
+  from 5.1 to 1.1 times the mean; the mean light of the showcase game's room moved by less than 0.1 %.
+  `fog_integrate` moves from 0.106 to 0.136 ms there.
 - **First frame after a reset (2026-12-23)**: `cache_update` takes the in-scattering of its training
   segments from the previous frame's volume. After a cut there was none, so the first cells were
   trained in dark fog: raw GI had 75 % of its settled energy at frame 1, and the histories carried
@@ -1042,7 +1057,8 @@ ones come first, so those past 32, which are dropped, are the faintest. The refl
 of Schlick's of each mirror.
 
 **Sampling**:
-- `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each. All
+- `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each and
+  more in penumbrae. All
   other next-event estimation (GI and cache rays, fog, subsurface, translucents, particles, the
   reference) draws uniformly among the directional lights and the mirror lights that reach the point.
 - `reachesMirrorLight` tests the way back against each rectangle in turn. The outline of a mirror
@@ -1063,7 +1079,7 @@ directional ones. Their caustics stay out of the image as before (§9.5).
 **Gates** (`renderer_mirror_light_test.cpp`): over one and two mirrors, Converge and Temporal match
 `E · cos · R · albedo / π` within 2 % (1.008 and 0.999 at 64 frames), nothing arrives beside the
 image, a blocker between the sun and the mirror darkens it, and 8 frames after the mirror turned less
-than 2 % of its light is left where it was.
+than 2 % of its light is left where it was. In a wide penumbra, frame 3 is within 8 % of the reference (RMS).
 
 ## 5. Indirect Lighting
 
@@ -1591,14 +1607,22 @@ from cancelling two rounded values.
        or that hits it marks the pixel (emission w), and so does a DI sample on a moving
        emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
        that a moving instance blocks: with several lights the blocked winner is dropped there and
-       another light wins, whose own ray says nothing (2026-12-23). `dn_dynamic` turns the marks of each 3×3
+       another light wins, whose own ray says nothing (2026-12-23).
+       A DI sample that sees its moving or changed emitter has a mark of its own (2026-12-26, #494): that
+       light changes smoothly, and cutting its history to 2 frames showed grain around every lamp that
+       moves. Blocked samples of such an emitter mark a moving shadow. `dn_dynamic` turns the marks of each 3×3
        neighborhood into two ages, that of the marks of DI and that of GI rays, which fall from 8 to
        0 frames through the reprojected history. Direct light follows the first alone; what changes it
        also changes the light it reflects, so the other two signals follow both (2026-12-26, #442).
        With one age, any mover that GI rays found cut the history of direct light all around it, and the
        still penumbrae there showed the noise of two frames (D-d: RMS error in them 6.2 → 4.2 % of the
-       lit floor). Where the age is above 0:
-       - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
+       lit floor). Where fewer than a quarter of the marks of DI in the 3×3 pixels are of a moving shadow,
+       only the smooth light counts: a lamp that moves also shades the light of dimmer emitters. Its age is
+       15 and falls to 0 past 9. *Direct* light then keeps 3 frames and the usual clamp and filter: with 4
+       frames 0.18 of the light from 16 frames earlier remained (D-b), with 3 it is 0.13 (0.08 before), and
+       more frames did not lower the grain. Around a lamp that grows, the grain fell by about a third.
+       Where the age is above 0:
+       - *Direct* light, with an age of at most 8, follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
          takes its variance from the 3×3 pixels too, as the moments still hold the light from
          before the edge arrived. Its history holds at most 2 frames, and À-Trous does not widen its
@@ -2847,7 +2871,8 @@ grow with the sample count.
   simulates them on the CPU against simulation time (`tickIndex + interpolationAlpha`), so they
   freeze while ticks pause; a step is capped at 0.25 s. They are not in `Snapshot` or the state
   hash. Every world revision change (edit, commit, rollback) restarts them, as it resets renderer
-  history.
+  history. Input and commands that only reach scripts or the music (`SendMessage`, `CallUiScript`,
+  `SetUiValue` of a script, `SetMusic`) change no revision.
 - **Renderer**: `FrameDesc::particles` is a flat list of `ParticleDesc` billboards. Temporal and
   Mean frames sort them back to front and draw them in one mesh-shader draw (`particles.slang`,
   32 particles per group, no task stage) inside `translucent`. The draw sits among the translucent

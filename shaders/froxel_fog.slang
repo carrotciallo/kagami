@@ -62,6 +62,8 @@ static const uint kFogFirstEvents = 24;
 static const float kFogGate = 5.0;
 static const float kFogGateFrames = 64.0;
 static const float kFogGateHalving = 8.0;
+// How far a froxel may exceed the second brightest of 10 neighbors.
+static const float kFogOutlier = 2.0;
 // Binomial weights of fog_integrate's source filter.
 static const float kSourceFilter[5] = { 1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0 };
 // Texture mip level at indirect-ray hits: froxels are coarse.
@@ -534,6 +536,14 @@ void fogCellsMain(uint id : SV_DispatchThreadID)
     cacheFogDeposit(frame, gParams.cacheStaging, frame.exposure, p, light / (4.0 * kPi), lightFrom, rest, l);
 }
 
+// Luminance of the source at `froxel`, 0 outside the volume.
+float sourceLuminance(int3 froxel, uint3 grid)
+{
+    return all(froxel >= 0) && all(froxel < int3(grid))
+               ? max(luminance(gStorageTextures3D[gParams.source][uint3(froxel)].rgb), 0.0)
+               : 0.0;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
@@ -559,7 +569,23 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
         // Non-negative, so the center tap always keeps its weight and `weight` stays above zero.
         float4 own = gStorageTextures3D[gParams.source][uint3(id.xy, slice)];
         own.w = abs(own.w);
+        // An indirect ray that finds a sunlit patch by chance leaves a froxel far above all others for
+        // dozens of frames, and the gate below would keep it as a dot. The froxels of a light shaft have
+        // neighbors on two sides, across the slice or, where it runs along the view, before and behind it.
         float center = max(luminance(own.rgb), 0.0);
+        float2 brightest = float2(0.0);
+        for (int i = 0; i < 10; ++i)
+        {
+            int3 o = i == 4 ? int3(0, 0, -1) : i == 9 ? int3(0, 0, 1) : int3(i % 3 - 1, i / 3 - 1, 0);
+            float value = sourceLuminance(int3(id.xy, slice) + o, grid);
+            brightest = value > brightest.x ? float2(value, brightest.x) : float2(brightest.x, max(brightest.y, value));
+        }
+        float limit = kFogOutlier * brightest.y;
+        if (center > limit)
+        {
+            own.rgb *= limit / center;
+            center = limit;
+        }
         // A young froxel holds a few heavy-tailed samples: hardly a gate, or each outlier would stay a
         // dot. It closes as the history grows. Until kFogColdFrames the taps also lie twice as far
         // apart, and the odd slices fill the even ones' gaps.
@@ -575,7 +601,7 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
                 offset = young ? 2 * offset - sign(offset) * int(slice & 1u) : offset;
                 uint2 c = uint2(clamp(int2(id.xy) + offset, int2(0), int2(grid.xy) - 1));
                 // Reject taps across shaft edges. The center always survives, even at zero.
-                float3 tap = gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
+                float3 tap = x == 0 && y == 0 ? own.rgb : gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
                 float value = max(luminance(tap), 0.0);
                 float w = kSourceFilter[x + 2] * kSourceFilter[y + 2];
                 w = max(center, value) > gate * min(center, value) ? 0.0 : w;

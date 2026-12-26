@@ -434,13 +434,29 @@ Result<CommandResult> World::execute(const Command& command) {
         command);
 }
 
+namespace {
+
+/// Whether the renderer drops its history. Not for input, and not for what only reaches scripts or
+/// the music: a script changes the scene as it does in a tick, by motion.
+[[nodiscard]] bool editsScene(const Command& command) {
+    if (const auto* value = std::get_if<SetUiValue>(&command)) {
+        return value->source != UiBindingSource::Luau;
+    }
+    return !std::holds_alternative<SetActionState>(command) &&
+           !std::holds_alternative<SendMessage>(command) &&
+           !std::holds_alternative<CallUiScript>(command) &&
+           !std::holds_alternative<SetMusic>(command);
+}
+
+} // namespace
+
 Result<CommandResult> World::apply(const Command& command) {
     auto result = execute(command);
     if (!result) {
         return result;
     }
-    if (!std::holds_alternative<SetActionState>(command)) {
-        ++revision_; // Input is not a scene edit: renderer history stays valid.
+    if (editsScene(command)) {
+        ++revision_;
     }
     if (snapshot_) {
         if (journaling_) {

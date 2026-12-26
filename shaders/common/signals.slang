@@ -65,6 +65,7 @@ void addDirect(SignalSlots s, uint2 pixel, float3 value, uint shadows, float exp
 static const uint kSignalDynamicIndirect = 1; // A GI ray met a moving instance: histories stay responsive.
 static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, whose own image is noisy.
 static const uint kSignalDynamicDirect = 4; // A shadow ray did, or an emitter changed.
+static const uint kSignalMovingEmitter = 8; // The light comes, unblocked, from an emitter that moves.
 
 void markSignal(uint emission, uint2 pixel, uint mark)
 {
@@ -80,6 +81,14 @@ bool signalMarked(uint emission, uint2 pixel, uint mark)
 // The ages that dn_dynamic keeps in an R8Unorm texture: how many more frames the direct (x) and the indirect
 // light (y) of a pixel count as dynamic, 0 to kDynamicFrames, four bits each. The texel is 0 when both are.
 static const uint kDynamicFrames = 8; // After the last mark.
+// A direct age above it, up to this, falls to 0 past it: only light from a moving emitter changes there,
+// smoothly, and no shadow edge passes.
+static const uint kSmoothFrames = 15;
+
+bool shadowsMove(uint directAge)
+{
+    return directAge > 0 && directAge <= kDynamicFrames;
+}
 
 float packAges(uint2 ages)
 {
