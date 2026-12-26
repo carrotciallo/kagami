@@ -67,7 +67,8 @@ template <typename T, typename F>
 
 [[nodiscard]] Result<void> validateNewCounts(const Registry& registry, const SpawnEntity& c) {
     return validateCounts(c.decal ? countOf<Decal>(registry) + 1 : 0,
-                          c.mirror ? countOf<Mirror>(registry) + 1 : 0);
+                          c.mirror ? countOf<Mirror>(registry) + 1 : 0,
+                          c.fogVolume ? countOf<FogVolume>(registry) + 1 : 0);
 }
 
 /// The optional components of a spawn, before the registry changes.
@@ -126,6 +127,7 @@ template <typename T, typename F>
         .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
         .and_then([&] { return validateOptional(c.decal, validateDecal); })
         .and_then([&] { return validateOptional(c.mirror, validateMirror); })
+        .and_then([&] { return validateOptional(c.fogVolume, validateFogVolume); })
         .and_then([&] { return validateNewCounts(registry, c); });
 }
 
@@ -212,6 +214,7 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     setOptional(registry, entity, c.audioSource);
     setOptional(registry, entity, c.decal);
     setOptional(registry, entity, c.mirror);
+    setOptional(registry, entity, c.fogVolume);
     setOptional(registry, entity, c.persistent);
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);
