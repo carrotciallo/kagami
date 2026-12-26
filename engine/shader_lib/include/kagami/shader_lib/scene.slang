@@ -411,7 +411,6 @@ struct FrameConstants
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
-    uint padding0;
     CacheSlot* radianceCache;
     uint* lightMix;
     int cacheCellX;
@@ -433,11 +432,11 @@ struct FrameConstants
     uint fogSourceDirection;
     uint fogSourceIndirect;
     uint rayLightCount;
-    uint padding1;
+    uint padding0;
     uint* rayLights;
     float4 eye;
     float orthographicDistance;
-    uint padding2;
+    uint padding1;
     MirrorRecord* mirrors;
     MirrorLight* mirrorLights;
     uint mirrorCount;
