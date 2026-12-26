@@ -179,6 +179,7 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
         checkComponent<AudioSource>(registry, entity, "AudioSource", validateAudioSource),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
+        checkComponent<Flurry>(registry, entity, "Flurry", validateFlurry),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
         checkComponent<Mirror>(registry, entity, "Mirror", validateMirror),
         checkComponent<FogVolume>(registry, entity, "FogVolume", validateFogVolume),
@@ -302,6 +303,23 @@ Result<void> validateParticleEmitter(const ParticleEmitter& emitter) {
                          "particle emitter needs rate >= 0, lifetime > 0, rate * lifetime <= "
                          "4096, speed >= 0, coneAngle in [0, pi], finite acceleration, positive "
                          "sizes, colors and opacities in [0, 1] and non-negative emission");
+    }
+    return {};
+}
+
+Result<void> validateFlurry(const Flurry& flurry) {
+    const Vec3& v = flurry.velocity;
+    const bool valid = flurry.count <= kMaxFlurryCount && std::isfinite(v.x) &&
+                       std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(flurry.sway) &&
+                       flurry.sway >= 0.0F && positive(flurry.swayPeriod) &&
+                       std::isfinite(flurry.spin) && positive(flurry.scaleMin) &&
+                       positive(flurry.scaleMax) && flurry.scaleMin <= flurry.scaleMax;
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a flurry needs a count of at most {}, a finite velocity and "
+                                     "spin, sway >= 0, a positive swayPeriod and 0 < scaleMin <= "
+                                     "scaleMax",
+                                     kMaxFlurryCount));
     }
     return {};
 }

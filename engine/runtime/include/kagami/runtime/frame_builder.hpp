@@ -94,6 +94,9 @@ private:
     };
     /// Where the entity was in the last frame; where it is when it was not there, or teleported.
     [[nodiscard]] renderer::Placement previousOf(const Rendered& current) const;
+    /// Appends the copies of every Flurry at `time`, the simulation time.
+    [[nodiscard]] Result<void> addFlurries(const World& world, double time, AssetLibrary& assets,
+                                           renderer::Renderer& renderer);
     /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
     /// build changes any history, so a failed build leaves the next one unaffected.
     [[nodiscard]] Result<void> resolveEmitters(const World& world, AssetLibrary& assets,
