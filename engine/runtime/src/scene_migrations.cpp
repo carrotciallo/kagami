@@ -206,7 +206,7 @@ Result<std::string> migrateSceneJson(std::string_view json) {
         return std::string(json);
     }
     // Add a step here per schema version bump.
-    static_assert(kSchemaVersion == 28, "add a migration step for the new schema version");
+    static_assert(kSchemaVersion == 29, "add a migration step for the new schema version");
     json::MutDoc migrated(yyjson_doc_mut_copy(doc->get(), nullptr));
     if (version == 1) {
         auto v2 = migrateV1(root);
