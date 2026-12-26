@@ -44,6 +44,12 @@ This file defines mandatory architectural, directory, build, verification, and G
 
 ---
 
+### Phase 12 — Editor
+
+Read [RFC 0006](docs/rfc/0006-editor.md) and [UI §§5–6](docs/ui.md) before editor work. Keep editor code in `apps/editor/`, outside shipping builds. Use the retained UI, the existing text sources and cooker, and the same frame-boundary transactions as MCP. Keep engine modules independent of editor code.
+- ED0a trials the outliner, inspector and menu over Mirror-0. Record owner feedback, Chinese IME composition, HDR10 paper white and idle quad reuse separately.
+- After owner acceptance, ED0b builds shared widgets and replaces the F3 overlay before removing Dear ImGui. ED0c owns docking and the viewport rectangle.
+
 ## 2. Canonical Repository Layout (Anti-Sprawl Policy)
 
 Do **not** create ad-hoc top-level directories (e.g., `src/`, `utils/`, `helpers/`, `misc/`, `experimental/`, `tmp/`, `scripts/`). Keep the repository root minimal and place all files into their designated locations:
@@ -162,6 +168,8 @@ Each module under `engine/<module>/` MUST separate public headers from private i
 ---
 
 ## 5. Git & Commit Discipline
+
+**GitHub access**: Use the GitHub CLI (`gh`) by default for issues, pull requests, reviews, checks, and Actions logs. Use the GitHub plugin only when explicitly requested or when the CLI cannot perform the operation. Use Git for local history and branch pushes.
 
 1. **Commit Identity**: commits carry the identity of the person whose work they are; an agent's commits carry the identity of the person who runs it.
    - The maintainer, and agents the maintainer runs, commit as:
