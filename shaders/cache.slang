@@ -22,6 +22,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
+import "common/emitters.slang";
 import "common/fog.slang";
 import "common/gbuffer.slang";
 import "common/material.slang";
@@ -48,6 +49,12 @@ struct TrainingVertex
 };
 
 [[vk::push_constant]] ConstantBuffer<CacheUpdateParams> gUpdate;
+
+// The probability that a training path leaves x along its specular lobes.
+float trainingSpecularShare(PathVertex x)
+{
+    return specularShare(specularAlbedo(x.lobes, dot(x.material.normal, x.v)), x.lobes);
+}
 
 void cacheUpdate<let kGlass : bool>(uint3 id)
 {
@@ -83,10 +90,10 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         bool training = k < kTrainingBounces;
         float3 direction;
         bool behind = false;
-        float specularPdf; // Unused: cache_update collects no emission along its rays.
+        float specularPdf = 0.0;
         if (training)
         {
-            float share = specularShare(specularAlbedo(x.lobes, dot(x.material.normal, x.v)), x.lobes);
+            float share = trainingSpecularShare(x);
             path[k].position = x.position;
             path[k].geometric = x.geometric;
             path[k].cacheable = x.cacheable;
@@ -109,6 +116,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
                                         path[k].weight, specularPdf))
             {
                 path[k].weight /= share;
+                specularPdf *= share;
             }
             else
             {
@@ -123,7 +131,10 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         // A ray out of the back of the G-buffer pixel starts behind it.
         float3 origin = behind ? offsetRayOrigin(k == 0 ? gbufferBackPosition(x.position, x.geometric, g.lodOffset) : x.position, -x.geometric, x.vertexScale)
                                : offsetRayOrigin(x.position, x.geometric, x.vertexScale);
+        float3 from = x.position;
+        EmitterMix mix = x.mix;
         bool found = traceVertex(frame, origin, direction, kTrainingTextureLod, kRayMaskAll, x);
+        float3 emitters = reflectedEmitters(frame, mix, from, direction, specularPdf, found, x);
         if (training)
         {
             // The fog along the segment: its attenuation, and the in-scattering of the previous
@@ -138,27 +149,35 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         }
         if (!found)
         {
-            tail.radiance += tail.throughput * missRadiance(frame, direction);
+            tail.radiance += tail.throughput * emitters;
             break;
         }
         float3 light = float3(0.0);
         if (kGlass && training && !followInterfaces(frame, kTrainingTextureLod, random, x, light, path[k].throughput))
         {
-            lit[k] = light;
+            lit[k] = emitters + light;
             break;
         }
-        float3 direct = vertexDirect(frame, x, random);
+        // The next segment's ray collects the emitters its specular lobes reach.
+        float share = k + 1 < kTrainingBounces
+                          ? (x.cacheable ? trainingSpecularShare(x) : 0.0)
+                          : (x.lobes.dielectric <= 0.0 ? continuationSpecularShare(x) : 0.0);
+        float3 direct = vertexDirect(frame, x, random, share);
         if (training)
         {
-            lit[k] = light + path[k].throughput * direct;
+            lit[k] = emitters + light + path[k].throughput * direct;
             if (!x.cacheable)
             {
                 break;
             }
         }
-        else if (!gatherIndirect(frame, x, direct, tail))
+        else
         {
-            break;
+            tail.radiance += tail.throughput * emitters;
+            if (!gatherIndirect(frame, x, direct, tail))
+            {
+                break;
+            }
         }
     }
     float3 radiance = tail.radiance;

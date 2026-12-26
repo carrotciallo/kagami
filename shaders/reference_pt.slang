@@ -330,7 +330,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         if (!found)
         {
             float3 environment = environmentRadiance(frame, direction);
-            float skyPdf = lightsOn ? skyHitPdf(frame, direction) : 0.0;
+            float skyPdf = lightsOn ? skyHitPdf(frame, frame.skyProbability, direction) : 0.0;
             if (vertex == 0)
             {
                 environment += directionalDisks(frame, direction);
