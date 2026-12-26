@@ -1965,6 +1965,12 @@ How the jittered and unjittered matrices are used:
      σ = 0.5 internal pixels, as one frame alone would show the internal grid. Without it, the clip box
      of a pixel near the edge holds both sides and keeps the old edge until the edge has left the box:
      shadows of moving objects lagged, and their edges had steps of 3×3 internal pixels.
+     `moved` is 0 where the age of dynamic direct light (`dn_dynamic`, §6.2) is 0. A still line thinner
+     than an internal pixel looks the same to the test: some jitter phases miss it, the clip drops it from
+     the history, and the next phase that hits it came back at α = 0.8, a flash once per jitter sequence
+     (D-d: 0.44 of the light of such lines, now 0.10, as without `moved`). Telling lines from shadow edges
+     by their shape instead cost a quarter of what `moved` gains, as the raw samples of a moving edge
+     (§6.2) hold single bright and dark pixels.
 5. **Resets**: `history_reset` resets the pixel; discrete lighting steps reset the history
    with the denoiser (§6.1). *M5 status*: no depth-reprojection
    disocclusion test yet; the variance clip rejects disoccluded history, within gate T.

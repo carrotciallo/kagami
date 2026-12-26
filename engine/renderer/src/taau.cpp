@@ -410,6 +410,7 @@ void Renderer::Impl::declareTaau(bool valid) {
                             .motion = storageSlot(c, ids.motion),
                             .reactive = storageSlot(c, ids.reactive),
                             .position = storageSlot(c, ids.gbuffer[0]),
+                            .dynamic = storageSlot(c, ids.denoiserOut[kDnDynamic]),
                             .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
                             .historyOut = storageSlot(c, ids.taauHistoryOut),
                             .output = storageSlot(c, ids.output),
@@ -418,7 +419,8 @@ void Renderer::Impl::declareTaau(bool valid) {
         c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
     });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-    for (const rg::TextureId t : {ids.radiance, ids.motion, ids.reactive, ids.gbuffer[0]}) {
+    for (const rg::TextureId t :
+         {ids.radiance, ids.motion, ids.reactive, ids.gbuffer[0], ids.denoiserOut[kDnDynamic]}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
     pass.read(ids.taauHistoryIn, rg::Access::SampledRead, kCompute);

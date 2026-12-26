@@ -1686,6 +1686,7 @@
         {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels (storage slot)."},
         {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
         {"name": "position", "type": "uint32", "doc": "G-buffer position (storage slot): w > 0 marks geometry; |xyz| is the depth for motion dilation."},
+        {"name": "dynamic", "type": "uint32", "doc": "Internal R8Unorm dn_dynamic age of this frame (storage slot)."},
         {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a."},
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
         {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},
