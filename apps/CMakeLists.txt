@@ -22,6 +22,7 @@ if(TARGET kagami_mirror0_assets)
 endif()
 
 add_executable(kagami_render_demo render_demo/main.cpp)
+target_include_directories(kagami_render_demo PRIVATE common)
 target_link_libraries(kagami_render_demo PRIVATE kagami::runtime)
 target_compile_definitions(kagami_render_demo PRIVATE
     KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

@@ -33,6 +33,9 @@ constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages 
 
 /// Per-axis internal size: `native * scale` rounded to a multiple of 8 px (§7.3).
 [[nodiscard]] std::uint32_t internalSize(std::uint32_t native, float scale) {
+    if (scale >= 1.0F) {
+        return native;
+    }
     const auto blocks = std::lround(static_cast<double>(native) * scale / 8.0);
     return std::clamp(static_cast<std::uint32_t>(blocks) * 8U, std::min(8U, native), native);
 }

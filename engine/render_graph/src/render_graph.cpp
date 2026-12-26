@@ -349,7 +349,9 @@ std::uint64_t RenderGraph::passTimingsFrame() const noexcept {
 
 void RenderGraph::collectFrameTimings() {
     auto& d = *impl_;
+    KAGAMI_ASSERT(d.device != nullptr, "collectFrameTimings() requires an attached device");
     d.publishTimings(d.slots[d.device->frameIndex() % rhi::kFramesInFlight]);
+    d.emitProfilerZones();
 }
 
 std::span<const PassTiming> RenderGraph::passTimings() const noexcept {
