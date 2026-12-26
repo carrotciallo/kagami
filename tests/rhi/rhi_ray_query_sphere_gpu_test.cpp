@@ -71,10 +71,10 @@ struct RayHitOutput {
 static_assert(sizeof(RayHitOutput) == 32);
 
 struct RayQuerySphereParams {
-    std::uint64_t rays;
-    std::uint64_t hits;
-    std::uint64_t accelerationStructure;
-    std::uint32_t rayCount;
+    std::uint64_t rays = 0;
+    std::uint64_t hits = 0;
+    std::uint64_t accelerationStructure = 0;
+    std::uint32_t rayCount = 0;
     std::uint32_t padding = 0;
 };
 static_assert(sizeof(RayQuerySphereParams) == 32);

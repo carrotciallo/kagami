@@ -25,9 +25,9 @@ namespace {
 
 // Push-constant mirror of tests/rhi/shaders/ray_query.slang (scalar layout).
 struct RayQueryParams {
-    std::uint64_t output;
-    std::uint64_t accelerationStructure;
-    std::uint32_t gridSize;
+    std::uint64_t output = 0;
+    std::uint64_t accelerationStructure = 0;
+    std::uint32_t gridSize = 0;
     std::uint32_t padding = 0;
 };
 static_assert(sizeof(RayQueryParams) == 24);
