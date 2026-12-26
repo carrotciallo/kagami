@@ -44,6 +44,7 @@ struct Options {
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
     std::string scene = "mirror0";
+    std::string project;  ///< --mcp: directory that scene_save may write to; empty: no writes.
     std::string capture;  ///< Gallery output directory; empty: no capture.
     std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
     std::string sequence;

@@ -2,7 +2,8 @@
 // Mirror-0 viewer (docs/prototype.md): the test room in a window (SDR or HDR10) or offscreen,
 // optionally driven by an MCP client over stdio.
 //
-//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--frame-generation]
+//   kagami_mirror0 [--offscreen] [--frames N] [--mcp [--project DIR]] [--hdr]
+//                  [--frame-generation]
 //                  [--perf [--camera-path NAME] [--fixed-scale]]
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
@@ -53,6 +54,9 @@
 // --memory selects the GPU memory budgets: the 8 GB baseline (default) or the 12 GB tier, which
 // native 4K internal resolution needs. --capture keeps the whole scene resident, so it raises the
 // budgets for scene data; the tier then limits only what a frame allocates.
+//
+// --project lets MCP clients save scenes (scene_save) as .json files below the existing directory
+// DIR or a /tmp/kagami-* directory. Without it, they cannot write files.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
@@ -562,7 +566,8 @@ void hotReload(Viewer& v) {
         return std::unexpected(viewer.error());
     }
     Viewer& v = **viewer;
-    const agent_mcp::Policy policy{};
+    const agent_mcp::Policy policy{.assetWrite = !options.project.empty(),
+                                   .projectRoot = options.project};
     agent_mcp::Session session({.device = v.device.get(),
                                 .renderer = v.renderer.get(),
                                 .world = &v.world,

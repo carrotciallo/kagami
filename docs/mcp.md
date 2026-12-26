@@ -24,7 +24,12 @@ over the Model Context Protocol. This document describes the v1 surface shipped 
 | `projectRoot` | empty | Root for relative `scene_save` paths |
 
 `tools/list` shows only the tools the policy allows, and `tools/call` refuses any other tool with
-the missing capability named. Mirror-0 runs with the default policy.
+the missing capability named. Mirror-0 runs with the default policy; `--project DIR` turns on
+`assetWrite` and makes the existing directory `DIR` the `projectRoot`. When `DIR` is a source
+directory of `kagami_cook`, a scene saved there as `<name>.scene.json` can be cooked and loaded
+with `--scene <name>`. The cooker skips a new scene until it has a sidecar
+`<name>.scene.json.meta.json` with a GUID ([data_model.md §4](./data_model.md)), which
+`scene_save` does not write; saving over a scene that has one needs nothing more.
 
 ## 2. Tool catalog
 

@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 namespace kagami::mirror0 {
@@ -74,6 +76,9 @@ namespace {
     }
     if (arg == "--scene") {
         return &options.scene;
+    }
+    if (arg == "--project") {
+        return &options.project;
     }
     if (arg == "--capture") {
         return &options.capture;
@@ -165,6 +170,21 @@ constexpr float kMaxPanRate = 6.2831853F;
         return false;
     }
     return std::nullopt;
+}
+
+[[nodiscard]] Result<Options> validateProject(Options options) {
+    if (options.project.empty()) {
+        return options;
+    }
+    if (!options.mcp) {
+        return makeError(ErrorCode::InvalidArgument, "--project requires --mcp");
+    }
+    std::error_code error;
+    if (!std::filesystem::is_directory(options.project, error)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "--project is not a directory: " + options.project);
+    }
+    return options;
 }
 
 [[nodiscard]] Result<Options> validatePlayback(Options options) {
@@ -267,7 +287,7 @@ Result<Options> parseOptions(std::span<const char* const> args) {
         i += consumed ? 1 : 0;
     }
     options.offscreen = options.offscreen || !options.capture.empty();
-    return validatePlayback(std::move(options));
+    return validateProject(std::move(options)).and_then(validatePlayback);
 }
 
 } // namespace kagami::mirror0
