@@ -21,7 +21,7 @@ constexpr auto kLuminance = color::rgbToXyz(color::kRec2020).m[1];
 }
 
 // Stops are relative to mid grey (0.18); the last band starts at kOverdrivenRelative.
-constexpr std::array<FalseColorBand, kFalseColorBandCount> kBands{
+constexpr std::array kBands{
     FalseColorBand{0.18 / 64.0, {16, 0, 96}, "below -6 stops"},
     FalseColorBand{0.18 / 8.0, {0, 64, 255}, "-6 to -3 stops"},
     FalseColorBand{0.18 / 2.0, {0, 192, 192}, "-3 to -1 stops"},
@@ -31,6 +31,7 @@ constexpr std::array<FalseColorBand, kFalseColorBandCount> kBands{
     FalseColorBand{kOverdrivenRelative, {255, 128, 0}, "+2 to +5 stops over white"},
     FalseColorBand{std::numeric_limits<double>::infinity(), {255, 0, 0}, "over-driven"},
 };
+static_assert(kBands.size() == kFalseColorBandCount);
 
 [[nodiscard]] std::size_t bandIndex(double relative) noexcept {
     for (std::size_t i = 0; i < kBands.size() - 1; ++i) {

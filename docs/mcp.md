@@ -156,10 +156,10 @@ capture of dense geometry shows pixel-scale black speckle that the real-time ima
 sets the `overdriven` flag. A small highlight can register in the over-driven band's fraction
 while leaving the p99 flag off.
 
-`scene_describe.light_sources` lists analytic emitters with finite emitting surfaces, including
-those outside the current view. Each entry gives the entity ID, nominal `luminance_nits` and
-`luminance_relative` using the authored camera EV100. Spot and point lights with a nonzero
-radius use their spherical surface luminance, and directional disks use the equivalent
+`scene_describe.light_sources` lists analytic emitters with a `Transform` and a finite emitting
+surface, including those outside the current view. Each entry gives the entity ID, nominal
+`luminance_nits` and `luminance_relative` using the authored camera EV100. Spot and point lights
+with a nonzero radius use their spherical surface luminance, and directional disks use the equivalent
 uniform disk luminance. Delta lights and emissive materials have no entry in this list.
 
 `view_pick` returns the entity id, the material id and the absolute world position at normalized

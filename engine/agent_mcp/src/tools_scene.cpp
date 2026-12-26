@@ -630,8 +630,10 @@ ToolOutput Session::describe() const {
     for (const runtime::Entity entity : registry.entities()) {
         yyjson_mut_arr_append(entities, entityJson(d, *targets_.world, entity, *targets_.assets));
         const auto* light = registry.get<runtime::Light>(entity);
-        const auto nits = light != nullptr ? lightLuminance(*light) : std::nullopt;
-        if (nits) {
+        if (light == nullptr || registry.get<runtime::Transform>(entity) == nullptr) {
+            continue;
+        }
+        if (const auto nits = lightLuminance(*light)) {
             yyjson_mut_val* source = yyjson_mut_arr_add_obj(d, lightSources);
             yyjson_mut_obj_add_uint(d, source, "entity", entity.packed());
             yyjson_mut_obj_add_real(d, source, "luminance_nits", *nits);
