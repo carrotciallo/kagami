@@ -190,7 +190,14 @@ void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, u
             // Not stolen before cache_resolve has folded in this deposit.
             if (frame.radianceCache[index].lastUsed != frame.frameIndex)
             {
-                frame.radianceCache[index].lastUsed = frame.frameIndex;
+                uint prevUsed;
+                InterlockedExchange(frame.radianceCache[index].lastUsed, frame.frameIndex, prevUsed);
+                uint currentFp;
+                InterlockedOr(frame.radianceCache[index].fingerprint, 0u, currentFp);
+                if (currentFp != k.fingerprint)
+                {
+                    return;
+                }
             }
             cacheDepositAt(staging, index, fixed);
             return;
@@ -217,7 +224,9 @@ void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, u
         return;
     }
     // Emptied before it changes hands, so that no lookup of the new cell finds the old radiance.
-    frame.radianceCache[oldest].radianceB = 0u;
+    uint oldB;
+    InterlockedExchange(frame.radianceCache[oldest].radianceB, 0u, oldB);
+    DeviceMemoryBarrier();
     uint previous;
     InterlockedExchange(frame.radianceCache[oldest].fingerprint, k.fingerprint, previous);
     cacheDepositAt(staging, oldest, fixed);

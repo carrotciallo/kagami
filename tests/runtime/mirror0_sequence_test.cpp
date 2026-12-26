@@ -142,6 +142,7 @@ TEST_CASE("Sequence rejects invalid shot settings with their path") {
         message(R"("sun":{"rotation":[0,0,0,1],"intensity":1,"color":[1,-1,1],"angularRadius":0})")
             .contains("shots[0].sun.color"));
 }
+
 TEST_CASE("an EXR holds the header, the row offsets and the rows of R, G and B as floats") {
     constexpr float kInfinity = std::numeric_limits<float>::infinity();
     const std::array<float, 16> rgba{1.0F, 2.0F,  3.0F, 0.5F, 4.0F,  5.0F,  6.0F,      0.5F,

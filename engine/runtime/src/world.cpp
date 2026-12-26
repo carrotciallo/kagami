@@ -500,6 +500,9 @@ Result<void> World::rollback() {
     std::erase_if(soundEvents_, [&](const SoundEvent& event) {
         return std::visit([&](const auto& e) { return e.tick >= snapshot_->tick; }, event);
     });
+    if (soundEvents_.size() == kMaxSoundEvents) {
+        soundEvents_.erase(soundEvents_.begin());
+    }
     soundEvents_.emplace_back(SoundRewind{.tick = snapshot_->tick});
     levelRequest_.reset();
     physicsError_.reset();

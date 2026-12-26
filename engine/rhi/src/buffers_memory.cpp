@@ -27,7 +27,8 @@ Result<void> Device::Impl::charge(MemoryCategory category, std::uint64_t bytes) 
 
 void Device::Impl::refund(MemoryCategory category, std::uint64_t bytes) {
     const auto index = static_cast<std::size_t>(category);
-    memoryUsed[index] -= std::min(memoryUsed[index], bytes);
+    KAGAMI_ASSERT(memoryUsed[index] >= bytes, "memory category accounting underflow");
+    memoryUsed[index] -= bytes;
 }
 
 MemoryStats Device::memoryStats() const {

@@ -458,8 +458,8 @@ lights and the sky are sampled apart from them (step 6).
      frame 64: 2.5 → 10.3).
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
-   - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's dynamic age
-     (`dn_dynamic`, §6.2) is above 0: a history that found its light occluded by a moving instance
+   - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's age of
+     dynamic direct light (`dn_dynamic`, §6.2) is above 0: a history that found its light occluded by a moving instance
      otherwise diluted the light it uncovers for 20 frames, a dark trail behind the shadow. The cap
      follows the age of earlier frames, not this sample's own occlusion, which biased penumbrae
      bright.
@@ -487,6 +487,12 @@ lights and the sky are sampled apart from them (step 6).
 6. **Directional lights and sky** (`di_reuse`, 2026-12-25), with no reservoir and no reuse:
    - Every directional light takes one sample on its disk and one shadow ray. Outside its penumbra the
      result has no noise. Several such lights cost one ray each.
+   - Directions on a disk follow its limb-darkened luminance (the green channel of §3.4), and each brings
+     the illuminance of the whole disk (2026-12-26). Uniform directions, weighed by the darkening, left
+     20 % of noise per sample on every sunlit surface, and the denoiser turned that into a slow, coarse
+     pattern of 0.6–0.8 % between 4 and 16 pixels in the diorama's garden at 4K; now it is 0.03–0.12 %.
+     Two approximations: penumbrae lose the difference of the darkening between the channels, and a disk
+     of radius `R` is dimmed by `0.22 R²`, which is 5e-6 for the sun.
    - The sky takes one shadow ray towards the winner of 4 samples of its importance map (§4.4). Its light
      goes to the `diffuse` and `specular` signals (§6), as it is as noisy as indirect light.
    - The sky's ray does not mark its pixel dynamic (§6.2). Under an open sky some ray meets a mover
@@ -629,6 +635,19 @@ sky pixels already include it.
   at 95 % a frame. It was the "+10 left of the shaft" and the bright creases. Decomposed against
   `reference_pt` (camera-segment scattering only, sun NEE only), the camera column left of the
   shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
+  A moving camera reads the history between the cell centers, and the same mixing came back, a little
+  more on every frame (2026-12-26). So the sign of `w` in the camera source marks the cells behind every
+  surface of their column, and a cell carries on only the taps on the side of the nearest one. Fog
+  gallery, camera strafing at 1 m/s, SDR RMSE of 16×16 block means against Converge:
+
+  | Frames in motion | 15 | 30 | 45 | 60 | 75 | 105 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | density 0.02, trilinear | 1.79 | 2.24 | 2.30 | 2.54 | 2.64 | 2.81 |
+  | density 0.02, one side | 1.80 | 2.29 | 2.02 | 1.92 | 1.81 | 1.71 |
+  | density 0.12, trilinear | 3.17 | 4.25 | 3.61 | 4.25 | 4.78 | 5.77 |
+  | density 0.12, one side | 3.26 | 4.52 | 2.96 | 2.60 | 2.57 | 2.67 |
+
+  Cubic weights on top gained at most 0.2 more and are left out. A still camera is unchanged.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -936,6 +955,49 @@ the instance and, in a model whose meta names a `"head"` joint, the turn of that
 
 A full screen of Face adds 0.19 ms to `toon_visibility`: one more ray per pixel finds what the shadow
 ray may skip. The Hair model costs the same as Generic. The specular term adds 0.02 ms to `toon_shade`.
+
+### 4.7 Directional light over flat mirrors
+
+Sunlight that a mirror throws onto a wall is a caustic, which neither path finds by chance: the sun
+has a radius of 0.27°, so the reference met it in rare fireflies, and real time has no path for it.
+Over *flat* mirrors it has a closed form. Light that comes from one direction still does after a
+mirror, so a chain of mirrors turns a directional light into another one that shines only where the way
+back meets every mirror of the chain.
+
+**Input**: `FrameDesc::mirrors`, or the `Mirror` component of an entity with a model: a rectangle on an
+instance, at most 16. Its material must be an opaque smooth metal (metallic 1, roughness below 0.035)
+without textures or extensions, because one reflectance has to hold for the whole mirror.
+`renderFrame` refuses anything else.
+
+**`gatherMirrors`** (`mirror_lights.cpp`) builds one `MirrorLight` for each chain of up to three mirrors
+that some light takes, at most 32 per frame. It follows the lit part of each mirror along the light into
+the plane of the next one and clips it there, so chains that no light takes cost nothing. The short
+ones come first, so those past 32, which are dropped, are the faintest. The reflectance is the product
+of Schlick's of each mirror.
+
+**Sampling**:
+- `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each. All
+  other next-event estimation (GI and cache rays, fog, subsurface, translucents, particles, the
+  reference) draws uniformly among the directional lights and the mirror lights that reach the point.
+- `reachesMirrorLight` tests the way back against each rectangle in turn. The outline of a mirror
+  has the penumbra of the sun over the whole length of the way.
+- The shadow ray follows the same way: from the surface to the last mirror, and from mirror to mirror to
+  the light. A blocker anywhere darkens it.
+- While a mirror or a light moves, the mirrors and mirror lights of the previous frame follow those of
+  this one in the same arrays, and `di_reuse` marks the pixels that they reached as dynamic (§6.2). No
+  ray from there meets anything that moved, and without the mark half of the light was still there
+  8 frames later.
+- A flat mirror is the *only* path for this light. So a path that leaves a surface with next-event
+  estimation and then meets only flat mirrors skips directional lights (`mirrorSegment` in
+  `reference_pt`, `PathVertex::mirrorSide`), else it would count them twice.
+
+**Not covered**: chains of more than three mirrors, curved or rough mirrors, and lights other than
+directional ones. Their caustics stay out of the image as before (§9.5).
+
+**Gates** (`renderer_mirror_light_test.cpp`): over one and two mirrors, Converge and Temporal match
+`E · cos · R · albedo / π` within 2 % (1.008 and 0.999 at 64 frames), nothing arrives beside the
+image, a blocker between the sun and the mirror darkens it, and 8 frames after the mirror turned less
+than 2 % of its light is left where it was.
 
 ## 5. Indirect Lighting
 
@@ -1306,7 +1368,11 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
 them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F with stochastic
 rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
 histories share one Rgba16F target (luminance and hit distance per signal); the direct signal has
-its own statistics target (antilag reference, its slow mean, first moment, deviation).
+its own statistics target (antilag reference, its slow mean, first moment, deviation). It has no hit
+distance; its w holds two bits for each of the first five directional lights and mirror lights (§4.7),
+as many as an f16 can hold: 0 where the light shines, else 3, 2 or 1 for a penumbra that is there
+narrower than 2.25 px, than 3.75 px, or wider. Its width is `2 · angularRadius · blocker distance /
+pixel size` (§6.2).
 
 **Exposure changes**: every pre-exposed history (the denoiser's slow, fast and moment
 histories, the translucent temporal history, the froxel fog source and TAAU history) holds the
@@ -1440,8 +1506,12 @@ from cancelling two rounded values.
        emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
        that a moving instance blocks: with several lights the blocked winner is dropped there and
        another light wins, whose own ray says nothing (2026-12-23). `dn_dynamic` turns the marks of each 3×3
-       neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
-       history. Where the age is above 0:
+       neighborhood into two ages, that of the marks of DI and that of GI rays, which fall from 8 to
+       0 frames through the reprojected history. Direct light follows the first alone; what changes it
+       also changes the light it reflects, so the other two signals follow both (2026-12-26, #442).
+       With one age, any mover that GI rays found cut the history of direct light all around it, and the
+       still penumbrae there showed the noise of two frames (D-d: RMS error in them 6.2 → 4.2 % of the
+       lit floor). Where the age is above 0:
        - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
          takes its variance from the 3×3 pixels too, as the moments still hold the light from
@@ -1461,6 +1531,19 @@ from cancelling two rounded values.
        umbra pixels under TAAU's jitter (glass umbra 1.065, gate 1.05). The direct signal keeps a
        slow mean of the reference next to the fast one; the box tests the slow mean, and the
        history moves by the correction it gets (glass umbra 1.043).
+     - **Narrow shadow edges take the raw direct signal** (2026-12-26, #442). Under TAAU's jitter and a
+       moving camera the history of the direct signal is a blur of such an edge, and TAAU cannot restore
+       it: a still shadow's edge was 3.8–4.1 px wide at 4K from scale 0.65, against 1.7–3.1 px in the
+       reference. Away from the edge one sample per directional light has no noise (§4.2), and at the edge
+       TAAU averages the samples that the jitter spreads over it. So where the 5×5 pixels of the instance
+       hold both a lit and an occluded sample of the same light and its penumbra is narrow, `dn_temporal`
+       passes on this frame's signal with variance 0, which À-Trous leaves alone: all of it below
+       2.25 px, half of it below 3.75 px, and none above, where the penumbra needs the filter. The
+       widest edge among the lights decides, as the signal holds the noise of all of them. A light that
+       grazes the surface by less than 3° does not count: its samples are on both sides of the surface at
+       random. Edges are now 2.1–2.7 px wide, and the RMS error around them fell from 8.7 to 5.5 %
+       (still) and from 11.4 to 9.0 % (moving). Without jitter nothing averages the samples, and the
+       history stays.
      - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
        reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
        the energy at frame 2, now 98 %.
@@ -1668,6 +1751,8 @@ reuse or the residual warm-up lag in indirect light.
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
 | **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains |
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
+| **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
+| **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
@@ -1690,6 +1775,7 @@ reuse or the residual warm-up lag in indirect light.
 - **D-d** (2026-12-25, `renderer_motion_test.cpp`): 0.012 / 0.014 / 0.033 over three random sequences;
   the renderer before §4.2 step 6 has 0.022 / 0.031 / 0.103 and fails all three. What remains of the
   earlier shadows is the blur of the present edges: more than 4 px from them the error is below 1 %.
+  Since 2026-12-26, with the disk sampling of §4.2 step 6: 0.007 / 0.015 / 0.034.
 - **D-c**: p95 FLIP 0.037, flicker 0.68× the reference. Mirror FLIP is 0.055, against 0.050
   for the real-time lighting without the denoiser (a 256-frame Mean of the same frames): the
   estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound
@@ -1772,11 +1858,19 @@ How the jittered and unjittered matrices are used:
    (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
-3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8.
+3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8,
+   intersected with the range of the 3×3 samples. Beside a hard edge the variance box alone reaches past
+   both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
 4. **Blend**:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
-   - `α = max(1 / historyLength, 0.8 · reactive)`, with history length capped at
+   - `α = max(1 / historyLength, 0.8 · max(reactive, moved))`, with history length capped at
      `max(16, phaseCount)`.
+   - `moved` (2026-12-26) is lighting that moves over a surface, a shadow edge above all, which motion
+     vectors do not describe. It rises from 0 to 1 while the mean of the history over the 3×3 samples'
+     area differs from their mean by 0.5 to 0.9 of their deviation. The current sample then widens to
+     σ = 0.5 internal pixels, as one frame alone would show the internal grid. Without it, the clip box
+     of a pixel near the edge holds both sides and keeps the old edge until the edge has left the box:
+     shadows of moving objects lagged, and their edges had steps of 3×3 internal pixels.
 5. **Resets**: `history_reset` resets the pixel; discrete lighting steps reset the history
    with the denoiser (§6.1). *M5 status*: no depth-reprojection
    disocclusion test yet; the variance clip rejects disoccluded history, within gate T.
@@ -2371,7 +2465,8 @@ All run in Converge mode against analytic expectations or the reference.
 
 ### 9.5 Caustics rule
 
-Caustics are out of scope in 7a.
+Caustics are out of scope in 7a. Since 2026-12-26 directional light over flat mirrors is the exception
+(§4.7).
 
 In **both** the real-time path and the reference:
 - shadow rays treat transmissive occluders as straight-line attenuators, using transmission,
