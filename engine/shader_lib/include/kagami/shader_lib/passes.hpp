@@ -522,13 +522,17 @@ struct SpecTraceParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
     SignalSlots signals;
+    std::uint32_t imageMotion; ///< Rgba16Float, meters: previous minus current position of the image a mirror pixel shows; 0 elsewhere (written).
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<SpecTraceParams>);
-static_assert(sizeof(SpecTraceParams) == 56 && alignof(SpecTraceParams) == 8);
+static_assert(sizeof(SpecTraceParams) == 64 && alignof(SpecTraceParams) == 8);
 static_assert(offsetof(SpecTraceParams, frame) == 0);
 static_assert(offsetof(SpecTraceParams, gbuffer) == 8);
 static_assert(offsetof(SpecTraceParams, signals) == 32);
+static_assert(offsetof(SpecTraceParams, imageMotion) == 56);
+static_assert(offsetof(SpecTraceParams, padding) == 60);
 static_assert(sizeof(SpecTraceParams) <= kPushConstantSize);
 
 /// The real-time subsurface pass (docs/rendering.md §14): replaces the diffuse signal of subsurface pixels.
@@ -611,7 +615,7 @@ static_assert(offsetof(DenoiseSignals, direct) == 8);
 struct DenoiseTemporalParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
-    std::uint32_t motion; ///< Rg32Float, pixels.
+    std::uint32_t motion; ///< Rg32Float, pixels; mirrors get the motion of the image they show (written).
     std::uint32_t guide; ///< R32Uint: the previous frame's instance ids.
     std::uint32_t guideOut; ///< R32Uint: this frame's instance ids, kept for the next frame's history test (written).
     std::uint32_t reset; ///< 1 when there is no usable history.
@@ -627,11 +631,13 @@ struct DenoiseTemporalParams {
     std::uint32_t dynamic; ///< R8Unorm: this frame's dynamic-lighting age from dn_dynamic (read).
     std::uint32_t directIn; ///< Previous direct-signal statistics, Rgba16Float: antilag reference (fast mean, slow mean), m1, deviation.
     std::uint32_t directOut;
-    std::uint32_t padding;
+    std::uint32_t imageMotion; ///< SpecTraceParams::imageMotion (read).
+    std::uint32_t diffuseAlbedo; ///< SignalSlots::diffuseAlbedo (read).
+    std::uint32_t specularAlbedo; ///< SignalSlots::specularAlbedo (read).
 };
 
 static_assert(kIsGpuPod<DenoiseTemporalParams>);
-static_assert(sizeof(DenoiseTemporalParams) == 136 && alignof(DenoiseTemporalParams) == 8);
+static_assert(sizeof(DenoiseTemporalParams) == 144 && alignof(DenoiseTemporalParams) == 8);
 static_assert(offsetof(DenoiseTemporalParams, frame) == 0);
 static_assert(offsetof(DenoiseTemporalParams, gbuffer) == 8);
 static_assert(offsetof(DenoiseTemporalParams, motion) == 32);
@@ -650,7 +656,9 @@ static_assert(offsetof(DenoiseTemporalParams, surfaces) == 112);
 static_assert(offsetof(DenoiseTemporalParams, dynamic) == 120);
 static_assert(offsetof(DenoiseTemporalParams, directIn) == 124);
 static_assert(offsetof(DenoiseTemporalParams, directOut) == 128);
-static_assert(offsetof(DenoiseTemporalParams, padding) == 132);
+static_assert(offsetof(DenoiseTemporalParams, imageMotion) == 132);
+static_assert(offsetof(DenoiseTemporalParams, diffuseAlbedo) == 136);
+static_assert(offsetof(DenoiseTemporalParams, specularAlbedo) == 140);
 static_assert(sizeof(DenoiseTemporalParams) <= kPushConstantSize);
 
 struct DenoiseDynamicParams {
@@ -1535,12 +1543,14 @@ inline constexpr std::array<reflect::FieldInfo, 10> kGiSparseParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kGiSparseParamsInfo{.name = "GiSparseParams", .size = 104, .alignment = 8, .fields = kGiSparseParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 3> kSpecTraceParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 5> kSpecTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
+    {.name = "imageMotion", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams", .size = 56, .alignment = 8, .fields = kSpecTraceParamsFields};
+inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams", .size = 64, .alignment = 8, .fields = kSpecTraceParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kSubsurfaceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1583,7 +1593,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kDenoiseSignalsFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoiseSignalsInfo{.name = "DenoiseSignals", .size = 12, .alignment = 4, .fields = kDenoiseSignalsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 19> kDenoiseTemporalParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 21> kDenoiseTemporalParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
@@ -1602,9 +1612,11 @@ inline constexpr std::array<reflect::FieldInfo, 19> kDenoiseTemporalParamsFields
     {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 120, .size = 4, .count = 0},
     {.name = "directIn", .kind = reflect::FieldKind::UInt32, .offset = 124, .size = 4, .count = 0},
     {.name = "directOut", .kind = reflect::FieldKind::UInt32, .offset = 128, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 132, .size = 4, .count = 0},
+    {.name = "imageMotion", .kind = reflect::FieldKind::UInt32, .offset = 132, .size = 4, .count = 0},
+    {.name = "diffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 136, .size = 4, .count = 0},
+    {.name = "specularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 140, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 136, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
+inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 144, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseDynamicParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

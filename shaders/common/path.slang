@@ -48,6 +48,7 @@ struct PathVertex
     uint instance;  // traceVertex hits only.
     uint primitive; // traceVertex hits only.
     EmitterMix mix; // Of its last NEE sample (vertexDirect).
+    float3 displacement; // Previous minus current position; traceVertex hits only.
     // A flat mirror whose reflections of the directional lights the NEE of the vertex before samples
     // (common/mirror_lights.slang). Rays from vertices without NEE clear it.
     bool mirrorSide;
@@ -86,6 +87,9 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.frontFace = s.frontFace;
     x.instance = hit.instance;
     x.primitive = hit.primitive;
+    x.displacement = hasMoved(record, mesh)
+                         ? pointDisplacement(record, mesh, indices, float3(1.0 - b.x - b.y, b.x, b.y))
+                         : float3(0.0);
     x.mirrorSide = isMirrorSide(frame, hit.instance, s.geometricNormal);
     return true;
 }

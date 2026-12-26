@@ -125,14 +125,14 @@ float4 fetchTaps(uint texture, DnTaps t)
     return sum;
 }
 
-// The previous-frame pixel of the virtual point behind a reflector at hit distance `hd`
-// (§6.2: normalize(x) · (‖x‖ + hd), camera-relative), or an off-screen position when it was
-// behind the previous camera.
-float2 virtualPrevPixel(FrameConstants* frame, float3 position, float hd)
+// The previous-frame pixel of the virtual point behind a reflector at hit distance `hd` (§6.2:
+// normalize(x) · (‖x‖ + hd), camera-relative), whose previous position is `motion` away from this
+// frame's, or an off-screen position when it was behind the previous camera.
+float2 virtualPrevPixel(FrameConstants* frame, float3 position, float hd, float3 motion)
 {
     float3 virtualPoint = orthographic(frame) ? position - frame.eye.xyz * hd
                                               : normalize(position) * (length(position) + hd);
-    float4 clip = mul(frame.prevViewProjection, float4(virtualPoint, 1.0));
+    float4 clip = mul(frame.prevViewProjection, float4(virtualPoint + motion, 1.0));
     if (clip.w <= 0.0)
     {
         return float2(-1.0);
@@ -182,7 +182,7 @@ float imageDistance(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixel, Dn
 // Keep the strict mirror rejection: a surface fallback ghosts moving reflected objects.
 float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixel, DiHistory* surfaces,
                          float2 surfacePixel, float2 unjitter, uint previousHd, DnSurface current, float hd,
-                         out float maxLength)
+                         float3 imageMotion, out float maxLength)
 {
     float r = current.roughness;
     bool mirror = r < kMirrorRoughness;
@@ -195,7 +195,9 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
     {
         return surfacePixel;
     }
-    float2 virtualPixel = virtualPrevPixel(frame, current.position, image) - unjitter;
+    // A convex mirror shows the motion as small as the object.
+    float3 motion = imageMotion * (image / max(hd, 1e-6));
+    float2 virtualPixel = virtualPrevPixel(frame, current.position, image, motion) - unjitter;
     float2 offset = virtualPixel - surfacePixel;
     float radius = max(1.0, projectionScale(frame) * 0.5 * float(frame.prevInternalExtent.y) * fraction * r * r);
     float travel = length(offset);
