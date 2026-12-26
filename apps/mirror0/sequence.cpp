@@ -2,8 +2,9 @@
 #include "sequence.hpp"
 
 #include "capture.hpp"
+#include "percentile.hpp"
+#include "png.hpp"
 
-#include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/json.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
@@ -14,7 +15,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <format>
 #include <limits>
 #include <locale>
@@ -128,17 +128,6 @@ template <std::size_t N>
     return c;
 }
 
-[[nodiscard]] Result<void> writeDisplay(const std::filesystem::path& path,
-                                        const renderer::FrameReadback& frame) {
-    std::vector<std::uint8_t> rgba(frame.display.size() * sizeof(std::uint32_t));
-    std::memcpy(rgba.data(), frame.display.data(), rgba.size());
-    auto png = agent_mcp::encodePng(frame.width, frame.height, rgba);
-    if (!png) {
-        return std::unexpected(png.error());
-    }
-    return platform::writeFileAtomic(path, *png);
-}
-
 // Both built-in upscalers always run. Identify the actual submitted pass once; avoid
 // copying all pass and resource statistics during each benchmark frame.
 [[nodiscard]] bool observePasses(const renderer::Renderer& renderer, renderer::Upscaler upscaler,
@@ -194,16 +183,10 @@ Result<void> reportTimings(std::span<const std::optional<double>> times, double 
         logInfo("sequence export: {} frames in {:.3f} s ({:.2f} frames/s)", times.size(),
                 seconds.count(), rate);
     }
-    std::ranges::sort(valid);
     logInfo("sequence timings: {} of {} frames missing", times.size() - valid.size(), times.size());
     if (!valid.empty()) {
-        const auto percentile = [&](double q) {
-            return valid[static_cast<std::size_t>(
-                             std::ceil(q * static_cast<double>(valid.size()))) -
-                         1];
-        };
-        logInfo("sequence GPU span p50 {:.3f} ms, p95 {:.3f} ms", percentile(0.50),
-                percentile(0.95));
+        logInfo("sequence GPU span p50 {:.3f} ms, p95 {:.3f} ms", app::percentile(valid, 0.50),
+                app::percentile(valid, 0.95));
     }
     return {};
 }
@@ -299,7 +282,7 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
             return std::unexpected(image.error());
         }
         if (write) {
-            const auto result = writeDisplay(dir / std::format("{:06}.png", i + 1), *image);
+            const auto result = app::writeDisplay(dir / std::format("{:06}.png", i + 1), *image);
             if (!result) {
                 return result;
             }

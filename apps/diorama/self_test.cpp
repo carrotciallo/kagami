@@ -50,13 +50,13 @@ constexpr std::size_t kSamplesPerTick = std::size_t{2} * 48'000 / runtime::World
     const std::uint64_t ticks =
         game.track ? game.track->ticks() : std::uint64_t{runtime::World::kTicksPerSecond};
     std::vector<float> samples(kSamplesPerTick);
-    updateLevel(game, kLoadAtOnce);
+    updateLevel(game, app::kLoadAtOnce);
     for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
         applyInput(game, 0);
         if (auto ticked = app::tickChecked(*game.world); !ticked) {
             return ticked;
         }
-        updateLevel(game, kLoadAtOnce);
+        updateLevel(game, app::kLoadAtOnce);
         const auto readbacks =
             tick == ticks ? renderer::Readback::Display : renderer::Readback::None;
         if (auto rendered = renderTick(game, readbacks); !rendered) {

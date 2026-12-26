@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "frame_times.hpp"
 
+#include "percentile.hpp"
+
 #include <kagami/core/log.hpp>
 
 #include <algorithm>
@@ -9,18 +11,8 @@
 #include <utility>
 
 namespace kagami::diorama {
-namespace {
 
-[[nodiscard]] double percentile(std::vector<double> values, double p) {
-    if (values.empty()) {
-        return 0.0;
-    }
-    const auto rank = static_cast<std::ptrdiff_t>(p * static_cast<double>(values.size() - 1));
-    std::ranges::nth_element(values, values.begin() + rank);
-    return values[static_cast<std::size_t>(rank)];
-}
-
-} // namespace
+using app::percentile;
 
 void FrameTimes::record(const renderer::GpuStats& stats, double timestampPeriodNs, double cpuMs) {
     cpu_.push_back(cpuMs);
