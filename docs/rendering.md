@@ -302,6 +302,12 @@ record change, and the cooker then re-cooks everything.
   Gates: Beer–Lambert transmittance per pixel (homogeneous, slanted and near-vertical rays in
   height fog) within 1 %, and single scattering of a directional light against quadrature within
   2 % (`renderer_reference_test.cpp`).
+- **Local fog volumes** (§4.5): a ray meets each medium over one span, so a segment's optical depth
+  is the sum of the global closed form and one closed form per volume. For the free flight, every
+  medium draws its own distance and the nearest one scatters, with that medium's albedo and `g`.
+  Independent media make this exact where volumes overlap, without tracking steps. Gates: the
+  transmittance through a turned box and an ellipsoid with height falloff, and single scattering in
+  two overlapping media, against quadrature (`renderer_fog_volumes_test.cpp`).
 - **Excluded**: the radiance cache, the denoiser, TAAU and particles. Particles are cosmetic and
   have no reference (§9.3).
 
@@ -574,8 +580,18 @@ solid-angle pdf divides by the `sin θ` Jacobian. Samples are warped hierarchica
 chain. The ground below the horizon is an opaque albedo plane and is not sampled;
 rays that miss the scene bring its light (§5.2).
 
-`Environment` becomes `{ mode: Uniform | Atmosphere, radiance, atmosphere }`. Uniform mode stays
-for the furnace tests. Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
+**Environment map**: `Environment.mode` is `Uniform`, `Atmosphere` or `Map`; Uniform mode stays for the
+furnace tests. A map is an equirectangular image (`map`, linear Rec.709 in the file) times `strength`.
+Its center is +X, +Z is a quarter of its width to the right, and `rotation` turns it about +Y; a
+Blender world with the same image looks alike once its axes are converted (`+Z` up to `+Y` up). Light
+selection treats it as the sky: an alias table over 512×256 cells of equal angle, weighted by mean
+luminance times solid angle, picks a cell and a uniform direction in it, so its pdf is constant per
+cell. The mean takes in one texel around the cell, which keeps the pdf above zero wherever the
+filtered image is. Unlike the atmosphere, the samples cover the whole sphere. A map has no sun disk, no
+aerial perspective, and no shadow of its own beyond what the sky's rays bring; the sun of a scene that
+needs a sharp shadow is a light.
+
+Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
 sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
@@ -599,6 +615,17 @@ sky pixels already include it.
   footprint itself.
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
+- **Local volumes**: up to 32 `FogVolume` components (`FrameDesc::fogVolumes`), each a medium with the
+  fields of `Fog` inside the unit cube of its transform or the ellipsoid in it. The density is that at
+  the height of the center. They work with the global fog off, and where media overlap they add up.
+  Rays use the media one by one (§3.3), but a froxel holds one source. Towards the camera it takes each
+  medium's albedo and phase function; its luminance bands, which serve the other directions, take the
+  mean albedo by extinction and the mean `g` by scattering. A froxel near a volume but outside it takes the
+  medium of that volume, up to two cells away, as trilinear lookups and spans that cut a cell's
+  corner read it; farther out, froxels hold zero and cost no rays. Volumes have hard edges: a cell
+  that an edge crosses has the exact extinction, while its source is as coarse as the grid.
+  Beyond 100 m, where the in-scattering continues with the last slice's source, a last-slice froxel
+  without a medium of its own takes its light at the middle of the scattering behind it.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
   point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
   fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
@@ -637,7 +664,8 @@ sky pixels already include it.
   shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
   A moving camera reads the history between the cell centers, and the same mixing came back, a little
   more on every frame (2026-12-26). So the sign of `w` in the camera source marks the cells behind every
-  surface of their column, and a cell carries on only the taps on the side of the nearest one. Fog
+  surface of their column, and a cell carries on only the taps on the side of the nearest one,
+  and none without a medium (away from every local volume). Fog
   gallery, camera strafing at 1 m/s, SDR RMSE of 16×16 block means against Converge:
 
   | Frames in motion | 15 | 30 | 45 | 60 | 75 | 105 |
@@ -786,6 +814,16 @@ sky pixels already include it.
 
   The M7 gate went from 0.055 to 0.023.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
+- **Cost of local volumes** (NVIDIA L4, `gallery_fog`, 1440p output at render scale 0.5, volumes spread over
+  the view so that most rays cross several). Every segment of every ray tests every volume, so the cost
+  grows with their number, outside the fog passes too:
+
+  | Local volumes | `fog_inject` | `fog_integrate` | GPU frame |
+  |---|---|---|---|
+  | 0 | 3.0–3.1 ms | 0.33 ms | 10.7–10.9 ms |
+  | 8 | 4.0–4.1 ms | 0.43 ms | 13.4–13.6 ms |
+  | 32 | 6.8–6.9 ms | 0.80 ms | 23.8–24.2 ms |
+
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
   full rate), `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12. In the gallery fog room
@@ -3285,6 +3323,9 @@ not fail on these. They stay open as issues:
   (57 against 66 SDR).
 - #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
   These belong to Phase 10a hardware parity.
+  Rays that left a ray hit on a large triangle could meet it again on NVIDIA: a mirror showed the 1 km
+  floor of the outdoor views with 88 % of its sunlight, in stripes. Such rays now start past the
+  rounding of the triangle's vertices in real time too (`offsetRayOrigin`, 2026-12-26).
 - HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
   but not by the VLM gate. Physical HDR sign-off is in Phase 11.
 

@@ -135,6 +135,17 @@ public:
         viewCameras_ = std::array{current, previous};
     }
 
+    /// The Sun light of the frames renderView() draws (runtime::Light).
+    struct ViewSun {
+        Quat rotation;
+        float intensity = 0.0F;
+        std::array<float, 3> color{1.0F, 1.0F, 1.0F};
+        float angularRadius = 0.0F;
+    };
+    /// Replaces the world's Sun light without editing the world (nullopt: the world's). A view of
+    /// a world without one then fails.
+    void setViewSun(const std::optional<ViewSun>& sun) noexcept { viewSun_ = sun; }
+
     /// A camera position and rotation for the frames renderView() draws.
     struct ViewPose {
         Vec3d position;
@@ -209,6 +220,7 @@ private:
     bool ultraTransmission_ = false;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;
     std::optional<std::array<renderer::CameraDesc, 2>> viewCameras_;
+    std::optional<ViewSun> viewSun_;
     std::optional<ViewPose> pose_;
     std::optional<ViewPose> previousPose_;
     std::size_t transactionCommands_ = 0;

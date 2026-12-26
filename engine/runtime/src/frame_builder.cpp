@@ -49,25 +49,30 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     return renderer::LightType::Directional;
 }
 
-[[nodiscard]] renderer::EnvironmentDesc environmentOf(const Environment& environment) {
-    renderer::EnvironmentDesc desc{
-        .radiance = {environment.radiance.x, environment.radiance.y, environment.radiance.z}};
-    switch (environment.mode) {
-    case EnvironmentMode::Uniform:
-        desc.mode = renderer::EnvironmentMode::Uniform;
-        break;
-    case EnvironmentMode::Atmosphere:
-        desc.mode = renderer::EnvironmentMode::Atmosphere;
-        break;
-    }
-    return desc;
-}
-
 [[nodiscard]] renderer::FogDesc fogOf(const Fog& fog) {
     return renderer::FogDesc{.density = fog.density,
                              .heightFalloff = fog.heightFalloff,
                              .albedo = {fog.albedo.x, fog.albedo.y, fog.albedo.z},
                              .g = fog.g};
+}
+
+[[nodiscard]] renderer::FogVolumeDesc fogVolumeOf(const FogVolume& volume,
+                                                  const renderer::Placement& placement) {
+    renderer::FogVolumeDesc desc{
+        .placement = placement,
+        .medium = {.density = volume.density,
+                   .heightFalloff = volume.heightFalloff,
+                   .albedo = {volume.albedo.x, volume.albedo.y, volume.albedo.z},
+                   .g = volume.g}};
+    switch (volume.shape) {
+    case FogVolumeShape::Box:
+        desc.shape = renderer::FogVolumeShape::Box;
+        break;
+    case FogVolumeShape::Ellipsoid:
+        desc.shape = renderer::FogVolumeShape::Ellipsoid;
+        break;
+    }
+    return desc;
 }
 
 [[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
@@ -100,6 +105,35 @@ template <typename T>
     }
     out = std::move(*loaded);
     return {};
+}
+
+[[nodiscard]] Result<renderer::EnvironmentDesc>
+environmentOf(const Environment& environment, AssetLibrary& assets, renderer::Renderer& renderer) {
+    renderer::EnvironmentDesc desc{
+        .radiance = {environment.radiance.x, environment.radiance.y, environment.radiance.z}};
+    switch (environment.mode) {
+    case EnvironmentMode::Uniform:
+        desc.mode = renderer::EnvironmentMode::Uniform;
+        break;
+    case EnvironmentMode::Atmosphere:
+        desc.mode = renderer::EnvironmentMode::Atmosphere;
+        break;
+    case EnvironmentMode::Map: {
+        EnvironmentAsset map;
+        if (auto found =
+                take(assets.loadEnvironment(renderer, environment.map), "environment", map);
+            !found) {
+            return std::unexpected(found.error());
+        }
+        desc.mode = renderer::EnvironmentMode::Map;
+        desc.map = map.image;
+        desc.table = map.table;
+        desc.scale = environment.strength * map.radianceScale;
+        desc.rotation = environment.rotation;
+        break;
+    }
+    }
+    return desc;
 }
 
 /// Clears the `seen` marks of per-entity materials before a build.
@@ -397,6 +431,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     next_.clear();
     decals_.clear();
     mirrors_.clear();
+    fogVolumes_.clear();
     poses_.clear();
     // A failed build may have marked proxies; only this build's marks decide what goes.
     unmark(skeletons_);
@@ -416,6 +451,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
                                     .position = world.renderTransform(entity).position});
         });
     std::ranges::sort(limbTargets_, {}, &LimbTarget::entity);
+    registry.each<const FogVolume, const Transform>(
+        [&](Entity entity, const FogVolume& volume, const Transform&) {
+            fogVolumes_.push_back(fogVolumeOf(volume, placementOf(world.renderTransform(entity))));
+        });
     for (const Entity entity : registry.entities()) {
         if (registry.get<Transform>(entity) == nullptr) {
             continue;
@@ -444,6 +483,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     if (auto resolved = resolveEmitters(world, assets, renderer); !resolved) {
         return std::unexpected(resolved.error());
     }
+    const auto environment = environmentOf(world.environment(), assets, renderer);
+    if (!environment) {
+        return std::unexpected(environment.error());
+    }
     // Nothing below fails: history changes only for a frame that is returned.
     sweep(proxyMaterials_, renderer);
     sweep(decalMaterials_, renderer);
@@ -470,8 +513,9 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
         .particles = particles_,
         .decals = decals_,
         .mirrors = mirrors_,
-        .environment = environmentOf(world.environment()),
+        .environment = *environment,
         .fog = fogOf(world.registry().resource<Fog>()),
+        .fogVolumes = fogVolumes_,
         .resetHistory = reset || cut,
         .frameIndex = frameIndex_++,
     };

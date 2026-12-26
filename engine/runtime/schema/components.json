@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 28,
+  "version": 30,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -40,8 +40,11 @@
     {"name": "EnvironmentMode", "doc": "Environment::mode.",
      "values": [
        {"name": "Uniform", "doc": "Constant `radiance` in every direction."},
-       {"name": "Atmosphere", "doc": "Physical sky and aerial perspective lit by the Sun light (black without one)."}
+       {"name": "Atmosphere", "doc": "Physical sky and aerial perspective lit by the Sun light (black without one)."},
+       {"name": "Map", "doc": "The cooked environment `map`, times `strength`."}
      ]},
+    {"name": "FogVolumeShape", "doc": "FogVolume::shape, inside the volume's box.",
+     "values": [{"name": "Box"}, {"name": "Ellipsoid"}]},
     {"name": "MotionType", "doc": "RigidBody::motion.",
      "values": [
        {"name": "Static", "doc": "Never moves; Transform edits teleport it."},
@@ -248,6 +251,17 @@
       {"name": "halfU", "type": "float3", "default": [0.5, 0, 0], "doc": "From the center to the middle of a side."},
       {"name": "halfV", "type": "float3", "default": [0, 0.5, 0], "doc": "To the middle of the next side, at right angles to halfU."}
     ]},
+    {"name": "FogVolume", "component": true,
+     "doc": ["A local bank of fog, steam or smoke (docs/rendering.md §4.5) next to the Fog resource. Its",
+             "box is the entity's Transform: the unit cube [-0.5, 0.5]^3 scaled by Transform.scale",
+             "(meters). Where volumes overlap, their media add up; at most 32 per world."],
+     "fields": [
+      {"name": "shape", "type": "FogVolumeShape", "default": "Box"},
+      {"name": "density", "type": "float", "default": 0.1, "doc": "Extinction coefficient at the height of the center, 1/m."},
+      {"name": "heightFalloff", "type": "float", "default": 0, "doc": "k in 1/m: extinction is density * exp(-k * height above the center); 0 is homogeneous."},
+      {"name": "albedo", "type": "float3", "default": [1, 1, 1], "doc": "Single-scattering albedo, linear Rec.2020."},
+      {"name": "g", "type": "float", "default": 0, "doc": "Henyey-Greenstein anisotropy in (-1, 1)."}
+    ]},
     {"name": "Joint", "component": true,
      "doc": ["Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6).",
              "Angles and positions are those of `a` as seen from `b`, 0 where the two frames meet. It acts",
@@ -417,10 +431,13 @@
       {"name": "tiltShift", "type": "float2", "default": [0, 0], "doc": "Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2)."},
       {"name": "orthographicHeight", "type": "float", "default": 0, "doc": "Meters the view is high, in [0.01, 1000]; 0 for a perspective view. An orthographic view uses no verticalFov and has no depth of field (docs/orthographic.md)."}
     ]},
-    {"name": "Environment", "resource": true, "doc": "Sky: uniform radiance or the physical atmosphere.",
+    {"name": "Environment", "resource": true, "doc": "Sky: uniform radiance, the physical atmosphere or an image.",
      "fields": [
       {"name": "radiance", "type": "float3", "default": [0, 0, 0], "doc": "Uniform mode: linear Rec.2020 nits."},
-      {"name": "mode", "type": "EnvironmentMode", "default": "Uniform"}
+      {"name": "mode", "type": "EnvironmentMode", "default": "Uniform"},
+      {"name": "map", "type": "guid", "doc": "Map mode: manifest GUID of a cooked environment (docs/data_model.md §4)."},
+      {"name": "strength", "type": "float", "default": 1, "doc": "Map mode: nits of the source image's unit, above 0."},
+      {"name": "rotation", "type": "float", "default": 0, "doc": "Map mode: about +Y, radians."}
     ]},
     {"name": "Fog", "resource": true, "doc": "Exponential-height participating medium (docs/rendering.md §3.3, §4.5); density 0 disables it.",
      "fields": [

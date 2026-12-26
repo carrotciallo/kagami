@@ -9,6 +9,7 @@
 #include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
 
 #include <array>
 #include <cstddef>
@@ -37,10 +38,48 @@ constexpr platform::Extent gridExtent(FogGrid grid) {
 
 FogResources::FogResources(FogGrid grid) : extent(gridExtent(grid)) {}
 
-Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameConstants& constants) {
-    fog.active = enabled;
-    fog.historyValid = fog.historyValid && !reset;
-    if (!enabled) {
+Result<void> Renderer::Impl::gatherFogVolumes(const FrameDesc& frame, const Vec3d& origin) {
+    scratchFogVolumes.clear();
+    if (frame.fogVolumes.size() > gpu::kMaxFogVolumes) {
+        return makeError(ErrorCode::InvalidArgument, "more than kMaxFogVolumes fog volumes");
+    }
+    for (const FogVolumeDesc& volume : frame.fogVolumes) {
+        const Vec3& scale = volume.placement.scale;
+        // Written so NaN fails the test.
+        if (!(scale.x > 0.0F) || !(scale.y > 0.0F) || !(scale.z > 0.0F)) {
+            return makeError(ErrorCode::InvalidArgument, "fog volumes need a positive box");
+        }
+        const FogDesc& medium = volume.medium;
+        if (medium.density <= 0.0F) {
+            continue;
+        }
+        const Vec3 center = toCameraRelative(volume.placement.position, origin);
+        scratchFogVolumes.push_back({
+            .rows = boxRows(volume.placement, center),
+            .albedo = {medium.albedo[0], medium.albedo[1], medium.albedo[2]},
+            .density = medium.density,
+            .heightFalloff = medium.heightFalloff,
+            .centerY = center.y,
+            .g = medium.g,
+            .shape =
+                volume.shape == FogVolumeShape::Box ? gpu::kFogVolumeBox : gpu::kFogVolumeEllipsoid,
+        });
+    }
+    return {};
+}
+
+Result<void> Renderer::Impl::prepareFog(const FrameDesc& frame, gpu::FrameConstants& constants) {
+    const FogDesc& medium = frame.fog;
+    constants.fogAlbedo = {medium.albedo[0], medium.albedo[1], medium.albedo[2]};
+    constants.fogDensity = medium.density;
+    constants.fogHeightFalloff = medium.heightFalloff;
+    constants.fogG = medium.g;
+    constants.fogVolumeCount = static_cast<std::uint32_t>(scratchFogVolumes.size());
+    // Converge frames trace the fog themselves.
+    fog.active = (medium.density > 0.0F || !scratchFogVolumes.empty()) &&
+                 frame.accumulation != Accumulation::Converge;
+    fog.historyValid = fog.historyValid && !frame.resetHistory;
+    if (!fog.active) {
         return {};
     }
     if (!fog.scattering.isValid()) {

@@ -59,6 +59,7 @@ PathVertex primaryVertex(FrameConstants* frame, Surface s)
     x.geometric = s.geometricNormal;
     x.v = directionToViewer(frame, s.position);
     x.distance = viewDistance(frame, s.position);
+    x.vertexScale = s.vertexScale;
     x.material = evaluateMaterial(frame, s, 0.0);
     if (dot(x.material.normal, x.v) <= kBsdfMinCos)
     {
@@ -73,8 +74,8 @@ PathVertex primaryVertex(FrameConstants* frame, Surface s)
 
 // Direct light `lobes` reflect towards `v` at `p` (§4.3 RIS): kRisCandidates emitter samples, one
 // kept in proportion to its unshadowed contribution and traced with one shadow ray.
-float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, float3 v, BsdfLobes lobes,
-                 inout Random random)
+float3 risDirect(FrameConstants* frame, float3 p, float vertexScale, float3 geometric, float3 n, float3 v,
+                 BsdfLobes lobes, inout Random random)
 {
     float3 kept = float3(0.0);
     float3 keptDirection = float3(0.0);
@@ -111,7 +112,7 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, fl
         return float3(0.0);
     }
     bool behind = dot(keptDirection, geometric) <= 0.0;
-    float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
+    float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric, vertexScale);
     float4 ray = rayToEnd(origin, p, keptDirection, keptDistance);
     return kept * (wSum / float(kRisCandidates)) *
            shadowTransmittance(frame, origin, ray.xyz, ray.w, keptMirrors);
@@ -134,7 +135,7 @@ float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, boo
     float3 n = y.material.normal;
     BsdfValue f = evaluateLobes(lobes, n, y.v, ls.direction);
     float3 contribution = (f.diffuse + f.specular) * ls.value;
-    float3 origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
+    float3 origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric, y.vertexScale);
     float4 ray = rayToEnd(origin, y.position, ls.direction, ls.distance);
     if (!any(contribution > 0.0) ||
         !segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque | kTlasMaskTransmissive, ls.mirrorLight))
@@ -153,7 +154,7 @@ float3 shadeVertex(FrameConstants* frame, PathVertex v, float3 base, bool indire
     float3 radiance = base;
     if (directLightingOn(frame))
     {
-        radiance += risDirect(frame, v.position, v.geometric, v.material.normal, v.v, v.lobes, random);
+        radiance += risDirect(frame, v.position, v.vertexScale, v.geometric, v.material.normal, v.v, v.lobes, random);
     }
     if (indirect)
     {
@@ -241,7 +242,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             mirror.coatOn = 0.0;
             mirror.sheenOn = 0.0;
             scale = baseSpecularAlbedo(mirror, nv);
-            origin = offsetRayOrigin(x.position, x.geometric);
+            origin = offsetRayOrigin(x.position, x.geometric, x.vertexScale);
             segments = 1;
         }
         else
@@ -267,7 +268,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             {
                 direction = -x.v;
             }
-            origin = offsetRayOrigin(x.position, -x.geometric);
+            origin = offsetRayOrigin(x.position, -x.geometric, x.vertexScale);
             segments = kMaxRefractionInterfaces + 1;
         }
         float3 sum = float3(0.0);
@@ -308,7 +309,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 }
                 ++passes;
                 ++segments;
-                origin = offsetRayOrigin(y.position, -y.geometric);
+                origin = offsetRayOrigin(y.position, -y.geometric, y.vertexScale);
                 continue;
             }
             if (channel != kAllChannels && y.material.dispersion > 0.0 && y.lobes.dielectric > 0.0)
@@ -368,7 +369,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 throughput /= survive;
             }
             bool behind = dot(direction, y.geometric) < 0.0;
-            origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
+            origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric, y.vertexScale);
         }
         if (shade)
         {

@@ -42,8 +42,12 @@ inline constexpr std::size_t kMaxDecals = 64;
 /// Mirrors per world: gpu::kMaxMirrors (docs/rendering.md §4.7).
 inline constexpr std::size_t kMaxMirrors = 16;
 [[nodiscard]] Result<void> validateMirror(const Mirror& mirror);
-/// At most kMaxDecals and kMaxMirrors.
-[[nodiscard]] Result<void> validateCounts(std::size_t decals, std::size_t mirrors);
+/// Fog volumes per world: the renderer's flat list (docs/rendering.md §4.5).
+inline constexpr std::size_t kMaxFogVolumes = 32;
+[[nodiscard]] Result<void> validateFogVolume(const FogVolume& volume);
+/// At most kMaxDecals, kMaxMirrors and kMaxFogVolumes.
+[[nodiscard]] Result<void> validateCounts(std::size_t decals, std::size_t mirrors,
+                                          std::size_t fogVolumes);
 template <typename T>
 [[nodiscard]] std::size_t countOf(const Registry& registry) {
     return static_cast<std::size_t>(std::ranges::count_if(
@@ -65,7 +69,8 @@ inline constexpr float kMaxSoundDistance = 1.0e4F;
 [[nodiscard]] bool validMusicState(std::string_view name) noexcept;
 /// Keys are not 0, and no two of `keys` are equal.
 [[nodiscard]] Result<void> validateKeys(std::vector<std::uint32_t> keys);
-/// Fog has no command of its own: only the scene boundary validates it.
+/// Fog and Environment have no command of their own: only the scene boundary validates them.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
+[[nodiscard]] Result<void> validateEnvironment(const Environment& environment);
 
 } // namespace kagami::runtime

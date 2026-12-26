@@ -11,7 +11,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
@@ -39,6 +39,7 @@ struct PathVertex
     float3 geometric; // Geometric normal on the side the ray arrived from.
     float3 v;         // Towards the ray origin.
     float distance;   // From the ray origin.
+    float vertexScale; // Surface::vertexScale; 0 at a G-buffer position (offsetRayOrigin).
     MaterialSample material;
     BsdfLobes lobes;
     bool cacheable; // The ray arrived on a side the cache stores: a front face or a double-sided one.
@@ -76,6 +77,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.geometric = s.geometricNormal;
     x.v = -direction;
     x.distance = hit.distance;
+    x.vertexScale = s.vertexScale;
     x.material = evaluateMaterial(frame, s, lod);
     if (dot(x.material.normal, x.v) <= kBsdfMinCos)
     {
@@ -98,11 +100,10 @@ bool directLightingOn(FrameConstants* frame)
 }
 
 // Radiance a ray that left the scene in `direction` collects past its first bounce: what no light
-// sampling at its origin covers. The sky's samples stop at the horizon (skyDirectionPdf); the planet's
-// ground below it is left to the rays.
+// sampling at its origin covers: below the horizon of the atmosphere, that is the planet's ground.
 float3 missRadiance(FrameConstants* frame, float3 direction)
 {
-    bool sampled = directLightingOn(frame) && frame.skyProbability > 0.0 && direction.y > 0.0;
+    bool sampled = directLightingOn(frame) && skySampled(frame, direction);
     return sampled ? float3(0.0) : environmentRadiance(frame, direction);
 }
 
@@ -153,8 +154,8 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
     uint cell = mixCell(frame, x.position, x.geometric);
     EmitterMix mix = learnedMix(frame, cell);
     x.finiteShare = mix.finite;
-    return sampleDirect(frame, mix, cell, x.position, x.geometric, x.material.normal, x.v, x.lobes, random, false,
-                        continued ? continuationSpecularShare(x) : 0.0, x.mirrorSide);
+    return sampleDirect(frame, mix, cell, x.position, x.vertexScale, x.geometric, x.material.normal, x.v, x.lobes,
+                        random, false, continued ? continuationSpecularShare(x) : 0.0, x.mirrorSide);
 }
 
 // Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian
@@ -190,8 +191,8 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
         else if (!caustic)
         {
             BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, x.material, x.v, true) : x.lobes;
-            light += throughput * sampleDirect(frame, frameMix(frame), kNoMixCell, x.position, x.geometric,
-                                               x.material.normal, x.v, lobes, random, true);
+            light += throughput * sampleDirect(frame, frameMix(frame), kNoMixCell, x.position, x.vertexScale,
+                                               x.geometric, x.material.normal, x.v, lobes, random, true);
         }
         BsdfSample bs = sampleBsdf(frame.bsdfLuts, x.material, x.v, float3(random.next(), random.next2()), inside);
         if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
@@ -216,7 +217,7 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
         {
             direction = normalize(direction - 2.0 * below * side + 1e-4 * side);
         }
-        float3 origin = offsetRayOrigin(x.position, side);
+        float3 origin = offsetRayOrigin(x.position, side, x.vertexScale);
         uint mask = i + 1 == kMaxRefractionInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
         if (!traceVertex(frame, origin, direction, lod, mask, x))
         {
@@ -494,7 +495,7 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
     {
         float3 from = x.position;
         float finiteShare = x.finiteShare;
-        float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric);
+        float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric, x.vertexScale);
         if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, x))
         {
             path.radiance += path.throughput * missRadiance(frame, direction);

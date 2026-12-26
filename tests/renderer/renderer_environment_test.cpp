@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: Apache-2.0
+// Environment maps (docs/rendering.md §4.4): their orientation on screen, the furnace, and the
+// light of a small bright sun on a wall and on a small scene, in the reference and real-time paths.
+#include "cook_environment.hpp"
+#include "denoise_gate.hpp"
+#include "hdr_file.hpp"
+#include "ldr_flip_rgba.hpp"
+#include "renderer_fixtures.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <span>
+#include <vector>
+
+namespace kagami::test {
+namespace {
+
+using renderer::Accumulation;
+using renderer::Readback;
+
+constexpr double kPiD = std::numbers::pi;
+constexpr int kWidth = 512;
+constexpr int kHeight = 256;
+constexpr float kRotation = 0.7F;
+constexpr float kWhite = 0.998046875F; // Exact in an .hdr.
+
+/// The world direction of the center of texel (x, y) of a map turned by `rotation` about +Y.
+[[nodiscard]] std::array<double, 3> directionOf(int x, int y, double rotation) {
+    const double phi = (2.0 * kPiD * (((x + 0.5) / kWidth) - 0.5)) - rotation;
+    const double theta = kPiD * (y + 0.5) / kHeight;
+    return {std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
+}
+
+template <typename Value>
+[[nodiscard]] renderer::EnvironmentDesc upload(const RendererFixture& f, float rotation,
+                                               const Value& radiance) {
+    const auto map = value(cooker::cookEnvironment(hdrOf(kWidth, kHeight, radiance), nullptr),
+                           "cookEnvironment");
+    const auto image = value(f.renderer->addImage({.width = map.image.width,
+                                                   .height = map.image.height,
+                                                   .format = rhi::Format::Bc6hUfloat,
+                                                   .mips = map.image.levels,
+                                                   .name = "environment"}),
+                             "addImage");
+    const std::vector<std::byte> texels = renderer::environmentTable(map.environment.weights);
+    const auto table = value(f.renderer->addImage({.width = gpu::kEnvironmentTableWidth,
+                                                   .height = gpu::kEnvironmentTableHeight,
+                                                   .format = rhi::Format::Rgba32Float,
+                                                   .mips = std::span(&texels, 1),
+                                                   .name = "environment_table"}),
+                             "addImage");
+    return {.mode = renderer::EnvironmentMode::Map,
+            .map = image,
+            .table = table,
+            .scale = map.environment.radianceScale,
+            .rotation = rotation};
+}
+
+/// Mean of the three channels over the frame.
+[[nodiscard]] double meanOf(const renderer::FrameReadback& r) {
+    double sum = 0.0;
+    const std::size_t pixels = std::size_t{r.width} * r.height;
+    for (std::size_t p = 0; p < pixels; ++p) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            sum += r.radiance[(p * 4) + c];
+        }
+    }
+    return sum / (3.0 * static_cast<double>(pixels));
+}
+
+} // namespace
+
+TEST_CASE("an environment map shows each texel in its direction") {
+    const RendererFixture f;
+    // Smooth, and different in every direction the test looks at.
+    const auto radiance = [](int x, int y) {
+        return 2.0F + std::sin(2.0F * kPi * static_cast<float>(x) / kWidth) +
+               (0.01F * static_cast<float>(y));
+    };
+    const renderer::EnvironmentDesc environment = upload(f, kRotation, radiance);
+    for (const std::array<int, 2>& texel :
+         {std::array{40, 60}, {200, 100}, {300, 128}, {420, 200}, {500, 30}, {511, 128}}) {
+        const std::array<double, 3> d = directionOf(texel[0], texel[1], kRotation);
+        renderer::CameraDesc camera = cameraAt({}, 1e-4F);
+        // Yaw about +Y, then pitch: the view starts along -Z.
+        camera.rotation =
+            quatFromAxisAngle({0.0F, 1.0F, 0.0F}, static_cast<float>(std::atan2(-d[0], -d[2]))) *
+            quatFromAxisAngle({1.0F, 0.0F, 0.0F}, static_cast<float>(std::asin(d[1])));
+        const renderer::FrameDesc frame{
+            .camera = camera, .previousCamera = camera, .environment = environment};
+        const auto r =
+            f.render(frame, {.extent = {.width = 8, .height = 8}, .readbacks = Readback::Radiance});
+        CAPTURE(texel[0]);
+        CAPTURE(texel[1]);
+        CHECK(meanOf(r) == doctest::Approx(radiance(texel[0], texel[1])).epsilon(0.02));
+    }
+}
+
+TEST_CASE("white furnace: a white environment map lights a sphere like the uniform environment") {
+    for (const Accumulation accumulation : {Accumulation::Converge, Accumulation::Temporal}) {
+        const RendererFixture f;
+        const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
+        const renderer::MaterialId white = f.addMaterial(
+            {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+        const renderer::Placement place = placeAt({});
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = sphere, .material = white, .current = place, .previous = place}};
+        const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 2.0}, 0.3F); // Only the sphere.
+        const renderer::FrameDesc frame{.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .environment =
+                                            upload(f, 0.0F, [](int, int) { return kWhite; }),
+                                        .accumulation = accumulation};
+        const double mean = meanOf(f.render(
+            frame, {.extent = {.width = 64, .height = 64}, .readbacks = Readback::Radiance}, 256));
+        CAPTURE(static_cast<int>(accumulation));
+        MESSAGE("furnace mean " << mean);
+        CHECK(std::abs((mean / kWhite) - 1.0) <= 0.01); // The A5a criterion.
+    }
+}
+
+TEST_CASE("the small sun of an environment map lights a wall") {
+    constexpr float kAlbedo = 0.5F;
+    // A dim sky and a sun of 2 x 2 texels (about 1.4 degrees), 40 degrees off the wall's normal and
+    // 30 above the horizon once the map is turned.
+    const double column = (((0.5 * kPiD) - (40.0 * kPiD / 180.0) + kRotation) / (2.0 * kPiD)) + 0.5;
+    const int sunX = static_cast<int>(column * kWidth);
+    constexpr int kSunY = kHeight / 3;
+    const auto radiance = [&](int x, int y) {
+        const bool sun = (x == sunX || x == sunX + 1) && (y == kSunY || y == kSunY + 1);
+        return sun ? 60000.0F : 2.0F;
+    };
+    double irradiance = 0.0;
+    for (int y = 0; y < kHeight; ++y) {
+        const double solidAngle =
+            (std::cos(kPiD * y / kHeight) - std::cos(kPiD * (y + 1) / kHeight)) * 2.0 * kPiD /
+            kWidth;
+        for (int x = 0; x < kWidth; ++x) {
+            const double cosine = directionOf(x, y, kRotation)[2]; // The wall faces +Z.
+            irradiance += radiance(x, y) * std::max(cosine, 0.0) * solidAngle;
+        }
+    }
+    const double expected = irradiance * kAlbedo / kPiD;
+    const auto render = [&](Accumulation accumulation, std::uint32_t frames) {
+        const RendererFixture f;
+        const renderer::MeshId quad = f.addMesh(makeQuad());
+        const renderer::MaterialId gray =
+            f.addMaterial({.baseColorFactor = {kAlbedo, kAlbedo, kAlbedo, 1.0F},
+                           .metallic = 0.0F,
+                           .specular = 0.0F});
+        const renderer::Placement place = placeAt({}, {400.0F, 400.0F, 1.0F});
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = quad, .material = gray, .current = place, .previous = place}};
+        const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0}, 0.5F);
+        const renderer::FrameDesc frame{.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .environment = upload(f, kRotation, radiance),
+                                        .accumulation = accumulation};
+        return meanOf(f.render(
+            frame, {.extent = {.width = 32, .height = 32}, .readbacks = Readback::Radiance},
+            frames));
+    };
+    const double reference = render(Accumulation::Converge, 256);
+    MESSAGE("reference / expected " << reference / expected);
+    CHECK(std::abs((reference / expected) - 1.0) <= 0.03);
+    const double realtime = render(Accumulation::Temporal, 64);
+    MESSAGE("real-time / expected " << realtime / expected);
+    CHECK(std::abs((realtime / expected) - 1.0) <= 0.05);
+}
+
+TEST_CASE("an environment map with a small sun: the real-time path against the reference") {
+    constexpr platform::Extent kExtent{.width = 192, .height = 128};
+    const RendererFixture f;
+    // Brighter towards the horizon, dark below it, and a sun of 2 x 2 texels that gives the
+    // ground four times the light of the sky: 45 degrees up, behind the camera to the right.
+    const auto radiance = [](int x, int y) {
+        if ((x == 320 || x == 321) && (y == 64 || y == 65)) {
+            return 8000.0F;
+        }
+        return y < kHeight / 2 ? 0.1F + (0.3F * static_cast<float>(y) / kHeight) : 0.05F;
+    };
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId clay = f.addMaterial(
+        {.baseColorFactor = {0.7F, 0.45F, 0.3F, 1.0F}, .metallic = 0.0F, .roughness = 0.5F});
+    const renderer::MaterialId metal = f.addMaterial(
+        {.baseColorFactor = {0.9F, 0.8F, 0.6F, 1.0F}, .metallic = 1.0F, .roughness = 0.3F});
+    const renderer::Placement ground = placeAt({0.0, 0.0, -10.0}, {40.0F, 40.0F, 1.0F},
+                                               quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi));
+    const renderer::Placement pillar = placeAt({-1.5, 1.0, -5.0}, {1.0F, 2.0F, 1.0F});
+    const renderer::Placement left = placeAt({0.0, 0.6, -4.0}, {0.6F, 0.6F, 0.6F});
+    const renderer::Placement right = placeAt({1.5, 0.6, -4.5}, {0.6F, 0.6F, 0.6F});
+    const std::array instances{
+        renderer::InstanceDesc{
+            .mesh = quad, .material = gray, .current = ground, .previous = ground},
+        renderer::InstanceDesc{
+            .mesh = box, .material = gray, .current = pillar, .previous = pillar},
+        renderer::InstanceDesc{.mesh = sphere, .material = clay, .current = left, .previous = left},
+        renderer::InstanceDesc{
+            .mesh = sphere, .material = metal, .current = right, .previous = right}};
+    renderer::CameraDesc camera = cameraAt({0.0, 1.6, 0.0});
+    camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.15F);
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .environment = upload(f, 0.0F, radiance),
+                              .accumulation = Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
+    const auto reference = displayBytes(f.render(frame, target, 4096));
+    const auto flipOf = [&](std::uint32_t frames) {
+        return meanFlip(reference, displayBytes(f.render(frame, target, frames)), kExtent.width,
+                        kExtent.height);
+    };
+    // Without importance sampling a diffuse ray meets the sun once in about 15,000 samples.
+    const auto converging = flipOf(512);
+    MESSAGE("reference at 512 of 4096 frames: mean FLIP " << converging);
+    CHECK(converging <= 0.02F);
+    frame.accumulation = Accumulation::Temporal;
+    const auto realtime = flipOf(64);
+    MESSAGE("real-time: mean FLIP " << realtime);
+    CHECK(realtime <= 0.035F);
+}
+
+} // namespace kagami::test

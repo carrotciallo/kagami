@@ -44,6 +44,14 @@ namespace {
     return {};
 }
 
+[[nodiscard]] bool validMedium(float density, float heightFalloff, const Vec3& albedo,
+                               float g) noexcept {
+    const auto unit = [](float v) { return within(v, 0.0F, 1.0F); };
+    return std::isfinite(density) && density >= 0.0F && std::isfinite(heightFalloff) &&
+           heightFalloff >= 0.0F && unit(albedo.x) && unit(albedo.y) && unit(albedo.z) &&
+           std::isfinite(g) && std::abs(g) < 1.0F;
+}
+
 } // namespace
 
 Result<Transform> validated(const Transform& transform) {
@@ -173,6 +181,7 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
                                         validateParticleEmitter),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
         checkComponent<Mirror>(registry, entity, "Mirror", validateMirror),
+        checkComponent<FogVolume>(registry, entity, "FogVolume", validateFogVolume),
         checkComponent<Joint>(
             registry, entity, "Joint",
             [&](const Joint& joint) -> Result<void> {
@@ -204,6 +213,9 @@ Result<void> validateLoaded(const Registry& registry) {
     if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
         return fog;
     }
+    if (auto environment = validateEnvironment(registry.resource<Environment>()); !environment) {
+        return environment;
+    }
     if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
         return camera;
     }
@@ -224,7 +236,9 @@ Result<void> validateLoaded(const Registry& registry) {
             return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
         }
     }
-    if (auto few = validateCounts(countOf<Decal>(registry), countOf<Mirror>(registry)); !few) {
+    if (auto few = validateCounts(countOf<Decal>(registry), countOf<Mirror>(registry),
+                                  countOf<FogVolume>(registry));
+        !few) {
         return few;
     }
     std::vector<std::uint32_t> keys;
@@ -245,7 +259,7 @@ Result<void> validateKeys(std::vector<std::uint32_t> keys) {
     return {};
 }
 
-Result<void> validateCounts(std::size_t decals, std::size_t mirrors) {
+Result<void> validateCounts(std::size_t decals, std::size_t mirrors, std::size_t fogVolumes) {
     if (decals > kMaxDecals) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("a world holds at most {} decals", kMaxDecals));
@@ -253,6 +267,10 @@ Result<void> validateCounts(std::size_t decals, std::size_t mirrors) {
     if (mirrors > kMaxMirrors) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("a world holds at most {} mirrors", kMaxMirrors));
+    }
+    if (fogVolumes > kMaxFogVolumes) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a world holds at most {} fog volumes", kMaxFogVolumes));
     }
     return {};
 }
@@ -399,15 +417,32 @@ Result<void> validateMirror(const Mirror& mirror) {
 }
 
 Result<void> validateFog(const Fog& fog) {
-    const auto unit = [](float v) { return std::isfinite(v) && v >= 0.0F && v <= 1.0F; };
-    const Vec3& a = fog.albedo;
-    const bool valid = std::isfinite(fog.density) && fog.density >= 0.0F &&
-                       std::isfinite(fog.heightFalloff) && fog.heightFalloff >= 0.0F && unit(a.x) &&
-                       unit(a.y) && unit(a.z) && std::isfinite(fog.g) && std::abs(fog.g) < 1.0F;
-    if (!valid) {
+    if (!validMedium(fog.density, fog.heightFalloff, fog.albedo, fog.g)) {
         return makeError(
             ErrorCode::InvalidArgument,
             "fog needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
+    }
+    return {};
+}
+
+Result<void> validateFogVolume(const FogVolume& volume) {
+    if (!validMedium(volume.density, volume.heightFalloff, volume.albedo, volume.g)) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "a fog volume needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
+    }
+    return {};
+}
+
+Result<void> validateEnvironment(const Environment& environment) {
+    if (environment.mode != EnvironmentMode::Map) {
+        return {};
+    }
+    const bool valid = !environment.map.isNull() && std::isfinite(environment.strength) &&
+                       environment.strength > 0.0F && std::isfinite(environment.rotation);
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "an environment map needs a map, strength > 0 and a finite rotation");
     }
     return {};
 }

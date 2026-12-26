@@ -365,7 +365,7 @@ TEST_CASE("Navigation components from outside are checked, and move with their s
     CHECK_FALSE(world.apply(SetNavAgent{.entity = course.walker, .agent = {.goal = {2e9, 0, 0}}}));
     CHECK_FALSE(world.apply(SpawnEntity{.navAgent = NavAgent{.stopDistance = -1.0F}}));
     CHECK_FALSE(
-        parseSceneJson(R"({"schema_version": 28, "resources": {"Navigation":
+        parseSceneJson(R"({"schema_version": 29, "resources": {"Navigation":
         {"cellSize": -1}}, "entities": []})")
             .and_then([](Registry registry) { return World::create(std::move(registry)); }));
 

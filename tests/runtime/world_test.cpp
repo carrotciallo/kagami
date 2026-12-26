@@ -154,6 +154,20 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
         spawn(world, decal({.color = {0.2F, 0.4F, 0.6F}}));
     }
     CHECK_FALSE(world.apply(decal({})).has_value());
+
+    // Fog volumes: a physical medium, at most 32 per world.
+    const auto fogVolume = [](runtime::FogVolume v) {
+        auto c = spotLight();
+        c.light.reset();
+        c.fogVolume = v;
+        return c;
+    };
+    CHECK_FALSE(world.apply(fogVolume({.density = -0.1F})).has_value());
+    CHECK_FALSE(world.apply(fogVolume({.g = 1.0F})).has_value());
+    for (int i = 0; i < 32; ++i) {
+        spawn(world, fogVolume({.density = 0.2F}));
+    }
+    CHECK_FALSE(world.apply(fogVolume({})).has_value());
 }
 
 TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the batch") {
@@ -242,6 +256,8 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
     smoke.light.reset();
     smoke.particleEmitter = runtime::ParticleEmitter{.rate = 45.0F, .opacityStart = 0.5F};
     smoke.decal = runtime::Decal{.opacity = 0.25F};
+    smoke.fogVolume =
+        runtime::FogVolume{.shape = runtime::FogVolumeShape::Ellipsoid, .density = 0.4F};
     spawn(world, smoke);
     for (int i = 0; i < 3; ++i) {
         world.tick();
@@ -260,6 +276,9 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
     CHECK(decoded.rate == 45.0F);
     CHECK(decoded.opacityStart == 0.5F);
     CHECK(spawned.decal.value_or(runtime::Decal{}).opacity == 0.25F);
+    CHECK(spawned.fogVolume.value_or(runtime::FogVolume{}).density == 0.4F);
+    CHECK(spawned.fogVolume.value_or(runtime::FogVolume{}).shape ==
+          runtime::FogVolumeShape::Ellipsoid);
     const std::vector<std::uint64_t> none;
     CHECK(World::replay(read->start, read->journal, session.hashes.size()).value_or(none) ==
           session.hashes);

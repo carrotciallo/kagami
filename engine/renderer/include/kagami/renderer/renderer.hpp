@@ -361,12 +361,24 @@ struct LightDesc {
 enum class EnvironmentMode : std::uint8_t {
     Uniform,    ///< Constant radiance in every direction (furnace tests).
     Atmosphere, ///< Physical sky lit by the `sun` light, with aerial perspective (§4.4).
+    Map,        ///< An equirectangular image.
 };
 
 struct EnvironmentDesc {
     EnvironmentMode mode = EnvironmentMode::Uniform;
     std::array<float, 3> radiance{0.0F, 0.0F, 0.0F}; ///< Uniform mode, Rec.2020 nits.
+    /// Map mode: linear Rec.709, +X in its center and +Z a quarter of its width to the right.
+    ImageId map;
+    ImageId table;         ///< Map mode: an Rgba32Float image of environmentTable().
+    float scale = 1.0F;    ///< Map mode: nits of the image's unit, above 0.
+    float rotation = 0.0F; ///< Map mode: about +Y, radians.
 };
+
+/// The texels that light sampling reads of an environment map: gpu::kEnvironmentTableWidth x
+/// gpu::kEnvironmentTableHeight cells of the image, each the threshold and alias of an alias table
+/// and the solid-angle pdf of the cell. A cell is drawn in proportion to its weight, usually its
+/// mean luminance times its solid angle: at least 0, and above it wherever the filtered image is.
+[[nodiscard]] std::vector<std::byte> environmentTable(std::span<const float> weights);
 
 /// Exponential-height participating medium (docs/rendering.md §3.3): extinction
 /// density * exp(-heightFalloff * y) per meter at world height y, grey. Converge frames trace it;
@@ -376,6 +388,17 @@ struct FogDesc {
     float heightFalloff = 0.0F;                    ///< 1/m; 0 is homogeneous.
     std::array<float, 3> albedo{1.0F, 1.0F, 1.0F}; ///< Scattering / extinction, Rec.2020.
     float g = 0.0F;                                ///< Henyey-Greenstein anisotropy in (-1, 1).
+};
+
+enum class FogVolumeShape : std::uint8_t { Box, Ellipsoid };
+
+/// A local participating medium next to FogDesc's (docs/rendering.md §4.5): the unit cube
+/// [-0.5, 0.5]^3 scaled by placement.scale (meters), or the ellipsoid in it. The height falloff
+/// counts from its center. Where media overlap, they add up.
+struct FogVolumeDesc {
+    Placement placement;
+    FogVolumeShape shape = FogVolumeShape::Box;
+    FogDesc medium;
 };
 
 /// How the frame's exposure is chosen (docs/rendering.md §11).
@@ -513,6 +536,7 @@ struct FrameDesc {
     std::span<const MirrorDesc> mirrors; ///< At most gpu::kMaxMirrors.
     EnvironmentDesc environment;
     FogDesc fog;
+    std::span<const FogVolumeDesc> fogVolumes; ///< At most gpu::kMaxFogVolumes.
     bool directLighting = true;
     bool indirectLighting = true;
     Accumulation accumulation = Accumulation::Temporal;
