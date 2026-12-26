@@ -18,10 +18,11 @@ import "common/signals.slang";
 [[vk::push_constant]] ConstantBuffer<DenoiseDynamicParams> gDynamic;
 
 static const float kDiffuseMaxLength = 32.0;
-// Longest indirect history where a moving instance changes the lighting (dn_dynamic). Shortening
-// is enough: clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their energy, as
-// GI rays that meet the instance mark much of a room.
-static const float kDynamicDiffuseLength = 6.0;
+// Longest history of diffuse light, and of specular light but in mirrors, where a moving instance
+// changes the lighting (dn_dynamic). Shortening is enough: rays that meet the instance mark much of
+// a room, and clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their diffuse
+// energy, and a floor before a mirror a tenth of all its light.
+static const float kDynamicIndirectLength = 6.0;
 // The same for direct light, which carries little noise: a third frame, and the widening of
 // a new history, blurred the edge of a moving shadow over 3 px more.
 static const float kDynamicDirectLength = 2.0;
@@ -464,10 +465,12 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     bool dynamicDirect = ages.x > 0;
     bool dynamic = any(ages > 0); // What changes the direct light also changes the light it reflects.
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   dynamic ? kDynamicDiffuseLength : kDiffuseMaxLength, lengthScale, false,
+                                   dynamic ? kDynamicIndirectLength : kDiffuseMaxLength, lengthScale, false,
                                    r, random);
-    TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw,
-                                   specularTaps, specularMaxLength, lengthScale, dynamic, r, random);
+    bool image = current.roughness < kMirrorRoughness;
+    TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
+                                   dynamic && !image ? min(specularMaxLength, kDynamicIndirectLength) : specularMaxLength,
+                                   lengthScale, dynamic && image, r, random);
     PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent, depth);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);

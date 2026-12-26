@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -348,6 +349,73 @@ TEST_CASE("D-d: still penumbrae beside something that moves") {
     const double rms = rootMeanSquare(errors);
     MESSAGE("D-d: in still penumbrae, of the lit floor: " << rms << " over " << errors.size());
     CHECK(rms <= 0.05);
+}
+
+TEST_CASE("D-d: a shade in front of a mirror keeps its light beside something that moves") {
+    // Seen flat, the floor shows much of its light through its gloss, with rays that find the sky
+    // in the mirror now and then. The sphere turns on the spot: it changes no light, but marks the
+    // rays that hit it.
+    const RendererFixture f;
+    const renderer::MaterialId stone = f.addMaterial(
+        {.baseColorFactor = {0.45F, 0.45F, 0.45F, 1.0F}, .metallic = 0.0F, .roughness = 0.7F});
+    const renderer::MaterialId mirror = f.addMaterial(
+        {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+    const Vec3 x{1.0F, 0.0F, 0.0F};
+    const Vec3 y{0.0F, 1.0F, 0.0F};
+    const renderer::Placement floor = placeAt({0.0, -0.25, 0.0}, {40.0F, 0.5F, 40.0F});
+    const renderer::Placement panel = placeAt({0.0, 2.0, -1.6}, {10.0F, 4.0F, 1.0F});
+    const auto turned = [&](std::uint32_t i) {
+        return placeAt({-1.4, 0.5, -0.4}, {0.5F, 0.5F, 0.5F},
+                       quatFromAxisAngle(y, 0.05F * static_cast<float>(i)));
+    };
+    std::array instances{
+        renderer::InstanceDesc{
+            .mesh = f.addMesh(makeBox()), .material = stone, .current = floor, .previous = floor},
+        renderer::InstanceDesc{
+            .mesh = f.addMesh(makeQuad()), .material = mirror, .current = panel, .previous = panel},
+        renderer::InstanceDesc{.mesh = f.addMesh(makeSphere(24, 48)), .material = stone}};
+    // From behind the mirror.
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional,
+        .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                             quatFromAxisAngle(y, kPi) * quatFromAxisAngle(x, -0.7F)),
+        .intensity = 100000.0F,
+        .angularRadius = 0.004654F,
+        .sun = true}};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.85, 2.4}, 0.25F);
+    camera.rotation = quatFromAxisAngle(x, -0.42F);
+    camera.ev100 = 12.0F;
+    const auto at = [&](std::uint32_t i) {
+        instances.back().current = turned(i);
+        instances.back().previous = turned(i == 0 ? 0 : i - 1);
+        return renderer::FrameDesc{.camera = camera,
+                                   .previousCamera = camera,
+                                   .instances = instances,
+                                   .lights = lights,
+                                   .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+    };
+    const renderer::FrameTarget target{.extent = {.width = 128, .height = 64},
+                                       .readbacks = renderer::Readback::Radiance};
+    const auto sum = [](const renderer::FrameReadback& r) {
+        const std::vector<double> l = radianceLuminance(r);
+        return std::accumulate(l.begin(), l.end(), 0.0);
+    };
+    const double reference = sum(renderConverge(*f.device, *f.renderer, at(0), target, 1024));
+    constexpr std::uint32_t kMovingFrames = 64;
+    constexpr std::uint32_t kMean = 16;
+    double moving = 0.0;
+    runTemporal(
+        *f.device, *f.renderer, target, kMovingFrames, at,
+        [](std::uint32_t i) {
+            return i >= kMovingFrames - kMean ? renderer::Readback::Radiance
+                                              : renderer::Readback::None;
+        },
+        [&](std::uint32_t, const renderer::FrameReadback& r) { moving += sum(r) / kMean; });
+    const double ratio = moving / reference;
+    MESSAGE("D-d: light of the shade over the reference " << ratio);
+    // 0.997; 0.951 with the antilag clamp on the gloss.
+    CHECK(ratio >= 0.975);
+    CHECK(ratio <= 1.025);
 }
 
 } // namespace kagami::test

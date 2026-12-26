@@ -1208,9 +1208,8 @@ only further bounces from the cache.
   `gallery_sunset` 1.00 → 0.82, `gallery_night` 4.17 → 4.13. The first vertex seen through or by a
   translucent surface keeps its RIS sample at weight 1 and collects none. The sun stays with NEE: its
   reflection by a mirror is a caustic, which Temporal leaves out (#317).
-- In `gallery_animation` the shade in front of the mirror still has 0.83 of its light while the foxes
-  move, against 0.99 with still ones. Without antilag it was a tenth brighter (measured before this
-  change), so its clamp of short, noisy histories is most of the gap.
+- In `gallery_animation` the shade in front of the mirror also lost light while the foxes moved: the
+  antilag clamp cut the gloss of the floor (§6.2).
 
 **Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
 history reset started dark, while the cache's unbounded fixed point eventually passed the
@@ -1600,12 +1599,15 @@ from cancelling two rounded values.
          range as for other new histories (2026-12-25): with 3 frames and the widening, the edge of a
          running figure's shadow was blurred over about 3 px (D-d: RMS error within 4 px of the edge
          0.170 → 0.119 of the lit floor). One frame gives 0.099 but noisier lamp light.
-       - *Specular* averages the reference over 3 frames, keeps only the spatial term of the box
-         and spares a history by `1 / (1 + 2 · length)`.
-       - *Diffuse* only shortens its history to 6 frames. GI rays that meet the instance mark much
-         of a room, and clamping those pixels cost them 3.4 % of their energy. 4 and 3 frames
-         follow the light better still, but flicker (8×8 blocks: 0.024 levels at 8 frames, 0.028 at
-         6, 0.036 at 4, 0.046 at 3).
+       - *Specular* in a mirror (`r < 0.035`) averages the reference over 3 frames, keeps only the
+         spatial term of the box and spares a history by `1 / (1 + 2 · length)`.
+       - *Diffuse* light, and the specular light of rougher surfaces (2026-12-26, #317), only
+         shorten their history to 6 frames. GI rays that meet the instance mark much of a room, and
+         clamping those pixels cost them 3.4 % of their diffuse energy. 4 and 3 frames follow the
+         light better still, but flicker (8×8 blocks: 0.024 levels at 8 frames, 0.028 at 6, 0.036 at
+         4, 0.046 at 3). A floor seen flat before a mirror gets part of its gloss from rare rays that
+         find the sky in the mirror: with the clamp, the shade in `gallery_animation` had 0.90 of its
+         light in SDR while the foxes moved, now 1.00 (RMSE of 16×16 block means 3.3 → 1.3).
        - `di_candidates` caps the temporal confidence at 2 instead of 20 (§4.2).
      - **Direct light compares like with like**. The reference is a 3×3 mean, so at a static
        shadow edge it differs from its own pixel for good, and the clamp lifted the outermost
@@ -1834,6 +1836,7 @@ reuse or the residual warm-up lag in indirect light.
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
 | **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
 | **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |
+| **D-d** Shade before a mirror | A floor in the shade of a mirror, seen flat, beside a sphere that turns on the spot | Mean radiance of frames 49 to 64 over the reference within 2.5 % (0.997; 0.951 with the clamp on specular light) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
