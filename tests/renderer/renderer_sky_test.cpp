@@ -522,4 +522,49 @@ TEST_CASE("the ground below the horizon lights a wall in real time as in the ref
     checkRgb(realtime, reference, 0.05);
 }
 
+TEST_CASE("a mirror sends the sky into its shade in real time as in the reference") {
+    // The sky reaches this floor from above and by the mirror, whose lobe no sample of the sky
+    // hits: GI rays that reflect in the mirror and miss bring that part.
+    const auto render = [](renderer::Accumulation accumulation, std::uint32_t frames) {
+        const RendererFixture f;
+        const renderer::MeshId quad = f.addMesh(makeQuad());
+        const renderer::MaterialId gray = f.addMaterial(
+            {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+        const renderer::MaterialId mirror = f.addMaterial(
+            {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+        const renderer::Placement floor =
+            placeAt({}, {40.0F, 40.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi));
+        // Faces -X; the sun is behind it (sunDirection).
+        const renderer::Placement panel =
+            placeAt({0.0, 2.0, 0.0}, {10.0F, 4.0F, 1.0F},
+                    quatFromAxisAngle({0.0F, 1.0F, 0.0F}, -0.5F * kPi));
+        const std::array instances{
+            renderer::InstanceDesc{
+                .mesh = quad, .material = gray, .current = floor, .previous = floor},
+            renderer::InstanceDesc{
+                .mesh = quad, .material = mirror, .current = panel, .previous = panel}};
+        // Straight down, on nothing but the floor.
+        renderer::CameraDesc camera = cameraAt({-1.5, 1.5, 0.0}, 0.9F);
+        camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+        camera.ev100 = 12.0F;
+        const std::array lights{sunLight()};
+        const renderer::FrameDesc frame{
+            .camera = camera,
+            .previousCamera = camera,
+            .instances = instances,
+            .lights = lights,
+            .environment = {.mode = renderer::EnvironmentMode::Atmosphere},
+            .accumulation = accumulation};
+        return meanRadiance(f.render(
+            frame, {.extent = {.width = 32, .height = 32}, .readbacks = Readback::Radiance},
+            frames));
+    };
+    const Rgb reference = render(renderer::Accumulation::Converge, 256);
+    const Rgb realtime = render(renderer::Accumulation::Temporal, 64);
+    MESSAGE("real-time / reference " << realtime[0] / reference[0] << ", "
+                                     << realtime[1] / reference[1] << ", "
+                                     << realtime[2] / reference[2]);
+    checkRgb(realtime, reference, 0.05);
+}
+
 } // namespace kagami::test
