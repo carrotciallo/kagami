@@ -117,15 +117,15 @@ public:
         signal();
         task_.wait(&task);
     }
-    /// A keyboard with the layout "us(intl)" that repeats after 20 ms, 50 times a second.
-    void focusKeyboard() {
-        run([this] {
+    /// A keyboard that repeats after 20 ms, 50 times a second.
+    void focusKeyboard(const char* layout = "us", const char* variant = "intl") {
+        run([&] {
             const std::unique_ptr<xkb_context, decltype(&xkb_context_unref)> context(
                 xkb_context_new(XKB_CONTEXT_NO_FLAGS), xkb_context_unref);
             const xkb_rule_names names{.rules = nullptr,
                                        .model = nullptr,
-                                       .layout = "us",
-                                       .variant = "intl",
+                                       .layout = layout,
+                                       .variant = variant,
                                        .options = nullptr};
             const std::unique_ptr<xkb_keymap, decltype(&xkb_keymap_unref)> keymap(
                 xkb_keymap_new_from_names(context.get(), &names, XKB_KEYMAP_COMPILE_NO_FLAGS),

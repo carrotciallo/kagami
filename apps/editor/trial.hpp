@@ -90,15 +90,12 @@ private:
     void queue(const Edit& edit);
     void filterRows();
     void setExposure(float offset);
-    void openMenu(std::string_view id);
     void activate(std::string_view id);
     void place();
     void placeWork(float width, float height);
     void placeFull(float width, float height);
     /// Whether the pointer is over a panel, and not over the scene.
     [[nodiscard]] bool overPanel() const;
-    [[nodiscard]] bool inside(render_2d::UiNodeId id, std::string_view ancestor) const;
-    bool shortcut(const platform::KeyEvent& key);
 
     const runtime::Registry* scene_;
     Language language_;
@@ -111,8 +108,6 @@ private:
     Edit current_;
     platform::ResizeEvent viewport_{};
     std::string query_;
-    std::string menu_; ///< The open one.
-    DragSpeed speed_;
     float offset_ = 0;
     std::array<bool, 2> outliner_{true, false}; ///< Shown in the work view and the full view.
     bool inspector_ = true;

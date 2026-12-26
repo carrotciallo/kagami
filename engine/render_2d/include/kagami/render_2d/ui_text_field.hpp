@@ -36,6 +36,8 @@ public:
     bool key(platform::KeyCode key, const TextLayout& layout, bool extend = false);
     void placeCaret(const TextLayout& layout, float x, float y, bool extend = false);
     void selectAll();
+    /// The word at the caret, or the punctuation or space there. All of a password.
+    void selectWord();
     /// Copy and cut; empty for a password.
     [[nodiscard]] std::string selectedText() const;
     /// A field has one line: line ends and tabs become spaces.

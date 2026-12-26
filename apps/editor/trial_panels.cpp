@@ -258,7 +258,7 @@ void Trial::buildMenus(UiNodeId root) {
     Kit kit(tree_);
     const auto menu = [&](std::string id) {
         return kit.add(root, {.id = std::move(id),
-                              .style = {.padding = 5},
+                              .style = {.padding = 5, .minWidth = 190},
                               .paint = {.fill = theme::kSection,
                                         .border = theme::kEdge,
                                         .radius = 7.0F,
@@ -360,18 +360,6 @@ void Trial::place() {
         placeFull(width, height);
     } else {
         placeWork(width, height);
-        tree_.layout(viewport_);
-    }
-    if (menu_.empty()) {
-        return;
-    }
-    if (const auto anchor = tree_.rect(tree_.find(menu_))) {
-        const auto scale = static_cast<float>(viewport_.scale);
-        const float rows = menu_ == "view" ? 3.0F : 2.0F;
-        tree_.setStyle(tree_.find(menu_ + "-menu"),
-                       placed({.padding = 5},
-                              {anchor->x / scale, ((anchor->y + anchor->height) / scale) + 6.0F,
-                               190, (rows * 26.0F) + 10.0F}));
         tree_.layout(viewport_);
     }
 }

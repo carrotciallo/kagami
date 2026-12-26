@@ -60,23 +60,28 @@ void UiTree::Impl::dirty(UiNodeId id) {
 }
 
 void UiTree::Impl::release(UiNodeId id) {
-    const auto within = [&](UiNodeId held) {
-        while (held.isValid() && held != id) {
-            const auto* node = nodes.get(held);
-            held = node == nullptr ? UiNodeId{} : node->parent;
-        }
-        return held.isValid();
-    };
-    if (within(focus)) {
+    std::erase_if(popups, [&](const Popup& popup) { return within(popup.id, id); });
+    if (within(focus, id)) {
         setFocus({});
     }
-    if (within(hover)) {
+    if (within(hover, id)) {
         hover = {};
     }
-    if (within(capture)) {
+    if (within(capture, id)) {
         capture = {};
         dragging = false;
     }
+    if (within(target, id) || !capture.isValid()) {
+        target = {};
+    }
+}
+
+bool UiTree::Impl::within(UiNodeId id, UiNodeId ancestor) const {
+    while (id.isValid() && id != ancestor) {
+        const auto* node = nodes.get(id);
+        id = node == nullptr ? UiNodeId{} : node->parent;
+    }
+    return id.isValid();
 }
 
 void UiTree::Impl::erase(UiNodeId id) {
@@ -235,23 +240,28 @@ bool UiTree::setValue(UiNodeId id, float value) {
 }
 
 bool UiTree::setShown(UiNodeId id, bool shown) {
-    auto* node = impl_->nodes.get(id);
-    if (node == nullptr || id == impl_->root) {
+    if (impl_->nodes.get(id) == nullptr || id == impl_->root) {
         return false;
     }
-    if (node->desc.shown != shown) {
-        node->desc.shown = shown;
-        impl_->dirty(id);
-        if (shown && node->desc.transition > 0.0F) {
-            node->appeared = 0.0F;
-            impl_->animate(id);
-        }
-        if (!shown) {
-            std::erase(impl_->nodes.get(node->parent)->laidOut, id);
-            impl_->release(id);
-        }
-    }
+    impl_->show(id, shown);
     return true;
+}
+
+void UiTree::Impl::show(UiNodeId id, bool shown) {
+    auto& node = *nodes.get(id);
+    if (node.desc.shown == shown) {
+        return;
+    }
+    node.desc.shown = shown;
+    dirty(id);
+    if (shown && node.desc.transition > 0.0F) {
+        node.appeared = 0.0F;
+        animate(id);
+    }
+    if (!shown) {
+        std::erase(nodes.get(node.parent)->laidOut, id);
+        release(id);
+    }
 }
 
 bool UiTree::setScroll(UiNodeId id, float logicalOffset) {
@@ -291,6 +301,9 @@ UiNodeId UiTree::hovered() const {
 }
 UiNodeId UiTree::captured() const {
     return impl_->capture;
+}
+UiNodeId UiTree::dropTarget() const {
+    return impl_->target;
 }
 void UiTree::setPointerFocusRing(bool shown) {
     impl_->pointerRing = shown;

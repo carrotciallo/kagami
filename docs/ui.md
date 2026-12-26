@@ -255,6 +255,12 @@ the window makes them from `wl_keyboard.repeat_info`, on Win32 they are the repe
 `WM_CHAR`. Text fields and sliders act on it; the action map ignores it. On Wayland the text
 of a key goes through the compose table of the locale, for dead keys without an input method.
 
+A `KeyEvent` names the key by its place (`key`), which is what games bind, and by its label in the
+user's layout (`label`), which is what shortcuts mean: Ctrl+Z is the key labelled Z on a German keyboard too.
+Keys of a layout without Latin letters keep the label of their place. A press in `MouseButtonEvent` counts
+its clicks: within the time and distance set in Windows, or 400 ms and 4 logical pixels on Wayland,
+which has no such setting.
+
 ### 5.2 Wayland (`text-input-unstable-v3`)
 
 `text-input-unstable-v3.xml` ships in every wayland-protocols release the build accepts (≥ 1.32);
@@ -363,13 +369,28 @@ the world, such as settings.
 
 - **Pointer**: hit test in reverse paint order; hover, press and release with capture. A `draggable` button reports
   its drags to the side once the pointer has moved 3 logical pixels, and then no click.
+  Buttons report double clicks after both clicks. A right click goes to the nearest node with
+  `contextMenu`.
+- **Drag and drop**: a button `carries` a kind of thing, and a node `accepts` one. The button reports
+  `CarryStart` and `DragEnd`, and between them the node under the pointer reports `Drop` with the id of the button.
+  The target has a ring; without one the pointer says that a drop does nothing. Escape gives up.
+- **Popups**: `openPopup()` shows a hidden child of the root above the rest. It stands below or beside an
+  anchor, at the pointer, or fills the window; it changes sides where it has no room, and closes with its anchor.
+  - *Menu*: a press beside it, Escape, the East button of a gamepad or a change of the window closes it.
+    The press does nothing more, unless it is on another button. Menus open above each other.
+  - *Dialog*: keeps the pointer and the keys from everything below it until it closes.
+  - *Hint*: takes no input.
+
+  Menus and dialogs hold the focus and give it back.
 - **Keyboard**: one focused node. Tab and Shift+Tab move in document order, and the arrow keys as the
   buttons of a gamepad do, once a node has the focus. Text fields consume
   text and IME events (§5) and, while focused, every key except Escape and F1–F12. Shift with a caret key or a
   drag of the pointer selects, Ctrl+A selects all, and what is typed replaces the selection. Ctrl+C, X and V copy,
   cut and paste; a password is never copied, and line ends become spaces. Ctrl+Z undoes, Ctrl+Y or
-  Ctrl+Shift+Z redoes, up to 100 steps; typing without a move of the caret is one step. These keys go by
-  their place on a US keyboard, as all key codes do.
+  Ctrl+Shift+Z redoes, up to 100 steps; typing without a move of the caret is one step. A double click selects
+  a word, a third click all.
+- **Shortcuts**: `addShortcut()` names a key by its label, with exactly its modifiers; AltGr is none, since it types.
+  A focused text field edits and types first, and open menus and dialogs hold shortcuts back.
 - **Window**: once a frame `UiTree::sync()` hands the window the text input state (§5.1), copied text, the wish to paste
   and the shape of the pointer: a text cursor over text fields, a horizontal arrow over draggable buttons. A paste
   whose field has lost the focus meanwhile is dropped.
@@ -492,7 +513,7 @@ a private headless compositor, never the live desktop.
 | G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences to a window whose frame loop feeds a `text_field`; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; commits stop once the text settles. The live Hyprland check is opt-in and was not run |
 | G-clip | mock compositor with `wl_data_device_manager` and `wp_cursor_shape_manager_v1`; the real clipboard and cursor under Wine | a copy larger than a pipe arrives whole; a reader that leaves does not end the process; broken text and an owner that never answers are dropped |
-| G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
+| G-ui | layout, hit testing, focus, popups, drag and drop, shortcuts, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
 | G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
 | G-budget | `renderer.gpu.perf`: 5,000 rounded quads that cover the frame once and 2,000 glyphs at 24 px, over a lit frame at 1440p, without validation | median GPU time of stages 7+8 ≤ 0.15 ms on RX 7900 XT (measured 0.099: 0.065 for stage 7, 0.034 for stage 8, which takes 0.021 without UI), inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling. Other GPUs report their time until they have a limit |
 | VLM | `ui_gallery_gpu_test.cpp` (opt-in): a settings screen and text specimens over the Mirror-0 room in English, Chinese, Arabic and Hebrew at content scale 1.5, in SDR and as false color of the HDR10 output | no visible artifacts. Passed 2026-12-22, after the first captures showed that boxes ignored the size of their content (§6.2) |

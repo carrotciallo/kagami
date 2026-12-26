@@ -32,6 +32,7 @@ namespace {
 
 constexpr wchar_t kWindowClass[] = L"KagamiWindow";
 constexpr double kBaseDpi = 96.0;
+constexpr std::uint64_t kNsPerMs = 1'000'000;
 CompositionStringReader compositionReader = &ImmGetCompositionStringW;
 
 std::optional<std::wstring> readComposition(HIMC context, DWORD index) {
@@ -55,8 +56,25 @@ HCURSOR systemCursor(CursorShape shape) {
         return LoadCursorW(nullptr, IDC_IBEAM);
     case CursorShape::ResizeHorizontal:
         return LoadCursorW(nullptr, IDC_SIZEWE);
+    case CursorShape::NotAllowed:
+        return LoadCursorW(nullptr, IDC_NO);
     }
     std::unreachable();
+}
+
+/// KeyEvent::label of a key and its virtual key code.
+KeyCode labelOf(KeyCode physical, WPARAM virtualKey) {
+    if (physical == KeyCode::Unknown || physical >= KeyCode::CapsLock) {
+        return physical;
+    }
+    // The letter keys have Latin codes on every layout; MAPVK_VK_TO_CHAR marks dead keys.
+    const bool letter = virtualKey >= 'A' && virtualKey <= 'Z';
+    const auto character =
+        letter ? static_cast<char32_t>(virtualKey)
+               : static_cast<char32_t>(
+                     MapVirtualKeyW(static_cast<UINT>(virtualKey), MAPVK_VK_TO_CHAR) & 0x7FFFFFFFU);
+    const KeyCode label = keyCodeFromLabel(character);
+    return label != KeyCode::Unknown ? label : physical;
 }
 
 /// Encodes one Unicode code point as UTF-8.
@@ -359,10 +377,11 @@ private:
                 scancode |= 0xE000U;
             }
             const KeyCode key = keyCodeFromSet1Scancode(scancode);
+            const KeyCode label = labelOf(key, wParam);
             if (repeat) {
-                push(KeyRepeatEvent{key});
+                push(KeyRepeatEvent{key, label});
             } else {
-                push(KeyEvent{key, scancode, pressed});
+                push(KeyEvent{key, scancode, pressed, label});
             }
             // Let Alt+F4 and other system keys keep their default behaviour.
             return std::nullopt;
@@ -579,7 +598,14 @@ private:
     /// Captures the mouse while any button is down: a drag that ends outside the window still
     /// brings its release. `wParam`: of the message, with the buttons that are down after it.
     void onMouseButton(MouseButton button, bool pressed, WPARAM wParam) {
-        push(MouseButtonEvent{button, pressed});
+        const DWORD at = GetMessagePos();
+        const std::uint8_t clicks =
+            pressed ? clicks_.press(button, static_cast<DWORD>(GetMessageTime()) * kNsPerMs,
+                                    GET_X_LPARAM(at), GET_Y_LPARAM(at),
+                                    {.intervalNs = GetDoubleClickTime() * kNsPerMs,
+                                     .distance = GetSystemMetrics(SM_CXDOUBLECLK) / 2.0})
+                    : std::uint8_t{1};
+        push(MouseButtonEvent{button, pressed, clicks});
         constexpr WORD kButtons = MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2;
         if (pressed) {
             SetCapture(hwnd_);
@@ -613,6 +639,7 @@ private:
     bool fullscreen_ = false;
     WINDOWPLACEMENT windowed_{}; ///< Valid while fullscreen.
     CursorShape cursorShape_ = CursorShape::Arrow;
+    ClickCounter clicks_;
     bool lockRequested_ = false;
     bool locked_ = false;
     bool imeActive_ = false;

@@ -123,12 +123,16 @@ struct KeyEvent {
     /// Platform scancode (evdev code on Linux, set-1 scancode with 0xE000 extension on Win32).
     std::uint32_t scancode = 0;
     bool pressed = false;
+    /// The key as the user's layout labels it: Z for the key labelled Z, wherever it is. The same
+    /// as `key` where the layout has no such label, as on a Cyrillic one.
+    KeyCode label = KeyCode::Unknown;
 };
 
 /// A key that is held down acts once more, at the rate the user set up. For text and navigation:
 /// a KeyEvent comes only when a key goes down or up. The TextEvent of the key repeats with it.
 struct KeyRepeatEvent {
     KeyCode key = KeyCode::Unknown;
+    KeyCode label = KeyCode::Unknown; ///< As in KeyEvent.
 };
 
 /// Text produced by the active layout and input method, UTF-8, at most 4 bytes per event.
@@ -176,6 +180,8 @@ struct MouseDeltaEvent {
 struct MouseButtonEvent {
     MouseButton button = MouseButton::Left;
     bool pressed = false;
+    /// Of a press: 2 for a double click, 3 for a triple click, and so on.
+    std::uint8_t clicks = 1;
 };
 
 /// Scroll in wheel notches (positive y = away from the user).
@@ -206,5 +212,8 @@ struct WindowEvent {
 
 /// Maps a PC set-1 scancode (0xE0xx for extended keys) to a KeyCode.
 [[nodiscard]] KeyCode keyCodeFromSet1Scancode(std::uint32_t scancode) noexcept;
+
+/// The key that types `character` without Shift on a US keyboard; Unknown if there is none.
+[[nodiscard]] KeyCode keyCodeFromLabel(char32_t character) noexcept;
 
 } // namespace kagami::platform

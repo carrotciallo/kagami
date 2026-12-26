@@ -74,6 +74,7 @@ Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
              std::span<const ui::FontId> chain, Language language)
     : scene_(&scene), language_(language), tree_(fonts, chain, (scene.size() * 3U) + 256U) {
     tree_.setPointerFocusRing(false);
+    tree_.addShortcut(platform::KeyCode::F4, {}, "toggle-full");
     const auto root = Kit(tree_).add({}, {.id = "root"});
     buildExposure(root);
     buildOutliner(root);
@@ -313,23 +314,14 @@ void Trial::setExposure(float offset) {
     tree_.setText(tree_.find("ev"), std::format("{:+.2f} EV", offset));
 }
 
-void Trial::openMenu(std::string_view id) {
-    if (!menu_.empty()) {
-        tree_.setShown(tree_.find(menu_ + "-menu"), false);
-    }
-    menu_ = id;
-    if (!menu_.empty()) {
-        tree_.setShown(tree_.find(menu_ + "-menu"), true);
-        moved_ = true;
-    }
-}
-
 void Trial::activate(std::string_view id) {
     if (id == "view" || id == "object") {
-        openMenu(menu_ == id ? "" : id);
+        tree_.openPopup(tree_.find(std::format("{}-menu", id)),
+                        {.anchor = tree_.find(id), .gap = 6});
         return;
     }
-    openMenu("");
+    tree_.closePopup(tree_.find("view-menu"));
+    tree_.closePopup(tree_.find("object-menu"));
     if (id == "full" || id == "toggle-full") {
         full_ = !full_;
         moved_ = true;
@@ -371,59 +363,12 @@ void Trial::activate(std::string_view id) {
     }
 }
 
-bool Trial::inside(UiNodeId id, std::string_view ancestor) const {
-    const UiNodeId wanted = tree_.find(ancestor);
-    while (id.isValid() && id != wanted) {
-        id = tree_.parent(id);
-    }
-    return id.isValid();
-}
-
 bool Trial::overPanel() const {
     const UiNodeId hovered = tree_.hovered();
     return hovered.isValid() && hovered != tree_.find("root");
 }
 
-bool Trial::shortcut(const platform::KeyEvent& key) {
-    using platform::KeyCode;
-    speed_.fine = key.key == KeyCode::LeftShift ? key.pressed : speed_.fine;
-    speed_.coarse = key.key == KeyCode::LeftControl ? key.pressed : speed_.coarse;
-    if (!key.pressed) {
-        return false;
-    }
-    if (key.key == KeyCode::F4) {
-        activate("toggle-full");
-        return true;
-    }
-    if (key.key != KeyCode::Escape) {
-        return false;
-    }
-    if (!menu_.empty()) {
-        openMenu("");
-        return true;
-    }
-    return std::ranges::any_of(fields_, [](NumberField& field) { return field.cancel(); });
-}
-
 bool Trial::route(const platform::WindowEventPayload& event) {
-    if (const auto* key = std::get_if<platform::KeyEvent>(&event);
-        key != nullptr && shortcut(*key)) {
-        dirty_ = true;
-        return true;
-    }
-    if (const auto* button = std::get_if<platform::MouseButtonEvent>(&event);
-        button != nullptr && button->pressed) {
-        const UiNodeId under = tree_.hovered();
-        if (!menu_.empty() && !inside(under, menu_ + "-menu") && !inside(under, "bar")) {
-            openMenu(""); // The click only closes the menu.
-            dirty_ = true;
-            return true;
-        }
-    }
-    if (std::holds_alternative<platform::FocusEvent>(event)) {
-        speed_ = {};
-        dirty_ = true;
-    }
     bool used = tree_.route(event);
     // Buttons and the wheel do not reach the camera through a panel; releases do, for a look that
     // started over the scene.
@@ -431,15 +376,19 @@ bool Trial::route(const platform::WindowEventPayload& event) {
     used = used || (((button != nullptr && button->pressed) ||
                      std::holds_alternative<platform::ScrollEvent>(event)) &&
                     overPanel());
-    dirty_ = dirty_ || used;
+    const auto* key = std::get_if<platform::KeyEvent>(&event);
+    if (!used && key != nullptr && key->pressed && key->key == platform::KeyCode::Escape) {
+        used = std::ranges::any_of(fields_, [](NumberField& field) { return field.cancel(); });
+    }
+    dirty_ = dirty_ || used || std::holds_alternative<platform::FocusEvent>(event);
     for (const auto& action : tree_.takeEvents()) {
         dirty_ = true;
         for (std::size_t i = 0; i < fields_.size(); ++i) {
-            if (fields_[i].handle(action, speed_)) {
+            if (fields_[i].handle(action)) {
                 changed(static_cast<Field>(i));
             }
         }
-        if (action.kind == ui::UiEventKind::Activate) {
+        if (action.kind == ui::UiEventKind::Activate || action.kind == ui::UiEventKind::Shortcut) {
             activate(action.id);
         } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "filter") {
             query_ = std::get<std::string>(action.value);

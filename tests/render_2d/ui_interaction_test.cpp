@@ -1,67 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Selection, dragging and transitions of the retained UI (docs/ui.md §6.3, §6.5).
-#include <kagami/render_2d/ui.hpp>
+#include "ui_fixture.hpp"
 
 #include <doctest/doctest.h>
 
 #include <array>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace ui = kagami::render_2d;
 namespace p = kagami::platform;
+using kagami::test::Fixture;
+using kagami::test::RecordingWindow;
 
 namespace {
 
 constexpr p::ResizeEvent kViewport{200, 120, 2.0};
-
-struct Fixture {
-    ui::FontLibrary fonts;
-    ui::UiTree tree{fonts, std::array{font()}, 12};
-    ui::UiNodeId root = tree.add({}, {.id = "root"}).value();
-
-    ui::FontId font() {
-        std::ifstream file(std::filesystem::path(KAGAMI_FONT_DIR) / "NotoSansSC-Regular.otf",
-                           std::ios::binary);
-        REQUIRE(file.good());
-        const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
-        return fonts.addFont(std::as_bytes(std::span(bytes))).value();
-    }
-    ui::UiNodeId add(ui::UiNodeDesc desc) { return tree.add(root, std::move(desc)).value(); }
-    bool press(p::KeyCode key) { return tree.route(p::KeyEvent{.key = key, .pressed = true}); }
-    void release(p::KeyCode key) { tree.route(p::KeyEvent{.key = key, .pressed = false}); }
-    void move(double x, double y) { tree.route(p::MouseMoveEvent{x, y}); }
-    void button(bool down) { tree.route(p::MouseButtonEvent{p::MouseButton::Left, down}); }
-    void type(const char* text) { tree.route(p::TextInputEvent{p::Commit{text}}); }
-    [[nodiscard]] std::string text(ui::UiNodeId id) const { return tree.describe(id)->text; }
-};
-
-/// Records what UiTree::sync() asks of it.
-class RecordingWindow final : public p::Window {
-public:
-    kagami::Result<void> pollEvents(std::vector<p::WindowEvent>& /*out*/) override { return {}; }
-    [[nodiscard]] p::Extent framebufferExtent() const override { return {}; }
-    [[nodiscard]] double contentScale() const override { return 1.0; }
-    [[nodiscard]] p::NativeWindowHandle nativeHandle() const override { return {}; }
-    [[nodiscard]] p::WindowBackend backend() const override { return p::WindowBackend::Auto; }
-    void setFullscreen(bool /*fullscreen*/) override {}
-    [[nodiscard]] bool fullscreen() const override { return false; }
-    void setTextInput(const p::TextInputState& state) override { textInput = state.enabled; }
-    void setClipboard(std::string text) override { clipboard = std::move(text); }
-    void requestPaste() override { ++pastes; }
-    void setCursor(p::CursorShape shape) override { cursor = shape; }
-    kagami::Result<void> setPointerLocked(bool /*locked*/) override { return {}; }
-    [[nodiscard]] bool pointerLocked() const override { return false; }
-
-    bool textInput = false;
-    std::string clipboard;
-    int pastes = 0;
-    p::CursorShape cursor = p::CursorShape::Arrow;
-};
 
 } // namespace
 

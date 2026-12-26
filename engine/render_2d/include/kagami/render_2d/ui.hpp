@@ -94,7 +94,11 @@ struct UiNodeDesc {
     float iconSize = kUiIconGrid;
     /// Seconds in which hover, press and a toggle change and the node appears; see advance().
     float transition = 0.0F;
-    bool draggable = false; ///< Of a button: the pointer drags it (UiEventKind::Drag).
+    /// Of a button: what the pointer can carry from it onto a node that accepts the same.
+    std::string carries;
+    std::string accepts;
+    bool draggable = false;   ///< Of a button: the pointer drags it (UiEventKind::Drag).
+    bool contextMenu = false; ///< The right button reports UiEventKind::ContextMenu.
     bool shown =
         true; ///< Otherwise it takes no space, no input and draws nothing. Not of the root.
 };
@@ -104,8 +108,14 @@ enum class UiEventKind : std::uint8_t {
     ValueChanged,
     FocusChanged,
     Submit,
-    Drag,   ///< The value is the way to the right since the last event, in logical pixels.
-    DragEnd ///< Comes in place of Activate.
+    Drag,        ///< The value is the way to the right since the last event, in logical pixels.
+    DragEnd,     ///< Comes in place of Activate. Also ends a carry, dropped or not.
+    DoubleClick, ///< Of a button; after the second Activate.
+    ContextMenu,
+    CarryStart, ///< The pointer has picked up what the button carries.
+    Drop,       ///< Onto this node; the value is the id of the button that was carried.
+    Closed,     ///< A popup, but not by setShown() or remove().
+    Shortcut    ///< The id is the one given to addShortcut().
 };
 using UiValue = std::variant<std::monostate, bool, float, std::string>;
 
@@ -113,6 +123,31 @@ struct UiEvent {
     UiEventKind kind{};
     std::string id;
     UiValue value;
+};
+
+enum class UiPopupKind : std::uint8_t {
+    Menu,   ///< A press beside it or Escape closes it.
+    Dialog, ///< Keeps all input from the rest; Escape closes it.
+    Hint    ///< Takes no input.
+};
+enum class UiPlacement : std::uint8_t {
+    Below,   ///< At least as wide as the anchor, and above it if there is no room.
+    Beside,  ///< At the right of the anchor, or else at its left.
+    Pointer, ///< Where the pointer was when it opened; a hint follows the pointer.
+    Window   ///< All of the window. The node centers its content and darkens the rest.
+};
+struct UiPopup {
+    UiPopupKind kind = UiPopupKind::Menu;
+    UiPlacement placement = UiPlacement::Below;
+    UiNodeId anchor;  ///< Of Below and Beside.
+    float gap = 2.0F; ///< Logical pixels between the anchor or the pointer and the popup.
+};
+
+struct UiModifiers {
+    bool control = false;
+    bool shift = false;
+    bool alt = false;
+    friend bool operator==(const UiModifiers&, const UiModifiers&) = default;
 };
 
 class UiTree {
@@ -159,6 +194,10 @@ public:
     [[nodiscard]] UiNodeId focused() const;
     [[nodiscard]] UiNodeId hovered() const;
     [[nodiscard]] UiNodeId captured() const;
+    /// AltGr is none of them.
+    [[nodiscard]] UiModifiers modifiers() const;
+    /// What a drop of the carried button would go onto.
+    [[nodiscard]] UiNodeId dropTarget() const;
     /// Without it, only the keyboard and the gamepad show the ring of the focus, and a text field
     /// shows its focus by the color of its border.
     void setPointerFocusRing(bool shown);
@@ -170,6 +209,16 @@ public:
     /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image the
     /// batcher does not have shows as magenta.
     void draw(QuadBatcher& batcher) const;
+
+    /// Shows a hidden child of the root above everything opened before; its style places it no
+    /// more. Menus and dialogs take the focus, and give it back when they close. False for another
+    /// node or one that is open. layout() puts it into place.
+    bool openPopup(UiNodeId id, const UiPopup& popup);
+    /// With everything opened after it, unless it is a hint. False if it is not open.
+    bool closePopup(UiNodeId id);
+    /// Reports UiEventKind::Shortcut for `key`, as labelled on the user's keyboard. A focused text
+    /// field takes what it types and edits with first, and popups hold shortcuts back.
+    void addShortcut(platform::KeyCode key, UiModifiers modifiers, std::string id);
 
     /// True if gameplay must not receive this event. Gamepad commands are press edges.
     bool route(const platform::WindowEventPayload& event);

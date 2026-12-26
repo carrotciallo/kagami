@@ -428,7 +428,7 @@ void UiTree::draw(QuadBatcher& batcher) const {
         painter.border(rect, look.radius,
                        focused && !ring && node->field ? look.accent : look.border,
                        look.borderWidth);
-        if (ring) {
+        if (ring || id == impl_->target) {
             painter.border(grown(rect, painter.pixels(2.0F)), look.radius + 2.0F, look.accent,
                            2.0F);
         }
