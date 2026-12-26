@@ -546,6 +546,77 @@ TEST_CASE("M6 translucency composite: glass and an alpha-blended panel against t
     CHECK(particleFlip <= 0.10); // ...within the D-c bound.
 }
 
+TEST_CASE("#452: translucent history survives removing an earlier entity") {
+    const RendererFixture f;
+    const renderer::MeshId sphere = f.addMesh(makeSphere(16, 24));
+    const renderer::MaterialId dummyMat =
+        f.addMaterial({.baseColorFactor = {0.2F, 0.2F, 0.2F, 1.0F},
+                       .metallic = 0.0F,
+                       .roughness = 0.6F,
+                       .ior = 1.5F,
+                       .transmission = 1.0F,
+                       .thickness = 1.0F});
+    const renderer::MaterialId glassMat =
+        f.addMaterial({.baseColorFactor = {0.95F, 0.95F, 0.95F, 1.0F},
+                       .metallic = 0.0F,
+                       .roughness = 0.25F,
+                       .ior = 1.5F,
+                       .transmission = 1.0F,
+                       .thickness = 1.0F});
+    const renderer::Placement dummyPose = placeAt({80.0, 0.0, 0.0}, {0.5F, 0.5F, 0.5F});
+    const renderer::Placement glassPose = placeAt({0.0, 0.0, 0.0}, {0.5F, 0.5F, 0.5F});
+    const renderer::InstanceDesc dummy{.mesh = sphere,
+                                       .material = dummyMat,
+                                       .entity = 1,
+                                       .current = dummyPose,
+                                       .previous = dummyPose};
+    const renderer::InstanceDesc glass{.mesh = sphere,
+                                       .material = glassMat,
+                                       .entity = 2,
+                                       .current = glassPose,
+                                       .previous = glassPose};
+    const std::array both{dummy, glass};
+    const std::array onlyGlass{glass};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 2.5});
+    renderer::FrameDesc frame{
+        .camera = camera,
+        .previousCamera = camera,
+        .instances = both,
+        .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
+        .accumulation = Accumulation::Temporal,
+        .upscaling = renderer::Taau{},
+    };
+    const renderer::FrameTarget baseTarget{.extent = {128, 128},
+                                           .readbacks = renderer::Readback::None};
+    const renderer::FrameTarget readTarget{.extent = {128, 128}, .readbacks = Readback::Radiance};
+    renderer::FrameReadback before;
+    for (std::uint32_t i = 0; i < 16; ++i) {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        frame.frameIndex = i;
+        frame.resetHistory = i == 0;
+        unwrap(f.renderer->renderFrame(frame, i == 15 ? readTarget : baseTarget), "renderFrame");
+        if (i == 15) {
+            before = value(f.renderer->readback(), "readback");
+        }
+    }
+    // Remove the earlier entity without resetting history; glass shifts from instance 1 to 0.
+    frame.instances = onlyGlass;
+    frame.frameIndex = 16;
+    frame.resetHistory = false;
+    unwrap(f.device->beginFrame(), "beginFrame");
+    unwrap(f.renderer->renderFrame(frame, readTarget), "renderFrame");
+    const renderer::FrameReadback after = value(f.renderer->readback(), "readback");
+    const std::size_t center = (std::size_t{64} * 128) + 64;
+    const double beforeLuma = (before.radiance[center * 4] + before.radiance[(center * 4) + 1] +
+                               before.radiance[(center * 4) + 2]) /
+                              3.0;
+    const double afterLuma = (after.radiance[center * 4] + after.radiance[(center * 4) + 1] +
+                              after.radiance[(center * 4) + 2]) /
+                             3.0;
+    CHECK(beforeLuma > 0.1);
+    CHECK(std::abs(afterLuma - beforeLuma) / beforeLuma < 0.15);
+}
+
 TEST_CASE("M6 particles: the opaque history behind particles equals the history without them") {
     const RendererFixture f;
     const renderer::MeshId quad = f.addMesh(makeQuad());
