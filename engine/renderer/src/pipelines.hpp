@@ -107,7 +107,11 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 86> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 88> all() const {
+        // 4 slots are LightingPipelines::giTrace{,Sparse}Glass on base/extended (used only on
+        // Impl::lighting, aliased from pipelines.giTrace{,Sparse}Glass).
+        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * (88 + 4),
+                      "update Pipelines::all() when adding or removing a pipeline");
         return {visbuffer,
                 visbufferMasked,
                 skin,
@@ -193,7 +197,9 @@ struct Pipelines {
                 fsr3.shading,
                 fsr3.reactivity,
                 fsr3.instability,
-                fsr3.accumulate};
+                fsr3.accumulate,
+                vendorInputs,
+                vendorOutput};
     }
 };
 

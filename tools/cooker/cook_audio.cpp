@@ -99,7 +99,9 @@ struct Samples {
 [[nodiscard]] audio::PcmSamples encodePcm(const Samples& in) {
     audio::PcmSamples samples(in.interleaved.size());
     std::ranges::transform(in.interleaved, samples.begin(), [](float s) {
-        return static_cast<std::int16_t>(std::clamp(std::lround(s * 32768.0F), -32768L, 32767L));
+        const float clamped = std::clamp(s, -1.0F, 1.0F);
+        return static_cast<std::int16_t>(
+            std::clamp(std::lround(clamped * 32768.0F), -32768L, 32767L));
     });
     return samples;
 }

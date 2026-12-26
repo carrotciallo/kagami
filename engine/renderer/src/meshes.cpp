@@ -403,7 +403,9 @@ Result<void> Renderer::enableMeshEmission(MeshId id, std::span<const gpu::MeshVe
     if (mesh->emitterWeights || !mesh->positions.empty()) {
         return {};
     }
-    const auto vertexBytes = mesh->sections.at(indexOf(MeshSection::Vertices)).coarse;
+    const auto vertexBytes = mesh->skin
+                                 ? std::uint64_t{mesh->skin->vertexCount} * sizeof(gpu::MeshVertex)
+                                 : mesh->sections.at(indexOf(MeshSection::Vertices)).coarse;
     if (vertices.size_bytes() != vertexBytes ||
         indices.size() != mesh->triangleCount * std::size_t{3} ||
         !indicesBelow(indices, vertices.size())) {
