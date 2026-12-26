@@ -37,16 +37,25 @@ struct OutlineBuilder {
         pen = msdfgen::Point2(x, y);
     }
     void lineTo(float x, float y) {
+        if (contour == nullptr) {
+            return;
+        }
         const msdfgen::Point2 to(x, y);
         contour->addEdge(msdfgen::EdgeHolder(pen, to));
         pen = to;
     }
     void quadraticTo(float cx, float cy, float x, float y) {
+        if (contour == nullptr) {
+            return;
+        }
         const msdfgen::Point2 to(x, y);
         contour->addEdge(msdfgen::EdgeHolder(pen, msdfgen::Point2(cx, cy), to));
         pen = to;
     }
     void cubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) {
+        if (contour == nullptr) {
+            return;
+        }
         const msdfgen::Point2 to(x, y);
         contour->addEdge(
             msdfgen::EdgeHolder(pen, msdfgen::Point2(c1x, c1y), msdfgen::Point2(c2x, c2y), to));
@@ -293,14 +302,16 @@ GlyphAtlas::~GlyphAtlas() {
 void GlyphAtlas::beginFrame() {
     ++impl_->frame;
     std::size_t bytes = 0;
-    bool room = true;
     std::erase_if(impl_->generations, [&](const std::unique_ptr<Generation>& generation) {
-        if (!room || bytes >= kUploadBudgetBytes || !generation->counter.isDone()) {
+        if (bytes >= kUploadBudgetBytes || !generation->counter.isDone()) {
             return false;
         }
-        bytes += generation->image.rgba.size();
-        room = impl_->pack(*generation);
-        return room;
+        const std::size_t size = generation->image.rgba.size();
+        if (!impl_->pack(*generation)) {
+            return false;
+        }
+        bytes += size;
+        return true;
     });
 }
 
