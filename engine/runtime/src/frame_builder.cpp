@@ -239,8 +239,8 @@ Result<void> FrameBuilder::addDecal(Entity entity, const Decal& decal,
 
 renderer::Placement FrameBuilder::previousOf(const Rendered& current) const {
     const auto it = std::ranges::lower_bound(rendered_, current.entity, {}, &Rendered::entity);
-    const bool moved =
-        it != rendered_.end() && it->entity == current.entity && it->teleports == current.teleports;
+    const bool moved = it != rendered_.end() && it->entity == current.entity &&
+                       (continuous_ || it->teleports == current.teleports);
     return moved ? it->placement : current.placement;
 }
 
@@ -498,7 +498,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     std::swap(rendered_, next_);
 
     const renderer::CameraDesc camera = cameraOf(world.renderCamera());
-    const bool reset = revision_ != world.revision();
+    const bool continuous = std::exchange(continuous_, false) && revision_.has_value();
+    const bool reset = !continuous && revision_ != world.revision();
     const std::uint32_t cuts = world.registry().resource<CameraView>().cuts;
     const bool cut = std::exchange(viewCuts_, cuts) != cuts;
     revision_ = world.revision();
