@@ -1,6 +1,6 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: active · Last updated: 2026-12-23 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
+Status: active · Last updated: 2026-12-26 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
@@ -38,12 +38,13 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 10b | Shipping Export, Save/Settings & Compliance | 5a, 6, 7b, 8, 9a, 9b, 9c, 10a | Standalone Windows & Linux packaging, Release stripping, notices/credits, save/settings & pipeline warmup |
 | 10c | Lighting & Denoising in Motion | 7a, 9a, 9c | Clean direct and sky light, shadows that follow moving characters, cost of direct lighting and denoising |
 | 11 | Showcase Game | 0–10c | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
+| 12 | Editor | 5a, 6, 7a, 8, 9a, 9b, 9c, 10b, 10c | Making a game without hand-written JSON: undo, stable scene files, prefabs, play mode, agents and people in one project |
 | T2 | Tier 2 GPU Simulation (optional) | 5b, 7b | AVBD / MLS-MPM, benchmark-gated |
 | R | Research Tracks (continuous) | — | Charter §23 items, never blocking |
 
 Pure 2D, HD-2D and Box2D are deferred to engine v2 (see *Engine v2 — Pure 2D, HD-2D & Box2D* below) and are not part of Phases 0–11.
 
-Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. One exception: the stages of 10b start before 10a (see there). Phase 11 closes after all earlier numbered phases (`0–10c`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9).
+Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. One exception: the stages of 10b start before 10a (see there). Phase 11 closes after all earlier numbered phases (`0–10c`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9). Phase 12 may overlap Phase 11 and is no condition of it.
 
 ---
 
@@ -537,6 +538,36 @@ A prototype samples every directional light and the sky once per frame, adds the
 - Exported via Phase 10b into standalone Windows and Linux release packages and verified running end to end on both platforms outside the source tree and dev toolchain.
 - A recorded deterministic replay playthrough exercises the game end to end, passing zero-warning builds, sanitizers, both Vulkan validation passes (zero messages), the target real-time frame budget, and the **8 GB GPU memory baseline** (enforced via VMA budget).
 - Confirmed genuinely fun and playable through human playtesting, together with consolidated human visual and physical HDR display sign-off (manual review gate).
+
+---
+
+## Phase 12 — Editor
+
+**Goal**: One person makes a small game with Kagami, from an empty project to a package that runs on another machine, without writing JSON by hand. The owner asked for a complete editor on 2026-12-26; the design is [RFC 0006](./rfc/0006-editor.md). It lives in `apps/editor/`, uses the cooker, the exporter and the MCP tools that exist, and is left out of shipping builds.
+
+**Status**: planned. The owner decided on 2026-12-26 that the editor uses the engine's own UI (RFC 0006 §5) and chose the visual direction (§6). Next: ED0a.
+
+**Stages** (RFC 0006 §4)
+- **ED0a — Trial of the look**: outliner, inspector and menu from the engine's own UI over Mirror-0. The owner judges look and feel before the rest is built.
+- **ED0b — Components**: a modern component library on `render_2d` with popups, text selection, clipboard, tree, table and docking; the debug panel of Mirror-0 moves to it, and Dear ImGui leaves the repository.
+- **ED0c — Shell**: the scene in a part of the window, history kept while objects are dragged, file drop, docked panels, theme.
+- **ED1 — Scene editing**: documents with undo and byte-stable saving, outliner, inspector from the schema, gizmos, recovery after a crash.
+- **ED2 — Assets**: full view with floating tools, browser, import, background cooking, scene reload, thumbnails.
+- **ED3 — Play and diagnostics**: a generic game host, play controls, console, profiler, physics and navigation overlays. From here on the showcase game can use the editor.
+- **ED4 — Prefabs and groups**: instances with overrides.
+- **ED5 — Look**: material assets, light and sky, exposure tools, comparison with the reference path tracer.
+- **ED6 — Specialized editors**: sequences, animation graphs, UI documents, sound cues and music.
+- **ED7 — Agents, packages, close**: MCP in the running editor with a shared history, packages, templates, user guide.
+
+**Exit criteria**
+- Both diorama levels and one cabinet of the showcase game are rebuilt in the editor from their models, sounds and scripts, and packaged for Linux and Windows from it.
+- Random edit sequences, undone completely, restore the document bit for bit. Opening and saving any scene of the repository changes no byte.
+- The diorama played in the editor gives the state hashes of its recorded playthrough, and Stop leaves the document unchanged.
+- While an object is dragged, the image meets the limits of gate D-d ([rendering.md](./rendering.md) §6.3). A game without the editor costs no more GPU time than before.
+- Zero validation messages, sanitizers clean, and gate G-strip finds nothing of the editor in shipping builds.
+- The owner makes a level with it and accepts it (manual review gate).
+
+**Dependencies**: none added; Dear ImGui is removed in ED0b. A monospaced font (OFL-1.1) and the icons need an approved source or are drawn for the editor.
 
 ---
 
