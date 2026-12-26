@@ -91,6 +91,7 @@ struct Pipelines {
     rhi::PipelineHandle aerialPerspective;
     rhi::PipelineHandle fogTiles;
     rhi::PipelineHandle fogInject;
+    rhi::PipelineHandle fogCells;
     rhi::PipelineHandle fogIntegrate;
     rhi::PipelineHandle bloomDown;
     rhi::PipelineHandle bloomUp;
@@ -107,7 +108,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 86> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 87> all() const {
         return {visbuffer,
                 visbufferMasked,
                 skin,
@@ -170,6 +171,7 @@ struct Pipelines {
                 aerialPerspective,
                 fogTiles,
                 fogInject,
+                fogCells,
                 fogIntegrate,
                 bloomDown,
                 bloomUp,

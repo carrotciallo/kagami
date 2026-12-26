@@ -58,6 +58,7 @@ static const uint kRandomTranslucentBlend = 16u;
 static const uint kRandomDenoisePreBlur = 17u;
 static const uint kRandomGiUpsample = 18u;
 static const uint kRandomToonTemporal = 19u;
+static const uint kRandomFogCells = 20u;
 
 struct OcclusionParams
 {

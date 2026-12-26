@@ -100,6 +100,7 @@ enum class RandomStream : std::uint32_t {
     DenoisePreBlur = 17,
     GiUpsample = 18,
     ToonTemporal = 19,
+    FogCells = 20,
 };
 
 /// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.
@@ -1292,7 +1293,7 @@ static_assert(sizeof(AcousticsParams) <= kPushConstantSize);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 20> kRandomStreamValues{{
+inline constexpr std::array<reflect::EnumValue, 21> kRandomStreamValues{{
     {.name = "Acoustics", .value = 0},
     {.name = "DiCandidates", .value = 1},
     {.name = "Reference", .value = 2},
@@ -1313,6 +1314,7 @@ inline constexpr std::array<reflect::EnumValue, 20> kRandomStreamValues{{
     {.name = "DenoisePreBlur", .value = 17},
     {.name = "GiUpsample", .value = 18},
     {.name = "ToonTemporal", .value = 19},
+    {.name = "FogCells", .value = 20},
 }};
 inline constexpr reflect::EnumInfo kRandomStreamEnum{.name = "RandomStream", .values = kRandomStreamValues};
 

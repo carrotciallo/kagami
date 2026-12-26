@@ -9,6 +9,7 @@ import "kagami/shader_lib/bindless.slang";
 import "common/color.slang";
 import "common/geometry.slang";
 import "common/radiance_cache.slang";
+import "common/random.slang";
 import "common/sampling.slang";
 
 static const float kNoScatter = 3.0e38;
@@ -186,10 +187,33 @@ float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, floa
     return l > 0.0 ? camera * ((fogRestToward(g, indirect, u) + fogNeeToward(g, nee, u)) / l) : float3(0.0);
 }
 
-// The light (nits) that leaves the radiance cache's fog cell at `q` back along a ray of direction
-// `u`, by the lobe of fogRestToward; false without a cell.
-bool fogCellToward(FrameConstants* frame, float3 q, float3 u, out float3 radiance)
+// Asks fogCellsMain to train the fog cell at `q`. The first request in a slot keeps it. The fog's own
+// rays (`fogRay`) have one half of the slots: they run while fogCellsMain empties them, and would
+// otherwise fill them all before the rays that light surfaces.
+void requestFogCell(FrameConstants* frame, float3 q, bool fogRay)
 {
+    uint3 bits = asuint(q);
+    uint slot = pcgHash(bits.x ^ pcgHash(bits.y ^ pcgHash(bits.z))) & (kFogRequests / 2 - 1);
+    slot += fogRay ? kFogRequests / 2 : 0;
+    if (frame.fogRequests[slot].stamp != 0)
+    {
+        return;
+    }
+    uint previous;
+    InterlockedCompareExchange(frame.fogRequests[slot].stamp, 0u, kFogRequestBusy, previous);
+    if (previous == 0)
+    {
+        frame.fogRequests[slot].position = q;
+        DeviceMemoryBarrier(); // fogCellsMain may read the slot already.
+        InterlockedExchange(frame.fogRequests[slot].stamp, frame.frameIndex + 1, previous);
+    }
+}
+
+// The light (nits) that leaves the radiance cache's fog cell at `q` back along a ray of direction
+// `u`, by the lobe of fogRestToward; false without a cell. Requests a sample for the cell.
+bool fogCellToward(FrameConstants* frame, float3 q, float3 u, bool fogRay, out float3 radiance)
+{
+    requestFogCell(frame, q, fogRay);
     float4 bands;
     if (!cacheFogLookup(frame, q, radiance, bands))
     {
@@ -213,7 +237,7 @@ bool insideFroxels(FrameConstants* frame, float3 q)
 float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float exposure, float3 q, float3 u)
 {
     float3 cell;
-    if (!insideFroxels(frame, q) && fogCellToward(frame, q, u, cell))
+    if (!insideFroxels(frame, q) && fogCellToward(frame, q, u, false, cell))
     {
         return cell;
     }

@@ -372,8 +372,8 @@ paths) takes one selection sample. With the fixed probabilities a quarter of the
 does not reach the room. `common/light_mix.slang` keeps, per world cell, the mean light each group
 (directional, sky, finite) sent the cell's surfaces, shadows included:
 - **Cells**: the radiance cache's key (§5.1) two levels coarser, 2²⁰ of them, hashed without a
-  fingerprint. Each is one `uint`, a 10-bit log2 value per group (4 MiB, at the end of the cache's
-  buffer, cleared with it).
+  fingerprint. Each is one `uint`, a 10-bit log2 value per group (4 MiB, after the slots in the
+  cache's buffer, cleared with it).
 - **Selection**: 75 % in proportion to the means and 25 % by the frame-wide probabilities, so that a
   door that opens is noticed. Until every group present has a sample the frame-wide ones apply.
 - **Bias**: none. The sample divides by the probability it was drawn with, and the MIS weight of an
@@ -735,10 +735,32 @@ sky pixels already include it.
   | 1.29 (+0.26) | 1.53 (+0.40) | 1.31 (+0.12) | 0.92 (+0.17) | 0.82 (−0.07) | 1.05 (+0.04) |
 
   Large cells leak sunlit air through the walls, small ones are often empty, and without band 1 the
-  sun's forward scattering is lost. `fog_inject` costs 0.96 → 1.26 ms there and `gi_trace` 2.00 →
-  2.16 ms; frames without fog cost the same as before. Following the ray in every pass that reads the
-  fog, without cells, gave the same light but took `gi_trace` from 2.6 to 7.4 ms on A4, even
-  without fog.
+  sun's forward scattering is lost.
+- **Cells on request (2026-12-26)**: a cell was trained only by the fog rays that happened to pass
+  through it, which in a room are few and unevenly spread. After a cut in the fog gallery to a view
+  with the sunlit air at its back, lookups found no cells and read the volume's bright edge for
+  hundreds of frames (#308). Now each lookup leaves its point in one of 65536 slots (1 MiB, at the end of
+  the cache's buffer), chosen by a hash of the point. A second dispatch of `fog_inject` takes one
+  NEE sample and one uniform indirect ray at each and deposits them. A cell with 32 samples no
+  longer takes those of the rays that pass through. The fog's own rays have half of the slots for
+  themselves: the dispatches run at the same time, so slots shared with other passes would make the
+  result depend on their order. NVIDIA L4 at 1440p output, mean SDR error of the fog gallery turned
+  2 rad left after a cut (mean of 4 seeds):
+
+  | frame | 4 | 16 | 64 | 120 | 300 | 1000 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | rays passing by | +1.90 | +6.13 | +6.50 | +4.65 | +1.67 | +0.98 |
+  | requests | +0.75 | +1.23 | +0.60 | +0.51 | +0.82 | +1.02 |
+
+  In the gallery's own view the RMSE at frame 1000 went from 0.92 (+0.33) to 0.78 (0.00), and the
+  densest closed room (0.3 / 1.0) from 0.959 to 0.950 at frame 768. `fog_inject` costs 0.26 ms more
+  (2.54 → 2.80 ms and 3.25 → 3.51 ms), nothing without fog. Rejected: 16384 requests (0.05 ms, but
+  slower to converge); taking only requests from 8 samples on (+1.4 at frame 1000); 0.1 m cells
+  (−3.8); larger cells beyond 8 m (+0.3); a second cell for the NEE light (darker, four lookups).
+- **Cost of the cells** (before requests): `fog_inject` 0.96 → 1.26 ms in the fog gallery and
+  `gi_trace` 2.00 → 2.16 ms; frames without fog cost the same as before. Following the ray in every
+  pass that reads the fog, without cells, gave the same light but took `gi_trace` from 2.6 to 7.4 ms
+  on A4, even without fog.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
   adds the previous frame's froxel source along it, so the cache, and through it the fog's own
   indirect rays and every secondary GI bounce, holds the light that sunlit fog throws onto
@@ -1030,7 +1052,7 @@ only further bounces from the cache.
   - a sample count (u16);
   - the last-used frame (u32).
 - That is 16 B per slot, plus padding to 24 B, for 48 MiB in total. The learned
-  light mix (§4.1) adds 4 MiB.
+  light mix (§4.1) adds 4 MiB and the requests of the fog cells (§4.5) 1 MiB.
 - The slot index comes from a second, independent hash, with linear probing over a window of 8.
 - Lookups always scan the full window, so evicted slots never break a probe chain.
 
@@ -1075,7 +1097,8 @@ only further bounces from the cache.
   whole continuation anyway, so it deposits the estimate for that cell. It runs after `cache_resolve`,
   so the next frame folds it in, and that frame's training deposits use the same, previous exposure
   (`CacheUpdateParams::stagingExposure`). Scenes with fog skip these deposits: GI paths past the first hit do not
-  carry the fog that training paths do. There `fog_inject` adds the fog cells' samples (§4.5).
+  carry the fog that training paths do. There `fog_inject` adds the fog cells' samples, at the points
+  that lookups requested (§4.5).
 - **Replacement**: a deposit whose probe window is full takes the window's least recently used slot
   if nothing used it for 2 frames. On Stress-7b's `walk` the camera meets new cells faster than the
   64-frame eviction frees them; the windows stayed full, and hits in the new cells had to continue their paths.

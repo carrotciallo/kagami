@@ -332,6 +332,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"hiz", "hizTopMain", &pipelines.hizTop},
         ComputeEntry{"froxel_fog", "fogTilesMain", &pipelines.fogTiles},
         ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
+        ComputeEntry{"froxel_fog", "fogCellsMain", &pipelines.fogCells},
         ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},
     };
     for (const ComputeEntry& e : entries) {
