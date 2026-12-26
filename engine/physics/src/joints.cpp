@@ -123,6 +123,9 @@ void setMotor(const Joint& joint) {
 
 /// Whether the motor of `joint` has work to do.
 [[nodiscard]] bool driven(const Joint& joint) {
+    if (joint.desc.kind != JointKind::Hinge && joint.desc.kind != JointKind::Slider) {
+        return false;
+    }
     switch (joint.desc.motor) {
     case JointMotor::Off:
         return false;
@@ -303,6 +306,9 @@ bool World::Impl::readJoints(BinaryReader& in) const {
 
 void World::setJoint(JointId id, const JointDesc& desc) {
     KAGAMI_ASSERT(id.isValid(), "invalid joint id");
+    KAGAMI_ASSERT((desc.kind == JointKind::Hinge || desc.kind == JointKind::Slider) ||
+                      desc.motor == JointMotor::Off,
+                  "only hinge and slider joints take a motor");
     Impl& w = *impl_;
     const auto joint = w.findJoint(id);
     if (joint == w.joints.end()) {

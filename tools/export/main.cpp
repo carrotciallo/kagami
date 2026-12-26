@@ -41,6 +41,10 @@ int main(int argc, char** argv) {
         {"--game", ""},           {"--platform", ""}, {"--program", ""}, {"--assets", ""},
         {"--shaders", ""},        {"--hrtf", ""},     {"--license", ""}, {"--notices", ""},
         {"--asset-licenses", ""}, {"--out", ""},      {"--vendor", ""}};
+    if (args.size() % 2 == 0) {
+        logError("{}", kUsage);
+        return 2;
+    }
     for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
         const auto option = options.find(args[i]);
         if (option == options.end()) {

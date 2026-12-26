@@ -495,6 +495,9 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
         return r;
     }
     // A declared pass does not write anything when the frame fails before submission.
+    if (ids.textureFeedback.isValid()) {
+        streaming.feedbackWritten.at(slotIndex) = true;
+    }
     if (ids.exposureHistogram.isValid()) {
         autoExposure.written[slotIndex] = autoExposure.generation;
     }

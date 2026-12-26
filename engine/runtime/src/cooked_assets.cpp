@@ -496,8 +496,9 @@ Result<CookedLightProfile> readCookedLightProfile(std::span<const std::byte> byt
     cooked::LightProfileHeader header;
     cooked::read(in, header);
     const std::span<const std::byte> texels = in.bytes(kLightProfileBytes);
-    if (!in.ok() || in.remaining() != 0 || !(header.peakCandela > 0.0F) ||
-        !(header.solidAngle > 0.0F)) {
+    if (!in.ok() || in.remaining() != 0 || !std::isfinite(header.peakCandela) ||
+        header.peakCandela <= 0.0F || !std::isfinite(header.solidAngle) ||
+        header.solidAngle <= 0.0F) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kies");
     }
     return CookedLightProfile{.peakCandela = header.peakCandela,

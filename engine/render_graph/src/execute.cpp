@@ -107,6 +107,9 @@ bool RenderGraph::Impl::cacheMatches(const SlotCache& slot) const {
 }
 
 Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
+    if (plan.transients.empty()) {
+        return {};
+    }
     if (!cacheMatches(slot)) {
         const auto fits = [&](const SlotCache& s) {
             return s.size >= plan.blockBytes && s.memoryTypeBits == plan.memoryTypeBits;
