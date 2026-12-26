@@ -282,7 +282,10 @@ Services Framework. Input methods, the emoji panel and dictation edit it directl
   composition → Commit, and the composition → Preedit with the selection as its cursor. An input method
   that makes the first part of a composition final therefore gives a Commit and a shorter Preedit.
 - The document belongs to the window only while a field is active that is no password. Turning text
-  input off drops an unfinished composition and reports an empty Preedit.
+  input off drops an unfinished composition and reports an empty Preedit. The window then has an
+  empty document, which text services ignore: without any, the framework of a busy machine keeps
+  the old one focused (#459). For the same reason the window moves the focus of the framework itself
+  when it gets the keyboard focus.
 - Candidate windows go to the cursor rectangle, and follow it and the window. The application does
   its own layout, so every range of the text has that rectangle.
 - A key that an input method takes arrives as `VK_PROCESSKEY` and is no key press: the Enter that ends

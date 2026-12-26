@@ -39,6 +39,10 @@ public:
     /// Gives the document to the window, or takes it away and drops an unfinished composition.
     void setActive(bool active);
 
+    /// The window got the keyboard focus. The framework does not follow by itself if it had not yet
+    /// noticed that the focus was gone, as on a busy machine.
+    void focusGained();
+
     /// Where candidate windows go, in client pixels.
     void setCursorRect(const TextInputRect& rect);
 
@@ -55,8 +59,12 @@ private:
     HWND window_;
     bool comInitialized_ = false;
     bool activated_ = false;
+    bool active_ = false;
     Microsoft::WRL::ComPtr<ITfThreadMgr> manager_;
     Microsoft::WRL::ComPtr<ITfDocumentMgr> document_;
+    /// Without a context, so text services do nothing. Has the focus while the window takes no
+    /// text: a busy framework keeps `document_` focused if the window has no document at all.
+    Microsoft::WRL::ComPtr<ITfDocumentMgr> empty_;
     Microsoft::WRL::ComPtr<ITfContext> context_;
     Microsoft::WRL::ComPtr<TextStore> store_;
 };
