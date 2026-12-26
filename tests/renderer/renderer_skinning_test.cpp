@@ -308,8 +308,10 @@ TEST_CASE("9a G-ghost: a swinging limb, its shadow and its reflection leave no t
             },
             [&](std::uint32_t i, const renderer::FrameReadback& r) {
                 CHECK(nonFinite(r) == 0);
-                const auto k =
-                    static_cast<std::size_t>(std::ranges::find(kSamples, i) - kSamples.begin());
+                // Not find() - begin(): MSVC 19.51 takes them from two copies of a captured
+                // constexpr array.
+                const auto k = static_cast<std::size_t>(std::ranges::count_if(
+                    kSamples, [i](std::uint32_t sample) { return sample < i; }));
                 const auto& reference = references[motion == Motion::Held ? 0 : k];
                 worst = std::max(worst, meanFlip(displayBytes(reference), displayBytes(r),
                                                  kGateExtent.width, kGateExtent.height));

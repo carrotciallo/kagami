@@ -688,8 +688,10 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
                                                                : renderer::Readback::None;
             },
             [&](std::uint32_t i, const renderer::FrameReadback& r) {
-                const auto k = static_cast<std::size_t>(std::ranges::find(kDollySamples, i) -
-                                                        kDollySamples.begin());
+                // Not find() - begin(): MSVC 19.51 takes them from two copies of a captured
+                // constexpr array.
+                const auto k = static_cast<std::size_t>(std::ranges::count_if(
+                    kDollySamples, [i](std::uint32_t sample) { return sample < i; }));
                 worstDolly = std::max(worstDolly, flipOf(dolly[k], r));
             });
         MESSAGE("T " << c.name << " scale " << c.upscaling.renderScale << ": static FLIP "
