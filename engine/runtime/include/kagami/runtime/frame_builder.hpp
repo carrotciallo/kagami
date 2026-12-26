@@ -24,6 +24,8 @@
 
 namespace kagami::runtime {
 
+[[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera);
+
 class FrameBuilder {
 public:
     /// Uploads the rect-light proxy panel.

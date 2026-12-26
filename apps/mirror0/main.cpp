@@ -12,7 +12,7 @@
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
 //                  [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
-//                  [--sequence TRACK.json (--out DIR [--exr] | --benchmark)]
+//                  [--sequence TRACK (--out DIR [--exr] | --benchmark) [--animate]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -472,21 +472,17 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
     session.setViewPose(pose(frame), pose(frame == 0 ? 0 : frame - 1));
 }
 
-[[nodiscard]] Result<mirror0::Sequence> prepareSequence(const Options& options) {
+[[nodiscard]] Result<runtime::CameraTrack> prepareSequence(const Options& options) {
     if (options.sequence.empty()) {
-        return mirror0::Sequence{};
+        return runtime::CameraTrack{};
     }
-    auto sequence = mirror0::loadSequence(options.sequence, {.bloom = options.bloom,
-                                                             .flare = options.flare,
-                                                             .glare = options.glare,
-                                                             .vignette = options.vignette,
-                                                             .look = options.look});
-    if (sequence && !options.benchmark) {
+    auto track = mirror0::loadTrack(options.sequence, options.assets);
+    if (track && !options.benchmark) {
         if (auto prepared = mirror0::prepareSequenceOutput(options.sequenceOutput); !prepared) {
             return std::unexpected(prepared.error());
         }
     }
-    return sequence;
+    return track;
 }
 
 void hotReload(Viewer& v) {
@@ -553,9 +549,9 @@ void hotReload(Viewer& v) {
 }
 
 [[nodiscard]] Result<void> run(const Options& options) {
-    auto sequence = prepareSequence(options);
-    if (!sequence) {
-        return std::unexpected(sequence.error());
+    auto track = prepareSequence(options);
+    if (!track) {
+        return std::unexpected(track.error());
     }
     auto viewer = setUp(options);
     if (!viewer) {
@@ -581,8 +577,15 @@ void hotReload(Viewer& v) {
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
     if (!options.sequence.empty()) {
-        return mirror0::playSequence(*sequence, {.dir = options.sequenceOutput, .exr = options.exr},
-                                     session, *v.renderer, *v.device, options.upscaler);
+        return mirror0::playSequence(*track,
+                                     {.bloom = options.bloom,
+                                      .flare = options.flare,
+                                      .glare = options.glare,
+                                      .vignette = options.vignette,
+                                      .look = options.look},
+                                     {.dir = options.sequenceOutput, .exr = options.exr}, session,
+                                     *v.renderer, *v.device, options.upscaler,
+                                     options.animate ? &v.world : nullptr);
     }
     return runLoop(v, session, policy, options);
 }

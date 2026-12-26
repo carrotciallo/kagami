@@ -15,6 +15,7 @@
 #include <kagami/core/math.hpp>
 #include <kagami/platform/async_reader.hpp>
 #include <kagami/renderer/renderer.hpp>
+#include <kagami/runtime/camera_track.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
 #include <kagami/runtime/simulation_library.hpp>
@@ -136,6 +137,7 @@ public:
     [[nodiscard]] Result<std::shared_ptr<const audio::Sound>> loadSound(const Guid& guid) const;
     [[nodiscard]] Result<SoundCue> loadSoundCue(const Guid& guid) const;
     [[nodiscard]] Result<MusicPiece> loadMusic(const Guid& guid) const;
+    [[nodiscard]] Result<CameraTrack> loadCameraTrack(const Guid& guid) const;
     /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
     /// Makes what loadScene() would need resident, for as long as `budgetSeconds` and at least one

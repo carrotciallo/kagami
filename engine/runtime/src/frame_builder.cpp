@@ -75,20 +75,6 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     return desc;
 }
 
-[[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
-    return renderer::CameraDesc{.position = camera.position,
-                                .rotation = camera.rotation,
-                                .verticalFov = camera.verticalFov,
-                                .orthographicHeight = camera.orthographicHeight,
-                                .ev100 = camera.ev100,
-                                .focalLength = camera.focalLength,
-                                .fNumber = camera.fNumber,
-                                .focusDistance = camera.focusDistance,
-                                .shutterAngle = camera.shutterAngle,
-                                .bladeCount = camera.bladeCount,
-                                .tiltShift = {camera.tiltShift.x, camera.tiltShift.y}};
-}
-
 [[nodiscard]] std::uint32_t teleportsOf(const Registry& registry, Entity entity) {
     const auto* previous = registry.get<PreviousTransform>(entity);
     return previous != nullptr ? previous->teleports : 0;
@@ -156,6 +142,20 @@ void sweep(auto& materials, renderer::Renderer& renderer) {
 }
 
 } // namespace
+
+renderer::CameraDesc cameraOf(const Camera& camera) {
+    return renderer::CameraDesc{.position = camera.position,
+                                .rotation = camera.rotation,
+                                .verticalFov = camera.verticalFov,
+                                .orthographicHeight = camera.orthographicHeight,
+                                .ev100 = camera.ev100,
+                                .focalLength = camera.focalLength,
+                                .fNumber = camera.fNumber,
+                                .focusDistance = camera.focusDistance,
+                                .shutterAngle = camera.shutterAngle,
+                                .bladeCount = camera.bladeCount,
+                                .tiltShift = {camera.tiltShift.x, camera.tiltShift.y}};
+}
 
 Result<FrameBuilder> FrameBuilder::create(renderer::Renderer& renderer) {
     const MeshBuffers panel = makePanel();

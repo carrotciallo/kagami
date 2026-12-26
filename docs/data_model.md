@@ -232,6 +232,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
     [animation.md §3](./animation.md#3-cooked-data)).
   - `.kgraph`: an animation graph ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)).
   - `.kseq`: a sequence ([gameplay.md §7.2](./gameplay.md#72-sequences)). Its sounds are its dependencies.
+  - `.ktrack`: the camera track of a film, from a `*.track.json`
+    ([prototype.md](./prototype.md#deterministic-camera-sequence)).
   - `.kcue`, `.kmusic`: a sound cue and music ([gameplay.md §8](./gameplay.md#8-gameplay-audio-g4)).
     Their sounds are their dependencies.
   - `.font`, `.kfontset`: an OpenType or TrueType file as it is, and the fonts of a UI with their fallback

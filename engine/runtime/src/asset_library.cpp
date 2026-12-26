@@ -438,6 +438,11 @@ Result<MusicPiece> AssetLibrary::loadMusic(const Guid& guid) const {
     });
 }
 
+Result<CameraTrack> AssetLibrary::loadCameraTrack(const Guid& guid) const {
+    return read(guid, cooked::AssetType::CameraTrack)
+        .and_then([](const std::vector<std::byte>& bytes) { return readCameraTrack(bytes); });
+}
+
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                                    const cooked::ManifestEntry& model) {
     Asset asset{.guid = model.guid,
@@ -612,6 +617,7 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::Font: // Loaded for a UI, like the two below.
             case cooked::AssetType::FontSet:
             case cooked::AssetType::UiDocument:
+            case cooked::AssetType::CameraTrack: // Loaded by a player of films.
                 break;
             case cooked::AssetType::Animation:
             case cooked::AssetType::Mesh:
