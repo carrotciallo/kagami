@@ -300,6 +300,9 @@ private:
             return std::nullopt;
         case WM_SETFOCUS:
             push(FocusEvent{true});
+            if (textServices_) {
+                textServices_->focusGained();
+            }
             if (lockRequested_) {
                 activateLock();
             }
