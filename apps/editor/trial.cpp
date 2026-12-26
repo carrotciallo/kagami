@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "trial.hpp"
 
-#include "arguments.hpp"
+#include "parse_number.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/guid.hpp>
@@ -72,15 +72,16 @@ Quat fromDegrees(const Vec3d& degrees) {
 
 Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
              std::span<const ui::FontId> chain, Language language)
-    : scene_(&scene), language_(language), tree_(fonts, chain, (scene.size() * 3U) + 256U) {
+    : scene_(&scene), language_(language),
+      tree_(fonts, chain, (scene.size() * 3U) + 256U + widgets::Gallery::kNodes) {
     tree_.setPointerFocusRing(false);
     tree_.addShortcut(platform::KeyCode::F4, {}, "toggle-full");
-    const auto root = Kit(tree_).add({}, {.id = "root"});
-    buildExposure(root);
-    buildOutliner(root);
-    buildInspector(root);
-    buildBar(root);
-    buildMenus(root);
+    buildExposure(root_);
+    buildOutliner(root_);
+    buildInspector(root_);
+    const auto gallery = Kit(tree_).add(root_, {.id = "gallery", .transition = theme::kFade});
+    gallery_ = std::make_unique<widgets::Gallery>(tree_, gallery, hints_, toasts_);
+    buildBar(root_);
     KAGAMI_ASSERT(fields_.size() == std::to_underlying(Field::Height) + 1U,
                   "the number fields must follow Field");
     filterRows();
@@ -296,14 +297,15 @@ void Trial::filterRows() {
     for (const Group& group : groups_) {
         bool found = false;
         for (const auto entity : group.entities) {
-            const bool match = label(*scene_, entity).contains(query_);
+            const bool match = label(*scene_, entity).contains(filter_->text());
             // A search looks into closed groups too.
-            tree_.setShown(tree_.find(rowId(entity)), match && (group.open || !query_.empty()));
+            tree_.setShown(tree_.find(rowId(entity)),
+                           match && (group.open || !filter_->text().empty()));
             found = found || match;
         }
         tree_.setShown(tree_.find(group.id), found);
         tree_.setIcon(tree_.find(group.id + "-icon"),
-                      group.open || !query_.empty() ? icons::kOpen : icons::kClosed);
+                      group.open || !filter_->text().empty() ? icons::kOpen : icons::kClosed);
         any = any || found;
     }
     tree_.setShown(tree_.find("empty"), !any);
@@ -315,14 +317,11 @@ void Trial::setExposure(float offset) {
 }
 
 void Trial::activate(std::string_view id) {
-    if (id == "view" || id == "object") {
-        tree_.openPopup(tree_.find(std::format("{}-menu", id)),
-                        {.anchor = tree_.find(id), .gap = 6});
-        return;
-    }
-    tree_.closePopup(tree_.find("view-menu"));
-    tree_.closePopup(tree_.find("object-menu"));
-    if (id == "full" || id == "toggle-full") {
+    if (id == "view") {
+        viewMenu_.openBelow(tree_.find(id));
+    } else if (id == "object") {
+        objectMenu_.openBelow(tree_.find(id));
+    } else if (id == "full" || id == "toggle-full") {
         full_ = !full_;
         moved_ = true;
     } else if (id == "toggle-outliner") {
@@ -331,6 +330,9 @@ void Trial::activate(std::string_view id) {
         moved_ = true;
     } else if (id == "toggle") {
         inspector_ = !inspector_;
+        moved_ = true;
+    } else if (id == "toggle-gallery") {
+        galleryShown_ = !galleryShown_;
         moved_ = true;
     } else if (id == "reset") {
         setExposure(0);
@@ -365,7 +367,7 @@ void Trial::activate(std::string_view id) {
 
 bool Trial::overPanel() const {
     const UiNodeId hovered = tree_.hovered();
-    return hovered.isValid() && hovered != tree_.find("root");
+    return hovered.isValid() && hovered != root_;
 }
 
 bool Trial::route(const platform::WindowEventPayload& event) {
@@ -388,10 +390,15 @@ bool Trial::route(const platform::WindowEventPayload& event) {
                 changed(static_cast<Field>(i));
             }
         }
-        if (action.kind == ui::UiEventKind::Activate || action.kind == ui::UiEventKind::Shortcut) {
+        gallery_->handle(action);
+        auto chosen = viewMenu_.handle(action);
+        chosen = chosen ? chosen : objectMenu_.handle(action);
+        if (chosen) {
+            activate(*chosen);
+        } else if (action.kind == ui::UiEventKind::Activate) {
             activate(action.id);
-        } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "filter") {
-            query_ = std::get<std::string>(action.value);
+        }
+        if (filter_->handle(action)) {
             filterRows();
             tree_.setScroll(tree_.find("rows"), 0);
         } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "exposure") {
@@ -407,6 +414,10 @@ bool Trial::layout(platform::ResizeEvent viewport, float seconds) {
         viewport_ = viewport;
         moved_ = true;
     }
+    dirty_ = toasts_.update(seconds) || dirty_;
+    dirty_ = hints_.update(seconds) || dirty_;
+    dirty_ = viewMenu_.update(seconds) || dirty_;
+    dirty_ = gallery_->update(seconds) || dirty_;
     const bool moving = tree_.advance(seconds);
     if (std::exchange(moved_, false)) {
         dirty_ = false;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Long validation run with MCP edits (A3), large-world precision (A11) and FLIP goldens of the
 // room (A5d).
-#include "ldr_flip_rgba.hpp"
+#include "golden.hpp"
 #include "mcp_fixtures.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
@@ -29,17 +29,6 @@ constexpr float kFlipThreshold = 0.02F;
 std::string cameraJson(const Vec3d& position, const Vec3d& target) {
     return std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})", position.x, position.y,
                        position.z, target.x, target.y, target.z);
-}
-
-std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& frame) {
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(frame.display.size() * 4);
-    for (const std::uint32_t w : frame.display) {
-        for (unsigned shift = 0; shift < 32U; shift += 8U) {
-            bytes.push_back(static_cast<std::uint8_t>(w >> shift));
-        }
-    }
-    return bytes;
 }
 
 /// Converged (1/N) render of the current view.
@@ -171,8 +160,6 @@ TEST_CASE("A11: the room 100 km away matches the origin render and motion vector
 }
 
 TEST_CASE("A5d: FLIP goldens of three room views") {
-    // KAGAMI_UPDATE_GOLDENS=1 rewrites tests/data/goldens after a deliberate rendering change.
-    const bool update = environmentValue("KAGAMI_UPDATE_GOLDENS") == "1";
     const std::array<std::pair<Vec3d, Vec3d>, 3> views{{
         {{0.0, 1.6, 3.6}, {0.0, 1.2, -4.0}},  // Down the room towards the window.
         {{2.2, 1.4, 2.8}, {-1.5, 0.6, -1.5}}, // Across the plinths.
@@ -185,27 +172,9 @@ TEST_CASE("A5d: FLIP goldens of three room views") {
         room.call("camera_look_at", cameraJson(views.at(v).first, views.at(v).second));
         // 512 frames: the reference takes one light-selection sample per vertex (docs/rendering.md
         // §4.1), so it needs twice the frames of a sample-every-light estimator for the same noise.
-        const auto rgba = displayBytes(converge(room, 512, renderer::Readback::Display));
-        const std::string path = std::format("{}/room_view{}.png", KAGAMI_GOLDEN_DIR, v);
-        if (update) {
-            const auto png = value(agent_mcp::encodePng(kWidth, kHeight, rgba), "encodePng");
-            unwrap(platform::writeFileAtomic(path, png), "writeFileAtomic");
-            continue;
-        }
-        const auto file = value(platform::readFile(path), "readFile golden");
-        std::vector<stbi_uc> bytes(file.size());
-        std::memcpy(bytes.data(), file.data(), file.size());
-        int w = 0;
-        int h = 0;
-        int channels = 0;
-        const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> golden(
-            stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &channels,
-                                  4),
-            &stbi_image_free);
-        REQUIRE(golden != nullptr);
-        REQUIRE(w == static_cast<int>(kWidth));
-        REQUIRE(h == static_cast<int>(kHeight));
-        const double flip = meanFlip(std::span(golden.get(), rgba.size()), rgba, kWidth, kHeight);
+        const double flip = compareGolden(std::format("room_view{}", v),
+                                          converge(room, 512, renderer::Readback::Display))
+                                .mean;
         MESSAGE("golden view " << v << " mean FLIP " << flip);
         CHECK(flip <= kFlipThreshold);
     }

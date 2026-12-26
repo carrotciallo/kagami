@@ -207,3 +207,71 @@ TEST_CASE("UI text fields edit and type before shortcuts") {
     CHECK(f.text(field).empty());
     CHECK((happened(f.tree) == Events{{Kind::ValueChanged, "field"}}));
 }
+
+TEST_CASE("UI nodes that are disabled take no input, with all they hold") {
+    Fixture f;
+    RecordingWindow window;
+    const auto group = f.add({.id = "group", .height = 40, .accepts = "entity"});
+    const auto inner =
+        f.tree.add(group, {.kind = ui::UiKind::Button, .id = "inner", .height = 20}).value();
+    const auto field =
+        f.tree.add(group, {.kind = ui::UiKind::TextField, .id = "field", .height = 20}).value();
+    const auto lamp =
+        f.add({.kind = ui::UiKind::Button, .id = "lamp", .height = 20, .carries = "entity"});
+    f.tree.layout(kViewport);
+    REQUIRE(f.tree.focus(field));
+    REQUIRE(f.tree.setEnabled(group, false));
+    CHECK_FALSE(f.tree.focused().isValid());
+    CHECK_FALSE(f.tree.enabled(inner));
+    CHECK(f.tree.enabled(lamp));
+    CHECK_FALSE(f.tree.focus(field));
+    CHECK_FALSE(f.tree.activate(inner).has_value());
+    CHECK_FALSE(f.click(5, 5));
+    f.move(5, 30); // Over the field.
+    f.tree.sync(window);
+    CHECK((window.cursor == p::CursorShape::Arrow));
+    CHECK(f.press(p::KeyCode::Tab));
+    CHECK(f.tree.focused() == lamp);
+    f.press(p::KeyCode::Tab);
+    CHECK(f.tree.focused() == lamp);
+    f.move(5, 50);
+    f.button(true);
+    f.move(5, 5);
+    CHECK_FALSE(f.tree.dropTarget().isValid());
+    f.button(false);
+    CHECK((happened(f.tree) == Events{{Kind::CarryStart, "lamp"}, {Kind::DragEnd, "lamp"}}));
+
+    REQUIRE(f.tree.setEnabled(group, true));
+    CHECK(f.click(5, 5));
+    CHECK((happened(f.tree) == Events{{Kind::Activate, "inner"}}));
+}
+
+TEST_CASE("UI scroll bars follow the pointer and jump to a press beside the thumb") {
+    Fixture f;
+    const auto list = f.add(
+        {.kind = ui::UiKind::Scroll, .id = "list", .height = 100, .paint = {.thumb = 0xFFFFFFFFU}});
+    const auto content =
+        f.tree.add(list, {.kind = ui::UiKind::Button, .id = "row", .height = 400}).value();
+    f.tree.layout(kViewport);
+    const auto top = [&] {
+        f.tree.layout(kViewport);
+        const auto rect = f.tree.rect(content);
+        REQUIRE(rect.has_value());
+        return rect.value_or(ui::UiRect{}).y;
+    };
+    f.move(195, 5); // The thumb is 24 pixels high and starts at 2.
+    CHECK(f.button(true));
+    CHECK(top() == 0);
+    f.move(100, 5 + 36); // Half of its way, and beside the bar.
+    CHECK(top() == doctest::Approx(-150));
+    f.move(195, 500);
+    CHECK(top() == doctest::Approx(-300));
+    f.button(false);
+    f.move(195, 5);
+    CHECK(top() == doctest::Approx(-300));
+    f.click(195, 50); // The middle of the bar.
+    CHECK(top() == doctest::Approx(-150));
+    CHECK(happened(f.tree).empty()); // No click on what the bar covers.
+    CHECK(f.click(100, 50));
+    CHECK((happened(f.tree) == Events{{Kind::Activate, "row"}}));
+}

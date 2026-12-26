@@ -61,6 +61,9 @@ void addString(yyjson_mut_doc* doc, yyjson_mut_val* obj, const char* key, std::s
         yyjson_mut_obj_add_real(doc, obj, "value", desc.value);
     }
     yyjson_mut_obj_add_bool(doc, obj, "visible", tree.visible(id));
+    if (!tree.enabled(id)) {
+        yyjson_mut_obj_add_bool(doc, obj, "disabled", true);
+    }
     if (const auto rect = tree.rect(id)) {
         yyjson_mut_obj_add_val(doc, obj, "rect",
                                json::array(doc, {rect->x, rect->y, rect->width, rect->height}));

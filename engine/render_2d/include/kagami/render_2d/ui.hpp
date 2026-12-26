@@ -50,7 +50,8 @@ struct UiPaint {
     std::optional<float> radius;
     std::optional<float> borderWidth;
     std::optional<std::uint32_t> hover; ///< Fill under the pointer; none is a lighter fill.
-    std::optional<std::uint32_t> thumb; ///< Shows how far a list or scroll node is scrolled.
+    /// A bar that shows how far a list or scroll node is scrolled, and that the pointer drags.
+    std::optional<std::uint32_t> thumb;
 };
 
 /// Falls below the node, blurred over `blur` logical pixels.
@@ -99,6 +100,7 @@ struct UiNodeDesc {
     std::string accepts;
     bool draggable = false;   ///< Of a button: the pointer drags it (UiEventKind::Drag).
     bool contextMenu = false; ///< The right button reports UiEventKind::ContextMenu.
+    bool enabled = true;      ///< Otherwise it is dim, with all it holds, and takes no input.
     bool shown =
         true; ///< Otherwise it takes no space, no input and draws nothing. Not of the root.
 };
@@ -131,7 +133,7 @@ enum class UiPopupKind : std::uint8_t {
     Hint    ///< Takes no input.
 };
 enum class UiPlacement : std::uint8_t {
-    Below,   ///< At least as wide as the anchor, and above it if there is no room.
+    Below,   ///< Above the anchor if there is no room. A menu is at least as wide as it.
     Beside,  ///< At the right of the anchor, or else at its left.
     Pointer, ///< Where the pointer was when it opened; a hint follows the pointer.
     Window   ///< All of the window. The node centers its content and darkens the rest.
@@ -168,6 +170,7 @@ public:
     /// Every node in document order, parents before their children.
     [[nodiscard]] std::vector<UiNodeId> nodes() const;
     [[nodiscard]] UiNodeId parent(UiNodeId id) const;
+    [[nodiscard]] UiNodeId root() const;
     bool setStyle(UiNodeId id, const UiStyle& style);
     bool setText(UiNodeId id, std::string text);
     bool setTextColor(UiNodeId id, std::uint32_t color);
@@ -179,6 +182,8 @@ public:
     bool setValue(UiNodeId id, float value);
     /// Hiding also ends focus, hover and pointer capture inside the node. False for the root.
     bool setShown(UiNodeId id, bool shown);
+    /// Disabling also ends focus, hover and pointer capture inside the node.
+    bool setEnabled(UiNodeId id, bool enabled);
     bool setScroll(UiNodeId id, float logicalOffset);
     bool setNeighbor(UiNodeId id, UiNav direction, UiNodeId neighbor);
 
@@ -187,6 +192,8 @@ public:
     [[nodiscard]] std::optional<UiRect> rect(UiNodeId id) const;
     /// True if the last layout() left some of rect() inside the clips of its ancestors.
     [[nodiscard]] bool visible(UiNodeId id) const;
+    /// Whether neither it nor an ancestor is disabled.
+    [[nodiscard]] bool enabled(UiNodeId id) const;
     [[nodiscard]] UiNodeId hitTest(float x, float y) const;
     /// Of a text field: the layout of UiTextField::display().
     [[nodiscard]] const TextLayout* textLayout(UiNodeId id) const;
@@ -211,8 +218,9 @@ public:
     void draw(QuadBatcher& batcher) const;
 
     /// Shows a hidden child of the root above everything opened before; its style places it no
-    /// more. Menus and dialogs take the focus, and give it back when they close. False for another
-    /// node or one that is open. layout() puts it into place.
+    /// more. A Scroll node takes the size of its content, as far as the window has the room. Menus
+    /// and dialogs take the focus, and give it back when they close. False for another node or one
+    /// that is open. layout() puts it into place.
     bool openPopup(UiNodeId id, const UiPopup& popup);
     /// With everything opened after it, unless it is a hint. False if it is not open.
     bool closePopup(UiNodeId id);

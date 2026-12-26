@@ -358,7 +358,8 @@ mirrored.
 Units are logical pixels times the window's content scale (`ResizeEvent::scale`). Snapping to
 whole pixels happens after scaling, so 1 px borders stay sharp.
 
-A node that is not `shown` takes no space and no input and draws nothing. The root is always shown.
+A node that is not `shown` takes no space and no input and draws nothing. The root is always shown. A node that
+is not `enabled` keeps its place, but it and everything in it are dim and take neither focus nor input.
 
 **Bindings** refresh every frame: `text` of a string or a number, `value` of a toggle or
 slider, and `shown`, which hides the node while the value is 0. Their `source` is a component field
@@ -376,12 +377,16 @@ the world, such as settings.
   The target has a ring; without one the pointer says that a drop does nothing. Escape gives up.
 - **Popups**: `openPopup()` shows a hidden child of the root above the rest. It stands below or beside an
   anchor, at the pointer, or fills the window; it changes sides where it has no room, and closes with its anchor.
+  A `scroll` node takes the size of its content, up to the window.
   - *Menu*: a press beside it, Escape, the East button of a gamepad or a change of the window closes it.
-    The press does nothing more, unless it is on another button. Menus open above each other.
+    The press does nothing more, unless it is on another button. Menus open above each other;
+    a press on the item that one stands beside keeps it open.
   - *Dialog*: keeps the pointer and the keys from everything below it until it closes.
   - *Hint*: takes no input.
 
   Menus and dialogs hold the focus and give it back.
+- **Scroll bar**: a `list` or `scroll` node with a `thumb` color shows one while its content is longer. Its thumb
+  can be dragged, and a press beside it moves it there.
 - **Keyboard**: one focused node. Tab and Shift+Tab move in document order, and the arrow keys as the
   buttons of a gamepad do, once a node has the focus. Text fields consume
   text and IME events (§5) and, while focused, every key except Escape and F1–F12. Shift with a caret key or a
@@ -419,8 +424,9 @@ rectangle draw nothing; lists only visit visible rows.
 - **Look**: each kind has a built-in dark look. `UiPaint` (`paint` in a document: `fill`, `border`,
   `accent` as `#RRGGBB[AA]`, `radius`, `borderWidth`) overrides parts of it, and `textColor` and
   `textSize` set the text. Hover lightens the fill, press darkens it, and the focused node gets a ring
-  in its accent color. There is no theme object until a second theme needs one. A tool can keep that ring for the
-  keyboard (`setPointerFocusRing(false)`); a text field then shows its focus by its border.
+  in its accent color, with a gap that keeps it apart from a fill of the same color. There is no theme
+  object until a second theme needs one. A tool can keep that ring for the keyboard
+  (`setPointerFocusRing(false)`); a text field then shows its focus by its border.
 - **Shadows and icons**: a node may cast a blurred shadow. Icons are lines, frames and boxes on a 16-unit grid in
   the text color of their node (`UiIcon`), so they need no asset and are sharp at any scale.
 - **Transitions**: with a `transition`, hover, press, a toggle and the appearance of a node take that many seconds.
@@ -443,8 +449,8 @@ application does so yet; the tests do.
 
 - **`ui_describe`** (Perception) returns every node in document order: `id`, `parent`, `kind`, `text`,
   `value`, `visible` and `rect`, plus the `focused` node. Rectangles are framebuffer pixels of the
-  last layout, and a node that was not laid out (a list row scrolled away) has none. A password field
-  reports `"password": true` and never its text or length.
+  last layout, and a node that was not laid out (a list row scrolled away) has none. A disabled node
+  reports `"disabled": true`. A password field reports `"password": true` and never its text or length.
 - **`ui_activate`** (SceneEdit) focuses a node and presses it, as gamepad South would: it clicks a
   button, flips a toggle or submits a text field. It refuses any other kind, and any node outside its
   clip rectangles. It does not test whether another node covers it. Sliders, typing and scrolling
@@ -460,7 +466,8 @@ application does so yet; the tests do.
 Run `kagami_mirror0 --editor-trial` in a non-shipping build. The trial in `apps/editor/` shares the
 window, input events and linear-light overlay path with Mirror-0. It pauses simulation and replaces
 the F3 panel. Offscreen rendering, MCP and sequence playback are unavailable during the trial.
-The interface is Chinese when the locale is.
+The interface is Chinese when the locale is. Its components come from `apps/common/widgets/` (RFC 0006 §5.1), and
+*View > Component gallery* shows them all.
 
 - **Work view and full view**: F4 changes between docked panels and floating ones over the whole scene.
 - **Outliner**: rows by kind, a filter by name.
@@ -514,6 +521,7 @@ a private headless compositor, never the live desktop.
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences to a window whose frame loop feeds a `text_field`; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; commits stop once the text settles. The live Hyprland check is opt-in and was not run |
 | G-clip | mock compositor with `wl_data_device_manager` and `wp_cursor_shape_manager_v1`; the real clipboard and cursor under Wine | a copy larger than a pipe arrives whole; a reader that leaves does not end the process; broken text and an owner that never answers are dropped |
 | G-ui | layout, hit testing, focus, popups, drag and drop, shortcuts, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
+| G-widgets | `apps.widgets`: the component gallery driven by pointer and keys. `widgets_gpu_test.cpp`: its pictures at rest and with open menus, a hint, messages, a dialog and a focused field, at content scale 1, the first two also at 2 | the values and nodes expected; at most 0.02 % of the pixels have an LDR-FLIP error over 0.1 against `tests/data/goldens/widgets_*.png` (`KAGAMI_UPDATE_GOLDENS=1` rewrites them) |
 | G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
 | G-budget | `renderer.gpu.perf`: 5,000 rounded quads that cover the frame once and 2,000 glyphs at 24 px, over a lit frame at 1440p, without validation | median GPU time of stages 7+8 ≤ 0.15 ms on RX 7900 XT (measured 0.099: 0.065 for stage 7, 0.034 for stage 8, which takes 0.021 without UI), inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling. Other GPUs report their time until they have a limit |
 | VLM | `ui_gallery_gpu_test.cpp` (opt-in): a settings screen and text specimens over the Mirror-0 room in English, Chinese, Arabic and Hebrew at content scale 1.5, in SDR and as false color of the HDR10 output | no visible artifacts. Passed 2026-12-22, after the first captures showed that boxes ignored the size of their content (§6.2) |

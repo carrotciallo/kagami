@@ -160,6 +160,30 @@ TEST_CASE("UI menus open above each other and close from the top") {
     CHECK_FALSE(f.shown(f.submenu));
 }
 
+TEST_CASE("UI menus of an item stay when the item is pressed, and long menus scroll") {
+    Popups f;
+    REQUIRE(f.show(f.menu, {.anchor = f.file}));
+    REQUIRE(f.show(f.submenu, {.placement = ui::UiPlacement::Beside, .anchor = f.recent}));
+    CHECK(f.clickOn(f.recent));
+    CHECK(f.shown(f.submenu));
+    CHECK(f.count(ui::UiEventKind::Activate, "recent") == 1);
+    REQUIRE(f.tree.closePopup(f.menu));
+
+    const auto tall =
+        f.add({.kind = ui::UiKind::Scroll, .id = "tall", .style = {.padding = 5}, .shown = false});
+    const auto item = f.tree.add(tall, {.id = "item", .width = 90, .height = 20}).value();
+    REQUIRE(f.show(tall, {.placement = ui::UiPlacement::Pointer, .gap = 0}));
+    CHECK(f.rect(tall).width == 200);
+    CHECK(f.rect(tall).height == 60);
+    REQUIRE(f.tree.closePopup(tall));
+    REQUIRE(f.tree.add(tall, {.id = "more", .width = 90, .height = 400}));
+    REQUIRE(f.show(tall, {.placement = ui::UiPlacement::Pointer, .gap = 0}));
+    CHECK(f.rect(tall).height == 300);
+    CHECK(f.tree.route(p::ScrollEvent{0, -1}));
+    f.layout();
+    CHECK(f.rect(item).y < f.rect(tall).y);
+}
+
 TEST_CASE("UI dialogs keep all input until they close") {
     Popups f;
     REQUIRE(f.tree.focus(f.field));
