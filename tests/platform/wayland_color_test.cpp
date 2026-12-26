@@ -115,6 +115,15 @@ public:
     Compositor& operator=(Compositor&&) = delete;
 
     void changePreferred() { signal(); }
+    void resizeState(bool resizing) {
+        run([&] {
+            std::uint32_t state = XDG_TOPLEVEL_STATE_RESIZING;
+            wl_array states{
+                .size = resizing ? sizeof(state) : 0, .alloc = sizeof(state), .data = &state};
+            xdg_toplevel_send_configure(toplevel_, 640, 480, &states);
+            xdg_surface_send_configure(xdgSurface_, wl_display_next_serial(display_));
+        });
+    }
     /// Runs `task` on the server's thread and returns when it is done.
     void run(const std::function<void()>& task) {
         task_.store(&task);
@@ -380,7 +389,9 @@ private:
                             owner(s).resource(c, &xdg_toplevel_interface, i, &toplevelInterface);
                         wl_array states{};
                         xdg_toplevel_send_configure(top, 640, 480, &states);
-                        xdg_surface_send_configure(s, 1);
+                        xdg_surface_send_configure(s, wl_display_next_serial(owner(s).display_));
+                        owner(s).toplevel_ = top;
+                        owner(s).xdgSurface_ = s;
                     };
                     return surface;
                 }();
@@ -523,6 +534,8 @@ private:
     wl_resource* surface_ = nullptr;
     wl_resource* ime_ = nullptr;
     wl_resource* keyboard_ = nullptr;
+    wl_resource* toplevel_ = nullptr;
+    wl_resource* xdgSurface_ = nullptr;
     std::atomic<const std::function<void()>*> task_ = nullptr;
     std::atomic<ImeAction> imeAction_ = ImeAction::None;
     mutable std::mutex imeMutex_;
@@ -544,6 +557,25 @@ void drain(WaylandWindow& window) {
     REQUIRE(wl_display_roundtrip(window.display()) >= 0);
 }
 } // namespace
+
+TEST_CASE("Wayland ends interactive resize even when the extent stays the same") {
+    Compositor compositor(1, Description::Parametric);
+    auto window = WaylandWindow::create({});
+    REQUIRE(window.has_value());
+    drain(**window);
+    CHECK_FALSE((*window)->interactivelyResizing());
+    const auto extent = (*window)->framebufferExtent();
+
+    compositor.resizeState(true);
+    drain(**window);
+    CHECK((*window)->interactivelyResizing());
+    CHECK((*window)->framebufferExtent() == extent);
+
+    compositor.resizeState(false);
+    drain(**window);
+    CHECK_FALSE((*window)->interactivelyResizing());
+    CHECK((*window)->framebufferExtent() == extent);
+}
 
 TEST_CASE("Wayland display feedback is read-only and supports protocol v1 and v2") {
     for (const auto version : {1U, 2U}) {
