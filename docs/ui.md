@@ -405,10 +405,14 @@ application does so yet; the tests do.
 
 ### 6.7 Editor trial (Phase 12, ED0a)
 
-The first trial will place a menu, an outliner and an inspector over Mirror-0 using the retained
-tree and the existing linear-light composite. Check Chinese preedit, candidate placement and commit
-in a field, paper white on an HDR10 display and quad reuse while idle. The owner reviews the look
-and interaction before ED0b starts. See [RFC 0006 §5.2](rfc/0006-editor.md#52-trial-first-ed0a).
+Run `kagami_mirror0 --editor-trial` in a non-shipping build. The trial in `apps/editor/` shares the
+window, input events and linear-light overlay path with Mirror-0. It pauses simulation and replaces
+the F3 panel. Offscreen rendering, MCP and sequence playback are unavailable during the trial.
+The EV100 slider affects only the preview camera. Filter the outliner, select a row
+and compare its inspector with the scene. To check IME, compose Chinese in the filter, check the
+preedit and candidate position, then commit and clear it. For the HDR check, add `--hdr`, confirm
+HDR10 output and compare UI white with paper white. See [RFC 0006 §5.2](rfc/0006-editor.md#52-trial-first-ed0a)
+for the acceptance criteria.
 
 ## 7. Dear ImGui Debug Overlay
 

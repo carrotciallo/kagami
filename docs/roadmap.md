@@ -545,7 +545,7 @@ A prototype samples every directional light and the sky once per frame, adds the
 
 **Goal**: One person makes a small game with Kagami, from an empty project to a package that runs on another machine, without writing JSON by hand. The owner asked for a complete editor on 2026-12-26; the design is [RFC 0006](./rfc/0006-editor.md). It lives in `apps/editor/`, uses the cooker, the exporter and the MCP tools that exist, and is left out of shipping builds.
 
-**Status**: planned. The owner decided on 2026-12-26 that the editor uses the engine's own UI (RFC 0006 §5) and chose the visual direction (§6). The Mirror-0 trial precedes the component library. Owner acceptance, Chinese composition, HDR10 paper white and idle quad reuse gate completion.
+**Status**: ED0a in progress. The owner decided on 2026-12-26 that the editor uses the engine's own UI (RFC 0006 §5) and chose the visual direction (§6). The Mirror-0 trial precedes the component library. Owner acceptance, Chinese composition, HDR10 paper white and idle quad reuse gate completion.
 
 **Stages** (RFC 0006 §4)
 - **ED0a — Trial of the look**: outliner, inspector and menu from the engine's own UI over Mirror-0. The owner judges look and feel before the rest is built.

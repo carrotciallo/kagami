@@ -3,7 +3,7 @@
 // optionally driven by an MCP client over stdio.
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp [--project DIR]] [--hdr]
-//                  [--frame-generation]
+//                  [--frame-generation] [--editor-trial]
 //                  [--perf [--camera-path NAME] [--fixed-scale]]
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
@@ -62,6 +62,9 @@
 // runs until the window closes or, offscreen, until stdin reaches end of file.
 
 #include "capture.hpp"
+#ifdef KAGAMI_EDITOR_TRIAL
+#include "overlay.hpp"
+#endif
 #if KAGAMI_DEBUG_OVERLAY
 #include "debug_panel.hpp"
 #endif
@@ -119,6 +122,9 @@ struct Viewer {
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
     mirror0::FlyCamera fly;
+#ifdef KAGAMI_EDITOR_TRIAL
+    std::unique_ptr<editor::Overlay> editorUi;
+#endif
     app::LevelLoader levels;
     std::unique_ptr<app::Sound> sound;           ///< Of the window.
     std::unique_ptr<app::LoadingScreen> loading; ///< Of the window.
@@ -231,13 +237,24 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(loading.error());
     }
     v.loading = std::move(*loading);
-#if KAGAMI_DEBUG_OVERLAY
-    auto panel = mirror0::DebugPanel::create(*v.device, options.shaders);
-    if (!panel) {
-        return std::unexpected(panel.error());
+#ifdef KAGAMI_EDITOR_TRIAL
+    if (options.editorTrial) {
+        v.world.setPaused(true);
+        v.editorUi = std::make_unique<editor::Overlay>(*v.jobs);
+        if (auto ready = v.editorUi->init(v.world.registry(), *v.device, options.shaders); !ready) {
+            return ready;
+        }
     }
-    v.panel = std::move(*panel);
-    logInfo("mirror0: F3 shows the debug panel");
+#endif
+#if KAGAMI_DEBUG_OVERLAY
+    if (!options.editorTrial) {
+        auto panel = mirror0::DebugPanel::create(*v.device, options.shaders);
+        if (!panel) {
+            return std::unexpected(panel.error());
+        }
+        v.panel = std::move(*panel);
+        logInfo("mirror0: F3 shows the debug panel");
+    }
 #endif
     logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
             "wheel adjusts EV100, R returns to the scene camera");
@@ -303,7 +320,12 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
             return false;
         }
 #if KAGAMI_DEBUG_OVERLAY
-        if (v.panel->handle(event)) {
+        if (v.panel && v.panel->handle(event)) {
+            continue;
+        }
+#endif
+#ifdef KAGAMI_EDITOR_TRIAL
+        if (v.editorUi && v.editorUi->trial->route(event.payload)) {
             continue;
         }
 #endif
@@ -350,11 +372,23 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
             return std::unexpected(frame.error());
         }
 #if KAGAMI_DEBUG_OVERLAY
-        target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
-                                        {.width = info.extent.width,
-                                         .height = info.extent.height,
-                                         .scale = v.window->contentScale()},
-                                        platform::monotonicNanoseconds());
+        if (v.panel) {
+            target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
+                                            {.width = info.extent.width,
+                                             .height = info.extent.height,
+                                             .scale = v.window->contentScale()},
+                                            platform::monotonicNanoseconds());
+        }
+#endif
+#ifdef KAGAMI_EDITOR_TRIAL
+        if (v.editorUi) {
+            target.overlay = v.editorUi->build(
+                {info.extent.width, info.extent.height, v.window->contentScale()});
+            frame->camera.ev100 += v.editorUi->trial->exposureOffset();
+            if (const auto state = v.editorUi->trial->tree().takeTextInputState()) {
+                v.window->setTextInput(*state);
+            }
+        }
 #endif
     }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
@@ -362,8 +396,10 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
         return std::unexpected(rendered.error());
     }
 #if KAGAMI_DEBUG_OVERLAY
-    if (const auto text = v.panel->takeTextInputState()) {
-        v.window->setTextInput(*text);
+    if (v.panel) {
+        if (const auto text = v.panel->takeTextInputState()) {
+            v.window->setTextInput(*text);
+        }
     }
 #endif
     if (auto presented = v.device->present(v.swapchain); !presented) {
