@@ -6,7 +6,7 @@ This file defines mandatory architectural, directory, build, verification, and G
 
 ## 1. Architectural Non-Negotiables
 
-1. **Charter Alignment**: Read `ARCHITECTURE_CHARTER.md` before designing or modifying any subsystem. Never introduce rasterized or baked lighting fallbacks (CSM, baked lightmaps, raster-captured reflection probes, SSAO, SSR), legacy `VkDescriptorSet` churn, legacy `VkRenderPass`/`VkFramebuffer` objects, or multi-language GLSL/HLSL shader forks. RT-updated world-space radiance caches and non-lighting post-processing (bloom, DoF, TAA, motion blur) are allowed (Charter §10.1).
+1. **Charter Alignment**: Read `ARCHITECTURE_CHARTER.md` before designing or modifying any subsystem. Never introduce rasterized or baked lighting fallbacks (CSM, baked lightmaps, raster-captured reflection probes, SSAO, SSR), legacy `VkDescriptorSet` churn, legacy `VkRenderPass`/`VkFramebuffer` objects, or multi-language GLSL/HLSL shader forks. RT-updated world-space radiance caches and non-lighting post-processing (bloom, DoF, TAA, motion blur) are allowed (Charter §10.1). The editor's solid view (RFC 0006 §3.8) is a placement tool, not lighting: never fall back to it.
 2. **Strict Six-Layer Acyclic Dependency Graph**:
    ```text
    L5: engine/agent_mcp      (MCP server, frame-boundary transactions, semantic layout, perception, CI harness)
