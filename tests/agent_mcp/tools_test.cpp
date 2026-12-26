@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -48,20 +49,21 @@ TEST_CASE("scene_describe reports surface luminance only for lights with a trans
     using runtime::LightKind;
     struct Case {
         runtime::Light light;
-        double nits; // Zero denotes a delta light with no surface.
+        double nits = 0.0; // Zero denotes a delta light with no surface.
     };
-    constexpr float angle = std::numbers::pi_v<float> / 6; // sin(angle) = 1/2
-    constexpr Case cases[] = {
+    constexpr float kAngle = std::numbers::pi_v<float> / 6; // sin(kAngle) = 1/2
+    constexpr std::array<Case, 7> kCases{{
         {{.kind = LightKind::Rect, .intensity = 120}, 120},
         {{.kind = LightKind::Spot, .intensity = 30, .radius = 0.5F}, 120 / std::numbers::pi},
         {{.kind = LightKind::Spot, .intensity = 30}, 0},
-        {{.kind = LightKind::Directional, .intensity = 60, .angularRadius = angle},
+        {{.kind = LightKind::Directional, .intensity = 60, .angularRadius = kAngle},
          240 / std::numbers::pi},
         {{.kind = LightKind::Directional, .intensity = 60}, 0},
-        {{.kind = LightKind::Sun, .intensity = 90, .angularRadius = angle}, 360 / std::numbers::pi},
+        {{.kind = LightKind::Sun, .intensity = 90, .angularRadius = kAngle},
+         360 / std::numbers::pi},
         {{.kind = LightKind::Sun, .intensity = 90}, 0},
-    };
-    for (const auto& [light, nits] : cases) {
+    }};
+    for (const auto& [light, nits] : kCases) {
         CAPTURE(light.intensity);
         CAPTURE(nits);
         Room room;

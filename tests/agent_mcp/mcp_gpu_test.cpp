@@ -248,29 +248,29 @@ TEST_CASE("A8: exposure telemetry finds a panel covering less than one percent" 
     room.call("camera_look_at", lookAtPanel({}));
     room.call("camera_set", R"({"value":{"ev100":7,"verticalFov":1.0}})");
     const auto hotFraction = [](const ToolJson& view) {
-        yyjson_val* legend = view.get("false_color_legend");
+        const yyjson_val* legend = view.get("false_color_legend");
         REQUIRE(yyjson_arr_size(legend) > 0);
         return yyjson_get_num(yyjson_obj_get(yyjson_arr_get_last(legend), "fraction"));
     };
-    constexpr auto capture = R"({"accumulate_frames":16,"width":320,"height":180})";
-    const auto normal = room.call("view_capture", capture);
+    constexpr std::string_view kCapture = R"({"accumulate_frames":16,"width":320,"height":180})";
+    const auto normal = room.call("view_capture", kCapture);
     CHECK(hotFraction(normal) == 0.0);
     CHECK_FALSE(yyjson_get_bool(normal.get("overdriven")));
 
     room.call(
         "light_set",
         std::format(R"({{"id":{},"value":{{"size":[0.05,0.05],"intensity":60000}}}})", panel));
-    const auto hot = room.call("view_capture", capture);
+    const auto hot = room.call("view_capture", kCapture);
     CHECK_FALSE(yyjson_get_bool(hot.get("overdriven")));
     CHECK(hotFraction(hot) > 0.0);
     CHECK(hotFraction(hot) < 0.01);
 
     room.call("camera_look_at", R"({"position":[0,1.3,0],"target":[0,1.3,-1]})");
     const auto scene = room.call("scene_describe");
-    yyjson_val* sources = scene.get("light_sources");
+    const yyjson_val* sources = scene.get("light_sources");
     bool found = false;
     for (std::size_t i = 0; i < yyjson_arr_size(sources); ++i) {
-        yyjson_val* source = yyjson_arr_get(sources, i);
+        const yyjson_val* source = yyjson_arr_get(sources, i);
         if (yyjson_get_uint(yyjson_obj_get(source, "entity")) == panel) {
             CHECK(yyjson_get_num(yyjson_obj_get(source, "luminance_nits")) == 60000);
             CHECK(yyjson_get_num(yyjson_obj_get(source, "luminance_relative")) ==
