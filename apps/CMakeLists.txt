@@ -12,7 +12,8 @@ target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
     KAGAMI_DEBUG_OVERLAY=$<BOOL:${KAGAMI_DEBUG_OVERLAY}>)
 if(NOT KAGAMI_SHIPPING)
-    target_sources(kagami_mirror0 PRIVATE editor/trial.cpp editor/overlay.cpp)
+    target_sources(kagami_mirror0 PRIVATE editor/trial.cpp editor/trial_panels.cpp
+        editor/widgets.cpp editor/overlay.cpp)
     target_include_directories(kagami_mirror0 PRIVATE editor)
     target_compile_definitions(kagami_mirror0 PRIVATE KAGAMI_EDITOR_TRIAL=1
         KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")

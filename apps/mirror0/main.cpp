@@ -305,12 +305,9 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
     std::this_thread::sleep_for(kMinimizedWait);
 }
 
-/// Renders and presents one window frame; false when the window asked to close.
-[[nodiscard]] Result<bool> windowFrame(Viewer& v, const agent_mcp::Session& session,
-                                       const Options& options, std::uint64_t sinceLastFrame) {
-    if (auto waited = v.device->waitForInput(); !waited) {
-        return std::unexpected(waited.error());
-    }
+/// Hands the events of the window to the first that takes them; false when the window asked to
+/// close.
+[[nodiscard]] Result<bool> routeEvents(Viewer& v) {
     std::vector<platform::WindowEvent> events;
     if (auto polled = v.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -330,6 +327,33 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
         }
 #endif
         v.fly.handle(event);
+    }
+    return true;
+}
+
+#ifdef KAGAMI_EDITOR_TRIAL
+/// Shows the panels of the editor trial, whose exposure belongs to the view.
+void showEditor(Viewer& v, platform::Extent extent, renderer::FrameTarget& target,
+                renderer::FrameDesc& frame) {
+    if (!v.editorUi) {
+        return;
+    }
+    target.overlay = v.editorUi->build({extent.width, extent.height, v.window->contentScale()});
+    frame.camera.ev100 += v.editorUi->trial->exposureOffset();
+    if (const auto state = v.editorUi->trial->tree().takeTextInputState()) {
+        v.window->setTextInput(*state);
+    }
+}
+#endif
+
+/// Renders and presents one window frame; false when the window asked to close.
+[[nodiscard]] Result<bool> windowFrame(Viewer& v, const agent_mcp::Session& session,
+                                       const Options& options, std::uint64_t sinceLastFrame) {
+    if (auto waited = v.device->waitForInput(); !waited) {
+        return std::unexpected(waited.error());
+    }
+    if (auto open = routeEvents(v); !open || !*open) {
+        return open;
     }
     const platform::Extent extent = v.window->framebufferExtent();
     if (extent.width == 0 || extent.height == 0) {
@@ -366,6 +390,11 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
         target.scene3d = false;
         target.overlay = v.loading->build(*progress, info.extent);
     } else {
+#ifdef KAGAMI_EDITOR_TRIAL
+        if (v.editorUi) {
+            v.editorUi->apply(v.world, v.builder);
+        }
+#endif
         frame = buildFrame(v, session, options, sinceLastFrame);
         if (!frame) {
             v.device->abandonAcquiredImage(v.swapchain);
@@ -381,14 +410,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
         }
 #endif
 #ifdef KAGAMI_EDITOR_TRIAL
-        if (v.editorUi) {
-            target.overlay = v.editorUi->build(
-                {info.extent.width, info.extent.height, v.window->contentScale()});
-            frame->camera.ev100 += v.editorUi->trial->exposureOffset();
-            if (const auto state = v.editorUi->trial->tree().takeTextInputState()) {
-                v.window->setTextInput(*state);
-            }
-        }
+        showEditor(v, info.extent, target, *frame);
 #endif
     }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
