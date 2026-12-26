@@ -4,6 +4,7 @@
 
 #include <kagami/core/guid.hpp>
 #include <kagami/core/reflection.hpp>
+#include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/world.hpp>
@@ -401,6 +402,33 @@ TEST_CASE("v30 FogVolume components round-trip and reject out-of-range values an
     }
     many += "]}";
     CHECK(errorOf(many).find("32 fog volumes") != std::string::npos);
+}
+
+TEST_CASE("v31 Flurry components round-trip and reject out-of-range values") {
+    const auto scene = runtime::parseSceneJson(R"({"schema_version": 31, "entities": [{"id": 1,
+        "components": {"Transform": {"scale": [4, 3, 4]},
+                       "Flurry": {"asset": "588744bb-f5c7-5ca4-b387-aa863f180899", "count": 60,
+                                  "velocity": [0.4, -0.5, 0], "sway": 0.2, "swayPeriod": 2.5,
+                                  "spin": 3, "scaleMin": 0.8, "scaleMax": 1.2, "seed": 9}}}]})");
+    REQUIRE(scene.has_value());
+    const auto* flurry = scene->get<runtime::Flurry>(scene->entityAt(0));
+    REQUIRE(flurry != nullptr);
+    CHECK(flurry->count == 60);
+    CHECK(flurry->velocity.x == 0.4F);
+    CHECK(runtime::assetsOf(*scene, scene->entityAt(0)) == std::vector{flurry->asset});
+    const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*scene));
+    REQUIRE(again.has_value());
+    CHECK(again->stateHash() == scene->stateHash());
+
+    for (const std::string_view bad :
+         {R"({"count": 1025})", R"({"sway": -1})", R"({"swayPeriod": 0})", R"({"scaleMin": 0})",
+          R"({"scaleMin": 2, "scaleMax": 1})"}) {
+        CAPTURE(bad);
+        CHECK(errorOf(std::format(R"({{"schema_version": 31, "entities": [{{"id": 1,
+                                    "components": {{"Flurry": {}}}}}]}})",
+                                  bad))
+                  .find("Flurry") != std::string::npos);
+    }
 }
 
 TEST_CASE("v10 Light camera visibility round-trips and rejects unknown names") {

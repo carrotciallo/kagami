@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 30U;
+inline constexpr std::uint32_t kSchemaVersion = 31U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -592,6 +592,58 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ParticleEmi
     value.opacityEnd = in.f32();
     value.emission.x = in.f32(); value.emission.y = in.f32(); value.emission.z = in.f32();
     value.texture.high = in.u64(); value.texture.low = in.u64();
+}
+
+/// Copies of a small model that the wind carries through a box: petals, leaves, snow
+/// (docs/rendering.md §9.6). The box is the entity's Transform: the unit cube [-0.5, 0.5]^3
+/// scaled by Transform.scale (meters). Unlike particles they are geometry, with shadows and
+/// reflections. Where they are follows from the simulation time alone.
+struct Flurry {
+    Guid asset{}; ///< Manifest GUID of a cooked model without a skeleton; null shows nothing.
+    std::uint32_t count{100U}; ///< At most 1024.
+    Vec3 velocity{Vec3{0.3F, -0.6F, 0.0F}}; ///< World space, m/s; each copy keeps to 0.75 to 1.25 times it. Copies that leave the box come in on the other side.
+    float sway{0.15F}; ///< Meters a copy swings to each side of its path.
+    float swayPeriod{3.0F}; ///< Seconds.
+    float spin{2.0F}; ///< Tumbling, rad/s, about an axis of its own for each copy.
+    float scaleMin{1.0F}; ///< Copies are between scaleMin and scaleMax times the size of the model.
+    float scaleMax{1.0F};
+    std::uint32_t seed{1U}; ///< Of the places, sizes and axes of the copies.
+};
+
+static_assert(std::is_trivially_copyable_v<Flurry> && std::is_standard_layout_v<Flurry>);
+static_assert(sizeof(Flurry) == 56 && alignof(Flurry) == 8);
+static_assert(offsetof(Flurry, asset) == 0);
+static_assert(offsetof(Flurry, count) == 16);
+static_assert(offsetof(Flurry, velocity) == 20);
+static_assert(offsetof(Flurry, sway) == 32);
+static_assert(offsetof(Flurry, swayPeriod) == 36);
+static_assert(offsetof(Flurry, spin) == 40);
+static_assert(offsetof(Flurry, scaleMin) == 44);
+static_assert(offsetof(Flurry, scaleMax) == 48);
+static_assert(offsetof(Flurry, seed) == 52);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Flurry& value) {
+    out.u64(value.asset.high); out.u64(value.asset.low);
+    out.u32(value.count);
+    out.f32(value.velocity.x); out.f32(value.velocity.y); out.f32(value.velocity.z);
+    out.f32(value.sway);
+    out.f32(value.swayPeriod);
+    out.f32(value.spin);
+    out.f32(value.scaleMin);
+    out.f32(value.scaleMax);
+    out.u32(value.seed);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Flurry& value) {
+    value.asset.high = in.u64(); value.asset.low = in.u64();
+    value.count = in.u32();
+    value.velocity.x = in.f32(); value.velocity.y = in.f32(); value.velocity.z = in.f32();
+    value.sway = in.f32();
+    value.swayPeriod = in.f32();
+    value.spin = in.f32();
+    value.scaleMin = in.f32();
+    value.scaleMax = in.f32();
+    value.seed = in.u32();
 }
 
 /// A projected decal (docs/rendering.md §14). Its box is the entity's Transform: the unit
@@ -1847,6 +1899,19 @@ inline constexpr std::array<reflect::FieldInfo, 13> kParticleEmitterFields{{
 }};
 inline constexpr reflect::TypeInfo kParticleEmitterInfo{.name = "ParticleEmitter", .size = 96, .alignment = 8, .fields = kParticleEmitterFields};
 
+inline constexpr std::array<reflect::FieldInfo, 9> kFlurryFields{{
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "count", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 20, .size = 12, .count = 0},
+    {.name = "sway", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "swayPeriod", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "spin", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
+    {.name = "scaleMin", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
+    {.name = "scaleMax", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
+    {.name = "seed", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kFlurryInfo{.name = "Flurry", .size = 56, .alignment = 8, .fields = kFlurryFields};
+
 inline constexpr std::array<reflect::FieldInfo, 8> kDecalFields{{
     {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "opacity", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
@@ -2111,7 +2176,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 36> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 37> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -2124,6 +2189,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 36> kComponentsTypes{{
     &kScriptInfo,
     &kScriptStateInfo,
     &kParticleEmitterInfo,
+    &kFlurryInfo,
     &kDecalInfo,
     &kMirrorInfo,
     &kFogVolumeInfo,
@@ -2152,7 +2218,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 36> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 27> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 28> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -2201,6 +2267,10 @@ inline constexpr std::array<reflect::TypeOps, 27> kComponents{{
      .construct = [](void* target) { new (target) ParticleEmitter{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const ParticleEmitter*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<ParticleEmitter*>(value)); }},
+    {.info = &reflection::kFlurryInfo,
+     .construct = [](void* target) { new (target) Flurry{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Flurry*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Flurry*>(value)); }},
     {.info = &reflection::kDecalInfo,
      .construct = [](void* target) { new (target) Decal{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Decal*>(value)); },
@@ -2288,35 +2358,37 @@ inline constexpr std::uint32_t kComponentId<ScriptState> = 10;
 template <>
 inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 11;
 template <>
-inline constexpr std::uint32_t kComponentId<Decal> = 12;
+inline constexpr std::uint32_t kComponentId<Flurry> = 12;
 template <>
-inline constexpr std::uint32_t kComponentId<Mirror> = 13;
+inline constexpr std::uint32_t kComponentId<Decal> = 13;
 template <>
-inline constexpr std::uint32_t kComponentId<FogVolume> = 14;
+inline constexpr std::uint32_t kComponentId<Mirror> = 14;
 template <>
-inline constexpr std::uint32_t kComponentId<Joint> = 15;
+inline constexpr std::uint32_t kComponentId<FogVolume> = 15;
 template <>
-inline constexpr std::uint32_t kComponentId<Animator> = 16;
+inline constexpr std::uint32_t kComponentId<Joint> = 16;
 template <>
-inline constexpr std::uint32_t kComponentId<AnimationGraph> = 17;
+inline constexpr std::uint32_t kComponentId<Animator> = 17;
 template <>
-inline constexpr std::uint32_t kComponentId<AudioSource> = 18;
+inline constexpr std::uint32_t kComponentId<AnimationGraph> = 18;
 template <>
-inline constexpr std::uint32_t kComponentId<Persistent> = 19;
+inline constexpr std::uint32_t kComponentId<AudioSource> = 19;
 template <>
-inline constexpr std::uint32_t kComponentId<IkTarget> = 20;
+inline constexpr std::uint32_t kComponentId<Persistent> = 20;
 template <>
-inline constexpr std::uint32_t kComponentId<FootIk> = 21;
+inline constexpr std::uint32_t kComponentId<IkTarget> = 21;
 template <>
-inline constexpr std::uint32_t kComponentId<VirtualCamera> = 22;
+inline constexpr std::uint32_t kComponentId<FootIk> = 22;
 template <>
-inline constexpr std::uint32_t kComponentId<CameraRig> = 23;
+inline constexpr std::uint32_t kComponentId<VirtualCamera> = 23;
 template <>
-inline constexpr std::uint32_t kComponentId<NavBlocker> = 24;
+inline constexpr std::uint32_t kComponentId<CameraRig> = 24;
 template <>
-inline constexpr std::uint32_t kComponentId<NavAgent> = 25;
+inline constexpr std::uint32_t kComponentId<NavBlocker> = 25;
 template <>
-inline constexpr std::uint32_t kComponentId<Sequence> = 26;
+inline constexpr std::uint32_t kComponentId<NavAgent> = 26;
+template <>
+inline constexpr std::uint32_t kComponentId<Sequence> = 27;
 
 inline constexpr std::array<reflect::TypeOps, 9> kResources{{
     {.info = &reflection::kCameraInfo,

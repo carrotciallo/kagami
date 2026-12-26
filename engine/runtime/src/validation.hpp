@@ -36,6 +36,8 @@ namespace kagami::runtime {
 /// Bounds the particle count of one emitter (rate * lifetime).
 inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
 [[nodiscard]] Result<void> validateParticleEmitter(const ParticleEmitter& emitter);
+inline constexpr std::uint32_t kMaxFlurryCount = 1024;
+[[nodiscard]] Result<void> validateFlurry(const Flurry& flurry);
 /// Decals per world: the renderer's flat list (docs/rendering.md §14).
 inline constexpr std::size_t kMaxDecals = 64;
 [[nodiscard]] Result<void> validateDecal(const Decal& decal);

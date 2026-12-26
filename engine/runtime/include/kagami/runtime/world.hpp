@@ -51,6 +51,7 @@ struct SpawnEntity {
     std::optional<Script> script;       ///< The script need not be loaded yet.
     std::optional<ScriptState> scriptState;
     std::optional<ParticleEmitter> particleEmitter;
+    std::optional<Flurry> flurry;
     std::optional<Decal> decal;         ///< At most kMaxDecals per world.
     std::optional<Mirror> mirror;       ///< At most kMaxMirrors per world.
     std::optional<FogVolume> fogVolume; ///< At most kMaxFogVolumes per world.

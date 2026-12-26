@@ -1,5 +1,5 @@
 {
-  "schema_version": 30,
+  "schema_version": 31,
   "resources": {
     "Camera": {
       "position": [9, 13, 18],

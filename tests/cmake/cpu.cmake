@@ -310,7 +310,7 @@ endif()
 
 # --- runtime -------------------------------------------------------------------------------------
 
-add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
+add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/flurry_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
     runtime/character_test.cpp runtime/collision_test.cpp runtime/framework_test.cpp
     runtime/joint_test.cpp runtime/level_test.cpp runtime/motion_test.cpp runtime/camera_test.cpp runtime/sequence_test.cpp

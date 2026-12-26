@@ -2859,6 +2859,24 @@ grow with the sample count.
   - Runtime: the cooked-scene test checks the texture dependency, the spawn count against
     simulation time and the restart on a revision change.
 
+### 9.6 Petals, leaves and snow
+
+What the wind carries and is large enough to have a shape is geometry, not a billboard: a `Flurry`
+component shows up to 1024 copies of a small model in the box of its entity (2026-12-26, #236).
+- **Rendering**: each copy is an instance of the model. The copies share its BLAS, so a frame only writes
+  their TLAS instances. They cast shadows, appear in mirrors and in Converge frames, and have exact motion
+  vectors, so they need no reactive mask. Alpha-tested and diffuse-transmitting materials work as on any
+  model.
+- **Motion**: a drift with the wind and the fall at a constant velocity, a sway, and tumbling about an axis
+  of its own for each copy. A copy that leaves the box comes in on the other side; near the sides it
+  crosses it shrinks to nothing, so nothing appears at once.
+- **Determinism**: places follow from the simulation time, the seed and the number of a copy alone
+  (`placeFlurry`). There is no state to save, roll back or warm up, and a film shows the same petals at the
+  same frame each time. Physics does not see them.
+- Authoring: the alternatives were a mesh mode of `ParticleEmitter` and flipbook billboards. An emitter
+  has state that restarts with every edit and must run for a lifetime before it is in balance; billboards
+  have no shadows or reflections.
+
 ## 10. HDR Completion (Charter §11)
 
 ### 10.1 Outputs
