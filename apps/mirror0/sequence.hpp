@@ -44,7 +44,12 @@ struct Sequence {
 [[nodiscard]] Result<Sequence> loadSequence(const std::filesystem::path& path,
                                             const SequencePost& defaults);
 [[nodiscard]] Result<void> prepareSequenceOutput(const std::filesystem::path& dir);
-[[nodiscard]] Result<void> playSequence(const Sequence& sequence, const std::filesystem::path& dir,
+
+struct SequenceOutput {
+    std::filesystem::path dir; ///< Of the display PNGs and the timings; empty: a benchmark.
+    bool exr = false;          ///< Writes the scene radiance before the DRT as linear EXRs too.
+};
+[[nodiscard]] Result<void> playSequence(const Sequence& sequence, const SequenceOutput& output,
                                         agent_mcp::Session& session, renderer::Renderer& renderer,
                                         rhi::Device& device, renderer::Upscaler upscaler);
 
