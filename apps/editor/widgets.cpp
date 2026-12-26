@@ -110,7 +110,7 @@ UiNodeId Kit::row(UiNodeId parent, std::string id, float height) {
                    .direction = ui::UiDirection::Row,
                    .crossAlign = ui::UiAlign::Center},
          .height = height,
-         .paint = {.fill = 0U, .accent = theme::kAccent, .radius = 3, .hover = theme::kRaised},
+         .paint = {.fill = 0U, .accent = theme::kAccent, .radius = 3.0F, .hover = theme::kRaised},
          .transition = theme::kFade});
 }
 
@@ -136,7 +136,7 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
                              .height = theme::kRow,
                              .paint = {.fill = theme::kField,
                                        .accent = theme::kAccent,
-                                       .radius = 3,
+                                       .radius = 3.0F,
                                        .hover = theme::kRaised},
                              .transition = theme::kFade,
                              .draggable = true});
@@ -144,15 +144,16 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
         kit.text(button_, desc_.id + "-label", desc_.label, desc_.labelColor);
     }
     text_ = kit.text(button_, desc_.id + "-value", "", theme::kPrimary);
-    input_ = kit.add(cell, {.kind = UiKind::TextField,
-                            .id = desc_.id + "-input",
-                            .style = {.padding = 3, .paddingX = 3, .grow = 1},
-                            .width = 1,
-                            .height = theme::kRow,
-                            .textStyle = {theme::kPrimary, theme::kFont},
-                            .paint = {.fill = theme::kField, .accent = theme::kAccent, .radius = 3},
-                            .purpose = platform::TextInputPurpose::Number,
-                            .shown = false});
+    input_ =
+        kit.add(cell, {.kind = UiKind::TextField,
+                       .id = desc_.id + "-input",
+                       .style = {.padding = 3, .paddingX = 3, .grow = 1},
+                       .width = 1,
+                       .height = theme::kRow,
+                       .textStyle = {theme::kPrimary, theme::kFont},
+                       .paint = {.fill = theme::kField, .accent = theme::kAccent, .radius = 3.0F},
+                       .purpose = platform::TextInputPurpose::Number,
+                       .shown = false});
     show();
 }
 

@@ -109,7 +109,7 @@ void Trial::mark(runtime::Entity entity, bool selected) {
     const auto id = rowId(entity);
     tree_.setPaint(tree_.find(id), {.fill = selected ? theme::kSelected : 0U,
                                     .accent = theme::kAccent,
-                                    .radius = 0,
+                                    .radius = 0.0F,
                                     .hover = selected ? theme::kSelected : theme::kRaised});
     tree_.setTextColor(tree_.find(id + "-name"), selected ? theme::kSelectedText : theme::kText);
     tree_.setTextColor(tree_.find(id + "-icon"), selected ? theme::kAccent : theme::kSecondary);

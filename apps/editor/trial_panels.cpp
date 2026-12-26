@@ -73,7 +73,7 @@ void Trial::buildOutliner(UiNodeId root) {
          .style = {.padding = 5, .paddingX = 23},
          .height = 28,
          .textStyle = {theme::kPrimary, theme::kFont},
-         .paint = {.fill = theme::kField, .border = 0U, .accent = theme::kAccent, .radius = 3},
+         .paint = {.fill = theme::kField, .border = 0U, .accent = theme::kAccent, .radius = 3.0F},
          .placeholder = say("Find by name", "按名称查找")});
     kit.add(filter, {.id = "filter-icon",
                      .style = {.absolute = UiRect{4, 4, 20, 20}},
@@ -124,7 +124,7 @@ UiNodeId Trial::addSection(UiNodeId parent, const std::string& id, std::string t
                                           .height = 26,
                                           .paint = {.fill = theme::kSection,
                                                     .accent = theme::kAccent,
-                                                    .radius = 0,
+                                                    .radius = 0.0F,
                                                     .hover = theme::kRaised},
                                           .transition = theme::kFade});
     kit.icon(header, id + "-icon", icons::kOpen);
@@ -228,7 +228,7 @@ void Trial::buildInspector(UiNodeId root) {
                                                .crossAlign = UiAlign::Center},
                                      .width = 1,
                                      .height = theme::kRow,
-                                     .paint = {.fill = theme::kField, .radius = 3}});
+                                     .paint = {.fill = theme::kField, .radius = 3.0F}});
     kit.icon(box, "asset-icon", icons::kModel);
     kit.add(box, {.kind = UiKind::Text,
                   .id = "asset",
@@ -261,8 +261,8 @@ void Trial::buildMenus(UiNodeId root) {
                               .style = {.padding = 5},
                               .paint = {.fill = theme::kSection,
                                         .border = theme::kEdge,
-                                        .radius = 7,
-                                        .borderWidth = 1},
+                                        .radius = 7.0F,
+                                        .borderWidth = 1.0F},
                               .shadow = theme::kFloating,
                               .transition = theme::kFade,
                               .shown = false});
