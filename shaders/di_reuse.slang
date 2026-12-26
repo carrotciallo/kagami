@@ -32,7 +32,6 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<DiReuseParams> gParams;
 
 static const float kGoldenAngle = 2.39996323;
-static const uint kDiSkyCandidates = 4;
 
 // Pairwise MIS (Bitterli 2022, with confidence weights): neighbor i and the canonical pixel share a
 // pair whose weight is (c_i + c_c / K) / C, split between them by a two-domain balance heuristic.

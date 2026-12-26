@@ -5,13 +5,14 @@
 // meets a mirror, kMirroredRays - 1 more follow. The first
 // hit adds no emission, which ReSTIR DI owns, except on mirror lobes (§4.3): DI leaves them out, so
 // the exact reflection collects emitters, sun disks and sky itself, with no MIS. A miss adds the
-// sky below kSkyGlossyRoughness, where DI leaves the sky out too, and nothing above it. Rougher
-// lobes take their light from the GI sample instead.
+// sky below kSkyGlossyRoughness, where DI leaves the sky out too (it shares an environment map by MIS),
+// and nothing above it. Rougher lobes take their light from the GI sample instead.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
+import "common/emitters.slang";
 import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
@@ -124,7 +125,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     {
         float3 direction;
         float3 weight;
-        float lobeSpread = 0.0; // Radians: the cone of the sampled glossy lobe.
+        float pdf = 0.0;        // Of a sampled glossy lobe.
+        float lobeSpread = 0.0; // Radians: its cone.
         if (mirror)
         {
             direction = reflect(-r.v, lobeNormal);
@@ -134,7 +136,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         {
             direction = coat ? sampleCoatDirection(lobes, r.v, random.next2())
                              : reflect(-r.v, sampleBaseNormal(lobes, n, r.v, random.next2()));
-            float pdf = coat ? coatReflectionPdf(lobes, r.v, direction) : baseReflectionPdf(lobes, n, r.v, direction);
+            pdf = coat ? coatReflectionPdf(lobes, r.v, direction) : baseReflectionPdf(lobes, n, r.v, direction);
             weight = pdf > 0.0 ? evaluateLobes(lobes, n, r.v, direction).specular / (pdf * chance) : float3(0.0);
             lobeSpread = rsqrt(max(pdf, 1e-6));
         }
@@ -171,9 +173,11 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         }
         else if (!mirror)
         {
-            // Glossy lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out (§4.3).
-            radiance += lobeRoughness < kSkyGlossyRoughness ? environmentRadiance(frame, direction)
-                                                            : missRadiance(frame, direction);
+            // Lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out, but for its
+            // share of an environment map (§4.3).
+            radiance += lobeRoughness < kSkyGlossyRoughness
+                            ? environmentRadiance(frame, direction) * powerHeuristic(pdf, glossySkyPdf(frame, direction))
+                            : missRadiance(frame, direction);
         }
         if (i == 0 && found)
         {
