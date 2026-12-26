@@ -142,7 +142,7 @@ TEST_CASE("tool text may hold shell metacharacters; only real input limits rejec
     // No tool passes argument text to a shell, so shell syntax is ordinary text now (docs/mcp.md
     // §4). What still rejects is what the boundary actually cannot store or what escapes the
     // sandbox: over-long names, embedded NUL, illegal script names and paths outside the root.
-    const kagami::test::ScratchDir scratch("mcp-tools-test", "/tmp");
+    const kagami::test::ScratchDir scratch("mcp-tools-test");
     const std::filesystem::path& sandbox = scratch.path();
     std::filesystem::create_directories(sandbox / "scenes");
     Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
