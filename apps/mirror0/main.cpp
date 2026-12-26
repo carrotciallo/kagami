@@ -12,7 +12,7 @@
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
 //                  [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
-//                  [--sequence TRACK.json (--out DIR | --benchmark)]
+//                  [--sequence TRACK.json (--out DIR [--exr] | --benchmark)]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -342,6 +342,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
     } else {
         frame = buildFrame(v, session, options, sinceLastFrame);
         if (!frame) {
+            v.device->abandonAcquiredImage(v.swapchain);
             return std::unexpected(frame.error());
         }
 #if KAGAMI_DEBUG_OVERLAY
@@ -353,6 +354,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
 #endif
     }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
+        v.device->abandonAcquiredImage(v.swapchain);
         return std::unexpected(rendered.error());
     }
 #if KAGAMI_DEBUG_OVERLAY
@@ -579,8 +581,8 @@ void hotReload(Viewer& v) {
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
     if (!options.sequence.empty()) {
-        return mirror0::playSequence(*sequence, options.sequenceOutput, session, *v.renderer,
-                                     *v.device, options.upscaler);
+        return mirror0::playSequence(*sequence, {.dir = options.sequenceOutput, .exr = options.exr},
+                                     session, *v.renderer, *v.device, options.upscaler);
     }
     return runLoop(v, session, policy, options);
 }

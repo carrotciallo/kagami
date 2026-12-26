@@ -208,7 +208,8 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     uint instance = gStorageTexturesUint[gParams.visibility][pixel].x;
-    gStorageTexturesUint[gParams.instancesOut][pixel] = uint4(instance, 0, 0, 0);
+    uint historyId = instance == kInvalidInstance ? kInvalidInstance : frame.instances[instance].historyId;
+    gStorageTexturesUint[gParams.instancesOut][pixel] = uint4(historyId, 0, 0, 0);
     if (instance == kInvalidInstance)
     {
         return;
@@ -222,7 +223,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         float y = luminance(current.rgb);
         float limit = kFireflyRatio * brightestNeighbor(pixel, instance, frame.extent);
         float kept = limit >= 0.0 ? min(y, limit) : y;
-        addEnergy(instance, kept, y - kept);
+        addEnergy(historyId, kept, y - kept);
         current.rgb *= y > 0.0 ? kept / y : 0.0;
     }
     if (current.a > 0.0 && anchor.w < 0.0)
@@ -285,7 +286,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
             int2 i = int2(k & 1u, k >> 1u);
             int2 tap = base + i;
             if (any(tap < 0) || any(tap >= int2(frame.extent)) ||
-                gStorageTexturesUint[gParams.instancesIn][tap].x != instance)
+                gStorageTexturesUint[gParams.instancesIn][tap].x != historyId)
             {
                 continue;
             }
@@ -346,7 +347,8 @@ float4 spatialSource(int2 pixel, uint instance)
     {
         float4 h = gStorageTextures[gParams.historyOut][pixel];
         bool clamped = gStorageTextures[gParams.guide][pixel].w >= kSpatialRoughness;
-        return float4(h.rgb * (clamped ? gParams.gain[instance] : 1.0), h.a > 0.0 ? 1.0 : 0.0);
+        return float4(h.rgb * (clamped ? gParams.gain[gParams.frame.instances[instance].historyId] : 1.0),
+                      h.a > 0.0 ? 1.0 : 0.0);
     }
     return gStorageTextures[gParams.step == 2 ? gParams.layer : gParams.scratch][pixel];
 }

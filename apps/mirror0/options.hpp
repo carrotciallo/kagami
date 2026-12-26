@@ -48,6 +48,7 @@ struct Options {
     std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
     std::string sequence;
     std::string sequenceOutput;
+    bool exr = false; ///< --out: each frame's scene radiance too.
     bool benchmark = false;
     std::string cameraPath; ///< --perf: the camera path replayed for G-budget; empty: A4.
     /// Textures and mesh pages stream (docs/geometry.md §6) in windows and on camera paths. MCP

@@ -293,6 +293,31 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
             plane(m[2], -1.0F)};
 }
 
+[[nodiscard]] std::uint32_t
+assignTranslucentSlot(std::unordered_map<std::uint64_t, std::uint32_t>& slots, std::uint32_t& count,
+                      std::uint32_t entity, std::size_t index, std::uint32_t& prevEntity,
+                      std::uint32_t& occurrence) {
+    occurrence = (index != 0 && entity == prevEntity) ? occurrence + 1 : 0;
+    prevEntity = entity;
+    const auto [it, inserted] =
+        slots.try_emplace((std::uint64_t{entity} << 32U) | occurrence, count);
+    if (inserted) {
+        ++count;
+    }
+    return it->second;
+}
+
+void compactTranslucentSlots(std::unordered_map<std::uint64_t, std::uint32_t>& slots,
+                             std::uint32_t& count, bool& valid, bool reset,
+                             std::size_t instanceCount) {
+    if (reset ||
+        count > 2U * std::max<std::uint32_t>(static_cast<std::uint32_t>(instanceCount), 64U)) {
+        slots.clear();
+        count = 0;
+        valid = false;
+    }
+}
+
 } // namespace
 
 Result<void> Renderer::Impl::reserveTlas(FrameSlot& slot, std::uint32_t count) const {
@@ -304,6 +329,10 @@ Result<void> Renderer::Impl::reserveTlas(FrameSlot& slot, std::uint32_t count) c
     device->destroyAccelerationStructure(slot.tlasTransmissive);
     device->destroyBuffer(slot.instanceStaging);
     device->destroyBuffer(slot.instanceBuffer);
+    slot.tlas = {};
+    slot.tlasTransmissive = {};
+    slot.instanceStaging = {};
+    slot.instanceBuffer = {};
     slot.tlasCapacity = 0;
     const std::uint64_t bytes =
         std::uint64_t{capacity} * sizeof(rhi::AccelerationStructureInstance);
@@ -403,8 +432,15 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     // The reference traces translucents itself; keeping them in its VisBuffer keeps readbacks
     // (visibility, depth) the same for every material.
     const bool forward = frame.accumulation != Accumulation::Converge;
+    compactTranslucentSlots(translucentSlots, translucentSlotCount, translucentValid,
+                            frame.resetHistory, frame.instances.size());
     RtView rt = rtView(frame);
-    for (const InstanceDesc& desc : frame.instances) {
+    std::uint32_t prevEntity = 0;
+    std::uint32_t occurrence = 0;
+    for (std::size_t i = 0; i < frame.instances.size(); ++i) {
+        const InstanceDesc& desc = frame.instances[i];
+        const std::uint32_t historyId = assignTranslucentSlot(
+            translucentSlots, translucentSlotCount, desc.entity, i, prevEntity, occurrence);
         MeshResource* mesh = meshes.get(desc.mesh);
         const MaterialGpu* material = materials.get(desc.material);
         if (auto usable = checkInstance(mesh, material); !usable) {
@@ -432,7 +468,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .material = desc.material.index(),
                                                 .entity = desc.entity,
                                                 .flags = instanceFlags(desc, moving),
-                                                .blasLod = blasLod.value_or(0)});
+                                                .blasLod = blasLod.value_or(0),
+                                                .historyId = historyId});
         if (forward && routing.translucent) {
             translucentDraws.push_back(
                 {.instance = index,

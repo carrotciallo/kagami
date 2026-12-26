@@ -245,6 +245,34 @@ TEST_CASE("A27: a failed swapchain rebuild stays out of the acquire path") {
     test::requireCleanValidation(*device);
 }
 
+TEST_CASE("#453: abandoning an acquired image rebuilds cleanly across frames in flight") {
+    auto device = test::createDevice(rhi::DeviceDesc{.presentation = true});
+    rg::RenderGraph graph(device.get());
+    auto window = createWindow(256, 256);
+    auto swapchain =
+        device->createSwapchain(rhi::SwapchainDesc{.window = window->nativeHandle(),
+                                                   .extent = {.width = 256, .height = 256},
+                                                   .debugName = "abandon_swapchain"});
+    test::unwrap(swapchain, "createSwapchain");
+    SwapchainCleanup cleanup(*device, *swapchain);
+    const platform::Extent extent{.width = 256, .height = 256};
+    CHECK(presentFrame(*device, graph, *window, *swapchain, extent, 0.25F));
+
+    test::unwrap(device->beginFrame(), "beginFrame(abandon)");
+    const auto acquired = device->acquireNextImage(*swapchain, extent);
+    test::unwrap(acquired, "acquireNextImage(abandon)");
+    REQUIRE(acquired->has_value());
+    device->abandonAcquiredImage(*swapchain);
+
+    for (std::size_t frame = 0; frame < rhi::kFramesInFlight + 2; ++frame) {
+        CHECK(presentFrame(*device, graph, *window, *swapchain, extent, 0.5F));
+    }
+    cleanup.reset();
+    window.reset();
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
+
 int main(int argc, const char* const* argv) {
     // `--probe-only` runs before the headless compositor is started, so hosts without a usable
     // device skip (77) without needing a compositor that can start its GL renderer.
