@@ -106,6 +106,7 @@ void WaylandWindow::createXdgToplevel() {
                 xdg_surface_ack_configure(surface, serial);
                 window->applyLogicalSize(window->pendingWidth_, window->pendingHeight_,
                                          window->pendingSizing_);
+                window->resizing_ = window->pendingResizing_;
                 window->configured_ = true;
                 ++window->configureCount_;
             },
@@ -118,6 +119,8 @@ void WaylandWindow::createXdgToplevel() {
                 self(data)->pendingHeight_ = static_cast<std::uint32_t>(std::max(height, 0));
                 const std::span set(static_cast<const std::uint32_t*>(states->data),
                                     states->size / sizeof(std::uint32_t));
+                self(data)->pendingResizing_ =
+                    std::ranges::contains(set, XDG_TOPLEVEL_STATE_RESIZING);
                 self(data)->pendingSizing_ =
                     sizingOf(std::ranges::contains(set, XDG_TOPLEVEL_STATE_FULLSCREEN),
                              std::ranges::contains(set, XDG_TOPLEVEL_STATE_MAXIMIZED));

@@ -2048,6 +2048,12 @@ How the jittered and unjittered matrices are used:
   - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
     2560×1536 at 0.75 and 3840×2160 at 0.5.
 
+  - During a compositor-reported interactive resize, the standalone Mirror-0 window uses TAAU
+    at 0.5 as a preview and keeps the swapchain at the compositor's size (#505). It returns to
+    the normal memory fit when the resize ends, even if the last configure keeps the same size.
+    The preview requires the native Wayland xdg-shell path and the default TAAU upscaler. MCP
+    sessions, vendor upscalers and frame generation keep their configured rendering path.
+
 **Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
 Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the
 static bound + 0.03.

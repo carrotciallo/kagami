@@ -99,6 +99,8 @@ public:
 
     /// Current framebuffer size in pixels (logical size times content scale).
     [[nodiscard]] virtual Extent framebufferExtent() const = 0;
+    /// True while a compositor-reported interactive resize is active. False if unavailable.
+    [[nodiscard]] virtual bool interactivelyResizing() const noexcept { return false; }
     [[nodiscard]] virtual double contentScale() const = 0;
     [[nodiscard]] virtual NativeWindowHandle nativeHandle() const = 0;
     [[nodiscard]] virtual WindowBackend backend() const = 0;

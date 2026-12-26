@@ -70,6 +70,7 @@ public:
 
     Result<void> pollEvents(std::vector<WindowEvent>& out) override;
     [[nodiscard]] Extent framebufferExtent() const override;
+    [[nodiscard]] bool interactivelyResizing() const noexcept override { return resizing_; }
     [[nodiscard]] double contentScale() const override { return scale_; }
     [[nodiscard]] NativeWindowHandle nativeHandle() const override;
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Wayland; }
@@ -248,6 +249,8 @@ private:
     double scale_ = 1.0;
     std::uint32_t configureCount_ = 0;
     bool configured_ = false;
+    bool resizing_ = false;
+    bool pendingResizing_ = false;
     bool serverSideDecorations_ = false;
     bool pointerLocked_ = false;
     bool pointerFocused_ = false;

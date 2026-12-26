@@ -349,6 +349,12 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
             v.device->abandonAcquiredImage(v.swapchain);
             return std::unexpected(frame.error());
         }
+        const auto* fit = std::get_if<renderer::FitMemory>(&frame->upscaling);
+        if (v.window->interactivelyResizing() && !options.mcp && !options.frameGeneration &&
+            fit != nullptr && fit->upscaler == renderer::Upscaler::Taau && !fit->frameBudgetMs) {
+            // Keep the output at the new window size while reducing work between configure events.
+            frame->upscaling = renderer::Taau{.renderScale = 0.5F};
+        }
 #if KAGAMI_DEBUG_OVERLAY
         target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
                                         {.width = info.extent.width,
