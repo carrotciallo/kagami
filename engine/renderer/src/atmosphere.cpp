@@ -5,6 +5,8 @@
 // Dirty triggers: transmittance and multiple scattering are written once (the Earth atmosphere
 // has no parameters yet); the sky view and its importance map whenever the sun changes or the
 // camera altitude moves by more than 10 m; the aerial-perspective froxels every atmosphere frame.
+//
+// Also the frame constants of the other environments: a uniform radiance or a map.
 
 #include "renderer_impl.hpp"
 
@@ -100,6 +102,30 @@ constexpr std::array<std::array<double, 3>, 3> kRec709ToRec2020{{
 }
 
 } // namespace
+
+Result<void> Renderer::Impl::writeEnvironment(const EnvironmentDesc& environment,
+                                              gpu::FrameConstants& constants) const {
+    if (environment.mode != EnvironmentMode::Map) {
+        const auto& radiance = environment.radiance;
+        constants.environment = {radiance[0], radiance[1], radiance[2]};
+        return {};
+    }
+    const ImageResource* map = images.get(environment.map);
+    const ImageResource* table = images.get(environment.table);
+    const bool scaled = std::isfinite(environment.scale) && environment.scale > 0.0F;
+    if (map == nullptr || table == nullptr || table->width != gpu::kEnvironmentTableWidth ||
+        table->height != gpu::kEnvironmentTableHeight || !scaled ||
+        !std::isfinite(environment.rotation)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "an environment map needs a known image, its sampling table, a positive "
+                         "scale and a finite rotation");
+    }
+    constants.environment = {environment.scale, environment.scale, environment.scale};
+    constants.environmentMap = map->sampled;
+    constants.environmentTable = table->sampled;
+    constants.environmentRotation = environment.rotation;
+    return {};
+}
 
 Result<void> Renderer::Impl::ensureAtmosphere() {
     AtmosphereResources& a = atmosphere;

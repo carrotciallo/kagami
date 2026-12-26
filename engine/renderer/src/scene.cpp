@@ -370,41 +370,6 @@ Result<void> Renderer::Impl::reserveTlas(FrameSlot& slot, std::uint32_t count) c
     return {};
 }
 
-Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants& constants) {
-    if (auto uploaded = uploadEmitterMeshes(); !uploaded) {
-        return uploaded;
-    }
-    const std::uint64_t entryBytes =
-        alignUp(std::max<std::uint64_t>(emitterTable.entries.size() * sizeof(gpu::AliasEntry), 1),
-                kSectionAlignment);
-    const rhi::BufferHandle previousEmitters = slot.emitters;
-    if (auto r = reserveBuffer(
-            slot.emitters, slot.emittersCapacity,
-            rhi::BufferDesc{.size = entryBytes +
-                                    std::max<std::uint64_t>(emitterTable.instances.size() *
-                                                                sizeof(gpu::EmissiveInstance),
-                                                            1),
-                            .usage = rhi::BufferUsage::Storage,
-                            .location = rhi::MemoryLocation::Upload,
-                            .category = rhi::MemoryCategory::Staging,
-                            .debugName = "emitters"});
-        !r) {
-        return r;
-    }
-    if (slot.emitters != previousEmitters || slot.emittersRebuild != emitterTable.rebuilds) {
-        const std::span<std::byte> emitterBytes = device->mappedBytes(slot.emitters);
-        writeSection(emitterBytes, 0, std::span<const gpu::AliasEntry>(emitterTable.entries));
-        writeSection(emitterBytes, entryBytes,
-                     std::span<const gpu::EmissiveInstance>(emitterTable.instances));
-        slot.emittersRebuild = emitterTable.rebuilds;
-    }
-    constants.emitters = device->bufferAddress(slot.emitters);
-    constants.emissiveInstances = constants.emitters + entryBytes;
-    constants.meshEmitters =
-        emitterTable.meshTable.isValid() ? device->bufferAddress(emitterTable.meshTable) : 0;
-    return {};
-}
-
 Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin,
                                              std::uint32_t slotIndex) {
     auto& instances = scratchInstances;
@@ -590,30 +555,6 @@ void Renderer::Impl::gatherMeshes() {
     for (const MeshId id : meshOrder) {
         scratchMeshes[id.index()] = meshes.get(id)->record;
     }
-}
-
-Result<void> Renderer::Impl::writeEnvironment(const EnvironmentDesc& environment,
-                                              gpu::FrameConstants& constants) const {
-    if (environment.mode != EnvironmentMode::Map) {
-        const auto& radiance = environment.radiance;
-        constants.environment = {radiance[0], radiance[1], radiance[2]};
-        return {};
-    }
-    const ImageResource* map = images.get(environment.map);
-    const ImageResource* table = images.get(environment.table);
-    const bool scaled = std::isfinite(environment.scale) && environment.scale > 0.0F;
-    if (map == nullptr || table == nullptr || table->width != gpu::kEnvironmentTableWidth ||
-        table->height != gpu::kEnvironmentTableHeight || !scaled ||
-        !std::isfinite(environment.rotation)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "an environment map needs a known image, its sampling table, a positive "
-                         "scale and a finite rotation");
-    }
-    constants.environment = {environment.scale, environment.scale, environment.scale};
-    constants.environmentMap = map->sampled;
-    constants.environmentTable = table->sampled;
-    constants.environmentRotation = environment.rotation;
-    return {};
 }
 
 Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
