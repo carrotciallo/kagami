@@ -19,6 +19,8 @@ namespace kagami::gpu {
 
 /// Decals per frame: a flat list every material evaluation tests (docs/rendering.md §14).
 inline constexpr std::uint32_t kMaxDecals = 64U;
+/// The waves of materials repeat after as many meters and seconds (docs/rendering.md §9.7), so that both stay small enough for a float.
+inline constexpr float kWavePeriod = 1024.0F;
 /// Local fog volumes per frame: a flat list every fog segment tests (docs/rendering.md §4.5).
 inline constexpr std::uint32_t kMaxFogVolumes = 32U;
 /// FogVolumeRecord::shape.
@@ -402,10 +404,12 @@ struct MaterialExtension {
     std::uint32_t diffuseTransmissionTexture; ///< A: diffuse transmission.
     std::uint32_t diffuseTransmissionColorTexture; ///< RGB: diffuse transmission color.
     Float3 subsurfaceRadius; ///< Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering.
+    float waveSlope; ///< RMS slope of the waves that the simulation time moves over upward and downward faces; 0 disables them (docs/rendering.md §9.7).
+    float waveLength; ///< Meters, of the longest wave.
 };
 
 static_assert(kIsGpuPod<MaterialExtension>);
-static_assert(sizeof(MaterialExtension) == 172 && alignof(MaterialExtension) == 4);
+static_assert(sizeof(MaterialExtension) == 180 && alignof(MaterialExtension) == 4);
 static_assert(offsetof(MaterialExtension, specularColor) == 0);
 static_assert(offsetof(MaterialExtension, ior) == 12);
 static_assert(offsetof(MaterialExtension, attenuationColor) == 16);
@@ -439,6 +443,8 @@ static_assert(offsetof(MaterialExtension, diffuseTransmissionColor) == 140);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionTexture) == 152);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionColorTexture) == 156);
 static_assert(offsetof(MaterialExtension, subsurfaceRadius) == 160);
+static_assert(offsetof(MaterialExtension, waveSlope) == 172);
+static_assert(offsetof(MaterialExtension, waveLength) == 176);
 
 /// Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. Parameters
 /// of the shading models of docs/rendering.md §4.6; colors are linear Rec.709, texture slots of 0 are absent.
@@ -816,10 +822,13 @@ struct FrameConstants {
     std::uint32_t environmentMap; ///< gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4).
     std::uint32_t environmentTable; ///< With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels.
     float environmentRotation; ///< With an environmentMap: its rotation about +Y, radians.
+    Float2 waveOrigin; ///< World x and z of the camera-relative origin, modulo kWavePeriod.
+    float waveTime; ///< Simulation time that moves the waves of materials, seconds modulo kWavePeriod.
+    float waveStep; ///< How far waveTime has moved on since the previous frame, seconds.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 688 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 704 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -892,6 +901,9 @@ static_assert(offsetof(FrameConstants, formerMirrorLightCount) == 672);
 static_assert(offsetof(FrameConstants, environmentMap) == 676);
 static_assert(offsetof(FrameConstants, environmentTable) == 680);
 static_assert(offsetof(FrameConstants, environmentRotation) == 684);
+static_assert(offsetof(FrameConstants, waveOrigin) == 688);
+static_assert(offsetof(FrameConstants, waveTime) == 696);
+static_assert(offsetof(FrameConstants, waveStep) == 700);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1037,7 +1049,7 @@ inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 68, .alignment = 4, .fields = kMaterialRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
+inline constexpr std::array<reflect::FieldInfo, 35> kMaterialExtensionFields{{
     {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
     {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -1071,8 +1083,10 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
     {.name = "diffuseTransmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
     {.name = "diffuseTransmissionColorTexture", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
     {.name = "subsurfaceRadius", .kind = reflect::FieldKind::Float3, .offset = 160, .size = 12, .count = 0},
+    {.name = "waveSlope", .kind = reflect::FieldKind::Float, .offset = 172, .size = 4, .count = 0},
+    {.name = "waveLength", .kind = reflect::FieldKind::Float, .offset = 176, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
+inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 180, .alignment = 4, .fields = kMaterialExtensionFields};
 
 inline constexpr std::array<reflect::FieldInfo, 30> kToonRecordFields{{
     {.name = "model", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -1230,7 +1244,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kFogRequestFields{{
 }};
 inline constexpr reflect::TypeInfo kFogRequestInfo{.name = "FogRequest", .size = 16, .alignment = 4, .fields = kFogRequestFields};
 
-inline constexpr std::array<reflect::FieldInfo, 72> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 75> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1303,8 +1317,11 @@ inline constexpr std::array<reflect::FieldInfo, 72> kFrameConstantsFields{{
     {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 676, .size = 4, .count = 0},
     {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 680, .size = 4, .count = 0},
     {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 684, .size = 4, .count = 0},
+    {.name = "waveOrigin", .kind = reflect::FieldKind::Float2, .offset = 688, .size = 8, .count = 0},
+    {.name = "waveTime", .kind = reflect::FieldKind::Float, .offset = 696, .size = 4, .count = 0},
+    {.name = "waveStep", .kind = reflect::FieldKind::Float, .offset = 700, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 688, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 704, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

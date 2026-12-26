@@ -200,6 +200,10 @@ struct ToonDesc {
     float throughHair = 0.0F;
 };
 
+/// Meters: the limits of MaterialDesc::waveLength.
+inline constexpr float kMinWaveLength = 0.01F;
+inline constexpr float kMaxWaveLength = 100.0F;
+
 struct MaterialDesc {
     std::array<float, 4> baseColorFactor{1.0F, 1.0F, 1.0F, 1.0F};
     std::array<float, 3> emissive{0.0F, 0.0F, 0.0F};
@@ -251,6 +255,11 @@ struct MaterialDesc {
     /// Burley mean free path per channel in meters (docs/rendering.md §14). Nonzero on an opaque,
     /// non-blended material replaces its diffuse lobe with subsurface scattering.
     std::array<float, 3> subsurfaceRadius{0.0F, 0.0F, 0.0F};
+    /// Waves on upward and downward faces that FrameDesc::time moves (docs/rendering.md §9.7): the
+    /// RMS slope, in [0, 1] (0 disables them), and the length of the longest in meters, in
+    /// [kMinWaveLength, kMaxWaveLength].
+    float waveSlope = 0.0F;
+    float waveLength = 0.5F;
     /// Shades the primary view's key light with a toon model (docs/rendering.md §4.6). Opaque and
     /// cutout materials only, without subsurface scattering; rays and Converge frames see the
     /// physical material, and so does the primary view without a toon key light.
@@ -578,6 +587,10 @@ struct FrameDesc {
     /// Aperture-diffraction starburst intensity (§11; 0 off): spikes from CameraDesc::bladeCount
     /// (a round aperture, 0 blades, has none).
     float glare = 0.0F;
+    double time = 0.0; ///< Seconds of the simulation: moves the waves of materials.
+    /// How far `time` has moved on since the previous frame: water in motion keeps a shorter
+    /// history of its reflections (docs/rendering.md §9.7).
+    double timeStep = 0.0;
     /// Seconds since the previous frame: the auto-exposure adaptation step.
     float deltaSeconds = 0.0F;
     /// Sounds to trace for Renderer::acoustics() (docs/audio.md §7), at most

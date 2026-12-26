@@ -205,6 +205,8 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
                "diffuseTransmission",
                "diffuseTransmissionColor",
                "subsurfaceRadius",
+               "waveSlope",
+               "waveLength",
                "acoustic"});
     const runtime::cooked::Material d{};
     const auto color = m.numbers<4>("baseColor", {d.baseColorFactor.x, d.baseColorFactor.y,
@@ -242,6 +244,8 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
         .diffuseTransmission = m.number("diffuseTransmission", d.diffuseTransmission),
         .diffuseTransmissionColor = m.vec3("diffuseTransmissionColor", d.diffuseTransmissionColor),
         .subsurfaceRadius = m.vec3("subsurfaceRadius", d.subsurfaceRadius),
+        .waveSlope = m.number("waveSlope", d.waveSlope),
+        .waveLength = m.number("waveLength", d.waveLength),
         .acoustic = *acoustic,
     };
     if (auto valid = m.result(); !valid) {
@@ -267,13 +271,15 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
         unit(out.diffuseTransmission) && unitColor(out.diffuseTransmissionColor) &&
         finite(out.subsurfaceRadius.x) && finite(out.subsurfaceRadius.y) &&
         finite(out.subsurfaceRadius.z) && out.subsurfaceRadius.x >= 0.0F &&
-        out.subsurfaceRadius.y >= 0.0F && out.subsurfaceRadius.z >= 0.0F;
+        out.subsurfaceRadius.y >= 0.0F && out.subsurfaceRadius.z >= 0.0F && unit(out.waveSlope) &&
+        out.waveLength >= 0.01F && out.waveLength <= 100.0F;
     if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          "material: colors and factors in [0, 1], emissive finite and >= 0, "
                          "doubleSided 0 or 1, ior and iridescenceIor >= 1, thickness, "
                          "attenuationDistance, dispersion and subsurfaceRadius >= 0, and "
-                         "iridescence thickness 0 <= min <= max");
+                         "iridescence thickness 0 <= min <= max, waveSlope in [0, 1] and "
+                         "waveLength in [0.01, 100]");
     }
     return out;
 }

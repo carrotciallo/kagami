@@ -1,0 +1,213 @@
+{
+  "schema_version": 31,
+  "resources": {
+    "Camera": {
+      "position": [
+        0,
+        0.75,
+        3.2
+      ],
+      "rotation": [
+        -0.03998933418663416,
+        -0.0,
+        -0.0,
+        0.9992001066609779
+      ],
+      "verticalFov": 0.6,
+      "ev100": 13.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "pool"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "df1d294b-9df3-5587-82de-22d5a8a9f556"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "post"
+        },
+        "Transform": {
+          "position": [
+            -0.8,
+            0,
+            -0.9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "40f1c8b0-742e-574c-91d4-eae7cc60e187"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "post"
+        },
+        "Transform": {
+          "position": [
+            0.9,
+            0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "40f1c8b0-742e-574c-91d4-eae7cc60e187"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "petals"
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.1,
+            -0.6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            5,
+            2.4,
+            4.5
+          ]
+        },
+        "Flurry": {
+          "asset": "dbd259bb-fb9e-51f7-a7ef-a934d493119a",
+          "count": 200,
+          "velocity": [
+            0.45,
+            -0.55,
+            0.1
+          ],
+          "sway": 0.12,
+          "swayPeriod": 2.6,
+          "spin": 2.5,
+          "scaleMin": 1.2,
+          "scaleMax": 2.0,
+          "seed": 5
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.07311286916773027,
+            0.9256373912272359,
+            0.23635402982999043,
+            0.2863331991006688
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

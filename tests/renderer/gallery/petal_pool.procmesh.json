@@ -1,0 +1,25 @@
+{
+  "shape": "box",
+  "min": [
+    -2.5,
+    0.0,
+    -3.0
+  ],
+  "max": [
+    2.5,
+    0.02,
+    1.2
+  ],
+  "material": {
+    "baseColor": [
+      0.02,
+      0.03,
+      0.035,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.0,
+    "waveSlope": 0.04,
+    "waveLength": 0.6
+  }
+}

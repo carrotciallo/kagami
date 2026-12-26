@@ -707,7 +707,8 @@ TEST_CASE("procedural materials take every extended factor and reject out-of-ran
                   "iridescenceIor": 1.3, "iridescenceThicknessMin": 200,
                   "iridescenceThicknessMax": 500, "diffuseTransmission": 0.25,
                   "diffuseTransmissionColor": [1, 0.5, 0.5], "specular": 0.8,
-                  "specularColor": [1, 0.9, 0.8], "doubleSided": 1}})");
+                  "specularColor": [1, 0.9, 0.8], "doubleSided": 1,
+                  "waveSlope": 0.05, "waveLength": 0.8}})");
     writeText(source / "glass.procmesh.json.meta.json",
               std::format(R"({{"guid": "{}"}})", toString(glass)));
     // Each recipe breaks one range.
@@ -720,6 +721,8 @@ TEST_CASE("procedural materials take every extended factor and reject out-of-ran
                          R"({"doubleSided": 0.5})",
                          R"({"sheenColor": [2, 0, 0]})",
                          R"({"emissive": [-1, 0, 0]})",
+                         R"({"waveSlope": 1.5})",
+                         R"({"waveLength": 0})",
                          R"({"clearcoatRoughnes": 0.1})"};
     for (std::size_t i = 0; i < bad.size(); ++i) {
         const std::string name = std::format("bad{}", i);
@@ -751,6 +754,8 @@ TEST_CASE("procedural materials take every extended factor and reject out-of-ran
     CHECK(m.diffuseTransmissionColor.y == doctest::Approx(0.5F));
     CHECK(m.specularColor.z == doctest::Approx(0.8F));
     CHECK(m.doubleSided == 1U);
+    CHECK(m.waveSlope == doctest::Approx(0.05F));
+    CHECK(m.waveLength == doctest::Approx(0.8F));
 }
 
 TEST_CASE("procedural box, plane and room reject degenerate or non-positive sizes") {

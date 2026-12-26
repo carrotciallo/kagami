@@ -383,7 +383,7 @@ Result<void> FrameBuilder::resolveEmitters(const World& world, AssetLibrary& ass
     return {};
 }
 
-void FrameBuilder::addParticles(const World& world, bool restart) {
+double FrameBuilder::addParticles(const World& world, bool restart) {
     const double time = simulationTime(world);
     if (restart) {
         emitters_.clear();
@@ -419,6 +419,7 @@ void FrameBuilder::addParticles(const World& world, bool restart) {
         }
     }
     std::erase_if(emitters_, [](const auto& entry) { return !entry.second.seen; });
+    return step;
 }
 
 void FrameBuilder::releaseMaterials(renderer::Renderer& renderer) {
@@ -510,7 +511,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     const bool cut = std::exchange(viewCuts_, cuts) != cuts;
     revision_ = world.revision();
     // Particles are not world state: a revision change (edit, commit, rollback) restarts them.
-    addParticles(world, reset);
+    const double timeStep = addParticles(world, reset);
     renderer::FrameDesc frame{
         .camera = camera,
         .previousCamera = cut ? camera : previousCamera_.value_or(camera),
@@ -525,6 +526,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
         .fogVolumes = fogVolumes_,
         .resetHistory = reset || cut,
         .frameIndex = frameIndex_++,
+        .time = simulationTime(world),
+        .timeStep = timeStep,
     };
     previousCamera_ = camera;
     return frame;

@@ -180,6 +180,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `"subsurface"` in any other meta is an error. A procmesh recipe sets the path directly with the
   material's `"subsurfaceRadius"` (meters, each channel finite and >= 0; zero, the default,
   disables subsurface scattering).
+- **Waves** ([rendering.md §9.7](./rendering.md#97-waves)). The material of a procmesh recipe takes
+  `"waveSlope"` (the RMS slope, in [0, 1]; 0, the default, disables them) and `"waveLength"` (of the longest
+  wave, 0.01 to 100 m, 0.5 by default); cooked schema v18.
 - **Acoustic materials** ([audio.md §7](./audio.md#7-ray-traced-acoustics-p3)). The `"acoustic"` of a
   model's meta names the preset of all its materials, `"acoustic": "brick"`, or of single ones by glTF
   material name, `"acoustic": {"Wall": "brick"}` (`cooked::Material::acoustic`, cooked schema v15).

@@ -77,7 +77,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | :--- | :--- | :--- |
 | `visibility`, `depth`, `motion` | Rg32Uint, D32F, Rg16F | Unchanged from Mirror-0, except that `motion` is stored unjittered (§7.1) |
 | `history_reset` | R8Uint | `HistoryResetMask`. Written only by `visbuffer`. Resets denoiser and TAAU history |
-| `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by the upscaler |
+| `reactive` | R8Unorm | `ReactiveMask`. `resolve` writes how fast waves turn a reflection (§9.7), 0 elsewhere; `translucent` raises it (MAX blend). Read by `dn_temporal` before that, and by the upscaler |
 | `position` | Rgba32F | Camera-relative. Kept (Charter §6.3); depth reconstruction is a 7b memory item |
 | `normal_roughness` | Rgba16F | World-space shading normal in RGB, roughness in A. The roughness is the specular guide of the denoiser and of ray reconstruction. For a coated material it is the smoother of base and coat, kept at or above `kMirrorRoughness` unless the base is a mirror. The guide follows the coat's sharp reflection in the specular signal: with the base roughness, the À-Trous blurred those reflections into crosses and darkened the coated spheres of gallery_clearcoat by 12–19 %. Lighting evaluates coated (extended) materials again from the VisBuffer, so it keeps the base roughness. The stored normal is up to 5e-4 too long or short, and lighting normalizes it (`loadGBuffer`): the peak of a GGX lobe depends on `1 − (n·h)²` at the scale of `α²`, so at roughness 0.2 single pixels of a highlight were off by up to 57 % of its peak. |
 | `surface_flags` | R16Uint | Mirror, emissive, sky, SSS and decal flags. Never packed into a float channel |
@@ -2879,9 +2879,37 @@ component shows up to 1024 copies of a small model in the box of its entity (202
 - **Determinism**: places follow from the simulation time, the seed and the number of a copy alone
   (`placeFlurry`). There is no state to save, roll back or warm up, and a film shows the same petals at the
   same frame each time. Physics does not see them.
+- **Cost**: in `gallery_petals` at 1080p on High, 200 petals add 0.76 ms and 1000 add 1.97 ms to a frame of
+  7.04 ms (RX 7900 XT, RADV).
 - Authoring: the alternatives were a mesh mode of `ParticleEmitter` and flipbook billboards. An emitter
   has state that restarts with every edit and must run for a lifetime before it is in balance; billboards
   have no shadows or reflections.
+
+### 9.7 Waves
+
+Water that moves is a property of the material (`waveSlope`, `waveLength`), not of the mesh: waves turn the
+shading normal of level surfaces, up and down, and leave the surface flat (`common/waves.slang`, 2026-12-26,
+#236).
+- **Shape**: ten plane waves in directions a golden angle apart, each 0.75 of the length of the one before it
+  and with the same share of the slope. They run at the speed of deep water, `ω = √(g·k)`,
+  so the material sets no speed.
+- **Everywhere the same**: `evaluateMaterial` adds them, so camera rays, reflections, GI and Converge frames
+  see the same water. They need no texture, and their cost falls on waved surfaces alone.
+- **Far away**: a wave shorter than a pixel fades from the normal into the roughness, which takes over the
+  variance of its slope. The glitter of a far lake keeps its width and does not sparkle.
+- **Motion**: they follow `FrameDesc::time`, the simulation time, so a film shows the same water each time.
+  Position and time wrap after 1024 m and 1024 s, which hold whole numbers of waves and swings.
+- **History**: a turn of the normal by a small angle moves what the water reflects by twice that angle, many
+  pixels per frame and by another amount in each pixel, so no motion vector leads back to it. With the
+  history of still water, the reflections of moving water were a blur (`gallery_petals`). `resolve` therefore writes the RMS way
+  in pixels that the waves have moved a reflection since the previous frame (`FrameDesc::timeStep`), up to 1,
+  into `reactive`. `dn_temporal` keeps at most `0.5 / reactive` frames of the specular signal, and the
+  upscaler favors the new frame as for any reactive pixel. This fades out up to roughness 0.3, whose wide
+  lobe averages the waves and whose noise needs the history. Still water keeps its full history.
+- **Cost**: 0.96 ms in `gallery_petals` without petals, whose water fills about 40 % of the image: 6.08 ms
+  with still water, 7.04 ms with waves (1080p, High, RX 7900 XT, RADV).
+- **Limits**: the outline of the water is still, and nothing makes rings in it. The caustics that waves throw
+  on the bottom of a pond are not sampled (§9.5), and a `Mirror` throws light as if it were flat.
 
 ## 10. HDR Completion (Charter §11)
 
@@ -3270,7 +3298,7 @@ A `Decal` component (schema v9): an oriented-box projector, a material and an an
 
 ## 15. Optical Gallery and VLM Gate
 
-The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 17 views:
+The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 18 views:
 1. mirror and rough metals;
 2. a glass prism with TIR;
 3. a glass of water (volume absorption);
@@ -3287,7 +3315,8 @@ The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. 
 14. SSS and decals;
 15. particles over glass;
 16. post-processing: DoF, tilt-shift, motion blur, bloom, glare, flare, vignette;
-17. an environment map with a small sun.
+17. an environment map with a small sun;
+18. petals over moving water.
 
 Every view is also rendered under SDR, ACES HDR 1000, Matched, AgX and AgX-HDR.
 
@@ -3347,6 +3376,9 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   sun's highlight on the gold sphere was a ragged patch with stray sparks. The white dots of the reference,
   most of the remaining FLIP, are the caustics of the spheres: a diffuse bounce finds the sun in one of them
   by chance alone, and Temporal leaves them out (§9.5).
+- `gallery_petals` (view 18): 200 petals with diffuse transmission fall in a low sun onto a dark pool with
+  waves, between two posts (§9.6, §9.7). It needs `--animate`. Temporal64 against 1024 Converge frames on an
+  NVIDIA L4: mean FLIP 0.032, on the water 0.044. With the history of still water it was 0.054 and 0.094.
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle

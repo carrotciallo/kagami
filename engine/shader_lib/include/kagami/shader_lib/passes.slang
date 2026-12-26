@@ -352,6 +352,8 @@ struct DenoiseTemporalParams
     uint imageMotion;
     uint diffuseAlbedo;
     uint specularAlbedo;
+    uint reactive;
+    uint padding;
 };
 
 struct DenoiseDynamicParams
