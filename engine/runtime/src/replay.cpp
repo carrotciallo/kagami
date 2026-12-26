@@ -16,7 +16,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 24;        // 24: Mirror; 23: navigation
+constexpr std::uint32_t kSessionVersion = 25;        // 25: FogVolume; 24: Mirror
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -183,7 +183,7 @@ struct CommandCodec<SpawnEntity> {
         ar.each(c.name, c.model, c.light, c.spin, c.rigidBody, c.character, c.script, c.scriptState,
                 c.particleEmitter, c.decal, c.joint, c.animator, c.animationGraph, c.ikTarget,
                 c.footIk, c.virtualCamera, c.cameraRig, c.sequence, c.navBlocker, c.navAgent,
-                c.audioSource, c.persistent, c.mirror, c.transform);
+                c.audioSource, c.persistent, c.mirror, c.fogVolume, c.transform);
     }
 };
 template <>

@@ -176,6 +176,7 @@ struct Renderer::Impl {
     std::vector<gpu::MirrorRecord> scratchMirrors;
     std::vector<gpu::MirrorLight> scratchMirrorLights;
     MirrorHistory mirrorHistory;
+    std::vector<gpu::FogVolumeRecord> scratchFogVolumes;
     /// This frame's graph ids of every created BLAS (BlasLevel::graphIndex; declareUploads).
     std::vector<rg::AccelerationStructureId> scratchBlas;
     // Pass callbacks record serially; uploads and refits reuse these descriptor arrays.
@@ -432,6 +433,8 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> gatherMirrors(const FrameDesc& frame, const Vec3d& origin,
                                              std::span<const gpu::LightRecord> lights,
                                              gpu::FrameConstants& constants);
+    /// fog.cpp: fills scratchFogVolumes.
+    [[nodiscard]] Result<void> gatherFogVolumes(const FrameDesc& frame, const Vec3d& origin);
     /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
     /// `lights` must hold the directional lights first.
     void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,
@@ -459,9 +462,10 @@ struct Renderer::Impl {
     void readShading(rg::PassBuilder& pass) const;
     void finishSky();
     // Froxel fog (fog.cpp).
-    /// Activates the froxel fog for this frame when `enabled`, creating its volumes on first use,
-    /// and fills its FrameConstants fields and flag; `reset` drops the history.
-    [[nodiscard]] Result<void> prepareFog(bool enabled, bool reset, gpu::FrameConstants& constants);
+    /// Fills the fog fields and flag of the constants, after gatherFogVolumes(). Activates the
+    /// froxel fog when the frame has a medium and is not a Converge one, creating its volumes on
+    /// first use.
+    [[nodiscard]] Result<void> prepareFog(const FrameDesc& frame, gpu::FrameConstants& constants);
     void setFogGrid(FogGrid grid);
     void destroyFog() const;
     /// Imports the fog volumes into the graph, before the radiance cache reads the history.
@@ -749,6 +753,10 @@ private:
 /// Hash of a frame's lightKey()s and its environment.
 [[nodiscard]] std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
                                         const EnvironmentDesc& environment);
+
+/// The rows that map a camera-relative point to [-1, 1]^3 in the unit cube scaled by `box` around
+/// `center`: per local axis, the axis over its half extent and the offset (scene.cpp).
+[[nodiscard]] std::array<gpu::Float4, 3> boxRows(const Placement& box, const Vec3& center);
 
 /// Layout of `mesh`'s buffer with or without the fine page (meshes.cpp).
 [[nodiscard]] MeshPlacement placeMesh(const MeshResource& mesh, bool fine);

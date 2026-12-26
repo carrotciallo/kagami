@@ -508,8 +508,18 @@ void Renderer::Impl::layoutCullItems() {
     taskCapacity = taskEnd;
 }
 
-// docs/rendering.md §14: each row maps a camera-relative point onto one local axis of the box,
-// divided by its half extent, so the box is [-1, 1]^3.
+std::array<gpu::Float4, 3> boxRows(const Placement& box, const Vec3& center) {
+    const std::array<Vec3, 3> axes{rotate(box.rotation, {2.0F / box.scale.x, 0, 0}),
+                                   rotate(box.rotation, {0, 2.0F / box.scale.y, 0}),
+                                   rotate(box.rotation, {0, 0, 2.0F / box.scale.z})};
+    std::array<gpu::Float4, 3> rows{};
+    for (std::size_t i = 0; i < axes.size(); ++i) {
+        const Vec3& a = axes.at(i);
+        rows.at(i) = {a.x, a.y, a.z, -dot(a, center)};
+    }
+    return rows;
+}
+
 Result<void> Renderer::Impl::gatherDecals(const FrameDesc& frame, const Vec3d& origin) {
     scratchDecals.clear();
     if (frame.decals.size() > gpu::kMaxDecals) {
@@ -525,18 +535,10 @@ Result<void> Renderer::Impl::gatherDecals(const FrameDesc& frame, const Vec3d& o
                              "decals need a known material, a positive box and an angle fade in "
                              "[0, pi / 2]");
         }
-        const Vec3 center = toCameraRelative(decal.placement.position, origin);
-        const std::array<Vec3, 3> axes{rotate(decal.placement.rotation, {1, 0, 0}),
-                                       rotate(decal.placement.rotation, {0, 1, 0}),
-                                       rotate(decal.placement.rotation, {0, 0, 1})};
-        const std::array<float, 3> half{0.5F * scale.x, 0.5F * scale.y, 0.5F * scale.z};
-        gpu::DecalRecord record{.material = decal.material.index(),
-                                .cosFade = std::cos(decal.angleFade)};
-        for (std::size_t i = 0; i < axes.size(); ++i) {
-            const Vec3 a = axes.at(i) * (1.0F / half.at(i));
-            record.rows.at(i) = {a.x, a.y, a.z, -dot(a, center)};
-        }
-        scratchDecals.push_back(record);
+        scratchDecals.push_back(
+            {.rows = boxRows(decal.placement, toCameraRelative(decal.placement.position, origin)),
+             .material = decal.material.index(),
+             .cosFade = std::cos(decal.angleFade)});
     }
     return {};
 }
@@ -592,7 +594,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     if (auto gathered = gatherParticles(frame, origin); !gathered) {
         return gathered;
     }
-    if (auto gathered = gatherDecals(frame, origin); !gathered) {
+    if (auto gathered =
+            gatherDecals(frame, origin).and_then([&] { return gatherFogVolumes(frame, origin); });
+        !gathered) {
         return gathered;
     }
     auto& instances = scratchInstances;
@@ -631,8 +635,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | ray lights | tasks | sky |
-    // particles | decals | toon materials | mirrors | mirror lights. The emitter table has a buffer
-    // of its own (FrameSlot::emitters).
+    // particles | decals | fog volumes | toon materials | mirrors | mirror lights. The emitter
+    // table has a buffer of its own (FrameSlot::emitters).
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -651,6 +655,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.sky = section(sizeof(gpu::SkyRecord));
     layout.particles = section(scratchParticles.size() * sizeof(gpu::ParticleRecord));
     const std::uint64_t decalsAt = section(scratchDecals.size() * sizeof(gpu::DecalRecord));
+    const std::uint64_t fogVolumesAt =
+        section(scratchFogVolumes.size() * sizeof(gpu::FogVolumeRecord));
     const std::uint64_t toonAt = section(scratchToonMaterials.size() * sizeof(gpu::ToonRecord));
     const std::uint64_t mirrorsAt = section(scratchMirrors.size() * sizeof(gpu::MirrorRecord));
     const std::uint64_t mirrorLightsAt =
@@ -736,6 +742,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
     constants.mirrors = base + mirrorsAt;
     constants.mirrorLights = base + mirrorLightsAt;
+    constants.fogVolumes = base + fogVolumesAt;
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
     // Pre-exposed histories hold the previous frame's exposure (Manual EV100 edits, Auto).
     const float previous = std::exchange(autoExposure.previousExposure, constants.exposure);
@@ -745,11 +752,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.prevJitter = prevJitter;
     constants.nativeExtent = {nativeExtent.width, nativeExtent.height};
     constants.prevInternalExtent = {prevInternalExtent.width, prevInternalExtent.height};
-    const FogDesc& medium = frame.fog;
-    constants.fogAlbedo = {medium.albedo[0], medium.albedo[1], medium.albedo[2]};
-    constants.fogDensity = medium.density;
-    constants.fogHeightFalloff = medium.heightFalloff;
-    constants.fogG = medium.g;
     constants.cameraHeight = static_cast<float>(origin.y);
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
     constants.toonMaterials = base + toonAt;
@@ -763,10 +765,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
                       (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
                       (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U);
-    // docs/rendering.md §4.5: Converge frames trace the fog themselves.
-    if (auto r = prepareFog(medium.density > 0.0F && frame.accumulation != Accumulation::Converge,
-                            frame.resetHistory, constants);
-        !r) {
+    if (auto r = prepareFog(frame, constants); !r) {
         return std::unexpected(r.error());
     }
     constants.linearSampler = device->samplerIndex(sampler);
@@ -789,6 +788,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
     writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
     writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));
+    writeSection(bytes, fogVolumesAt, std::span<const gpu::FogVolumeRecord>(scratchFogVolumes));
     writeSection(bytes, toonAt, std::span<const gpu::ToonRecord>(scratchToonMaterials));
     writeSection(bytes, mirrorsAt, std::span<const gpu::MirrorRecord>(scratchMirrors));
     writeSection(bytes, mirrorLightsAt, std::span<const gpu::MirrorLight>(scratchMirrorLights));

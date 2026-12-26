@@ -388,6 +388,15 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     frame.fog = {.density = 0.05F, .heightFalloff = 0.2F, .albedo = {0.8F, 0.8F, 0.8F}, .g = 0.3F};
     (void)renderOne(Readback::None);
     (void)renderOne(Readback::Radiance);
+    // Local fog volumes next to it.
+    const std::array fogVolumes{
+        renderer::FogVolumeDesc{.placement = placeAt({0.0, 0.0, -2.0}, {2.0F, 1.0F, 2.0F}),
+                                .medium = {.density = 0.5F, .heightFalloff = 0.3F}},
+        renderer::FogVolumeDesc{.placement = placeAt({0.5, 0.0, -2.0}, {2.0F, 1.0F, 2.0F}),
+                                .shape = renderer::FogVolumeShape::Ellipsoid,
+                                .medium = {.density = 0.5F, .g = 0.5F}}};
+    frame.fogVolumes = fogVolumes;
+    (void)renderOne(Readback::Radiance);
     frame.giRate = renderer::GiRate::Checkerboard;
     (void)renderOne(Readback::Radiance);
     frame.giRate = renderer::GiRate::Full;
@@ -400,6 +409,7 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     CHECK(converged.accumulated != converged.radiance);
     frame.accumulation = Accumulation::Temporal;
     frame.fog = {};
+    frame.fogVolumes = {};
 
     // The key light of toon surfaces (§4.6), every shading model with its textures: a ball, the
     // first frame and one with history, then Mean.

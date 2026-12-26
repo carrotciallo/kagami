@@ -41,7 +41,7 @@ TEST_CASE("a cooked environment map lights the frame and follows its re-cook") {
     writeText(source / "sky.hdr.meta.json",
               std::format(R"({{"guid": "{}", "role": "environment"}})", toString(sky)));
     writeText(source / "sky.scene.json",
-              std::format(R"({{"schema_version": 28, "resources": {{"Environment": )"
+              std::format(R"({{"schema_version": 29, "resources": {{"Environment": )"
                           R"({{"mode": "Map", "map": "{}", "strength": 3, "rotation": 0.5}}}}, )"
                           R"("entities": []}})",
                           toString(sky)));

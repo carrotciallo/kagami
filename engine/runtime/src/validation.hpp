@@ -42,8 +42,12 @@ inline constexpr std::size_t kMaxDecals = 64;
 /// Mirrors per world: gpu::kMaxMirrors (docs/rendering.md §4.7).
 inline constexpr std::size_t kMaxMirrors = 16;
 [[nodiscard]] Result<void> validateMirror(const Mirror& mirror);
-/// At most kMaxDecals and kMaxMirrors.
-[[nodiscard]] Result<void> validateCounts(std::size_t decals, std::size_t mirrors);
+/// Fog volumes per world: the renderer's flat list (docs/rendering.md §4.5).
+inline constexpr std::size_t kMaxFogVolumes = 32;
+[[nodiscard]] Result<void> validateFogVolume(const FogVolume& volume);
+/// At most kMaxDecals, kMaxMirrors and kMaxFogVolumes.
+[[nodiscard]] Result<void> validateCounts(std::size_t decals, std::size_t mirrors,
+                                          std::size_t fogVolumes);
 template <typename T>
 [[nodiscard]] std::size_t countOf(const Registry& registry) {
     return static_cast<std::size_t>(std::ranges::count_if(
