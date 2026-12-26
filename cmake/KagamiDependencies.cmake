@@ -3,6 +3,19 @@
 
 include(FetchContent)
 
+# FETCHCONTENT_SOURCE_DIR_<NAME> and FETCHCONTENT_FULLY_DISCONNECTED skip PATCH_COMMAND, and an
+# unpatched dependency builds but fails at run time.
+function(_kagami_require_patch name script)
+    set(_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${script}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DKAGAMI_PATCH_CHECK=ON -P "${_script}"
+        WORKING_DIRECTORY "${${name}_SOURCE_DIR}"
+        RESULT_VARIABLE _result ERROR_VARIABLE _error)
+    if(NOT _result EQUAL 0)
+        message(FATAL_ERROR "The sources of ${name} lack its patch. "
+            "Run cmake -P \"${_script}\" in \"${${name}_SOURCE_DIR}\".\n${_error}")
+    endif()
+endfunction()
+
 # --- Wayland protocols (MIT), 1.47 released 2025-12-15 -----------------------------------------
 # Official release artifact: stable bytes, verified against the upstream release.
 FetchContent_Declare(kagami_wayland_protocols_source
@@ -436,6 +449,7 @@ else()
     string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
 endif()
 FetchContent_MakeAvailable(kagami_jolt)
+_kagami_require_patch(kagami_jolt KagamiPatchJolt.cmake)
 set(CMAKE_CXX_FLAGS_DEBUG "${_kagami_debug_flags}")
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"
    AND NOT CMAKE_VS_PLATFORM_NAME)
@@ -504,6 +518,7 @@ FetchContent_Declare(kagami_recast
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR _kagami_sources_only)
 FetchContent_MakeAvailable(kagami_recast)
+_kagami_require_patch(kagami_recast KagamiPatchRecast.cmake)
 file(GLOB _kagami_recast_sources "${kagami_recast_SOURCE_DIR}/Recast/Source/*.cpp"
     "${kagami_recast_SOURCE_DIR}/Detour/Source/*.cpp")
 add_library(kagami_recast STATIC ${_kagami_recast_sources})
@@ -534,6 +549,7 @@ FetchContent_Declare(kagami_steam_audio
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR _kagami_sources_only)
 FetchContent_MakeAvailable(kagami_pffft kagami_steam_audio)
+_kagami_require_patch(kagami_steam_audio KagamiPatchSteamAudio.cmake)
 set(_kagami_phonon_dir "${kagami_steam_audio_SOURCE_DIR}/core/src/core")
 set(_kagami_phonon_sources log.cpp memory_allocator.cpp context.cpp math_functions.cpp
     array_math.cpp pffft_fft.cpp sh/spherical_harmonics.cc sh.cpp audio_buffer.cpp hrtf_map.cpp
