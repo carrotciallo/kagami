@@ -134,6 +134,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_analytic_lights_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_environment_test.cpp
+        renderer/renderer_waves_test.cpp
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp

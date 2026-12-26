@@ -437,6 +437,12 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         float2 specularPixel = specularPrevPixel(frame, p.gbuffer, id.xy, p.surfaces, surfacePixel, unjitter,
                                                  p.fastIn, current, specularInput.value.a,
                                                  gStorageTextures[p.imageMotion][id.xy].xyz, specularMaxLength);
+        // Waves move what they reflect without a motion that a history could follow (§9.7).
+        float turned = gStorageTextures[p.reactive][id.xy].x;
+        if (turned > 0.0)
+        {
+            specularMaxLength = min(specularMaxLength, max(0.5 / turned, 1.0));
+        }
         if (showsImage(p, id.xy, current) && all(specularPixel >= 0.0) && distance(specularPixel, surfacePixel) > 0.01)
         {
             // TAAU and the passes after it follow the image too (§7.2).

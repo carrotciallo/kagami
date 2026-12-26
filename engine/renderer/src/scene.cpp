@@ -604,6 +604,12 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     if (auto mapped = writeEnvironment(frame.environment, constants); !mapped) {
         return mapped;
     }
+    const auto wrapped = [](double v) {
+        return static_cast<float>(v - (std::floor(v / gpu::kWavePeriod) * gpu::kWavePeriod));
+    };
+    constants.waveOrigin = {wrapped(origin.x), wrapped(origin.z)};
+    constants.waveTime = wrapped(frame.time);
+    constants.waveStep = static_cast<float>(frame.timeStep);
     const bool sky =
         constants.environmentMap != 0 || (atmosphereMode && sun && sun->intensity > 0.0F);
     buildEmitters(instances, frame.instances, lights, sky, constants);

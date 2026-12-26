@@ -7,6 +7,7 @@ import "kagami/shader_lib/scene.slang";
 import "common/color.slang";
 import "common/geometry.slang";
 import "common/sampling.slang";
+import "common/waves.slang";
 
 // Overridden at link time by base.slang. All other consumers keep the complete material model.
 extern static const bool kExtendedMaterials = true;
@@ -42,6 +43,7 @@ struct MaterialSample
     float dispersion;        // KHR_materials_dispersion 20 / V_d; 0: none (§9.2).
     float3 subsurfaceRadius; // Burley mean free path in meters, Rec.2020 channels; 0: no SSS (§14).
     bool diffuseLobeOff;     // Leaves out the Lambert reflection lobe, which SSS replaces (§14).
+    float waveTurn;          // RMS turn of `normal` by moving waves since the previous frame, radians.
 };
 
 // glTF defaults for the KHR material extensions a MaterialRecord without kMaterialExtension omits.
@@ -68,6 +70,7 @@ void setExtensionDefaults(inout MaterialSample m)
     m.dispersion = 0.0;
     m.subsurfaceRadius = float3(0.0);
     m.diffuseLobeOff = false;
+    m.waveTurn = 0.0;
 }
 
 // Samples with explicit gradients (VisBuffer pixels) or, when both are zero, at mip `lod`.
@@ -393,6 +396,10 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
         result.attenuationColor = saturate(rec709ToRec2020(e.attenuationColor));
         result.attenuationDistance = e.attenuationDistance;
         evaluateExtendedLobes(result, e, s, m.sampler, lod);
+        if (e.waveSlope > 0.0)
+        {
+            result.waveTurn = addWaves(frame, s, e.waveSlope, e.waveLength, result.normal, result.roughness);
+        }
     }
     applyDecals(frame, s, lod, result);
     return result;

@@ -488,7 +488,7 @@
         {
           "name": "reactive",
           "type": "uint32",
-          "doc": "R8Unorm: initialized to zero before later reactive-mask producers."
+          "doc": "R8Unorm: how fast moving waves turn the reflection of a pixel, 0 elsewhere; later passes raise it."
         },
         {
           "name": "feedback",
@@ -1219,6 +1219,11 @@
           "name": "specularAlbedo",
           "type": "uint32",
           "doc": "SignalSlots::specularAlbedo (read)."
+        },
+        {
+          "name": "reactive",
+          "type": "uint32",
+          "doc": "ResolveParams::reactive: how fast moving waves turn the reflection of a pixel (read)."
         }
       ]
     },

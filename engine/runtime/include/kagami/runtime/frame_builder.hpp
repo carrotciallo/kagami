@@ -102,7 +102,8 @@ private:
     [[nodiscard]] Result<void> resolveEmitters(const World& world, AssetLibrary& assets,
                                                renderer::Renderer& renderer);
     /// Advances every resolved emitter's particles by `dt` seconds and fills particles_.
-    void addParticles(const World& world, bool restart);
+    /// Returns the simulation time since the last build, 0 after a restart.
+    double addParticles(const World& world, bool restart);
 
     renderer::MeshId panel_;
     std::vector<renderer::InstanceDesc> instances_;

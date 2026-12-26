@@ -15,6 +15,7 @@
   "constants": [
     {"name": "kMaxDecals", "type": "uint32", "value": 64,
      "doc": "Decals per frame: a flat list every material evaluation tests (docs/rendering.md §14)."},
+    {"name": "kWavePeriod", "type": "float", "value": 1024.0, "doc": "The waves of materials repeat after as many meters and seconds (docs/rendering.md §9.7), so that both stay small enough for a float."},
     {"name": "kMaxFogVolumes", "type": "uint32", "value": 32,
      "doc": "Local fog volumes per frame: a flat list every fog segment tests (docs/rendering.md §4.5)."},
     {"name": "kFogVolumeBox", "type": "uint32", "value": 0, "doc": "FogVolumeRecord::shape."},
@@ -242,7 +243,9 @@
       {"name": "diffuseTransmissionColor", "type": "float3"},
       {"name": "diffuseTransmissionTexture", "type": "uint32", "doc": "A: diffuse transmission."},
       {"name": "diffuseTransmissionColorTexture", "type": "uint32", "doc": "RGB: diffuse transmission color."},
-      {"name": "subsurfaceRadius", "type": "float3", "doc": "Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering."}
+      {"name": "subsurfaceRadius", "type": "float3", "doc": "Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering."},
+      {"name": "waveSlope", "type": "float", "doc": "RMS slope of the waves that the simulation time moves over upward and downward faces; 0 disables them (docs/rendering.md §9.7)."},
+      {"name": "waveLength", "type": "float", "doc": "Meters, of the longest wave."}
     ]},
     {"name": "ToonRecord", "gpu": true, "doc": "Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. Parameters\nof the shading models of docs/rendering.md §4.6; colors are linear Rec.709, texture slots of 0 are absent.", "fields": [
       {"name": "model", "type": "uint32", "doc": "kToonGeneric, kToonFace or kToonHair."},
@@ -467,7 +470,10 @@
       {"name": "formerMirrorLightCount", "type": "uint32", "doc": "Mirror lights of the previous frame, for the marks of the denoiser; 0 while no mirror and no light changes."},
       {"name": "environmentMap", "type": "uint32", "doc": "gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4)."},
       {"name": "environmentTable", "type": "uint32", "doc": "With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels."},
-      {"name": "environmentRotation", "type": "float", "doc": "With an environmentMap: its rotation about +Y, radians."}
+      {"name": "environmentRotation", "type": "float", "doc": "With an environmentMap: its rotation about +Y, radians."},
+      {"name": "waveOrigin", "type": "float2", "doc": "World x and z of the camera-relative origin, modulo kWavePeriod."},
+      {"name": "waveTime", "type": "float", "doc": "Simulation time that moves the waves of materials, seconds modulo kWavePeriod."},
+      {"name": "waveStep", "type": "float", "doc": "How far waveTime has moved on since the previous frame, seconds."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",
