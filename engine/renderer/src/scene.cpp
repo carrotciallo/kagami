@@ -806,7 +806,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(r.error());
     }
     constants.linearSampler = device->samplerIndex(sampler);
-    constants.taskCount = taskCapacity;
 
     const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
     std::memcpy(bytes.data(), &constants, sizeof(constants));

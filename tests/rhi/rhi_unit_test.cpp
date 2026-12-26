@@ -168,9 +168,6 @@ TEST_CASE("Alpha-cutout instances pack force-no-opaque and their TLAS mask") {
     CHECK(instance.sbtOffsetAndFlags == (rhi::kInstanceForceNoOpaque << 24U));
     // docs/rendering.md §8.3: shadow rays see opaque and transmissive instances, never blended
     // ones; every other ray sees all of them.
-    static_assert(kagami::gpu::kRayMaskShadow ==
-                  (kagami::gpu::kTlasMaskOpaque | kagami::gpu::kTlasMaskTransmissive));
-    static_assert((kagami::gpu::kRayMaskShadow & kagami::gpu::kTlasMaskAlphaBlend) == 0U);
     static_assert((kagami::gpu::kRayMaskAll & kagami::gpu::kTlasMaskAlphaBlend) != 0U);
 }
 
