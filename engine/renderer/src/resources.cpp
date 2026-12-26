@@ -137,12 +137,9 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         }
         *pipeline = *created;
     }
-    auto visbuffer = rhi::loadSpirv(shaderDirectory, "visbuffer");
-    if (!visbuffer) {
-        return std::unexpected(visbuffer.error());
-    }
-    // Task and mesh stages come from single-entry modules: with several task-payload variables
-    // in one module, NVIDIA's driver hands the mesh stage an empty payload (#148).
+    // Mesh pipeline stages come from single-entry modules: with several task-payload variables
+    // in one module, NVIDIA's driver hands the mesh stage an empty payload (#148), and Intel's
+    // Windows driver (32.0.101.9261 on Arc B580) crashes inside IGC on multi-entry modules (#231).
     auto task = rhi::loadSpirv(shaderDirectory, "visbuffer_taskMain");
     if (!task) {
         return std::unexpected(task.error());
@@ -159,15 +156,28 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     if (!meshTranslucent) {
         return std::unexpected(meshTranslucent.error());
     }
+    auto fragmentOpaque = rhi::loadSpirv(shaderDirectory, "visbuffer_fragmentMain");
+    if (!fragmentOpaque) {
+        return std::unexpected(fragmentOpaque.error());
+    }
+    auto fragmentMasked = rhi::loadSpirv(shaderDirectory, "visbuffer_fragmentMaskedMain");
+    if (!fragmentMasked) {
+        return std::unexpected(fragmentMasked.error());
+    }
+    auto fragmentTranslucent = rhi::loadSpirv(shaderDirectory, "visbuffer_fragmentTranslucentMain");
+    if (!fragmentTranslucent) {
+        return std::unexpected(fragmentTranslucent.error());
+    }
     constexpr std::array kVisFormats{rhi::Format::Rg32Uint};
     // Cull mode is dynamic: each draw sets it from its bucket (docs/rendering.md §8.1).
     const auto createVisBuffer = [&](std::span<const std::uint32_t> meshSpirv,
-                                     std::string_view mesh, std::string_view fragment,
-                                     std::string_view name) {
+                                     std::string_view mesh,
+                                     std::span<const std::uint32_t> fragmentSpirv,
+                                     std::string_view fragment, std::string_view name) {
         return device->createMeshPipelineAsync(
             rhi::MeshPipelineDesc{.task = {.spirv = *task, .entryPoint = "taskMain"},
                                   .mesh = {.spirv = meshSpirv, .entryPoint = mesh},
-                                  .fragment = {.spirv = *visbuffer, .entryPoint = fragment},
+                                  .fragment = {.spirv = fragmentSpirv, .entryPoint = fragment},
                                   .colorFormats = kVisFormats,
                                   .depthFormat = rhi::Format::D32Float,
                                   .dynamicCullMode = true,
@@ -175,13 +185,14 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
                                   .depthWrite = true,
                                   .debugName = name});
     };
-    auto opaque = createVisBuffer(*meshOpaque, "meshMain", "fragmentMain", "visbuffer");
+    auto opaque =
+        createVisBuffer(*meshOpaque, "meshMain", *fragmentOpaque, "fragmentMain", "visbuffer");
     if (!opaque) {
         return std::unexpected(opaque.error());
     }
     pipelines.visbuffer = *opaque;
-    auto masked =
-        createVisBuffer(*meshMasked, "meshMaskedMain", "fragmentMaskedMain", "visbuffer_masked");
+    auto masked = createVisBuffer(*meshMasked, "meshMaskedMain", *fragmentMasked,
+                                  "fragmentMaskedMain", "visbuffer_masked");
     if (!masked) {
         return std::unexpected(masked.error());
     }
@@ -215,7 +226,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     auto prepass = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
         .task = {.spirv = *task, .entryPoint = "taskMain"},
         .mesh = {.spirv = *meshTranslucent, .entryPoint = "meshTranslucentMain"},
-        .fragment = {.spirv = *visbuffer, .entryPoint = "fragmentTranslucentMain"},
+        .fragment = {.spirv = *fragmentTranslucent, .entryPoint = "fragmentTranslucentMain"},
         .colorFormats = kPrepassFormats,
         .depthFormat = rhi::Format::D32Float,
         .dynamicCullMode = true,
@@ -226,13 +237,17 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         return std::unexpected(prepass.error());
     }
     pipelines.translucentPrepass = *prepass;
-    auto particlesSpirv = rhi::loadSpirv(shaderDirectory, "particles");
-    if (!particlesSpirv) {
-        return std::unexpected(particlesSpirv.error());
+    auto particlesMesh = rhi::loadSpirv(shaderDirectory, "particles_particleMeshMain");
+    if (!particlesMesh) {
+        return std::unexpected(particlesMesh.error());
+    }
+    auto particlesFragment = rhi::loadSpirv(shaderDirectory, "particles_particleFragmentMain");
+    if (!particlesFragment) {
+        return std::unexpected(particlesFragment.error());
     }
     auto particles = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
-        .mesh = {.spirv = *particlesSpirv, .entryPoint = "particleMeshMain"},
-        .fragment = {.spirv = *particlesSpirv, .entryPoint = "particleFragmentMain"},
+        .mesh = {.spirv = *particlesMesh, .entryPoint = "particleMeshMain"},
+        .fragment = {.spirv = *particlesFragment, .entryPoint = "particleFragmentMain"},
         .colorFormats = kTranslucentFormats,
         .colorBlend = kTranslucentBlend,
         .depthFormat = rhi::Format::D32Float,

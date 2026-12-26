@@ -32,16 +32,20 @@ constexpr gpu::UiClip kNoClip{.min = {-kUnbounded, -kUnbounded}, .max = {kUnboun
 
 Result<std::unique_ptr<QuadBatcher>>
 QuadBatcher::create(rhi::Device& device, std::string_view shaderDirectory, GlyphAtlas* glyphs) {
-    const auto spirv = rhi::loadSpirv(shaderDirectory, "ui_quads");
-    if (!spirv) {
-        return std::unexpected(spirv.error());
+    const auto mesh = rhi::loadSpirv(shaderDirectory, "ui_quads_uiMeshMain");
+    if (!mesh) {
+        return std::unexpected(mesh.error());
+    }
+    const auto fragment = rhi::loadSpirv(shaderDirectory, "ui_quads_uiFragmentMain");
+    if (!fragment) {
+        return std::unexpected(fragment.error());
     }
     std::unique_ptr<QuadBatcher> batcher(new QuadBatcher(device, glyphs));
     constexpr std::array kFormats{kTargetFormat};
     constexpr std::array kBlend{rhi::ColorBlend::PremultipliedOver};
     auto pipeline = device.createMeshPipeline(
-        rhi::MeshPipelineDesc{.mesh = {.spirv = *spirv, .entryPoint = "uiMeshMain"},
-                              .fragment = {.spirv = *spirv, .entryPoint = "uiFragmentMain"},
+        rhi::MeshPipelineDesc{.mesh = {.spirv = *mesh, .entryPoint = "uiMeshMain"},
+                              .fragment = {.spirv = *fragment, .entryPoint = "uiFragmentMain"},
                               .colorFormats = kFormats,
                               .colorBlend = kBlend,
                               .debugName = "ui_quads"});
