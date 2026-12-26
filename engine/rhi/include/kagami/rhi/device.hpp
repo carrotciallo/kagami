@@ -488,9 +488,6 @@ public:
     accelerationStructureSizes(AccelerationStructureHandle handle) const;
     [[nodiscard]] std::uint64_t
     accelerationStructureAddress(AccelerationStructureHandle handle) const;
-    /// Slot in gAccelerationStructures.
-    [[nodiscard]] std::uint32_t
-    accelerationStructureIndex(AccelerationStructureHandle handle) const;
     /// Alignment of `scratchOffset` in buildBlas()/buildTlas(); scratch buffers created with
     /// BufferUsage::AccelerationStructureScratch already start at this alignment.
     [[nodiscard]] std::uint64_t accelerationStructureScratchAlignment() const noexcept;

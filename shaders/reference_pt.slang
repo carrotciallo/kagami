@@ -86,7 +86,9 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
     ray.TMin = 0.0;
     ray.TMax = maxDistance;
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, 0xFF, ray);
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, 0xFF, ray);
     while (query.Proceed())
     {
     }

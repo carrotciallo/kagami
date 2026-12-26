@@ -3,13 +3,12 @@
 // cell of a gridSize x gridSize grid over [-1, 1]^2 at z = 1, cast towards -Z; writes 1 on a
 // triangle hit, 0 on a miss.
 
-import "kagami/shader_lib/bindless.slang";
-
 struct RayQueryParams
 {
     uint* output;
-    uint accelerationStructure;
+    uint64_t accelerationStructure;
     uint gridSize;
+    uint padding;
 };
 
 [[vk::push_constant]] ConstantBuffer<RayQueryParams> gParams;
@@ -30,8 +29,10 @@ void computeMain(uint3 id : SV_DispatchThreadID)
     ray.TMax = 10.0;
 
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[gParams.accelerationStructure], RAY_FLAG_NONE,
-                         0xFF, ray);
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(gParams.accelerationStructure),
+                         RAY_FLAG_NONE, 0xFF, ray);
     while (query.Proceed())
     {
     }

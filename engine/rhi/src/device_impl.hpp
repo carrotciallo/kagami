@@ -170,7 +170,6 @@ struct AccelerationStructureRecord {
     VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
     BufferHandle storage;
     std::uint64_t address = 0;
-    std::uint32_t slot = 0;
     bool topLevel = false;
     AccelerationStructureFlags flags = AccelerationStructureFlags::None;
     AccelerationStructureSizes sizes;
@@ -320,7 +319,6 @@ struct RetiredPipeline {
 
 struct RetiredAccelerationStructure {
     VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
-    std::uint32_t slot = 0;
     std::uint32_t compactionQuery = 0;
 };
 
@@ -519,7 +517,6 @@ struct Device::Impl {
     SlotAllocator sampledSlots3D;
     SlotAllocator storageSlots3D;
     SlotAllocator samplerSlots;
-    SlotAllocator accelerationSlots;
     /// Compacted-size queries, one per live AllowCompaction BLAS; created on first use.
     VkQueryPool compactionQueries = VK_NULL_HANDLE;
     SlotAllocator compactionSlots;

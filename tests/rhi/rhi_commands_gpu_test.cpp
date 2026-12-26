@@ -27,9 +27,11 @@ namespace {
 // Push-constant mirrors of tests/rhi/shaders/{indirect,ray_query}.slang (scalar layout).
 struct RayQueryParams {
     std::uint64_t output;
-    std::uint32_t accelerationStructure;
+    std::uint64_t accelerationStructure;
     std::uint32_t gridSize;
+    std::uint32_t padding = 0;
 };
+static_assert(sizeof(RayQueryParams) == 24);
 
 struct IndirectParams {
     std::uint64_t args;
@@ -372,9 +374,11 @@ TEST_CASE("a compacted BLAS traces exactly like its source") {
     const auto hits =
         test::hostBuffer(*device, std::uint64_t{kGrid} * kGrid * sizeof(std::uint32_t),
                          rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage, "hits");
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
     const RayQueryParams traceParams{.output = device->bufferAddress(hits),
                                      .accelerationStructure =
-                                         device->accelerationStructureIndex(tlas),
+                                         device->accelerationStructureAddress(tlas),
                                      .gridSize = kGrid};
     // `prepare` adds the passes that produce `traced`; then the TLAS is built over it and traced.
     const auto declare = [&](rg::RenderGraph& g, rhi::AccelerationStructureHandle traced,

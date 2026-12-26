@@ -26,9 +26,11 @@ namespace {
 // Push-constant mirror of tests/rhi/shaders/ray_query.slang (scalar layout).
 struct RayQueryParams {
     std::uint64_t output;
-    std::uint32_t accelerationStructure;
+    std::uint64_t accelerationStructure;
     std::uint32_t gridSize;
+    std::uint32_t padding = 0;
 };
+static_assert(sizeof(RayQueryParams) == 24);
 
 } // namespace
 
@@ -182,9 +184,11 @@ TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
         test::hostBuffer(*device, std::uint64_t{kGrid} * kGrid * sizeof(std::uint32_t),
                          rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage, "hits");
 
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
     const RayQueryParams traceParams{.output = device->bufferAddress(hits),
                                      .accelerationStructure =
-                                         device->accelerationStructureIndex(tlas),
+                                         device->accelerationStructureAddress(tlas),
                                      .gridSize = kGrid};
     // Both BLASes are built/refitted in one pass, then consumed by a separate TLAS pass.
     const auto declare = [&](rg::RenderGraph& g, bool initialBuild) {

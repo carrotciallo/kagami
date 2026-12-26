@@ -404,6 +404,8 @@ struct FrameConstants
     SkyRecord* sky;
     DecalRecord* decals;
     FogVolumeRecord* fogVolumes;
+    uint64_t tlas;
+    uint64_t tlasTransmissive;
     float3 environment;
     float exposure;
     float exposureRatio;
@@ -412,8 +414,6 @@ struct FrameConstants
     uint toonKey;
     uint decalCount;
     uint fogVolumeCount;
-    uint tlas;
-    uint tlasTransmissive;
     uint frameIndex;
     uint flags;
     uint linearSampler;

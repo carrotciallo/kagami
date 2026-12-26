@@ -217,8 +217,6 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     // §8.2); required by Vulkan 1.3, so no 1.4 device lacks it.
     fn("shaderDemoteToHelperInvocation", f.v13.shaderDemoteToHelperInvocation);
     fn("accelerationStructure", f.acceleration.accelerationStructure);
-    fn("descriptorBindingAccelerationStructureUpdateAfterBind",
-       f.acceleration.descriptorBindingAccelerationStructureUpdateAfterBind);
     fn("rayQuery", f.rayQuery.rayQuery);
     fn("rayTracingMaintenance1", f.rtMaintenance1.rayTracingMaintenance1);
     fn("meshShader", f.mesh.meshShader);
@@ -284,7 +282,7 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
     const auto& core = props.limits;
     constexpr VkSubgroupFeatureFlags kSubgroupOps =
         VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
-    const std::array<detail::CapabilityCheck, 9> limitChecks{{
+    const std::array<detail::CapabilityCheck, 8> limitChecks{{
         {"maxPushConstantsSize >= 256", core.maxPushConstantsSize >= gpu::kPushConstantSize},
         {"maxSamplerAnisotropy >= 16", core.maxSamplerAnisotropy >= 16.0F},
         {"maxDescriptorSetUpdateAfterBindSampledImages",
@@ -300,15 +298,10 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
                  (2 * gpu::kMaxStorageTextures) + gpu::kMaxTextures3D &&
              l.maxPerStageDescriptorUpdateAfterBindStorageImages >=
                  (2 * gpu::kMaxStorageTextures) + gpu::kMaxTextures3D},
-        {"maxDescriptorSetUpdateAfterBindAccelerationStructures",
-         limits.acceleration.maxDescriptorSetUpdateAfterBindAccelerationStructures >=
-                 gpu::kMaxAccelerationStructures &&
-             limits.acceleration.maxPerStageDescriptorUpdateAfterBindAccelerationStructures >=
-                 gpu::kMaxAccelerationStructures},
         {"maxUpdateAfterBindDescriptorsInAllPools",
-         l.maxUpdateAfterBindDescriptorsInAllPools >=
-             gpu::kMaxSampledTextures + gpu::kMaxSamplers + (2 * gpu::kMaxStorageTextures) +
-                 (2 * gpu::kMaxTextures3D) + gpu::kMaxAccelerationStructures},
+         l.maxUpdateAfterBindDescriptorsInAllPools >= gpu::kMaxSampledTextures + gpu::kMaxSamplers +
+                                                          (2 * gpu::kMaxStorageTextures) +
+                                                          (2 * gpu::kMaxTextures3D)},
         {"timestampComputeAndGraphics", core.timestampComputeAndGraphics != VK_FALSE},
         // gi_trace's firefly filter reduces over the subgroup (docs/rendering.md §5.2).
         {"compute subgroup ballot + arithmetic",

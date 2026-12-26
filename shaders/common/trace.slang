@@ -6,7 +6,6 @@
 // keeps RAY_FLAG_FORCE_OPAQUE and skips cut-out texels itself. Shadow rays attenuate through
 // transmissive instances as the reference's do (§9.5).
 
-import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
@@ -42,7 +41,9 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
 {
     hit = (TraceHit)0;
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, mask, ray);
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, mask, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -78,7 +79,9 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
         ray.TMin = 0.0;
         ray.TMax = distance;
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-        query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, mask, ray);
+        // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+        // slots (#231).
+        query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, mask, ray);
         while (query.Proceed())
         {
             if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -129,9 +132,11 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
         ray.Direction = direction;
         ray.TMin = 0.0;
         ray.TMax = remaining;
-        uint tlas = opaque ? frame.tlas : frame.tlasTransmissive;
+        uint64_t tlas = opaque ? frame.tlas : frame.tlasTransmissive;
         RayQuery<RAY_FLAG_NONE> query;
-        query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(tlas)],
+        // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS
+        // descriptor slots (#231).
+        query.TraceRayInline(RaytracingAccelerationStructure(tlas),
                              opaque ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE,
                              opaque ? kTlasMaskOpaque : kTlasMaskTransmissive, ray);
         while (query.Proceed())
