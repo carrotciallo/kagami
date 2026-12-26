@@ -26,7 +26,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -35,8 +34,6 @@
 namespace kagami::diorama {
 
 inline constexpr std::string_view kApplicationId = KAGAMI_DIORAMA_ID;
-/// For LevelLoader::update() without a window, where nobody waits.
-inline constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
 
 struct Setup {
     std::filesystem::path assets; ///< Output of kagami_cook.

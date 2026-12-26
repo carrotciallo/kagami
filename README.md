@@ -228,7 +228,7 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 ├── engine/      # L0–L5 modules: core, platform, shader_lib, rhi, physics, render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer, kagami_diorama gameplay sample and kagami_render_demo offscreen diagnostics
-├── tools/       # Schema generator (schemac), offline cooker, exporter of packages, optional Python denoiser training scripts
+├── tools/       # Schema generator (schemac), offline cooker, exporter of packages, camera track export from Blender, optional Python denoiser training scripts
 ├── assets/      # Source-format sample scenes (Mirror-0, acoustics, diorama), default HRTF; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites (goldens in tests/data/)
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering, SPDX, notices and strip checks

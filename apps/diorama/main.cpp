@@ -22,17 +22,15 @@
 #include "game.hpp"
 #include "physics_tick.hpp"
 #include "play.hpp"
+#include "png.hpp"
 #include "self_test.hpp"
 
-#include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/directories.hpp>
 #include <kagami/platform/system.hpp>
 
 #include <array>
-#include <bit>
 #include <cmath>
-#include <cstring>
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -70,18 +68,6 @@ struct Options {
     std::optional<float> scale;
 };
 
-[[nodiscard]] Result<void> writeDisplay(const std::filesystem::path& path,
-                                        const renderer::FrameReadback& frame) {
-    // An SDR display word is RGBA8 in memory on the little-endian hosts that Kagami supports.
-    static_assert(std::endian::native == std::endian::little);
-    std::vector<std::uint8_t> rgba(frame.display.size() * sizeof(std::uint32_t));
-    std::memcpy(rgba.data(), frame.display.data(), rgba.size());
-    return agent_mcp::encodePng(frame.width, frame.height, rgba)
-        .and_then([&](const std::vector<std::byte>& png) {
-            return platform::writeFileAtomic(path, png);
-        });
-}
-
 [[nodiscard]] Result<void> capture(diorama::Game& game, const Options& options) {
     std::error_code error;
     std::filesystem::create_directories(options.capture, error);
@@ -89,7 +75,7 @@ struct Options {
         return makeError(ErrorCode::Io,
                          std::format("cannot create {}: {}", options.capture, error.message()));
     }
-    diorama::updateLevel(game, diorama::kLoadAtOnce);
+    diorama::updateLevel(game, app::kLoadAtOnce);
     game.menu->show(diorama::menuPageNamed(options.page).value_or(diorama::MenuPage::None));
     std::uint64_t tick = 0;
     for (const double seconds : options.at) {
@@ -100,7 +86,7 @@ struct Options {
             if (auto ticked = app::tickChecked(*game.world); !ticked) {
                 return ticked;
             }
-            diorama::updateLevel(game, diorama::kLoadAtOnce);
+            diorama::updateLevel(game, app::kLoadAtOnce);
             if (tick + kSettleTicks < last) {
                 continue;
             }
@@ -124,7 +110,7 @@ struct Options {
             return std::unexpected(frame.error());
         }
         const auto path = std::filesystem::path(options.capture) / std::format("{}.png", seconds);
-        if (auto written = writeDisplay(path, *frame); !written) {
+        if (auto written = app::writeDisplay(path, *frame); !written) {
             return written;
         }
     }
@@ -142,7 +128,7 @@ struct Options {
     }
     game.sound = std::move(*sound);
     diorama::FrameTimes times;
-    diorama::updateLevel(game, diorama::kLoadAtOnce);
+    diorama::updateLevel(game, app::kLoadAtOnce);
     for (std::uint64_t i = 0; i < ticks; ++i) {
         const std::uint64_t start = platform::monotonicNanoseconds();
         diorama::applyInput(game, 0);
@@ -150,7 +136,7 @@ struct Options {
             return ticked;
         }
         const std::uint64_t ticked = platform::monotonicNanoseconds();
-        diorama::updateLevel(game, diorama::kLoadAtOnce);
+        diorama::updateLevel(game, app::kLoadAtOnce);
         if (auto begun = game.device->beginFrame(); !begun) {
             return begun;
         }
