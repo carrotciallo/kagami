@@ -74,6 +74,21 @@ TEST_CASE("a cooked environment map lights the frame and follows its re-cook") {
                                                    std::chrono::seconds(2));
     CHECK(value(assets.reload(renderer), "reload") == 1);
     CHECK(background() == doctest::Approx(12.0).epsilon(0.02));
+
+    // Keep the table with its scene, then release both it and its standalone texture.
+    const auto load = [&] {
+        return value(assets.loadEnvironment(renderer, sky), "loadEnvironment");
+    };
+    const auto before = load();
+    assets.unload(renderer, value(assets.reach(scene, world.registry(), {}), "reach"));
+    const auto retained = load();
+    CHECK(retained.table == before.table);
+    CHECK(retained.image == before.image);
+    assets.unload(renderer, {});
+    const auto reloaded = load();
+    CHECK(reloaded.table != before.table);
+    CHECK(reloaded.image != before.image);
+    CHECK(background() == doctest::Approx(12.0).epsilon(0.02));
 }
 
 } // namespace kagami::test
