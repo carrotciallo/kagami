@@ -6,7 +6,6 @@
 
 #include <kagami/platform/input.hpp>
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -181,9 +180,12 @@ KeyCode keyCodeFromLabel(char32_t character) noexcept {
         std::pair{U']', RightBracket}, std::pair{U'\\', Backslash}, std::pair{U';', Semicolon},
         std::pair{U'\'', Apostrophe},  std::pair{U'`', Grave},      std::pair{U',', Comma},
         std::pair{U'.', Period},       std::pair{U'/', Slash}};
-    const auto* const found =
-        std::ranges::find(kPunctuation, character, &std::pair<char32_t, KeyCode>::first);
-    return found != kPunctuation.end() ? found->second : KeyCode::Unknown;
+    for (const auto& [label, key] : kPunctuation) {
+        if (label == character) {
+            return key;
+        }
+    }
+    return KeyCode::Unknown;
 }
 
 } // namespace kagami::platform

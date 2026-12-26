@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <span>
 #include <utility>
 
 namespace kagami::render_2d {
@@ -142,8 +143,9 @@ bool UiTree::Impl::modifier(platform::KeyCode key, bool pressed) {
                           std::pair{KeyCode::RightControl, &held.rightControl},
                           std::pair{KeyCode::LeftAlt, &held.leftAlt},
                           std::pair{KeyCode::RightAlt, &held.rightAlt}};
-    const auto* found = std::ranges::find(keys, key, &decltype(keys)::value_type::first);
-    if (found == keys.end()) {
+    const std::span all(keys); // Iterators of an array are pointers in some libraries only.
+    const auto found = std::ranges::find(all, key, &std::pair<KeyCode, bool*>::first);
+    if (found == all.end()) {
         return false;
     }
     *found->second = pressed;
