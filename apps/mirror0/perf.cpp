@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "perf.hpp"
 
+#include "percentile.hpp"
+
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
@@ -19,11 +21,7 @@ constexpr double kMiB = 1024.0 * 1024.0;
 /// Dynamic resolution goes no lower (docs/rendering.md §7.3).
 constexpr double kMinScale = 0.5;
 
-[[nodiscard]] double percentile(std::vector<double> values, double p) {
-    const auto rank = static_cast<std::size_t>(p * static_cast<double>(values.size() - 1));
-    std::ranges::nth_element(values, values.begin() + static_cast<std::ptrdiff_t>(rank));
-    return values[rank];
-}
+using app::percentile;
 
 } // namespace
 
