@@ -517,6 +517,7 @@ Result<std::uint32_t> AssetLibrary::load(renderer::Renderer& renderer, const Gui
     }
     auto asset = upload(renderer, *entry);
     if (!asset) {
+        releaseUnused(renderer);
         return std::unexpected(asset.error());
     }
     return append(std::move(*asset));
@@ -675,6 +676,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         auto replacement = uploadImage(renderer, guid, false);
         if (!replacement) {
             manifest_ = std::move(previousManifest);
+            releaseUnused(renderer);
             return std::unexpected(replacement.error());
         }
         textures.emplace_back(guid,
@@ -693,6 +695,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
                 removeMaterials(renderer, staged);
             }
             manifest_ = std::move(previousManifest);
+            releaseUnused(renderer);
             return std::unexpected(replacement.error());
         }
         replacements.emplace_back(i, std::move(*replacement));
@@ -706,6 +709,9 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         logInfo("hot reload: {}", assets_[index].name);
         removeMaterials(renderer, assets_[index]);
         assets_[index] = std::move(replacement);
+    }
+    if (reloaded > 0) {
+        releaseUnused(renderer);
     }
     manifestHash_ = hash;
     return reloaded;
