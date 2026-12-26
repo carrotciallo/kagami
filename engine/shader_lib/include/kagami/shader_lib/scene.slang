@@ -70,6 +70,8 @@ static const uint kNoFogVolume = 4294967295u;
 static const uint kNoDynamicAge = 4294967295u;
 static const uint kCacheSlots = 2097152u;
 static const uint kLightMixCells = 1048576u;
+static const uint kFogRequestBusy = 4294967295u;
+static const uint kFogRequests = 65536u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
@@ -372,6 +374,12 @@ struct CacheSlot
     uint lastUsed;
 };
 
+struct FogRequest
+{
+    float3 position;
+    uint stamp;
+};
+
 struct FrameConstants
 {
     float4x4 viewProjection;
@@ -413,6 +421,7 @@ struct FrameConstants
     float3 prevOriginDelta;
     CacheSlot* radianceCache;
     uint* lightMix;
+    FogRequest* fogRequests;
     int cacheCellX;
     int cacheCellY;
     int cacheCellZ;

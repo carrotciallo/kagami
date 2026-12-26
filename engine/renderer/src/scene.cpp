@@ -720,6 +720,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.radianceCache = device->bufferAddress(radianceCache);
     constants.lightMix =
         constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
+    constants.fogRequests =
+        constants.lightMix + (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     constants.eye = homogeneousEye(frame.camera);
     constants.orthographicDistance = orthographicDistance(frame.camera);

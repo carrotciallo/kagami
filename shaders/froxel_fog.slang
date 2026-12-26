@@ -10,7 +10,7 @@
 //   which the camera column integrates, and the luminance bands 0 and 1 of albedo times the NEE
 //   light and of albedo times the indirect light, which turn it towards other directions
 //   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Outside the
-//   volume those lookups read the radiance cache's fog cells, which the indirect rays train. Points
+//   volume those lookups read the radiance cache's fog cells, which the indirect rays that pass through young cells train too. Points
 //   behind their pixel's surface in its slice, or inside solids, move in front of them. All
 //   blend into the history reprojected from the cell center, with weight 4 / (n + 3)
 //   over its first frames, then kFogHistoryAlpha; points outside the previous frustum or range
@@ -19,6 +19,7 @@
 //   multiple-scattering lookups, so instead of being skipped they update on one frame in
 //   kFogHiddenPeriod, at kFogHiddenPeriod times the blend weight (the same convergence time), and
 //   carry the reprojected history otherwise. The phase is per slice, so whole waves skip.
+//   A second dispatch (fogCellsMain) trains the fog cells that lookups requested.
 //   Froxels without a medium, away from every local fog volume, hold zero.
 // - fog_tiles: per froxel column, the farthest surface distance over its pixels, unprojected from
 //   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
@@ -52,6 +53,8 @@ static const uint kFogHiddenPeriod = 4;
 // Up to this age a froxel follows its indirect ray through kFogColdEvents scattering events.
 static const float kFogColdFrames = 16.0;
 static const uint kFogColdEvents = 7;
+// Fog cells with fewer samples also take those of the rays that pass through them.
+static const uint kFogCellYoungSamples = 32;
 // Without a previous volume to end in, every ray takes up to this many.
 static const uint kFogFirstEvents = 24;
 // Contrast at which fog_integrate's filter rejects a tap, once a froxel has kFogGateFrames updates;
@@ -250,7 +253,7 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
         if (i >= events && !trains)
         {
             float3 source = float3(0.0);
-            if ((inside || !fogCellToward(frame, p, direction, source)) && gParams.historyValid != 0)
+            if ((inside || !fogCellToward(frame, p, direction, true, source)) && gParams.historyValid != 0)
             {
                 float4 camera;
                 float4 nee;
@@ -291,7 +294,7 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
             cell.throughput = throughput;
         }
     }
-    if (cell.valid)
+    if (cell.valid && cacheFogSamples(frame, cell.position) < kFogCellYoungSamples)
     {
         // A channel without throughput gathered nothing either.
         float3 rest = cell.restWeight * (radiance - cell.radiance) / max(cell.throughput, 1e-20);
@@ -486,6 +489,49 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures3D[gParams.source][id] = float4(min(source, float3(kMaxSignal)), side * frames);
     gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
     gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
+}
+
+// Trains the fog cells where lookups since the last frame's run read them: one NEE sample and one
+// uniform indirect ray each. A cell holds the mean over its volume, and the air that the lookups of
+// a room read is not spread over it like the rays of fog_inject.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void fogCellsMain(uint id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    FogRequest request = frame.fogRequests[id];
+    if (request.stamp == 0 || request.stamp == kFogRequestBusy)
+    {
+        return;
+    }
+    frame.fogRequests[id].stamp = 0;
+    uint age = frame.frameIndex + 1 - request.stamp;
+    if (age > 1 || (frame.flags & kFrameIndirectLighting) == 0)
+    {
+        return;
+    }
+    float3 p = request.position + (age == 1 ? frame.prevOriginDelta : float3(0.0));
+    FogMedium medium = fogMediumAt(frame, p, kFogSurfaceMargin);
+    if (medium.extinction <= 0.0) // The local volume there is gone.
+    {
+        return;
+    }
+    Random random = Random(uint2(id, 0), frame.frameIndex, kRandomFogCells);
+    float3 light = float3(0.0);
+    float3 lightFrom = float3(0.0);
+    if (directLightingOn(frame))
+    {
+        uint kind;
+        LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
+        if (ls.valid)
+        {
+            light = medium.albedo * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance, ls.mirrorLight);
+            lightFrom = ls.direction;
+        }
+    }
+    float3 l = sampleHg(0.0, float3(0.0, 1.0, 0.0), random.next2());
+    float3 rest = medium.albedo * indirectLight(frame, p, l, 0, random);
+    cacheFogDeposit(frame, gParams.cacheStaging, frame.exposure, p, light / (4.0 * kPi), lightFrom, rest, l);
 }
 
 [shader("compute")]

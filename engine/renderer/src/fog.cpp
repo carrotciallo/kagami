@@ -189,8 +189,7 @@ void Renderer::Impl::declareFog() {
     auto inject = graph.addPass(
         "fog_inject", rhi::QueueType::Graphics,
         [this, tiles, historyValid, groupsX, groupsY](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.fogInject);
-            c.commands().pushConstants(gpu::FogParams{
+            const gpu::FogParams params{
                 .frame = frameAddress,
                 .source = storageSlot(c, ids.fogSource),
                 .history = c.device().sampledIndex(c.texture(ids.fogHistory)),
@@ -202,8 +201,14 @@ void Renderer::Impl::declareFog() {
                 .historyDirection = c.device().sampledIndex(c.texture(ids.fogHistoryDirection)),
                 .sourceIndirect = storageSlot(c, ids.fogSourceIndirect),
                 .historyIndirect = c.device().sampledIndex(c.texture(ids.fogHistoryIndirect)),
-                .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging))});
+                .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging))};
+            c.commands().bindPipeline(pipelines.fogInject);
+            c.commands().pushConstants(params);
             c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
+            // Shares only the cache with the dispatch above, which both change by atomics.
+            c.commands().bindPipeline(pipelines.fogCells);
+            c.commands().pushConstants(params);
+            c.commands().dispatch(gpu::kFogRequests / 64, 1, 1);
         });
     inject.read(ids.scene, rg::Access::StorageRead, kCompute);
     inject.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
