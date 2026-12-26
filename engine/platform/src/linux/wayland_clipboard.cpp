@@ -151,7 +151,7 @@ void WaylandWindow::setClipboard(std::string text) {
         .send =
             [](void* data, wl_data_source*, const char*, std::int32_t fd) {
                 WaylandWindow* window = self(data);
-                Copy copy;
+                ClipboardCopy copy;
                 copy.fd = fd;
                 copy.deadlineNs = monotonicNanoseconds() + kStallNs;
                 copy.text = window->copied_;
@@ -205,7 +205,7 @@ void WaylandWindow::requestPaste() {
 
 void WaylandWindow::pumpClipboard() {
     const std::uint64_t now = monotonicNanoseconds();
-    std::erase_if(copies_, [&](Copy& copy) {
+    std::erase_if(copies_, [&](ClipboardCopy& copy) {
         while (copy.sent < copy.text->size() && ready(copy.fd, POLLOUT)) {
             // A pipe that is ready takes this many bytes at once.
             const ssize_t bytes =
@@ -259,7 +259,7 @@ void WaylandWindow::pumpClipboard() {
 }
 
 void WaylandWindow::destroyClipboard() noexcept {
-    for (const Copy& copy : copies_) {
+    for (const ClipboardCopy& copy : copies_) {
         close(copy.fd);
     }
     copies_.clear();

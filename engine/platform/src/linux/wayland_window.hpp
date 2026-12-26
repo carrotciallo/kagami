@@ -63,6 +63,21 @@ struct LibdecorApiDeleter {
     void operator()(LibdecorApi* api) const noexcept;
 };
 
+// Not inside WaylandWindow: clang 19 cannot default-construct a nested class with member
+// initializers from a std::optional member of its enclosing class.
+struct ClipboardTransfer {
+    int fd = -1;
+    std::uint64_t deadlineNs = 0; ///< Moves on with each byte.
+};
+/// Another client pastes what the window has copied.
+struct ClipboardCopy : ClipboardTransfer {
+    std::shared_ptr<const std::string> text;
+    std::size_t sent = 0;
+};
+struct ClipboardPaste : ClipboardTransfer {
+    std::string text;
+};
+
 class WaylandWindow final : public Window {
 public:
     [[nodiscard]] static Result<std::unique_ptr<WaylandWindow>> create(const WindowDesc& desc);
@@ -209,19 +224,8 @@ private:
     wl_data_source* dataSource_ = nullptr;
     /// Set while the clipboard is ours: its owner could not wait for itself to send it.
     std::shared_ptr<const std::string> copied_;
-    struct Transfer {
-        int fd = -1;
-        std::uint64_t deadlineNs = 0; ///< Moves on with each byte.
-    };
-    struct Copy : Transfer {
-        std::shared_ptr<const std::string> text;
-        std::size_t sent = 0;
-    };
-    struct Paste : Transfer {
-        std::string text;
-    };
-    std::vector<Copy> copies_;
-    std::optional<Paste> paste_;
+    std::vector<ClipboardCopy> copies_;
+    std::optional<ClipboardPaste> paste_;
     std::uint32_t inputSerial_ = 0; ///< Of the last key or button, or of the keyboard's focus.
 
     wl_surface* surface_ = nullptr;
