@@ -169,6 +169,7 @@ struct InstanceRecord
     uint flags;
     uint emitter;
     uint blasLod;
+    uint historyId;
 };
 
 struct MaterialRecord

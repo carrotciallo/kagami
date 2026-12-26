@@ -546,6 +546,102 @@ TEST_CASE("M6 translucency composite: glass and an alpha-blended panel against t
     CHECK(particleFlip <= 0.10); // ...within the D-c bound.
 }
 
+TEST_CASE("#452: translucent history survives removing an earlier entity") {
+    const auto runSequence = [](bool removeOnLast) {
+        const RendererFixture f;
+        const renderer::MeshId sphere = f.addMesh(makeSphere(16, 24));
+        const renderer::MeshId quad = f.addMesh(makeQuad());
+        const renderer::MaterialId dummyMat =
+            f.addMaterial({.baseColorFactor = {0.2F, 0.2F, 0.2F, 1.0F},
+                           .metallic = 0.0F,
+                           .roughness = 0.6F,
+                           .ior = 1.5F,
+                           .transmission = 1.0F,
+                           .thickness = 1.0F});
+        const renderer::MaterialId glassMat =
+            f.addMaterial({.baseColorFactor = {0.95F, 0.95F, 0.95F, 1.0F},
+                           .metallic = 0.0F,
+                           .roughness = 0.45F,
+                           .ior = 1.5F,
+                           .transmission = 1.0F,
+                           .thickness = 1.0F});
+        const renderer::MaterialId brightMat =
+            f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                           .emissive = {12.0F, 10.0F, 8.0F},
+                           .metallic = 0.0F,
+                           .roughness = 1.0F});
+        const renderer::Placement dummyPose = placeAt({80.0, 0.0, 0.0}, {0.5F, 0.5F, 0.5F});
+        const renderer::Placement glassPose = placeAt({0.0, 0.0, 0.0}, {0.6F, 0.6F, 0.6F});
+        const renderer::Placement backdropPose = placeAt({1.0, 0.0, -2.0}, {2.0F, 4.0F, 1.0F});
+        const renderer::InstanceDesc dummy{.mesh = sphere,
+                                           .material = dummyMat,
+                                           .entity = 1,
+                                           .current = dummyPose,
+                                           .previous = dummyPose};
+        const renderer::InstanceDesc glass{.mesh = sphere,
+                                           .material = glassMat,
+                                           .entity = 2,
+                                           .current = glassPose,
+                                           .previous = glassPose};
+        const renderer::InstanceDesc backdrop{.mesh = quad,
+                                              .material = brightMat,
+                                              .entity = 3,
+                                              .current = backdropPose,
+                                              .previous = backdropPose};
+        const std::array withDummy{dummy, glass, backdrop};
+        const std::array withoutDummy{glass, backdrop};
+        const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 2.5});
+        const renderer::FrameTarget baseTarget{.extent = {128, 128},
+                                               .readbacks = renderer::Readback::None};
+        const renderer::FrameTarget readTarget{.extent = {128, 128},
+                                               .readbacks = Readback::Radiance};
+        renderer::FrameDesc frame{
+            .camera = camera,
+            .previousCamera = camera,
+            .instances = withDummy,
+            .environment = {.radiance = {0.02F, 0.02F, 0.02F}},
+            .accumulation = Accumulation::Temporal,
+            .upscaling = renderer::Taau{},
+        };
+        for (std::uint32_t i = 0; i < 17; ++i) {
+            unwrap(f.device->beginFrame(), "beginFrame");
+            frame.frameIndex = i;
+            frame.resetHistory = i == 0;
+            if (removeOnLast && i == 16) {
+                // Remove the earlier entity without resetting history; glass shifts index 1 -> 0.
+                frame.instances = withoutDummy;
+            }
+            unwrap(f.renderer->renderFrame(frame, i == 16 ? readTarget : baseTarget),
+                   "renderFrame");
+        }
+        return value(f.renderer->readback(), "readback");
+    };
+    const renderer::FrameReadback control = runSequence(false);
+    const renderer::FrameReadback removed = runSequence(true);
+
+    double sumSq = 0.0;
+    double meanLuma = 0.0;
+    std::size_t count = 0;
+    for (std::size_t y = 48; y < 80; ++y) {
+        for (std::size_t x = 48; x < 80; ++x) {
+            const std::size_t idx = ((y * 128) + x) * 4;
+            for (std::size_t c = 0; c < 3; ++c) {
+                const double a = control.radiance[idx + c];
+                const double b = removed.radiance[idx + c];
+                const double diff = a - b;
+                sumSq += diff * diff;
+                meanLuma += a;
+            }
+            ++count;
+        }
+    }
+    meanLuma /= static_cast<double>(count * 3);
+    const double rmse = std::sqrt(sumSq / static_cast<double>(count * 3));
+    MESSAGE("#452 glass patch meanLuma=" << meanLuma << " rmse=" << rmse);
+    CHECK(meanLuma > 0.1);
+    CHECK(rmse < 0.01);
+}
+
 TEST_CASE("M6 particles: the opaque history behind particles equals the history without them") {
     const RendererFixture f;
     const renderer::MeshId quad = f.addMesh(makeQuad());

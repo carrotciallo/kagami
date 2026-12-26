@@ -308,6 +308,7 @@ void idleMinimized(Game& game, std::uint64_t sinceLastFrame) {
         rendered = renderWorld(game, target, game.window->contentScale(), sinceLastFrame);
     }
     if (!rendered) {
+        game.device->abandonAcquiredImage(game.swapchain);
         return rendered;
     }
     return game.device->present(game.swapchain);
