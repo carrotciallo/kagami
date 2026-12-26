@@ -436,7 +436,6 @@ Result<void> Renderer::Impl::declareTextureFeedbackReadback(std::uint32_t slotIn
     pass.read(ids.textureFeedback, rg::Access::TransferSrc);
     target = pass.write(target, rg::Access::TransferDst);
     graph.exportBuffer(target, rg::ResourceState{.access = rg::Access::HostRead});
-    streaming.feedbackWritten.at(slotIndex) = true;
     return {};
 }
 

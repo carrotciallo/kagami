@@ -5,6 +5,7 @@
 #include "generated/struct_schemas.hpp"
 
 #include <kagami/core/assert.hpp>
+#include <kagami/core/guid.hpp>
 
 #include <algorithm>
 #include <array>
@@ -477,6 +478,32 @@ constexpr std::string_view kRotation =
                      std::format("{}: must be one of {}", path, allowed));
 }
 
+[[nodiscard]] Result<void> checkPattern(std::string_view text, std::string_view pattern,
+                                        std::string_view path) {
+    if (pattern ==
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$") {
+        if (!parseGuid(text).has_value()) {
+            return makeError(ErrorCode::InvalidArgument, std::format("{}: expected a GUID", path));
+        }
+        return {};
+    }
+    if (pattern == "^[A-Za-z0-9_.-]{1,63}$") {
+        const bool valid =
+            !text.empty() && text.size() <= 63 && std::ranges::all_of(text, [](char c) {
+                return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                       c == '_' || c == '.' || c == '-';
+            });
+        if (!valid) {
+            return makeError(
+                ErrorCode::InvalidArgument,
+                std::format("{}: script names are 1-63 bytes of [A-Za-z0-9_.-]", path));
+        }
+        return {};
+    }
+    KAGAMI_ASSERT(false, "unsupported schema pattern");
+    return {};
+}
+
 [[nodiscard]] Result<void> checkScalarBounds(const yyjson_val* value, const yyjson_val* schema,
                                              std::string_view path) {
     if (yyjson_is_num(value)) {
@@ -508,6 +535,13 @@ constexpr std::string_view kRotation =
             max != nullptr && len > yyjson_get_uint(max)) {
             return makeError(ErrorCode::InvalidArgument,
                              std::format("{}: at most {} bytes", path, yyjson_get_uint(max)));
+        }
+        if (const yyjson_val* pattern = yyjson_obj_get(schema, "pattern"); pattern != nullptr) {
+            const std::string_view text(yyjson_get_str(value), len);
+            const std::string_view expected(yyjson_get_str(pattern), yyjson_get_len(pattern));
+            if (auto checked = checkPattern(text, expected, path); !checked) {
+                return checked;
+            }
         }
     }
     return {};

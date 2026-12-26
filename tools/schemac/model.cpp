@@ -75,12 +75,22 @@ std::string_view str(yyjson_val const* object, const char* key) {
     return text != nullptr ? std::string_view(text, yyjson_get_len(value)) : std::string_view();
 }
 
-std::vector<std::string> strings(yyjson_val const* array) {
+Result<std::vector<std::string>> strings(const std::filesystem::path& file, yyjson_val const* array,
+                                         std::string_view what) {
     std::vector<std::string> out;
+    if (array == nullptr) {
+        return out;
+    }
+    if (!yyjson_is_arr(array)) {
+        return fail(file, std::format("{}: expected an array of strings", what));
+    }
     yyjson_val const* item = nullptr;
     std::size_t index = 0;
     std::size_t max = 0;
     yyjson_arr_foreach(array, index, max, item) {
+        if (!yyjson_is_str(item)) {
+            return fail(file, std::format("{}: expected an array of strings", what));
+        }
         out.emplace_back(yyjson_get_str(item), yyjson_get_len(item));
     }
     return out;
@@ -127,12 +137,12 @@ std::string number(double value, bool isFloat) {
 }
 
 Result<double> readReal(const std::filesystem::path& file, yyjson_val const* value,
-                        std::string_view what) {
+                        std::string_view what, bool isFloat = false) {
     if (!yyjson_is_num(value)) {
         return fail(file, std::format("{}: expected a number", what));
     }
     const double real = yyjson_get_num(value);
-    if (!std::isfinite(real)) {
+    if (!std::isfinite(real) || (isFloat && !std::isfinite(static_cast<float>(real)))) {
         return fail(file, std::format("{}: number must be finite", what));
     }
     return real;
@@ -240,9 +250,21 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
         }
         schema.version = *parsed;
     }
-    schema.doc = strings(yyjson_obj_get(object, "doc"));
-    schema.imports = strings(yyjson_obj_get(object, "imports"));
-    schema.cppIncludes = strings(yyjson_obj_get(object, "cpp_includes"));
+    auto schemaDoc = strings(file, yyjson_obj_get(object, "doc"), "doc");
+    if (!schemaDoc) {
+        return std::unexpected(schemaDoc.error());
+    }
+    schema.doc = std::move(*schemaDoc);
+    auto imports = strings(file, yyjson_obj_get(object, "imports"), "imports");
+    if (!imports) {
+        return std::unexpected(imports.error());
+    }
+    schema.imports = std::move(*imports);
+    auto cppIncludes = strings(file, yyjson_obj_get(object, "cpp_includes"), "cpp_includes");
+    if (!cppIncludes) {
+        return std::unexpected(cppIncludes.error());
+    }
+    schema.cppIncludes = std::move(*cppIncludes);
     yyjson_val const* outputs = yyjson_obj_get(object, "outputs");
     schema.outputs = Outputs{.cpp = std::string(str(outputs, "cpp")),
                              .slang = std::string(str(outputs, "slang")),
@@ -280,7 +302,7 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
             yyjson_val const* value = yyjson_obj_get(item, "value");
             const std::string what = "constant " + constant.name;
             if (constant.type == "float") {
-                const auto parsed = readReal(file, value, what);
+                const auto parsed = readReal(file, value, what, true);
                 if (!parsed) {
                     return std::unexpected(parsed.error());
                 }
@@ -341,7 +363,7 @@ Result<std::string> vectorDefault(const std::filesystem::path& file, std::string
     std::string cpp = std::string(type) + "{";
     for (std::size_t i = 0; i < components; ++i) {
         const auto parsed =
-            readReal(file, yyjson_arr_get(value, i), std::format("{} default", fieldName));
+            readReal(file, yyjson_arr_get(value, i), std::format("{} default", fieldName), isFloat);
         if (!parsed) {
             return std::unexpected(parsed.error());
         }
@@ -372,7 +394,8 @@ Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema&
             field.defaultJson = "3.141592653589793";
             return {};
         }
-        const auto parsed = readReal(file, value, field.name + " default");
+        const auto parsed =
+            readReal(file, value, field.name + " default", field.kind == FieldKind::Float);
         if (!parsed) {
             return std::unexpected(parsed.error());
         }
@@ -419,6 +442,9 @@ Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema&
         result = setVector("Quat", 4, true);
         break;
     case FieldKind::Enum: {
+        if (!yyjson_is_str(value)) {
+            return fail(file, field.name + ": enum default must be a string");
+        }
         const std::string_view name(yyjson_get_str(value), yyjson_get_len(value));
         if (std::ranges::find(field.enumType->values, name, &EnumValue::name) ==
             field.enumType->values.end()) {
@@ -518,10 +544,16 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
                 return fail(file, where + "." + field.name + ": count names no uint32 constant");
             }
             field.count = static_cast<std::uint32_t>(std::stoul(constant->value));
+            if (field.count == 0) {
+                return fail(file, where + "." + field.name + ": count must be >= 1");
+            }
         } else if (count != nullptr) {
             const auto parsed = readUint32(file, count, where + "." + field.name + " count");
             if (!parsed) {
                 return std::unexpected(parsed.error());
+            }
+            if (*parsed == 0) {
+                return fail(file, where + "." + field.name + ": count must be >= 1");
             }
             field.count = *parsed;
         }
@@ -560,6 +592,9 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
         if (yyjson_val* value = yyjson_obj_get(item, "default")) {
             if (target.gpu) {
                 return fail(file, where + "." + field.name + ": GPU structs take no defaults");
+            }
+            if (field.count != 0) {
+                return fail(file, where + "." + field.name + ": array fields take no defaults");
             }
             if (auto parsed = parseDefault(field, value, schema); !parsed) {
                 return parsed;
