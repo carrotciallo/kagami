@@ -3,14 +3,13 @@
 
 #include "denoiser_dump.hpp"
 #include "physics_tick.hpp"
+#include "png.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
 
-#include <bit>
 #include <cstddef>
-#include <cstring>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -20,15 +19,6 @@
 
 namespace kagami::mirror0 {
 namespace {
-
-[[nodiscard]] Result<void> writePng(const std::string& path, std::uint32_t width,
-                                    std::uint32_t height, std::span<const std::uint8_t> rgba) {
-    auto png = agent_mcp::encodePng(width, height, rgba);
-    if (!png) {
-        return std::unexpected(png.error());
-    }
-    return platform::writeFileAtomic(path, *png);
-}
 
 struct Captured {
     std::string telemetry;        ///< Luminance telemetry of the last frame, a JSON object.
@@ -83,18 +73,12 @@ struct Captured {
         }
     }
     session.setViewPose(std::nullopt, std::nullopt);
-    // An SDR display word packs R | G << 8 | B << 16 | A << 24, which is RGBA8 in memory on the
-    // little-endian hosts Kagami supports.
-    static_assert(std::endian::native == std::endian::little);
-    std::vector<std::uint8_t> sdr(frame->display.size() * 4);
-    std::memcpy(sdr.data(), frame->display.data(), sdr.size());
-    if (auto written = writePng(stem.string() + ".sdr.png", frame->width, frame->height, sdr);
-        !written) {
+    if (auto written = app::writeDisplay(stem.string() + ".sdr.png", *frame); !written) {
         return std::unexpected(written.error());
     }
     const std::vector<std::uint8_t> falseColor = agent_mcp::falseColor(frame->radiance, ev100);
-    if (auto written =
-            writePng(stem.string() + ".false_color.png", frame->width, frame->height, falseColor);
+    if (auto written = app::writePng(stem.string() + ".false_color.png", frame->width,
+                                     frame->height, falseColor);
         !written) {
         return std::unexpected(written.error());
     }

@@ -223,7 +223,11 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
                     .flags = target.readbacks,
                     .layout = layout,
                     .origin = origin,
-                    .done = graph.exportSyncPoint(ids.readback)};
+                    .done = ids.readback.isValid() ? graph.exportSyncPoint(ids.readback)
+                                                   : rhi::SyncPoint{},
+                    .denoiserDone = ids.denoiserReadback.isValid()
+                                        ? graph.exportSyncPoint(ids.denoiserReadback)
+                                        : rhi::SyncPoint{}};
     }
     return {};
 }

@@ -258,6 +258,9 @@ ToolOutput Session::capture(const ToolCall& call) {
 }
 
 ToolOutput Session::pick(const ToolCall& call) {
+    if (extent_.width == 0 || extent_.height == 0) {
+        return toolError("view extent is zero");
+    }
     const double u = json::requireNumber(call.args, "u");
     const double v = json::requireNumber(call.args, "v");
     const auto pixel = [](double t, std::uint32_t size) {

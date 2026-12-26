@@ -451,6 +451,13 @@ bool UiTree::focus(UiNodeId id) {
     if (node == nullptr || !uiFocusable(node->desc.kind)) {
         return false;
     }
+    for (UiNodeId cur = id; cur.isValid();) {
+        const auto* current = impl_->nodes.get(cur);
+        if (current == nullptr || !current->desc.shown) {
+            return false;
+        }
+        cur = current->parent;
+    }
     impl_->setFocus(id);
     return true;
 }

@@ -191,6 +191,8 @@ Result<std::uint32_t> AssetLibrary::addMesh(renderer::Renderer& renderer, std::s
     }
     auto materialId = renderer.addMaterial(material);
     if (!materialId) {
+        const Result<void> removed = renderer.removeMesh(*meshId);
+        KAGAMI_ASSERT(removed.has_value(), "failed to remove freshly uploaded mesh");
         return std::unexpected(materialId.error());
     }
     constexpr float kInf = std::numeric_limits<float>::infinity();

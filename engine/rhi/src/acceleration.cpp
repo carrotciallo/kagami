@@ -172,6 +172,9 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
     if (record.topLevel) {
         const auto slot = d.accelerationSlots.allocate();
         if (!slot) {
+            if (record.compactionQuery != 0) {
+                d.compactionSlots.release(record.compactionQuery);
+            }
             vkDestroyAccelerationStructureKHR(d.device, record.structure, nullptr);
             releaseStorage();
             return makeError(ErrorCode::OutOfMemory, "no free acceleration-structure slot");
@@ -259,6 +262,9 @@ Result<AccelerationStructureSizes> Device::blasSizes(const BlasDesc& desc) const
 Result<AccelerationStructureHandle> Device::createTlas(const TlasDesc& desc) {
     if (desc.maxInstances == 0) {
         return makeError(ErrorCode::InvalidArgument, "a TLAS needs maxInstances > 0");
+    }
+    if (hasAny(desc.flags, AccelerationStructureFlags::AllowCompaction)) {
+        return makeError(ErrorCode::InvalidArgument, "a TLAS does not support AllowCompaction");
     }
     AccelerationStructureRecord record{
         .topLevel = true, .flags = desc.flags, .maxInstances = desc.maxInstances};

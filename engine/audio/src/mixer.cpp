@@ -379,7 +379,11 @@ Result<std::vector<VoiceId>> Mixer::play(std::span<const VoiceStart> starts) {
             std::ranges::find(d.slots, nullptr, &Impl::Slot::sound) - d.slots.begin());
         const VoiceId id{(++d.played << kSlotBits) | slot};
         d.params.at(slot).write(start.params);
-        d.positions.at(slot).store(start.desc.startSeconds, std::memory_order_relaxed);
+        const auto frames = static_cast<double>(start.sound->frames);
+        double initialFrames = start.desc.startSeconds * kSampleRate;
+        initialFrames =
+            start.desc.loop ? std::fmod(initialFrames, frames) : std::min(initialFrames, frames);
+        d.positions.at(slot).store(initialFrames / kSampleRate, std::memory_order_relaxed);
         d.slots.at(slot) = {.id = id, .sound = start.sound};
         ids.push_back(id);
         commands.push_back({.kind = Command::Kind::Start,

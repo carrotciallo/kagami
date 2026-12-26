@@ -88,9 +88,12 @@ void SoundReader::append(std::uint32_t wanted) noexcept {
     std::uint32_t count = 0;
     if (const auto* opus = std::get_if<OpusPackets>(&sound_->data)) {
         decode(*opus);
-        const std::span<const float> kept = free.first(std::size_t{kOpusPacketFrames} * channels)
-                                                .subspan(std::size_t{skip_} * channels);
-        std::ranges::copy(kept, free.begin());
+        if (skip_ > 0) {
+            const std::span<const float> kept =
+                free.first(std::size_t{kOpusPacketFrames} * channels)
+                    .subspan(std::size_t{skip_} * channels);
+            std::ranges::copy(kept, free.begin());
+        }
         count =
             static_cast<std::uint32_t>(std::min<std::uint64_t>(left, kOpusPacketFrames - skip_));
         skip_ = 0;
@@ -122,6 +125,9 @@ std::span<const float> SoundReader::peek(std::uint32_t count) noexcept {
 }
 
 void SoundReader::advance(std::uint32_t frames) noexcept {
+    if (frames == 0) {
+        return;
+    }
     const std::span<float> kept = std::span(buffer_)
                                       .first(std::size_t{size_} * sound_->channels)
                                       .subspan(std::size_t{frames} * sound_->channels);

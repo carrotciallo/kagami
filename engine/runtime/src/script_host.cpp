@@ -662,12 +662,17 @@ bool ScriptHost::sunElsewhere(lua_State* state, Entity entity, const std::byte* 
     if (!isSun(bytes)) {
         return false;
     }
-    // Earlier writes of this handler commit together with this one, so they count.
+    // Earlier writes and spawns of this handler commit together with this one, so they count.
     charge(state, std::uint64_t{world_->registry->slotCount()} * (1 + writes_.size()));
-    return std::ranges::any_of(world_->registry->entities(), [&](Entity other) {
-        const std::byte* light = other == entity ? nullptr : current(other, kComponentId<Light>);
-        return light != nullptr && isSun(light);
-    });
+    return std::ranges::any_of(world_->registry->entities(),
+                               [&](Entity other) {
+                                   const std::byte* light =
+                                       other == entity ? nullptr
+                                                       : current(other, kComponentId<Light>);
+                                   return light != nullptr && isSun(light);
+                               }) ||
+           std::ranges::any_of(spawns_,
+                               [](const Spawn& spawn) { return loadOf(*spawn.prefab).suns > 0; });
 }
 
 int ScriptHost::luaRandom(lua_State* state) {

@@ -180,7 +180,8 @@ VkBufferImageCopy textureRegion(const TextureRecord& texture, std::uint64_t buff
                                  ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT}
                                  : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT},
                              mip, 0, 1},
-        .imageExtent = {std::max(texture.width >> mip, 1U), std::max(texture.height >> mip, 1U), 1},
+        .imageExtent = {std::max(texture.width >> mip, 1U), std::max(texture.height >> mip, 1U),
+                        std::max(texture.depth >> mip, 1U)},
     };
 }
 

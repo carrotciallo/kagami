@@ -84,6 +84,10 @@ Result<void> validateLevel(const Registry& registry, const Registry& scene,
     std::erase_if(added, [&](Entity entity) { return standIns[entity.index()].isValid(); });
     PrefabLoad load = loadOf(scene, added);
     load += loadOf(registry, keep);
+    if (load.entities > kMaxEntities) {
+        return makeError(ErrorCode::OutOfMemory,
+                         std::format("a world holds at most {} entities", kMaxEntities));
+    }
     return validateLights(load).and_then(
         [&] { return validatePhysicsSize(load.bodies, load.characters); });
 }
