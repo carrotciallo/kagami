@@ -85,11 +85,12 @@ queries (`castRay`, `overlapShape`; characters do not count, since they move) be
   first and then applied in the caller's transaction or a private one. The time budget is
   checked once before the first move: a private transaction ends within the call, and an expired
   caller transaction refuses the whole row.
-- **Body and mesh origins.** A `RigidBody` is centered on the entity origin. A mesh whose origin
-  is at its base (such as the plinth) therefore sits half its height above its body once the
-  body is rested, and whatever is rested on the body is hidden inside the mesh. Until the
-  schema has a body offset, author such meshes with a centered origin or seat them by hand
-  with `transform_set` (recorded-session finding S2).
+- **Body and mesh origins.** The shape of a `RigidBody` is centered at `offset` in the entity
+  frame, by default on the entity origin. For a mesh whose origin is not at its center, set
+  `offset` to the center of the asset bounds times `Transform.scale`, which does not apply to
+  the body. For a plinth with its origin at the base, that is half its height along `+Y`.
+  Otherwise the mesh sits above its body once the body is rested, and whatever is rested on
+  the body is hidden inside the mesh.
 
 ## 4. Input hardening
 
