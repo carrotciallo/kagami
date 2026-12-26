@@ -25,7 +25,7 @@
 namespace kagami::cooker {
 
 /// Bump when cooking output changes for unchanged inputs (invalidates every cache entry).
-inline constexpr std::uint32_t kCookerVersion = 7; // 7: limbs for IK.
+inline constexpr std::uint32_t kCookerVersion = 8; // 8: environment maps.
 
 struct CookOptions {
     std::filesystem::path sourceRoot;
@@ -83,6 +83,7 @@ struct Source {
     std::string name;           ///< File stem of the meta (the debug name of its artifacts).
     std::filesystem::path path; ///< The resolved source file.
     TextureRole role = TextureRole::Color; ///< Textures only.
+    bool environment = false;              ///< An HDR texture that lights a scene.
     std::vector<std::byte> bytes;
     std::vector<std::byte> meta; ///< The meta's bytes, for settings read only by some kinds.
     Hash128 key; ///< Cache key over the cooker version, the meta and the source bytes.

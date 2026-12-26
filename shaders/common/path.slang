@@ -11,7 +11,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
-import "common/atmosphere.slang";
+import "common/environment.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
@@ -100,11 +100,10 @@ bool directLightingOn(FrameConstants* frame)
 }
 
 // Radiance a ray that left the scene in `direction` collects past its first bounce: what no light
-// sampling at its origin covers. The sky's samples stop at the horizon (skyDirectionPdf); the planet's
-// ground below it is left to the rays.
+// sampling at its origin covers: below the horizon of the atmosphere, that is the planet's ground.
 float3 missRadiance(FrameConstants* frame, float3 direction)
 {
-    bool sampled = directLightingOn(frame) && frame.skyProbability > 0.0 && direction.y > 0.0;
+    bool sampled = directLightingOn(frame) && skySampled(frame, direction);
     return sampled ? float3(0.0) : environmentRadiance(frame, direction);
 }
 
@@ -135,7 +134,7 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
     }
     if (!found)
     {
-        float skyPdf = bsdfPdf > 0.0 ? skyHitPdf(frame, direction) : 0.0;
+        float skyPdf = bsdfPdf > 0.0 ? skyHitPdf(frame, frame.skyProbability, direction) : 0.0;
         float w = skyPdf > 0.0 ? powerHeuristic(bsdfPdf, skyPdf) : 1.0;
         return radiance + environmentRadiance(frame, direction) * w;
     }
@@ -488,7 +487,7 @@ float3 reflectedEmitters(FrameConstants* frame, EmitterMix mix, float3 from, flo
     }
     if (!found)
     {
-        float skyPdf = mix.sky > 0.0 ? mix.sky * skyDirectionPdf(frame.sky, direction) : 0.0;
+        float skyPdf = skyHitPdf(frame, mix.sky, direction);
         return environmentRadiance(frame, direction) * powerHeuristic(specularPdf, skyPdf);
     }
     if (!y.cacheable || y.lightProxy || !isEmitterInstance(frame, y.instance))

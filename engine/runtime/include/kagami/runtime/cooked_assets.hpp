@@ -99,4 +99,16 @@ struct CookedLightProfile {
 [[nodiscard]] std::vector<std::byte> writeCookedLightProfile(const CookedLightProfile& profile);
 [[nodiscard]] Result<CookedLightProfile> readCookedLightProfile(std::span<const std::byte> bytes);
 
+/// A cooked environment map (.kenv, docs/data_model.md §4).
+struct CookedEnvironment {
+    Guid image; ///< cooked::EnvironmentHeader::image.
+    float radianceScale = 1.0F;
+    /// gpu::kEnvironmentTableWidth x gpu::kEnvironmentTableHeight: mean luminance of a cell times
+    /// its solid angle.
+    std::vector<float> weights;
+};
+
+[[nodiscard]] std::vector<std::byte> writeCookedEnvironment(const CookedEnvironment& environment);
+[[nodiscard]] Result<CookedEnvironment> readCookedEnvironment(std::span<const std::byte> bytes);
+
 } // namespace kagami::runtime
