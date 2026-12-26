@@ -143,7 +143,8 @@ edit. That is enough to replay a session (data_model.md §6).
 `view_capture` renders the current view and returns:
 
 - an SDR PNG;
-- a false-color luminance PNG, banded relative to the camera exposure;
+- a false-color luminance PNG and a `false_color_legend` with the fraction of pixels in each
+  band, relative to the capture exposure;
 - scene-luminance percentiles in nits, and `non_finite_pixels`, the count of +Inf or NaN
   pixels. Those rank above every finite pixel, as false color paints them over-driven.
 
@@ -152,9 +153,14 @@ averages frames of the reference path tracer (rendering.md §3.3) while the simu
 with no denoiser. That is ground truth, but it stays grainy below about 256 frames: a 2-frame
 capture of dense geometry shows pixel-scale black speckle that the real-time image does not have
 (#216). Judge image quality from the default or from 256 frames or more. `p99_relative` above 32
-flags over-driven highlights, such as an emissive far too bright for the exposure. An emitter
-covering under 1 % of the view does not move p99: frame it closely to check it (A9 finding,
-still open).
+sets the `overdriven` flag. A small highlight can register in the over-driven band's fraction
+while leaving the p99 flag off.
+
+`scene_describe.light_sources` lists analytic emitters with a `Transform` and a finite emitting
+surface, including those outside the current view. Each entry gives the entity ID, nominal
+`luminance_nits` and `luminance_relative` using the authored camera EV100. Spot and point lights
+with a nonzero radius use their spherical surface luminance, and directional disks use the equivalent
+uniform disk luminance. Delta lights and emissive materials have no entry in this list.
 
 `view_pick` returns the entity id, the material id and the absolute world position at normalized
 view coordinates.

@@ -14,11 +14,6 @@ namespace {
 
 constexpr auto kLuminance = color::rgbToXyz(color::kRec2020).m[1];
 
-[[nodiscard]] double exposureOf(float ev100) {
-    const double clamped = std::isfinite(ev100) ? std::clamp(double{ev100}, -30.0, 30.0) : 0.0;
-    return 1.0 / (1.2 * std::exp2(clamped));
-}
-
 [[nodiscard]] double luminanceAt(std::span<const float> radiance, std::size_t pixel) {
     const std::size_t base = pixel * 4;
     return (kLuminance[0] * double{radiance[base]}) + (kLuminance[1] * double{radiance[base + 1]}) +
@@ -36,6 +31,16 @@ constexpr std::array kBands{
     FalseColorBand{kOverdrivenRelative, {255, 128, 0}, "+2 to +5 stops over white"},
     FalseColorBand{std::numeric_limits<double>::infinity(), {255, 0, 0}, "over-driven"},
 };
+static_assert(kBands.size() == kFalseColorBandCount);
+
+[[nodiscard]] std::size_t bandIndex(double relative) noexcept {
+    for (std::size_t i = 0; i < kBands.size() - 1; ++i) {
+        if (relative < kBands[i].upperRelative) {
+            return i;
+        }
+    }
+    return kBands.size() - 1; // Also catches NaN and +Inf.
+}
 
 // NOLINTNEXTLINE(misc-const-correctness): signature fixed by stbi_write_func.
 void appendBytes(void* context, void* data, int size) {
@@ -47,12 +52,20 @@ void appendBytes(void* context, void* data, int size) {
 
 } // namespace
 
+double exposureOf(float ev100) noexcept {
+    const double clamped = std::isfinite(ev100) ? std::clamp(double{ev100}, -30.0, 30.0) : 0.0;
+    return 1.0 / (1.2 * std::exp2(clamped));
+}
+
 LuminanceStats luminanceStats(std::span<const float> radiance, float ev100) {
     KAGAMI_ASSERT(radiance.size() % 4 == 0 && !radiance.empty(), "RGBA radiance expected");
     std::vector<double> y(radiance.size() / 4);
     std::size_t nonFinite = 0;
+    std::array<std::size_t, kFalseColorBandCount> counts{};
+    const double exposure = exposureOf(ev100);
     for (std::size_t i = 0; i < y.size(); ++i) {
         const double lum = luminanceAt(radiance, i);
+        ++counts[bandIndex(lum * exposure)];
         if (std::isfinite(lum) || lum < 0.0) {
             y[i] = std::max(lum, 0.0); // -Inf is black.
             continue;
@@ -69,9 +82,12 @@ LuminanceStats luminanceStats(std::span<const float> radiance, float ev100) {
                          .p95 = percentile(0.95),
                          .p99 = percentile(0.99),
                          .max = std::ranges::max(y)};
-    stats.p99Relative = std::min(stats.p99 * exposureOf(ev100), std::numeric_limits<double>::max());
+    stats.p99Relative = std::min(stats.p99 * exposure, std::numeric_limits<double>::max());
     stats.overdriven = stats.p99Relative > kOverdrivenRelative;
     stats.nonFinite = nonFinite;
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        stats.bandFractions[i] = static_cast<double>(counts[i]) / static_cast<double>(y.size());
+    }
     return stats;
 }
 
@@ -85,16 +101,8 @@ std::vector<std::uint8_t> falseColor(std::span<const float> radiance, float ev10
     std::vector<std::uint8_t> out(pixels * 4);
     for (std::size_t i = 0; i < pixels; ++i) {
         const double relative = luminanceAt(radiance, i) * exposure;
-        // The last band's bound is infinite, so a finite luminance always finds one; NaN falls
-        // through to the last (over-driven) band.
-        const FalseColorBand* band = &kBands.back();
-        for (const FalseColorBand& b : kBands) {
-            if (relative < b.upperRelative) {
-                band = &b;
-                break;
-            }
-        }
-        std::ranges::copy(band->color, out.begin() + static_cast<std::ptrdiff_t>(i * 4));
+        const FalseColorBand& band = kBands[bandIndex(relative)];
+        std::ranges::copy(band.color, out.begin() + static_cast<std::ptrdiff_t>(i * 4));
         out[(i * 4) + 3] = 255;
     }
     return out;

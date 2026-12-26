@@ -4,6 +4,7 @@
 #include "security.hpp"
 #include "tools.hpp"
 
+#include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/assert.hpp>
 
 #include <algorithm>
@@ -13,12 +14,35 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <system_error>
 #include <utility>
 
 namespace kagami::agent_mcp {
 namespace {
+
+/// Nominal source luminance. Disk lights use the equivalent uniform disk with the same
+/// axial illuminance. Delta lights have no emitting area.
+[[nodiscard]] std::optional<double> lightLuminance(const runtime::Light& light) {
+    switch (light.kind) {
+    case runtime::LightKind::Rect:
+        return light.intensity;
+    case runtime::LightKind::Spot:
+        if (light.radius > 0.0F) {
+            return light.intensity / (std::numbers::pi * double{light.radius} * light.radius);
+        }
+        return std::nullopt;
+    case runtime::LightKind::Directional:
+    case runtime::LightKind::Sun:
+        if (light.angularRadius > 0.0F) {
+            const double sine = std::sin(double{light.angularRadius});
+            return light.intensity / (std::numbers::pi * sine * sine);
+        }
+        return std::nullopt;
+    }
+    KAGAMI_ASSERT(false, "invalid light kind");
+}
 
 /// Rotation whose -Z axis points along `direction`, with no roll.
 [[nodiscard]] Quat lookRotation(const Vec3d& direction) {
@@ -603,10 +627,23 @@ ToolOutput Session::describe() const {
     yyjson_mut_obj_add_val(d, root, "sequences", cookedJson(d, manifest, AssetType::Sequence));
     yyjson_mut_obj_add_val(d, root, "scripts", cookedJson(d, manifest, AssetType::Script));
     yyjson_mut_val* entities = yyjson_mut_arr(d);
+    yyjson_mut_val* lightSources = yyjson_mut_arr(d);
+    const double exposure = exposureOf(world.camera().ev100);
     for (const runtime::Entity entity : registry.entities()) {
         yyjson_mut_arr_append(entities, entityJson(d, *targets_.world, entity, *targets_.assets));
+        const auto* light = registry.get<runtime::Light>(entity);
+        if (light == nullptr || registry.get<runtime::Transform>(entity) == nullptr) {
+            continue;
+        }
+        if (const auto nits = lightLuminance(*light)) {
+            yyjson_mut_val* source = yyjson_mut_arr_add_obj(d, lightSources);
+            yyjson_mut_obj_add_uint(d, source, "entity", entity.packed());
+            yyjson_mut_obj_add_real(d, source, "luminance_nits", *nits);
+            yyjson_mut_obj_add_real(d, source, "luminance_relative", *nits * exposure);
+        }
     }
     yyjson_mut_obj_add_val(d, root, "entities", entities);
+    yyjson_mut_obj_add_val(d, root, "light_sources", lightSources);
     return toolResult(d, root);
 }
 

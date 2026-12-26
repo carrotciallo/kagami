@@ -10,11 +10,13 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <numbers>
 #include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <string_view>
@@ -41,6 +43,57 @@ TEST_CASE("capabilities scope both tools/list and tools/call") {
               .contains("asset write capability"));
     readOnly.ok("scene_describe");
     readOnly.ok("query_overlap", R"({"center":[0,0,0],"half_extents":[1,1,1]})");
+}
+
+TEST_CASE("scene_describe reports surface luminance only for lights with a transform") {
+    using runtime::LightKind;
+    struct Case {
+        runtime::Light light;
+        double nits = 0.0; // Zero denotes a delta light with no surface.
+    };
+    constexpr float kAngle = std::numbers::pi_v<float> / 6; // sin(kAngle) = 1/2
+    constexpr std::array<Case, 7> kCases{{
+        {{.kind = LightKind::Rect, .intensity = 120}, 120},
+        {{.kind = LightKind::Spot, .intensity = 30, .radius = 0.5F}, 120 / std::numbers::pi},
+        {{.kind = LightKind::Spot, .intensity = 30}, 0},
+        {{.kind = LightKind::Directional, .intensity = 60, .angularRadius = kAngle},
+         240 / std::numbers::pi},
+        {{.kind = LightKind::Directional, .intensity = 60}, 0},
+        {{.kind = LightKind::Sun, .intensity = 90, .angularRadius = kAngle},
+         360 / std::numbers::pi},
+        {{.kind = LightKind::Sun, .intensity = 90}, 0},
+    }};
+    for (const auto& [light, nits] : kCases) {
+        CAPTURE(light.intensity);
+        CAPTURE(nits);
+        Room room;
+        runtime::Registry scene;
+        const auto orphan = scene.create();
+        scene.set(orphan, runtime::Light{.kind = LightKind::Rect, .intensity = 500});
+        const auto lamp = scene.create();
+        scene.set(lamp, runtime::Transform{});
+        scene.set(lamp, light);
+        auto world = runtime::World::create(std::move(scene));
+        REQUIRE(world.has_value());
+        room.world = std::move(*world);
+        room.ok("camera_set", R"({"value":{"ev100":3}})");
+        const auto doc = json::read(room.ok("scene_describe"));
+        REQUIRE(doc.has_value());
+        const auto* root = yyjson_doc_get_root(doc->get());
+        CHECK(yyjson_arr_size(yyjson_obj_get(root, "entities")) == 2);
+        const auto* sources = yyjson_obj_get(root, "light_sources");
+        REQUIRE(yyjson_is_arr(sources));
+        if (nits == 0) {
+            CHECK(yyjson_arr_size(sources) == 0);
+            continue;
+        }
+        REQUIRE(yyjson_arr_size(sources) == 1);
+        const auto* source = yyjson_arr_get(sources, 0);
+        CHECK(yyjson_get_uint(yyjson_obj_get(source, "entity")) == lamp.packed());
+        CHECK(yyjson_get_num(yyjson_obj_get(source, "luminance_nits")) == doctest::Approx(nits));
+        CHECK(yyjson_get_num(yyjson_obj_get(source, "luminance_relative")) ==
+              doctest::Approx(nits / (1.2 * 8)));
+    }
 }
 
 TEST_CASE("generated struct tools merge the given fields over the current value") {
