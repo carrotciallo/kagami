@@ -144,21 +144,16 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
         {
             return noSample();
         }
-        float2 b = closest.barycentrics;
-        uint primitive = closest.primitive;
-        InstanceRecord record = frame.instances[instance];
-        MeshRecord mesh = frame.meshes[record.mesh];
-        Surface hitSurface = interpolateSurface(frame, instance, primitiveIndices(mesh, record.blasLod, primitive),
-                                                float3(1.0 - b.x - b.y, b.x, b.y), d);
-        float3 emitted = surfaceEmission(frame, hitSurface, evaluateMaterial(frame, hitSurface, 0.0));
+        Surface light = hitSurface(frame, instance, closest.primitive, closest.barycentrics, d);
+        float3 emitted = surfaceEmission(frame, light, evaluateMaterial(frame, light, 0.0));
         if (all(emitted <= 0.0))
         {
             return noSample();
         }
-        s.light = frame.lightCount + frame.instances[instance].emitter + primitive;
-        s.point = hitSurface.position;
-        s.normal = packEmitterNormal(frame, instance,
-                                     hitSurface.frontFace ? hitSurface.geometricNormal : -hitSurface.geometricNormal);
+        s.light = frame.lightCount + frame.instances[instance].emitter + closest.primitive;
+        s.point = light.position;
+        s.normal =
+            packEmitterNormal(frame, instance, light.frontFace ? light.geometricNormal : -light.geometricNormal);
         s.radiance = emitted;
     }
     pdf = bsdfSamplePdf(frame, s, r, d);

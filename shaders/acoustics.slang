@@ -185,19 +185,15 @@ void pathsMain(uint thread : SV_DispatchThreadID)
             samples[i] = result;
             continue;
         }
-        InstanceRecord record = frame.instances[hit.instance];
-        uint3 indices = primitiveIndices(frame.meshes[record.mesh], record.blasLod, hit.primitive);
-        float2 b = hit.barycentrics;
-        Surface s =
-            interpolateSurface(frame, hit.instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), path.direction);
+        Surface s = hitSurface(frame, hit.instance, hit.primitive, hit.barycentrics, path.direction);
         path.travelled += hit.distance;
-        if ((record.flags & kInstanceLightProxy) != 0)
+        if ((s.flags & kInstanceLightProxy) != 0)
         {
             path.origin = leaveSurface(s, -s.geometricNormal);
             samples[i] = result;
             continue;
         }
-        AcousticMaterial material = acousticMaterial(frame.materials[record.material]);
+        AcousticMaterial material = acousticMaterial(frame.materials[s.material]);
         path.carried *= 1.0 - material.absorption;
         path.origin = leaveSurface(s, s.geometricNormal);
 

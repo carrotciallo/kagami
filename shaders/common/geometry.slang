@@ -171,6 +171,23 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
     return s;
 }
 
+// The surface that a ray along `incoming` hit: triangle `primitive` of the BLAS that `instance` traces,
+// at barycentrics `b` = (w1, w2).
+Surface hitSurface(FrameConstants* frame, uint instance, uint primitive, float2 b, float3 incoming)
+{
+    InstanceRecord record = frame.instances[instance];
+    uint3 indices = primitiveIndices(frame.meshes[record.mesh], record.blasLod, primitive);
+    return interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), incoming);
+}
+
+// `direction`, mirrored across the facet with normal `side` when it points behind it. Shading normals
+// send some samples below the geometric surface; dropping them would darken curved surfaces.
+float3 mirrorAbove(float3 direction, float3 side)
+{
+    float below = dot(direction, side);
+    return below > 0.0 ? direction : normalize(direction - 2.0 * below * side + 1e-4 * side);
+}
+
 // --- The view (docs/orthographic.md) ---
 //
 // Positions are relative to the camera. A perspective view looks from the origin; an orthographic one

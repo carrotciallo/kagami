@@ -14,11 +14,13 @@
 // emitterHitPdf of a BSDF-sampled hit matches what sampleEmitters would have produced.
 
 import "kagami/shader_lib/scene.slang";
+import "common/color.slang";
 import "common/environment.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/mirror_lights.slang";
+import "common/random.slang";
 import "common/sampling.slang";
 
 static const uint kEmitterNone = 0;
@@ -393,6 +395,52 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
 {
     return sampleEmitters(frame, frameMix(frame), p, u, kind);
 }
+
+// Light candidates per RIS estimate (§9.1): reactive pixels get little temporal accumulation, so
+// one NEE sample, which picks between a sun and the sky at random, flickers.
+static const uint kRisCandidates = 4;
+
+// One of kRisCandidates emitter samples, kept in proportion to its unshadowed contribution (§4.3).
+struct RisLight
+{
+    float3 contribution; // Of the kept sample, over its weight.
+    float3 direction;
+    float distance;
+    uint mirrorLight;
+    float weightSum;
+
+    __init()
+    {
+        contribution = float3(0.0);
+        direction = float3(0.0);
+        distance = 0.0;
+        mirrorLight = kNoMirrorLight;
+        weightSum = 0.0;
+    }
+
+    [mutating]
+    void add(LightSample ls, float3 sampleContribution, inout Random random)
+    {
+        float w = luminance(sampleContribution);
+        if (!(w > 0.0) || !isfinite(w))
+        {
+            return;
+        }
+        weightSum += w;
+        if (random.next() * weightSum < w)
+        {
+            contribution = sampleContribution / w;
+            direction = ls.direction;
+            distance = ls.distance;
+            mirrorLight = ls.mirrorLight;
+        }
+    }
+
+    float3 unshadowed()
+    {
+        return contribution * (weightSum / float(kRisCandidates));
+    }
+};
 
 // Directional-light disks (suns) seen along `d` by the camera, which NEE does not cover.
 float3 directionalDisks(FrameConstants* frame, float3 d)

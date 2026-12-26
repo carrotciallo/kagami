@@ -95,15 +95,11 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
         hit = (PathHit)0;
         return false;
     }
-    uint instance = query.CommittedInstanceID();
-    float2 b = query.CommittedTriangleBarycentrics();
-    InstanceRecord record = frame.instances[instance];
-    MeshRecord mesh = frame.meshes[record.mesh];
-    hit.instance = instance;
+    hit.instance = query.CommittedInstanceID();
     hit.primitive = query.CommittedPrimitiveIndex();
-    uint3 indices = primitiveIndices(mesh, record.blasLod, hit.primitive);
     hit.distance = traveled + query.CommittedRayT();
-    hit.surface = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
+    hit.surface =
+        hitSurface(frame, hit.instance, hit.primitive, query.CommittedTriangleBarycentrics(), direction);
     hit.material = evaluateMaterial(frame, hit.surface, 0.0);
     hit.transmission = hit.material.transmission * (1.0 - hit.material.metallic);
     return true;
@@ -464,10 +460,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             float3 contribution = f.diffuse + f.specular;
             if (pdf > 0.0 && any(contribution > 0.0))
             {
-                float3 traced = dot(l, s.geometricNormal) > 0.0
-                                    ? l
-                                    : normalize(l - 2.0 * dot(l, s.geometricNormal) * s.geometricNormal +
-                                                1e-4 * s.geometricNormal);
+                float3 traced = mirrorAbove(l, s.geometricNormal);
                 Visibility vis = shadowRay(frame, leaveSurface(s, s.geometricNormal), traced, 1e30, true);
                 float w = continues ? powerHeuristic(pdf, surfaceProbability * bsdfPdf(frame.bsdfLuts, m, v, l, inside))
                                     : 1.0;
@@ -511,12 +504,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             {
                 break;
             }
-            float3 next = sampleCosineHemisphere(n, random.next2());
-            if (dot(next, x.geometricNormal) <= 0.0)
-            {
-                next = normalize(next - 2.0 * dot(next, x.geometricNormal) * x.geometricNormal +
-                                 1e-4 * x.geometricNormal);
-            }
+            float3 next = mirrorAbove(sampleCosineHemisphere(n, random.next2()), x.geometricNormal);
             previousPdf = max(dot(n, next), 0.0) / kPi;
             previousPosition = x.position;
             previousUnsampled = false;
@@ -548,18 +536,10 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 break;
             }
         }
-        else if (bs.diffuseTransmitted && dot(next, s.geometricNormal) >= 0.0)
+        else if (!bs.transmitted)
         {
-            // The same for diffuse transmission, whose directions belong behind the surface.
-            next = normalize(next - 2.0 * dot(next, s.geometricNormal) * s.geometricNormal -
-                             1e-4 * s.geometricNormal);
-        }
-        else if (!bs.transmitted && !bs.diffuseTransmitted && dot(next, s.geometricNormal) <= 0.0)
-        {
-            // Shading normals send some reflections below the geometric surface; mirror them
-            // across it instead of dropping them (as the real-time indirect pass does).
-            next = normalize(next - 2.0 * dot(next, s.geometricNormal) * s.geometricNormal +
-                             1e-4 * s.geometricNormal);
+            // Diffuse transmission belongs behind the surface.
+            next = mirrorAbove(next, bs.diffuseTransmitted ? -s.geometricNormal : s.geometricNormal);
         }
         throughput *= bs.weight / surfaceProbability;
         // Refraction, or a mirror-smooth interface's exact reflection (L S D E), after an opaque

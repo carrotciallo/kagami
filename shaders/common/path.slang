@@ -213,13 +213,8 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
             }
             throughput /= survive;
         }
-        float3 direction = bs.transmitted && !volume ? -x.v : bs.direction;
         float3 side = bs.transmitted || bs.diffuseTransmitted ? -x.geometric : x.geometric;
-        float below = dot(direction, side);
-        if (below <= 0.0)
-        {
-            direction = normalize(direction - 2.0 * below * side + 1e-4 * side);
-        }
+        float3 direction = mirrorAbove(bs.transmitted && !volume ? -x.v : bs.direction, side);
         float3 origin = offsetRayOrigin(x.position, side, x.vertexScale);
         uint mask = i + 1 == kMaxRefractionInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
         if (!traceVertex(frame, origin, direction, lod, mask, x))
@@ -231,18 +226,10 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
     return true;
 }
 
-// A cosine-distributed direction around shading normal `n`. Shading normals of tessellated
-// surfaces send some samples below the geometric surface; those are mirrored across it instead of
-// dropped, which would darken curved surfaces.
+// A cosine-distributed direction around shading normal `n`, above the facet.
 float3 sampleDiffuseDirection(float3 n, float3 geometric, float2 u)
 {
-    float3 direction = sampleCosineHemisphere(n, u);
-    float below = dot(direction, geometric);
-    if (below <= 0.0)
-    {
-        direction = normalize(direction - 2.0 * below * geometric + 1e-4 * geometric);
-    }
-    return direction;
+    return mirrorAbove(sampleCosineHemisphere(n, u), geometric);
 }
 
 // The diffuse reflection albedo under the coat and sheen, seen from the viewer.

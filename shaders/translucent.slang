@@ -30,9 +30,6 @@ import "common/restir_di.slang";
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
 [[vk::push_constant]] ConstantBuffer<TranslucentResolveParams> gResolve;
 
-// Light candidates per RIS estimate (§9.1): reactive pixels get little temporal accumulation, so
-// one NEE sample, which picks between a sun and the sky at random, flickers.
-static const uint kRisCandidates = 4;
 // Reactive value of refracting pixels: their content moves with the scene behind, not the surface.
 static const float kRefractionReactive = 0.25;
 // From this perceptual roughness on, refracting pixels are traced at half rate (§9.2).
@@ -72,50 +69,29 @@ PathVertex primaryVertex(FrameConstants* frame, Surface s)
     return x;
 }
 
-// Direct light `lobes` reflect towards `v` at `p` (§4.3 RIS): kRisCandidates emitter samples, one
-// kept in proportion to its unshadowed contribution and traced with one shadow ray.
+// Direct light `lobes` reflect towards `v` at `p`: one RIS estimate, traced with one shadow ray.
 float3 risDirect(FrameConstants* frame, float3 p, float vertexScale, float3 geometric, float3 n, float3 v,
                  BsdfLobes lobes, inout Random random)
 {
-    float3 kept = float3(0.0);
-    float3 keptDirection = float3(0.0);
-    float keptDistance = 0.0;
-    uint keptMirrors = kNoMirrorLight;
-    float wSum = 0.0;
+    RisLight ris = RisLight();
     for (uint i = 0; i < kRisCandidates; ++i)
     {
         uint kind;
         LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
-        bool behind = dot(ls.direction, geometric) <= 0.0;
-        if (!ls.valid || (behind && !transmitsDiffuse(lobes)))
+        if (ls.valid && (dot(ls.direction, geometric) > 0.0 || transmitsDiffuse(lobes)))
         {
-            continue;
-        }
-        BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
-        float3 contribution = (f.diffuse + f.specular) * ls.value;
-        float w = luminance(contribution);
-        if (!(w > 0.0) || !isfinite(w))
-        {
-            continue;
-        }
-        wSum += w;
-        if (random.next() * wSum < w)
-        {
-            kept = contribution / w;
-            keptDirection = ls.direction;
-            keptDistance = ls.distance;
-            keptMirrors = ls.mirrorLight;
+            BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
+            ris.add(ls, (f.diffuse + f.specular) * ls.value, random);
         }
     }
-    if (!(wSum > 0.0))
+    if (!(ris.weightSum > 0.0))
     {
         return float3(0.0);
     }
-    bool behind = dot(keptDirection, geometric) <= 0.0;
+    bool behind = dot(ris.direction, geometric) <= 0.0;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric, vertexScale);
-    float4 ray = rayToEnd(origin, p, keptDirection, keptDistance);
-    return kept * (wSum / float(kRisCandidates)) *
-           shadowTransmittance(frame, origin, ray.xyz, ray.w, keptMirrors);
+    float4 ray = rayToEnd(origin, p, ris.direction, ris.distance);
+    return ris.unshadowed() * shadowTransmittance(frame, origin, ray.xyz, ray.w, ris.mirrorLight);
 }
 
 // NEE at a dielectric interface `y` of the refracted path (§9.2): one emitter sample, through the
