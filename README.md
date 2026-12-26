@@ -164,6 +164,9 @@ build/dev/apps/kagami_mirror0
 
 # Offscreen JSON-RPC MCP server on stdin/stdout
 build/dev/apps/kagami_mirror0 --offscreen --mcp
+
+# The same, and clients may save scenes below an existing directory
+build/dev/apps/kagami_mirror0 --offscreen --mcp --project /path/to/project
 ```
 
 ### Asset Cooking, Benchmarks & Gallery Capture
