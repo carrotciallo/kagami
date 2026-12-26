@@ -540,7 +540,8 @@ bool TextServices::initialize() {
     }
     TfClientId client = 0;
     activated_ = SUCCEEDED(manager_->Activate(&client));
-    if (!activated_ || FAILED(manager_->CreateDocumentMgr(&document_))) {
+    if (!activated_ || FAILED(manager_->CreateDocumentMgr(&document_)) ||
+        FAILED(manager_->CreateDocumentMgr(&empty_))) {
         return false;
     }
     store_ = new TextStore(window_);
@@ -554,9 +555,12 @@ TextServices::~TextServices() {
     if (context_) {
         setActive(false);
         document_->Pop(TF_POPF_ALL);
+        ComPtr<ITfDocumentMgr> previous;
+        manager_->AssociateFocus(window_, nullptr, &previous);
     }
     context_.Reset();
     document_.Reset();
+    empty_.Reset();
     store_.Reset();
     if (activated_) {
         manager_->Deactivate();
@@ -575,9 +579,14 @@ void TextServices::setActive(bool active) {
             compositions->TerminateComposition(nullptr);
         }
     }
+    active_ = active;
     // Also moves the focus of the framework if the window has the keyboard focus now.
     ComPtr<ITfDocumentMgr> previous;
-    manager_->AssociateFocus(window_, active ? document_.Get() : nullptr, &previous);
+    manager_->AssociateFocus(window_, active ? document_.Get() : empty_.Get(), &previous);
+}
+
+void TextServices::focusGained() {
+    manager_->SetFocus(active_ ? document_.Get() : empty_.Get());
 }
 
 void TextServices::setCursorRect(const TextInputRect& rect) {
