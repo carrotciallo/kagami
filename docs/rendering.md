@@ -2000,7 +2000,7 @@ How the jittered and unjittered matrices are used:
     rest with the memory of a texture at the internal extent. It starts at the highest scale whose
     estimate exceeds the budget by at most 3 %, as drivers pad every format and extent differently.
   - The first frame that fits is measured in turn. If no scale failed before it and its own
-    measurement puts a higher one within the budget, the next frame moves there: the old
+    measurement puts a higher one at most 1 % over the budget, the next frame moves there: the old
     measurement was too high, say because glass with its own histories has left the scene since.
   - At the same extent the scale otherwise only falls. Frames that cannot scale, such as captures
     between two window frames, keep it.

@@ -73,6 +73,9 @@ constexpr Readback kInternalReadbacks = Readback::Motion | Readback::Visibility 
 /// How far the estimate of a scale may exceed the budget before the scale is not tried: drivers pad
 /// every format and extent differently.
 constexpr double kFitTolerance = 1.03;
+/// The same for the first frame's own measurement, taken at the same extent and mostly one step
+/// away: enough for the padding. A wrong try restarts the new histories once more.
+constexpr double kRefitTolerance = 1.01;
 /// Targets of a fixed size, the fog's froxels above all: 10 MB at High on RADV. Too low a value
 /// only costs a try when a small window grows.
 constexpr double kFitFixedBytes = 8.0 * 1024 * 1024;
@@ -230,8 +233,9 @@ bool Renderer::Impl::finishFitSearch(const FrameDesc& frame, const FrameTarget& 
         .bytes = used - std::min(used, fitOtherBytes), .extents = targetExtents, .taau = upscaled};
     if (firstTry) {
         // The old measurement may have been too high. Below a scale that failed, the first to fit
-        // is the highest. No tolerance: a wrong try here would restart the histories again.
-        fitSteps = std::max(fitSteps, estimateFitSteps(target.extent, holdsFrameTime(frame), 1.0));
+        // is the highest.
+        fitSteps = std::max(
+            fitSteps, estimateFitSteps(target.extent, holdsFrameTime(frame), kRefitTolerance));
     }
     return true;
 }
