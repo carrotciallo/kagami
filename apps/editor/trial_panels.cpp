@@ -367,7 +367,7 @@ void Trial::place() {
     }
     if (const auto anchor = tree_.rect(tree_.find(menu_))) {
         const auto scale = static_cast<float>(viewport_.scale);
-        const float rows = menu_ == "view" ? 3 : 2;
+        const float rows = menu_ == "view" ? 3.0F : 2.0F;
         tree_.setStyle(tree_.find(menu_ + "-menu"),
                        placed({.padding = 5},
                               {anchor->x / scale, ((anchor->y + anchor->height) / scale) + 6.0F,
