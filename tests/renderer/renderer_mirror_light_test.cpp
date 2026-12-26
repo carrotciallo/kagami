@@ -171,6 +171,37 @@ TEST_CASE("the light of a mirror leaves with it") {
     CHECK(left < 0.02);
 }
 
+TEST_CASE("the penumbra of a mirror's light has little noise before the history grows") {
+    // A mirror that turns keeps the history of its light's edges about this short.
+    const RendererFixture f;
+    MirrorScene scene(f, false);
+    scene.sun.angularRadius = 0.03F; // A penumbra of 12 pixels.
+    const renderer::FrameTarget target{.extent = kViewExtent,
+                                       .readbacks = renderer::Readback::Radiance};
+    const auto reference = f.render(scene.frame(renderer::Accumulation::Converge), target, 1024);
+    const auto young = f.render(scene.frame(renderer::Accumulation::Temporal), target, 3);
+    const double lit = centerRadiance(reference, 16);
+    double squares = 0.0;
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < reference.radiance.size(); i += 4) {
+        const double expected = reference.radiance[i] / lit;
+        if (expected > 0.1 && expected < 0.9) {
+            const double error = (young.radiance[i] / lit) - expected;
+            squares += error * error;
+            sum += error;
+            ++count;
+        }
+    }
+    REQUIRE(count > 200);
+    const double rms = std::sqrt(squares / static_cast<double>(count));
+    const double bias = sum / static_cast<double>(count);
+    MESSAGE("frame 3, in the penumbra, of the lit patch: error " << rms << ", mean " << bias
+                                                                 << " over " << count);
+    CHECK(rms <= 0.08);
+    CHECK(std::abs(bias) <= 0.02);
+}
+
 TEST_CASE("mirrors need a rectangle of smooth metal") {
     const RendererFixture f;
     MirrorScene scene(f, false);

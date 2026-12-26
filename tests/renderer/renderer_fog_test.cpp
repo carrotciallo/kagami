@@ -199,6 +199,84 @@ TEST_CASE("M7 froxel fog: a room lit from beside the view soon has the reference
     CHECK(std::abs(ratio - 1.0) <= 0.03);
 }
 
+// A still, dark room with a lamp and a small sunlit patch on the floor. Few of the fog's indirect
+// rays that hit the patch also sample the sun, and each one left a dot for dozens of frames.
+TEST_CASE("M7 froxel fog: no dots flash up in a dark room") {
+    const RendererFixture f;
+    const renderer::MaterialId white = f.addMaterial(
+        {.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
+    const renderer::MaterialId black = f.addMaterial(
+        {.baseColorFactor = {0.01F, 0.01F, 0.01F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
+    const renderer::MeshId box = f.addMesh(makeBox());
+    std::vector<renderer::InstanceDesc> instances;
+    const auto wall = [&](Vec3d center, Vec3 size) {
+        const auto p = placeAt(center, size);
+        instances.push_back({.mesh = box,
+                             .material = center.y < -3.0 ? white : black,
+                             .current = p,
+                             .previous = p});
+    };
+    wall({0.0, 0.0, -3.1}, {6.4F, 6.4F, 0.2F});
+    wall({0.0, 0.0, 3.1}, {6.4F, 6.4F, 0.2F});
+    wall({-3.1, 0.0, 0.0}, {0.2F, 6.4F, 6.4F});
+    wall({3.1, 0.0, 0.0}, {0.2F, 6.4F, 6.4F});
+    wall({0.0, -3.1, 0.0}, {6.4F, 0.2F, 6.4F});
+    // A hole of 0.4 m x 0.4 m in the ceiling, behind the camera.
+    wall({-1.7, 3.1, 0.0}, {3.0F, 0.2F, 6.4F});
+    wall({1.7, 3.1, 0.0}, {3.0F, 0.2F, 6.4F});
+    wall({0.0, 3.1, -0.7}, {0.4F, 0.2F, 5.0F});
+    wall({0.0, 3.1, 2.9}, {0.4F, 0.2F, 1.4F});
+    const std::array lights{
+        renderer::LightDesc{
+            .type = renderer::LightType::Directional,
+            .placement =
+                placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi)),
+            .intensity = 100.0F},
+        renderer::LightDesc{.type = renderer::LightType::Spot,
+                            .placement = placeAt({2.0, 2.0, 2.0}),
+                            .intensity = 100.0F,
+                            .radius = 0.05F}};
+    const auto camera = cameraAt({0.0, 0.0, 1.0});
+    const renderer::FrameDesc frame{
+        .camera = camera,
+        .previousCamera = camera,
+        .instances = instances,
+        .lights = lights,
+        .fog = {
+            .density = 0.05F, .heightFalloff = 0.25F, .albedo = {0.95F, 0.95F, 0.95F}, .g = 0.4F}};
+    // The brightest each block of 3 x 3 pixels ever is against its mean over time.
+    constexpr platform::Extent kExtent{.width = 480, .height = 270};
+    constexpr std::uint32_t kWarmUp = 64;
+    constexpr std::uint32_t kFrames = 264;
+    constexpr std::size_t kBlock = 3;
+    constexpr std::size_t kColumns = kExtent.width / kBlock;
+    constexpr std::size_t kBlocks = kColumns * (kExtent.height / kBlock);
+    std::vector<double> highest(kBlocks);
+    std::vector<double> total(kBlocks);
+    runTemporal(
+        *f.device, *f.renderer, {.extent = kExtent}, kFrames, [&](std::uint32_t) { return frame; },
+        [](std::uint32_t i) { return i < kWarmUp ? Readback::None : Readback::Radiance; },
+        [&](std::uint32_t, const renderer::FrameReadback& r) {
+            const std::vector<double> l = radianceLuminance(r);
+            std::vector<double> sum(kBlocks);
+            for (std::size_t i = 0; i < l.size(); ++i) {
+                const std::size_t x = i % kExtent.width;
+                const std::size_t y = i / kExtent.width;
+                sum.at(((y / kBlock) * kColumns) + (x / kBlock)) += l[i];
+            }
+            for (std::size_t b = 0; b < kBlocks; ++b) {
+                highest.at(b) = std::max(highest.at(b), sum.at(b));
+                total.at(b) += sum.at(b);
+            }
+        });
+    double flash = 0.0;
+    for (std::size_t b = 0; b < kBlocks; ++b) {
+        flash = std::max(flash, highest.at(b) * (kFrames - kWarmUp) / total.at(b));
+    }
+    MESSAGE("Fog in a dark room: the largest flash is " << flash << " of the mean");
+    CHECK(flash <= 1.5); // Measured 1.09; 5.1 with the dots.
+}
+
 // The history of a moving camera is read between the cells. Air behind a wall must not get into the
 // cells in front of it that way: the wall is oblique, so neighboring columns meet it in other
 // slices.

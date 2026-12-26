@@ -534,7 +534,8 @@ public:
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
     /// Monotonic id of the latest committed non-empty transaction (0 before the first).
     [[nodiscard]] std::uint64_t transactions() const noexcept { return transactions_; }
-    /// Increments on every applied command and rollback (renderer history resets, §21.2).
+    /// Increments on every rollback and applied command that edits the scene (renderer history
+    /// resets, §21.2): not on input, messages, calls and values of scripts, or music.
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
 
     /// Interpolated render transform of an entity with a Transform.
