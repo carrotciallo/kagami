@@ -37,6 +37,10 @@ public:
         previousCamera_.reset();
     }
 
+    /// The edits since the last build() moved or changed things that stay the same, as a drag in an
+    /// editor does: the next frame keeps its history and shows them as motion.
+    void keepHistory() noexcept { continuous_ = true; }
+
     /// Builds the next frame. The returned spans stay valid until the next build() call. Makes
     /// resident what an entity names and `assets` does not have yet, like the model of a prefab
     /// that a script just spawned.
@@ -92,7 +96,8 @@ private:
         renderer::Placement placement;
         std::uint32_t teleports = 0; ///< PreviousTransform::teleports.
     };
-    /// Where the entity was in the last frame; where it is when it was not there, or teleported.
+    /// Where the entity was in the last frame; where it is when it was not there, or teleported
+    /// without keepHistory().
     [[nodiscard]] renderer::Placement previousOf(const Rendered& current) const;
     /// Appends the copies of every Flurry at `time`, the simulation time.
     [[nodiscard]] Result<void> addFlurries(const World& world, double time, AssetLibrary& assets,
@@ -139,6 +144,7 @@ private:
     std::vector<renderer::MirrorDesc> mirrors_;
     std::vector<renderer::FogVolumeDesc> fogVolumes_;
     std::optional<std::uint64_t> revision_;
+    bool continuous_ = false; ///< See keepHistory().
     struct Skeleton {
         /// The skin matrices of the frame before and of the one that build() makes: those of all
         /// skins of the model, one after another.

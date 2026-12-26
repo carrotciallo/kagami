@@ -26,4 +26,22 @@ namespace kagami::platform::detail {
 [[nodiscard]] std::uint64_t plausibleTimestamp(std::uint64_t candidateNs,
                                                std::uint64_t nowNs) noexcept;
 
+/// Counts presses that come close together in time and place.
+class ClickCounter {
+public:
+    struct Limits {
+        std::uint64_t intervalNs = 400'000'000;
+        double distance = 4.0; ///< In the units of the position, along each axis.
+    };
+    [[nodiscard]] std::uint8_t press(MouseButton button, std::uint64_t timeNs, double x, double y,
+                                     Limits limits);
+
+private:
+    MouseButton button_ = MouseButton::Other;
+    std::uint64_t timeNs_ = 0;
+    double x_ = 0.0;
+    double y_ = 0.0;
+    std::uint8_t count_ = 0;
+};
+
 } // namespace kagami::platform::detail

@@ -97,8 +97,9 @@ bool keepWhileLoading(const platform::WindowEvent& event) {
                 static_assert(
                     std::is_same_v<E, CloseRequestedEvent> || std::is_same_v<E, KeyRepeatEvent> ||
                         std::is_same_v<E, TextEvent> || std::is_same_v<E, TextInputEvent> ||
-                        std::is_same_v<E, MouseMoveEvent> || std::is_same_v<E, MouseDeltaEvent> ||
-                        std::is_same_v<E, ScrollEvent> || std::is_same_v<E, PointerLockEvent> ||
+                        std::is_same_v<E, PasteEvent> || std::is_same_v<E, MouseMoveEvent> ||
+                        std::is_same_v<E, MouseDeltaEvent> || std::is_same_v<E, ScrollEvent> ||
+                        std::is_same_v<E, PointerLockEvent> ||
                         std::is_same_v<E, DisplayColorChanged>,
                     "handle the new window event");
                 return false;

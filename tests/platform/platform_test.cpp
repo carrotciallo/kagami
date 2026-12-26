@@ -19,6 +19,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -48,6 +49,36 @@ TEST_CASE("set-1 scancodes map to the same physical keys") {
     CHECK((keyCodeFromSet1Scancode(0xE048) == KeyCode::Up));
     CHECK((keyCodeFromSet1Scancode(0x48) == KeyCode::Unknown)); // keypad 8, not mapped
     CHECK((keyCodeFromSet1Scancode(0xE05B) == KeyCode::LeftSuper));
+}
+
+TEST_CASE("labels name the key that types them on a US keyboard") {
+    using kagami::platform::keyCodeFromLabel;
+    CHECK((keyCodeFromLabel(U'a') == KeyCode::A));
+    CHECK((keyCodeFromLabel(U'Z') == KeyCode::Z));
+    CHECK((keyCodeFromLabel(U'9') == KeyCode::Digit9));
+    CHECK((keyCodeFromLabel(U'/') == KeyCode::Slash));
+    CHECK((keyCodeFromLabel(U'я') == KeyCode::Unknown));
+    CHECK((keyCodeFromLabel(0) == KeyCode::Unknown));
+}
+
+TEST_CASE("clicks count while they come close in time and place") {
+    using kagami::platform::MouseButton;
+    kagami::platform::detail::ClickCounter counter;
+    constexpr std::uint64_t kMs = 1'000'000;
+    const auto left = [&](std::uint64_t ms, double x) {
+        return int{counter.press(MouseButton::Left, ms * kMs, x, 0, {})};
+    };
+    CHECK(left(0, 0) == 1); // Also at the first moment of the clock.
+    CHECK(left(300, 4) == 2);
+    CHECK(left(700, 0) == 3);
+    CHECK(left(1101, 0) == 1); // Too late.
+    CHECK(left(1200, 5) == 1); // Too far.
+    CHECK(left(1100, 5) == 1); // Back in time.
+    CHECK(int{counter.press(MouseButton::Right, 1150 * kMs, 5, 0, {})} == 1);
+    for (std::uint64_t i = 0; i < 300; ++i) {
+        (void)left(2000 + i, 0);
+    }
+    CHECK(left(2300, 0) == 255);
 }
 
 TEST_CASE("fractional scaling rounds half away from zero") {

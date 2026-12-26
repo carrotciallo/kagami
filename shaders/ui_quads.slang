@@ -59,6 +59,42 @@ float roundedBoxDistance(float2 p, float2 extent, float radius)
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+float2 errorFunction(float2 x)
+{
+    float2 a = abs(x);
+    float2 r = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    r *= r;
+    return sign(x) * (1.0 - 1.0 / (r * r));
+}
+
+// A rounded rectangle of half size `extent` at the origin, blurred by a Gaussian of deviation
+// `sigma`: exact along x, four samples along y.
+float shadowCoverage(float2 p, float2 extent, float radius, float sigma)
+{
+    float reach = kUiShadowReach * sigma;
+    float low = clamp(-reach, p.y - extent.y, p.y + extent.y);
+    float high = clamp(reach, p.y - extent.y, p.y + extent.y);
+    float step = (high - low) / 4.0;
+    float coverage = 0.0;
+    for (uint i = 0; i < 4; ++i)
+    {
+        float y = low + step * (float(i) + 0.5);
+        float corner = min(extent.y - radius - abs(p.y - y), 0.0);
+        float halfWidth = extent.x - radius + sqrt(max(radius * radius - corner * corner, 0.0));
+        float2 edges = errorFunction((p.x + float2(-halfWidth, halfWidth)) * (sqrt(0.5) / sigma));
+        float weight = exp(-0.5 * y * y / (sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
+        coverage += (edges.y - edges.x) * 0.5 * weight * step;
+    }
+    return coverage;
+}
+
+float lineCoverage(float2 p, float2 from, float2 to, float width)
+{
+    float2 along = to - from;
+    float t = saturate(dot(p - from, along) / max(dot(along, along), 1e-6));
+    return saturate(0.5 + width * 0.5 - length(p - from - along * t)) * min(width, 1.0);
+}
+
 // Coverage of a glyph quad at `p`, before clipping: the mean of four samples a half pixel apart, as
 // one distance overestimates strokes thinner than a pixel. The quad ends at texel centers, so
 // filtering never reads a neighboring glyph.
@@ -110,6 +146,17 @@ float4 uiFragmentMain(VertexOut input) : SV_Target0
             coverage -= saturate(0.5 - distance - quad.param);
         }
         coverage *= boxCoverage(p, clip.min, clip.max);
+    }
+    else if (kind == kUiShadow)
+    {
+        float2 extent = quad.size * 0.5 - kUiShadowReach * quad.uv0.y;
+        float2 center = quad.position + quad.size * 0.5;
+        coverage = shadowCoverage(p - center, extent, min(quad.uv0.x, min(extent.x, extent.y)), quad.uv0.y);
+        coverage *= boxCoverage(p, clip.min, clip.max);
+    }
+    else if (kind == kUiLine)
+    {
+        coverage = lineCoverage(p, quad.uv0, quad.uv1, quad.param) * boxCoverage(p, clip.min, clip.max);
     }
     else if (kind == kUiMsdf || kind == kUiSdf)
     {

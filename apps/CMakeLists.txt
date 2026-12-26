@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Runnable executables (AGENTS.md §2).
 
+if(NOT KAGAMI_SHIPPING)
+    # The components of the editor and of the debug panels (RFC 0006 §5.1). No game links them.
+    add_library(kagami_widgets STATIC common/widgets/choice.cpp common/widgets/fields.cpp
+        common/widgets/floating.cpp common/widgets/gallery.cpp common/widgets/icons.cpp
+        common/widgets/kit.cpp common/widgets/menu.cpp)
+    target_include_directories(kagami_widgets PUBLIC common/widgets PRIVATE common)
+    target_link_libraries(kagami_widgets PUBLIC kagami::render_2d)
+    kagami_configure_target(kagami_widgets)
+endif()
+
 add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp mirror0/denoiser_dump.cpp
     mirror0/fly_camera.cpp mirror0/options.cpp mirror0/perf.cpp mirror0/sequence.cpp
     common/loading_screen.cpp common/sound.cpp)
@@ -11,6 +21,14 @@ target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}"
     KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
     KAGAMI_DEBUG_OVERLAY=$<BOOL:${KAGAMI_DEBUG_OVERLAY}>)
+if(NOT KAGAMI_SHIPPING)
+    target_sources(kagami_mirror0 PRIVATE editor/trial.cpp editor/trial_panels.cpp
+        editor/overlay.cpp)
+    target_link_libraries(kagami_mirror0 PRIVATE kagami_widgets)
+    target_include_directories(kagami_mirror0 PRIVATE editor)
+    target_compile_definitions(kagami_mirror0 PRIVATE KAGAMI_EDITOR_TRIAL=1
+        KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+endif()
 if(KAGAMI_DEBUG_OVERLAY)
     target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp)
     target_link_libraries(kagami_mirror0 PRIVATE kagami_debug_overlay)

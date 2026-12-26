@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "icons.hpp"
+
+#include <array>
+
+namespace kagami::widgets::icons {
+namespace {
+
+using render_2d::UiIconPart;
+
+constexpr UiIconPart line(float x0, float y0, float x1, float y1) {
+    return {.shape = UiIconPart::Shape::Line, .rect = {x0, y0, x1 - x0, y1 - y0}};
+}
+constexpr UiIconPart frame(float x, float y, float width, float height, float radius) {
+    return {.shape = UiIconPart::Shape::Frame, .rect = {x, y, width, height}, .radius = radius};
+}
+
+constexpr std::array kSearchParts{frame(2, 2, 9.5F, 9.5F, 4.75F), line(10.3F, 10.3F, 13.5F, 13.5F)};
+constexpr std::array kOpenParts{line(4.5F, 6.5F, 8, 10), line(8, 10, 11.5F, 6.5F)};
+constexpr std::array kClosedParts{line(6.5F, 4.5F, 10, 8), line(10, 8, 6.5F, 11.5F)};
+constexpr std::array kCheckParts{line(3.5F, 8.5F, 6.5F, 11.5F), line(6.5F, 11.5F, 12.5F, 4.5F)};
+constexpr std::array kCloseParts{line(4.5F, 4.5F, 11.5F, 11.5F), line(11.5F, 4.5F, 4.5F, 11.5F)};
+constexpr std::array kInfoParts{frame(2, 2, 12, 12, 6), line(8, 7.5F, 8, 11), line(8, 5, 8, 5.1F)};
+constexpr std::array kWarningParts{line(8, 2.5F, 14, 13), line(14, 13, 2, 13), line(2, 13, 8, 2.5F),
+                                   line(8, 6.5F, 8, 9.2F), line(8, 11, 8, 11.1F)};
+constexpr std::array kExpandParts{line(10, 2.5F, 13.5F, 2.5F),   line(13.5F, 2.5F, 13.5F, 6),
+                                  line(13.5F, 2.5F, 9.5F, 6.5F), line(6, 13.5F, 2.5F, 13.5F),
+                                  line(2.5F, 13.5F, 2.5F, 10),   line(2.5F, 13.5F, 6.5F, 9.5F)};
+constexpr std::array kRevertParts{line(3, 6, 6, 3),
+                                  line(3, 6, 6, 9),
+                                  line(3, 6, 10, 6),
+                                  line(10, 6, 12.4F, 7),
+                                  line(12.4F, 7, 13.4F, 9.4F),
+                                  line(13.4F, 9.4F, 12.4F, 11.8F),
+                                  line(12.4F, 11.8F, 10, 12.8F),
+                                  line(10, 12.8F, 6, 12.8F)};
+constexpr std::array kModelParts{
+    line(8, 2, 13.2F, 5),  line(13.2F, 5, 13.2F, 11), line(13.2F, 11, 8, 14),
+    line(8, 14, 2.8F, 11), line(2.8F, 11, 2.8F, 5),   line(2.8F, 5, 8, 2),
+    line(2.8F, 5, 8, 8),   line(8, 8, 13.2F, 5),      line(8, 8, 8, 14)};
+constexpr std::array kSunParts{frame(5, 5, 6, 6, 3),
+                               line(8, 1.5F, 8, 2.8F),
+                               line(8, 13.2F, 8, 14.5F),
+                               line(1.5F, 8, 2.8F, 8),
+                               line(13.2F, 8, 14.5F, 8),
+                               line(3.4F, 3.4F, 4.3F, 4.3F),
+                               line(11.7F, 11.7F, 12.6F, 12.6F),
+                               line(3.4F, 12.6F, 4.3F, 11.7F),
+                               line(11.7F, 4.3F, 12.6F, 3.4F)};
+constexpr std::array kSpotParts{line(6, 2.5F, 10, 2.5F),     line(6, 2.5F, 3.5F, 8.5F),
+                                line(10, 2.5F, 12.5F, 8.5F), line(3.5F, 8.5F, 12.5F, 8.5F),
+                                line(8, 11, 8, 13.5F),       line(4.5F, 11, 3.5F, 13),
+                                line(11.5F, 11, 12.5F, 13)};
+constexpr std::array kRectParts{frame(2, 3, 12, 6.5F, 1), line(8, 12, 8, 14), line(4.5F, 12, 4, 14),
+                                line(11.5F, 12, 12, 14)};
+constexpr std::array kEntityParts{frame(3.5F, 3.5F, 9, 9, 4.5F)};
+} // namespace
+
+const UiIcon kSearch = kSearchParts;
+const UiIcon kOpen = kOpenParts;
+const UiIcon kClosed = kClosedParts;
+const UiIcon kCheck = kCheckParts;
+const UiIcon kClose = kCloseParts;
+const UiIcon kInfo = kInfoParts;
+const UiIcon kWarning = kWarningParts;
+const UiIcon kExpand = kExpandParts;
+const UiIcon kRevert = kRevertParts;
+const UiIcon kModel = kModelParts;
+const UiIcon kSun = kSunParts;
+const UiIcon kSpot = kSpotParts;
+const UiIcon kRect = kRectParts;
+const UiIcon kEntity = kEntityParts;
+
+} // namespace kagami::widgets::icons

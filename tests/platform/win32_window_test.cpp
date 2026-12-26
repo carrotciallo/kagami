@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <ostream> // doctest prints string_view with it
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -181,6 +182,41 @@ TEST_CASE("Win32 window holds the mouse until its last button is up and reports 
     };
     CHECK(count(kagami::platform::KeyEvent{}) == 1);
     CHECK(count(kagami::platform::KeyRepeatEvent{}) == 1);
+}
+
+TEST_CASE("Win32 keys carry the label of the layout, and presses are counted") {
+    using namespace kagami::platform;
+    auto window = makeWindow("kagami win32 label test");
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    events.clear();
+    // The key at the place of Y, on a German keyboard and on a US one, and a key without a
+    // character.
+    SendMessageW(hwnd, WM_KEYDOWN, 'Z', LPARAM{0x15} << 16);
+    SendMessageW(hwnd, WM_KEYDOWN, 'Y', LPARAM{0x15} << 16);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_F4, LPARAM{0x3E} << 16);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, 0);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, 0);
+    REQUIRE(window->pollEvents(events).has_value());
+    std::vector<std::pair<KeyCode, KeyCode>> keys;
+    std::vector<int> clicks;
+    for (const auto& event : events) {
+        if (const auto* key = std::get_if<KeyEvent>(&event.payload)) {
+            keys.emplace_back(key->key, key->label);
+        }
+        const auto* button = std::get_if<MouseButtonEvent>(&event.payload);
+        if (button != nullptr && button->pressed) {
+            clicks.push_back(button->clicks);
+        }
+    }
+    REQUIRE(keys.size() == 3);
+    CHECK((keys[0] == std::pair{KeyCode::Y, KeyCode::Z}));
+    CHECK((keys[1] == std::pair{KeyCode::Y, KeyCode::Y}));
+    CHECK((keys[2] == std::pair{KeyCode::F4, KeyCode::F4}));
+    CHECK((clicks == std::vector{1, 2}));
 }
 
 TEST_CASE("Win32 pointer lock request and release leave the cursor free") {
@@ -620,4 +656,41 @@ TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
     changes = textChanges(*window);
     REQUIRE(changes.size() == 1);
     checkPreedit(changes[0], "y", 1);
+}
+
+TEST_CASE("Win32 window copies and pastes Unicode text with LF line ends") {
+    auto window = makeWindow("kagami win32 clipboard test");
+    const auto paste = [&] {
+        std::vector<WindowEvent> events;
+        REQUIRE(window->pollEvents(events).has_value());
+        events.clear();
+        window->requestPaste();
+        REQUIRE(window->pollEvents(events).has_value());
+        std::string text;
+        for (const WindowEvent& event : events) {
+            if (const auto* pasted = std::get_if<kagami::platform::PasteEvent>(&event.payload)) {
+                text = pasted->utf8;
+            }
+        }
+        return text;
+    };
+    window->setClipboard("\u4e2d\U0001F63A");
+    CHECK(paste() == "\u4e2d\U0001F63A");
+    window->setClipboard("one\r\ntwo\n");
+    CHECK(paste() == "one\ntwo\n");
+    REQUIRE(OpenClipboard(nullptr) != FALSE);
+    EmptyClipboard();
+    CloseClipboard();
+    CHECK(paste().empty());
+}
+
+TEST_CASE("Win32 window shows the shape of the pointer over its client area") {
+    auto window = makeWindow("kagami win32 cursor test");
+    auto* hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    auto* const textCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32513)); // IDC_IBEAM
+    window->setCursor(kagami::platform::CursorShape::Text);
+    CHECK(GetCursor() == textCursor);
+    SetCursor(nullptr);
+    CHECK(SendMessageW(hwnd, WM_SETCURSOR, 0, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE)) == TRUE);
+    CHECK(GetCursor() == textCursor);
 }

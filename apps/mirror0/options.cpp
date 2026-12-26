@@ -39,6 +39,11 @@ namespace {
 
 /// The boolean field a valueless option sets, or null.
 [[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
+#ifdef KAGAMI_EDITOR_TRIAL
+    if (arg == "--editor-trial") {
+        return &options.editorTrial;
+    }
+#endif
     if (arg == "--fixed-scale") {
         return &options.fixedScale;
     }
@@ -220,6 +225,15 @@ constexpr float kMaxPanRate = 6.2831853F;
     return value && std::isfinite(*value) ? value : std::nullopt;
 }
 
+[[nodiscard]] Result<Options> validateTrial(Options options) {
+    if (options.editorTrial && (options.offscreen || options.mcp || !options.sequence.empty())) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "--editor-trial requires an interactive window without MCP or sequence playback");
+    }
+    return options;
+}
+
 } // namespace
 
 Result<Options> parseOptions(std::span<const char* const> args) {
@@ -286,7 +300,7 @@ Result<Options> parseOptions(std::span<const char* const> args) {
         i += consumed ? 1 : 0;
     }
     options.offscreen = options.offscreen || !options.capture.empty();
-    return validateProject(std::move(options)).and_then(validatePlayback);
+    return validateProject(std::move(options)).and_then(validatePlayback).and_then(validateTrial);
 }
 
 } // namespace kagami::mirror0

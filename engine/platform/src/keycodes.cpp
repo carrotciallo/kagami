@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace kagami::platform {
 
@@ -159,6 +160,32 @@ KeyCode keyCodeFromSet1Scancode(std::uint32_t scancode) noexcept {
     }
     // Plain set-1 codes up to 0x58 (F12) coincide with evdev codes.
     return scancode <= 0x58U ? keyCodeFromEvdev(scancode) : KeyCode::Unknown;
+}
+
+KeyCode keyCodeFromLabel(char32_t character) noexcept {
+    const auto from = [&](KeyCode first, char32_t start) {
+        return static_cast<KeyCode>(std::to_underlying(first) + (character - start));
+    };
+    if (character >= U'a' && character <= U'z') {
+        return from(KeyCode::A, U'a');
+    }
+    if (character >= U'A' && character <= U'Z') {
+        return from(KeyCode::A, U'A');
+    }
+    if (character >= U'0' && character <= U'9') {
+        return from(KeyCode::Digit0, U'0');
+    }
+    constexpr std::array kPunctuation{
+        std::pair{U'-', Minus},        std::pair{U'=', Equal},      std::pair{U'[', LeftBracket},
+        std::pair{U']', RightBracket}, std::pair{U'\\', Backslash}, std::pair{U';', Semicolon},
+        std::pair{U'\'', Apostrophe},  std::pair{U'`', Grave},      std::pair{U',', Comma},
+        std::pair{U'.', Period},       std::pair{U'/', Slash}};
+    for (const auto& [label, key] : kPunctuation) {
+        if (label == character) {
+            return key;
+        }
+    }
+    return KeyCode::Unknown;
 }
 
 } // namespace kagami::platform

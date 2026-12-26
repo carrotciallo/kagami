@@ -338,6 +338,38 @@ TEST_CASE("UI quads: fractional edges, clips and rounded corners cover their exa
           doctest::Approx(outer - ((74.0 * 54.0) - (kCorner * 13.0 * 13.0))).epsilon(1e-2));
 }
 
+TEST_CASE("UI quads: shadows keep the area of their shape, lines have round ends, groups fade") {
+    const RendererFixture f;
+    const auto batcher = makeBatcher(f);
+    const auto render = [&] { return renderMenu(f, *batcher); };
+
+    batcher->clear();
+    batcher->shadow({28.0F, 30.0F, 40.0F, 36.0F}, 0.0F, 12.0F, kWhite);
+    const auto shadow = render();
+    CHECK(coveredArea(shadow) == doctest::Approx(40.0 * 36.0).epsilon(1e-2));
+    CHECK(scrgbAt(shadow, 48, 48, 1) > 0.95);
+    CHECK(scrgbAt(shadow, 27, 48, 1) == doctest::Approx(0.5).epsilon(0.1)); // On the edge.
+    CHECK(scrgbAt(shadow, 12, 48, 1) < 0.01);
+
+    batcher->clear();
+    batcher->line(20.0F, 20.0F, 60.0F, 50.0F, 6.0F, kWhite);
+    CHECK(coveredArea(render()) ==
+          doctest::Approx((50.0 * 6.0) + (std::numbers::pi * 9.0)).epsilon(1e-2));
+
+    batcher->clear();
+    batcher->setGroup(10.0F, 0.5F);
+    batcher->setClip(UiRect{0.0F, 0.0F, 96.0F, 30.0F}); // Moves with the group.
+    batcher->solid({10.0F, 20.0F, 20.0F, 20.0F}, kWhite);
+    batcher->setGroup(0.0F, 1.0F);
+    batcher->setClip(std::nullopt);
+    batcher->solid({60.0F, 20.0F, 10.0F, 10.0F}, kWhite);
+    const auto group = render();
+    CHECK(scrgbAt(group, 20, 25, 1) == 0.0);
+    CHECK(scrgbAt(group, 20, 35, 1) == doctest::Approx(0.5).epsilon(0.01));
+    CHECK(scrgbAt(group, 20, 45, 1) == 0.0);
+    CHECK(coveredArea(group) == doctest::Approx((200.0 * 0.5) + 100.0).epsilon(0.01));
+}
+
 TEST_CASE("UI quads: thousands of quads draw in one pass and grow the frame buffer") {
     const RendererFixture f;
     const auto batcher = makeBatcher(f);

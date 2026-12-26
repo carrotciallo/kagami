@@ -86,13 +86,23 @@ void UiTree::Impl::ensureShaped(UiNodeRecord& node, float widthPx) {
         return;
     }
     node.paragraph = shape(node, clamped);
+    node.placeholder.reset();
+    if (node.field && !node.desc.placeholder.empty() && node.field->display().text.empty()) {
+        UiNodeRecord hint{.desc = {.kind = UiKind::Text,
+                                   .text = node.desc.placeholder,
+                                   .textStyle = node.desc.textStyle,
+                                   .font = node.desc.font,
+                                   .maxLines = 1}};
+        hint.desc.textStyle.color = node.desc.placeholderColor;
+        node.placeholder = shape(hint, clamped);
+    }
     node.shapedScale = viewport.scale;
     node.shapedWidthPx = clamped;
     ++shapes;
 }
 
 void UiTree::Impl::refreshText(UiNodeRecord& node) {
-    const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
+    const float inset = uiInsetX(node.desc.style) * static_cast<float>(viewport.scale);
     ensureShaped(node, node.pixels.width - (inset * 2.0F));
     revealCaret(node);
 }
@@ -113,12 +123,14 @@ void UiTree::Impl::revealCaret(UiNodeRecord& node) const {
 }
 
 UiTree::Impl::Origin UiTree::Impl::textOrigin(const UiNodeRecord& node) const {
-    const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
+    const auto scale = static_cast<float>(viewport.scale);
+    const float inset = node.desc.style.padding * scale;
+    const float left = node.pixels.x + (uiInsetX(node.desc.style) * scale);
     if (node.desc.kind == UiKind::Button && node.paragraph) {
-        return {node.pixels.x + inset,
+        return {left,
                 node.pixels.y + ((node.pixels.height - uiTextHeight(*node.paragraph)) / 2.0F)};
     }
-    return {node.pixels.x + inset, node.pixels.y + inset - node.textScroll};
+    return {left, node.pixels.y + inset - node.textScroll};
 }
 
 void UiTree::Impl::visitLayout(UiNodeId id, UiRect logical, UiRect clip) {
@@ -169,6 +181,7 @@ void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
     const auto logical = node.logical;
     const float rowHeight = std::max(1.0F, node.desc.rowHeight);
     const float inset = node.desc.style.padding;
+    const float insetX = uiInsetX(node.desc.style);
     const float viewportHeight = std::max(0.0F, logical.height - (inset * 2.0F));
     node.contentHeight = (static_cast<float>(node.children.size()) * rowHeight) + (inset * 2.0F);
     node.scroll = std::min(node.scroll, std::max(0.0F, node.contentHeight - logical.height));
@@ -180,8 +193,8 @@ void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
             continue; // Its row stays empty.
         }
         const float rowTop = static_cast<float>(i) * rowHeight;
-        const UiRect box{logical.x + inset, logical.y + inset + rowTop - node.scroll,
-                         std::max(0.0F, logical.width - (inset * 2.0F)), rowHeight};
+        const UiRect box{logical.x + insetX, logical.y + inset + rowTop - node.scroll,
+                         std::max(0.0F, logical.width - (insetX * 2.0F)), rowHeight};
         node.laidOut.push_back(child);
         pending.push_back(Placement{child, box, childClip});
     }
@@ -195,15 +208,16 @@ UiLayoutChild UiTree::Impl::measureText(UiNodeRecord& node, float available) {
     }
     const auto scale = static_cast<float>(viewport.scale);
     const float inset = desc.style.padding * 2.0F;
+    const float insetX = uiInsetX(desc.style) * 2.0F;
     const float width = std::min(size.width > 0.0F ? size.width : available, desc.style.maxWidth);
-    ensureShaped(node, (width - inset) * scale);
+    ensureShaped(node, (width - insetX) * scale);
     if (node.paragraph) {
         if (size.width == 0.0F) {
             for (const auto& line : node.paragraph->lines) {
                 size.width = std::max(size.width, line.width);
             }
             // Snapping both edges can take almost a pixel, which must not wrap the text again.
-            size.width = ((std::ceil(size.width) + 1.0F) / scale) + inset;
+            size.width = ((std::ceil(size.width) + 1.0F) / scale) + insetX;
         }
         if (size.height == 0.0F) {
             size.height = (uiTextHeight(*node.paragraph) / scale) + inset;
@@ -236,7 +250,7 @@ UiLayoutChild UiTree::Impl::measureContent(const UiNodeRecord& node) const {
     UiLayoutChild size{style, node.desc.width, node.desc.height};
     const float inset = style.padding * 2.0F;
     if (size.width == 0.0F) {
-        size.width = (row ? main : cross) + inset;
+        size.width = (row ? main : cross) + (uiInsetX(style) * 2.0F);
     }
     if (size.height == 0.0F) {
         size.height = (row ? cross : main) + inset;
@@ -258,7 +272,9 @@ UiLayoutChild UiTree::Impl::measure(UiNodeId id, float available) {
         }
         const auto& desc = node.desc;
         const bool sized = desc.width > 0.0F && desc.height > 0.0F;
-        const bool scrolls = desc.kind == UiKind::List || desc.kind == UiKind::Scroll;
+        const bool scrolls =
+            desc.kind == UiKind::List ||
+            (desc.kind == UiKind::Scroll && !std::ranges::contains(popups, item, &Popup::id));
         items.push_back(
             {&node, width, !sized && !scrolls && !uiShowsText(desc) && !node.children.empty()});
     };
@@ -276,7 +292,7 @@ UiLayoutChild UiTree::Impl::measure(UiNodeId id, float available) {
         for (const auto child : item.node->children) {
             const auto& childNode = *nodes.get(child);
             if (childNode.desc.shown && !childNode.desc.style.absolute) {
-                push(child, std::max(0.0F, width - (desc.style.padding * 2.0F)));
+                push(child, std::max(0.0F, width - (uiInsetX(desc.style) * 2.0F)));
             }
         }
     }
@@ -294,12 +310,12 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
     auto flow = node.desc.style;
     const auto logical = node.logical;
     const bool scrollable = node.desc.kind == UiKind::Scroll;
-    const float innerWidth = std::max(0.0F, logical.width - (flow.padding * 2.0F));
+    const float innerWidth = std::max(0.0F, logical.width - (uiInsetX(flow) * 2.0F));
     std::vector<UiLayoutChild> children;
     children.reserve(node.children.size());
     for (const auto child : node.children) {
         const auto& childNode = *nodes.get(child);
-        if (!childNode.desc.shown) {
+        if (!childNode.desc.shown || std::ranges::contains(popups, child, &Popup::id)) {
             continue;
         }
         node.laidOut.push_back(child);
@@ -341,17 +357,17 @@ void UiTree::layout(platform::ResizeEvent viewport) {
     const auto height = static_cast<float>(viewport.height);
     const auto scale = static_cast<float>(viewport.scale);
     impl_->visitLayout(impl_->root, {0, 0, width / scale, height / scale}, {0, 0, width, height});
+    impl_->layoutPopups();
 }
 
-std::optional<UiRect> UiTree::rect(UiNodeId id) const {
-    const auto* node = impl_->nodes.get(id);
+std::optional<UiRect> UiTree::Impl::pixelsOf(UiNodeId id) const {
+    const auto* node = nodes.get(id);
     if (node == nullptr || node->pixels.width <= 0.0F || node->pixels.height <= 0.0F) {
         return std::nullopt;
     }
-    for (auto child = id; child != impl_->root;) {
-        const auto* current = impl_->nodes.get(child);
-        const auto* parent = impl_->nodes.get(current->parent);
-        if (std::ranges::find(parent->laidOut, child) == parent->laidOut.end()) {
+    for (auto child = id; child != root;) {
+        const auto* current = nodes.get(child);
+        if (!std::ranges::contains(nodes.get(current->parent)->laidOut, child)) {
             return std::nullopt;
         }
         child = current->parent;
@@ -359,13 +375,21 @@ std::optional<UiRect> UiTree::rect(UiNodeId id) const {
     return node->pixels;
 }
 
-bool UiTree::visible(UiNodeId id) const {
-    const auto pixels = rect(id);
+bool UiTree::Impl::visible(UiNodeId id) const {
+    const auto pixels = pixelsOf(id);
     if (!pixels) {
         return false;
     }
-    const auto shown = intersectUiRects(*pixels, impl_->nodes.get(id)->clip);
+    const auto shown = intersectUiRects(*pixels, nodes.get(id)->clip);
     return shown.width > 0.0F && shown.height > 0.0F;
+}
+
+std::optional<UiRect> UiTree::rect(UiNodeId id) const {
+    return impl_->pixelsOf(id);
+}
+
+bool UiTree::visible(UiNodeId id) const {
+    return impl_->visible(id);
 }
 
 } // namespace kagami::render_2d

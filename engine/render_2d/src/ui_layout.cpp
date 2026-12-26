@@ -77,10 +77,12 @@ void distributeGrowth(std::span<FlexChild> children, float remaining) {
 std::vector<UiRect> layoutUiChildren(UiRect parent, const UiStyle& style,
                                      std::span<const UiLayoutChild> children) {
     const bool row = style.direction == UiDirection::Row;
-    const float horizontal = std::max(0.0F, parent.width - (2.0F * style.padding));
+    const float horizontal = std::max(0.0F, parent.width - (2.0F * uiInsetX(style)));
     const float vertical = std::max(0.0F, parent.height - (2.0F * style.padding));
     const float main = row ? horizontal : vertical;
     const float cross = row ? vertical : horizontal;
+    const float mainInset = row ? uiInsetX(style) : style.padding;
+    const float crossInset = row ? style.padding : uiInsetX(style);
     std::vector<FlexChild> flex;
     flex.reserve(children.size());
     float used = 0.0F;
@@ -101,7 +103,7 @@ std::vector<UiRect> layoutUiChildren(UiRect parent, const UiStyle& style,
     for (const auto& child : flex) {
         used += child.main;
     }
-    float cursor = style.padding + alignOffset(style.mainAlign, std::max(0.0F, main - used));
+    float cursor = mainInset + alignOffset(style.mainAlign, std::max(0.0F, main - used));
     std::size_t flowIndex = 0;
     std::vector<UiRect> result;
     result.reserve(children.size());
@@ -114,7 +116,7 @@ std::vector<UiRect> layoutUiChildren(UiRect parent, const UiStyle& style,
             continue;
         }
         const auto& size = flex[flowIndex++];
-        const float side = style.padding + alignOffset(style.crossAlign, cross - size.cross);
+        const float side = crossInset + alignOffset(style.crossAlign, cross - size.cross);
         result.push_back(row ? UiRect{parent.x + cursor, parent.y + side, size.main, size.cross}
                              : UiRect{parent.x + side, parent.y + cursor, size.cross, size.main});
         cursor += size.main + style.gap;

@@ -43,7 +43,7 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 | :--- | :--- | :--- | :--- |
 | F1 | Every applied command raises `World::revision()`, and `FrameBuilder` resets all temporal history on any change of it (`engine/runtime/src/frame_builder.cpp`) | Dragging an object shows a noisy image until the button is released, and particles restart | ED0c |
 | F2 | A frame fills its whole target (`FrameTarget::extent`) | The scene cannot be drawn into a part of the window | ED0c |
-| F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b, ED0c |
+| F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b (done: clipboard and cursors), ED0c |
 | F4 | `World` has rollback to one snapshot, no undo | A snapshot per edit would copy the registry and the physics state each time | ED1 |
 | F5 | `writeSceneJson()` renumbers ids and writes every field | A small edit rewrites the file; diffs and merges become useless | ED1 |
 | F6 | `SpawnPrefab` creates plain entities, and entities have neither parent nor group | A changed prefab does not reach the scenes that use it; large scenes are a flat list | ED4 |
@@ -199,8 +199,8 @@ out only visible rows, linear-light composition for SDR and HDR, and MCP tools t
 | Drawing | Soft shadows, gradients, lines and curves, icons in one color, transitions that end and then cost nothing | `render_2d` |
 | Interaction | Layers above the tree for popups and drags, hover, right and double click, pointer capture for any node, drag and drop, cursor shapes, shortcuts | `render_2d`, F3 in `platform` |
 | Text editing | Selection, clipboard, undo in the field, several lines | `render_2d` |
-| Components, basic | Button, icon button, segmented control, check box, tab, menu, context menu, select, tooltip, dialog, toast, scroll bar, search field | `apps/common/widgets/` |
-| Components, data | Tree, table, property grid, number field that drags, slider, vector field, color picker, graph | `apps/common/widgets/` |
+| Components, basic | Button, icon button, segmented control, check box, tab, menu, context menu, select, tooltip, dialog, toast, scroll bar, search field, number field that drags | `apps/common/widgets/` |
+| Components, data | Tree, table, property grid, slider, vector field, color picker, graph | `apps/common/widgets/` |
 | Components, frame | Split panes, docking with saved layout, floating panels, tool bar, command palette | `apps/common/widgets/` |
 | Specialized | Curve editor, time line, node graph view | `apps/editor/`, ED6 |
 

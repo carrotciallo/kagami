@@ -126,6 +126,16 @@ if(UNIX)
     add_test(NAME platform.wayland.color COMMAND kagami_wayland_color_tests)
     set_tests_properties(platform.wayland.color PROPERTIES TIMEOUT 10)
 
+    add_executable(kagami_wayland_clipboard_tests platform/wayland_clipboard_test.cpp)
+    target_link_libraries(kagami_wayland_clipboard_tests PRIVATE kagami::platform
+        doctest::doctest_with_main kagami_wayland_protocols PkgConfig::KAGAMI_WAYLAND_SERVER
+        PkgConfig::KAGAMI_XKBCOMMON)
+    target_include_directories(kagami_wayland_clipboard_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/platform/src")
+    kagami_configure_target(kagami_wayland_clipboard_tests)
+    add_test(NAME platform.wayland.clipboard COMMAND kagami_wayland_clipboard_tests)
+    set_tests_properties(platform.wayland.clipboard PROPERTIES TIMEOUT 10)
+
     # Maps a real window on the running compositor; skipped (exit 77) without WAYLAND_DISPLAY.
     add_executable(kagami_wayland_tests platform/wayland_window_test.cpp)
     target_link_libraries(kagami_wayland_tests PRIVATE
@@ -242,7 +252,8 @@ set_tests_properties(render_2d.line_break_conformance render_2d.grapheme_break_c
 
 # Retained UI is tested without a window or renderer.
 add_executable(kagami_ui_tests render_2d/ui_layout_test.cpp render_2d/ui_text_field_test.cpp
-    render_2d/ui_tree_test.cpp)
+    render_2d/ui_tree_test.cpp render_2d/ui_interaction_test.cpp render_2d/ui_popup_test.cpp
+    render_2d/ui_command_test.cpp)
 target_link_libraries(kagami_ui_tests PRIVATE kagami::render_2d doctest::doctest_with_main)
 target_compile_definitions(kagami_ui_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 kagami_configure_target(kagami_ui_tests)
@@ -472,3 +483,21 @@ if(TARGET kagami_diorama_assets)
     add_dependencies(kagami_diorama_tests kagami_diorama_assets)
     add_test(NAME apps.diorama COMMAND kagami_diorama_tests)
 endif()
+
+add_executable(kagami_widgets_tests apps/widgets_test.cpp)
+target_compile_definitions(kagami_widgets_tests PRIVATE
+    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+target_link_libraries(kagami_widgets_tests PRIVATE kagami_widgets doctest::doctest_with_main)
+kagami_configure_target(kagami_widgets_tests)
+add_test(NAME apps.widgets COMMAND kagami_widgets_tests)
+
+add_executable(kagami_editor_trial_tests apps/editor_trial_test.cpp ../apps/editor/trial.cpp
+    ../apps/editor/trial_panels.cpp)
+target_include_directories(kagami_editor_trial_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
+    "${PROJECT_SOURCE_DIR}/apps/common")
+target_compile_definitions(kagami_editor_trial_tests PRIVATE
+    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+target_link_libraries(kagami_editor_trial_tests PRIVATE kagami_widgets kagami::runtime
+    doctest::doctest_with_main)
+kagami_configure_target(kagami_editor_trial_tests)
+add_test(NAME apps.editor.trial COMMAND kagami_editor_trial_tests)

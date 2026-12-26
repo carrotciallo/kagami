@@ -170,6 +170,11 @@ void WaylandWindow::bindGlobal(wl_registry* registry, std::uint32_t name, const 
         seat_ = static_cast<wl_seat*>(bind(&wl_seat_interface, 7));
         wl_seat_add_listener(seat_, &kSeatListener, this);
         createTextInput();
+        createDataDevice();
+    } else if (iface == wl_data_device_manager_interface.name) {
+        dataDeviceManager_ =
+            static_cast<wl_data_device_manager*>(bind(&wl_data_device_manager_interface, 3));
+        createDataDevice();
     } else if (iface == zwp_text_input_manager_v3_interface.name) {
         textInputManager_ =
             static_cast<zwp_text_input_manager_v3*>(bind(&zwp_text_input_manager_v3_interface, 1));
@@ -304,6 +309,7 @@ Result<void> WaylandWindow::pollEvents(std::vector<WindowEvent>& out) {
     if (!dispatched) {
         return dispatched;
     }
+    pumpClipboard();
     repeatKey(); // After the dispatch: a release that came meanwhile ends it.
     out.insert(out.end(), pending_.begin(), pending_.end());
     pending_.clear();
@@ -313,6 +319,7 @@ Result<void> WaylandWindow::pollEvents(std::vector<WindowEvent>& out) {
 WaylandWindow::~WaylandWindow() {
     destroyDisplayColor();
     destroyTextInput();
+    destroyClipboard();
     destroyInput();
     destroyDecorations();
     destroyIf(fractionalScale_, wp_fractional_scale_v1_destroy);

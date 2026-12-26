@@ -65,4 +65,47 @@ TEST_CASE("a camera cut drops the history, a blend keeps it") {
     unwrap(f.device->waitIdle(), "waitIdle");
 }
 
+TEST_CASE("an edit that keeps the history shows as motion") {
+    const RendererFixture f;
+    runtime::AssetLibrary assets;
+    runtime::World world{value(runtime::World::create(runtime::Registry{}), "World::create")};
+    world.setPaused(true);
+    unwrap(world.apply(runtime::SpawnEntity{
+               .light = runtime::Light{.kind = runtime::LightKind::Rect, .intensity = 1.0F},
+               .transform = {}}),
+           "spawn");
+    const runtime::Entity lamp = *world.registry().entities().begin();
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*f.renderer), "FrameBuilder");
+    struct Seen {
+        bool reset = false;
+        double previous = 0.0;
+        double current = 0.0;
+    };
+    const auto draw = [&] {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc = value(builder.build(world, assets, *f.renderer), "build");
+        unwrap(f.renderer->renderFrame(desc, {.extent = {64, 64}}), "renderFrame");
+        REQUIRE(desc.instances.size() == 1); // The proxy panel of the light.
+        return Seen{desc.resetHistory, desc.instances[0].previous.position.x,
+                    desc.instances[0].current.position.x};
+    };
+    const auto place = [&](double x) {
+        unwrap(world.apply(runtime::SetTransform{lamp, {.position = {x, 0.0, 0.0}}}), "move");
+    };
+    builder.keepHistory(); // There is none yet.
+    CHECK(draw().reset);
+    place(1.0);
+    builder.keepHistory();
+    const Seen dragged = draw();
+    CHECK_FALSE(dragged.reset);
+    CHECK(dragged.previous == 0.0);
+    CHECK(dragged.current == 1.0);
+    place(2.0);
+    const Seen placed = draw();
+    CHECK(placed.reset);
+    CHECK(placed.previous == 2.0);
+    unwrap(f.device->waitIdle(), "waitIdle");
+}
+
 } // namespace kagami::test
