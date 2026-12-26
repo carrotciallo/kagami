@@ -185,6 +185,18 @@ A shot can also hold settings for all of its frames:
   local -Z), `intensity` (lx), `color` (linear Rec.2020) and `angularRadius` (radians) are
   required, as in the scene's `Light`. Without `sun` the shot uses the scene's light.
 
+`tools/blender/camera_track.py` writes such a track from the camera of a Blender scene:
+
+```sh
+blender -b film.blend --python tools/blender/camera_track.py -- --out track.json --ev100 9
+```
+
+It samples every frame of the scene's range after constraints, drivers and frame handlers. A shot
+starts where a marker binds a camera or the active camera changes. `--ev100` is the exposure of
+frames whose Blender exposure is 0; an animated Blender exposure is subtracted from it. Orthographic
+cameras and lens shifts are errors. The sequence renders 16:9, so other film formats lose or gain
+image at the sides.
+
 Export writes `000001.png`, etc., and `timings.csv` to a new or empty directory.
 CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
 assigned by device submission frame and missing observations have blank cells.

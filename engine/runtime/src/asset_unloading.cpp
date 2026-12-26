@@ -90,20 +90,30 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
         const bool cooked = asset.version != Hash128{};
         return cooked && !keep.contains(asset.guid);
     };
-    std::unordered_set<renderer::MeshId> drawn;
     for (const Asset& asset : assets_) {
         if (unused(asset)) {
             removeMaterials(renderer, asset);
-            continue;
-        }
-        for (const AssetPart& part : asset.parts) {
-            drawn.insert(part.mesh);
         }
     }
     std::erase_if(assets_, unused);
     byGuid_.clear();
     for (std::uint32_t i = 0; i < assets_.size(); ++i) {
         byGuid_.emplace(assets_[i].guid, i);
+    }
+    std::erase_if(profiles_, [&](const auto& loaded) {
+        return !keep.contains(loaded.first) &&
+               renderer.removeImage(loaded.second.image).has_value();
+    });
+    std::erase_if(textures_, [&](const auto& loaded) { return !keep.contains(loaded.first); });
+    releaseUnused(renderer);
+}
+
+void AssetLibrary::releaseUnused(renderer::Renderer& renderer) {
+    std::unordered_set<renderer::MeshId> drawn;
+    for (const Asset& asset : assets_) {
+        for (const AssetPart& part : asset.parts) {
+            drawn.insert(part.mesh);
+        }
     }
     std::erase_if(meshes_, [&](const auto& loaded) {
         const renderer::MeshId id = loaded.second.id;
@@ -115,11 +125,6 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
         streamedMeshes_.erase(id);
         return true;
     });
-    std::erase_if(profiles_, [&](const auto& loaded) {
-        return !keep.contains(loaded.first) &&
-               renderer.removeImage(loaded.second.image).has_value();
-    });
-    std::erase_if(textures_, [&](const auto& loaded) { return !keep.contains(loaded.first); });
     std::unordered_set<renderer::ImageId> standalone;
     for (const auto& [guid, texture] : textures_) {
         standalone.insert(texture.image);

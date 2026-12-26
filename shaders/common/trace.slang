@@ -12,6 +12,7 @@ import "common/fog.slang";
 import "common/geometry.slang";
 import "common/material.slang";
 import "common/microfacet.slang";
+import "common/mirror_lights.slang";
 
 static const uint kMaxShadowInterfaces = 4;
 
@@ -63,26 +64,36 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
 }
 
 // Whether no instance in `mask` blocks the segment from `origin` along `direction` up to
-// `distance`. Cut-out texels are tested at mip 0.
-bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
+// `distance`, nor the rest of the way over the mirrors of `mirrorLight`. Cut-out texels are tested at mip 0.
+bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask,
+                  uint mirrorLight = kNoMirrorLight)
 {
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = direction;
-    ray.TMin = 0.0;
-    ray.TMax = distance;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, mask, ray);
-    while (query.Proceed())
+    uint mirrors = mirrorLight == kNoMirrorLight ? 0 : frame.mirrorLights[mirrorLight].mirrorCount;
+    [loop]
+    while (true)
     {
-        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            cutoutCovered(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
-                          query.CandidateTriangleBarycentrics(), 0.0))
+        RayDesc ray;
+        ray.Origin = origin;
+        ray.Direction = direction;
+        ray.TMin = 0.0;
+        ray.TMax = distance;
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+        query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, mask, ray);
+        while (query.Proceed())
         {
-            query.CommitNonOpaqueTriangleHit();
+            if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                cutoutCovered(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                              query.CandidateTriangleBarycentrics(), 0.0))
+            {
+                query.CommitNonOpaqueTriangleHit();
+            }
         }
+        if (query.CommittedStatus() != COMMITTED_NOTHING || mirrors == 0)
+        {
+            return query.CommittedStatus() == COMMITTED_NOTHING;
+        }
+        distance = followMirrorLight(frame, frame.mirrorLights[mirrorLight], --mirrors, origin, direction);
     }
-    return query.CommittedStatus() == COMMITTED_NOTHING;
 }
 
 // Whether `instance` (possibly kInvalidInstance) moved since the previous frame.
@@ -97,10 +108,12 @@ bool movingInstance(FrameConstants* frame, uint instance)
 // shadows in Phase 7a. Frames without transmissive instances pay one any-hit query. Fog
 // (common/fog.slang) attenuates the whole segment in closed form, inside glass too.
 // `movingBlocker`: an opaque instance that moved since the previous frame blocks the segment.
-float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
-                           out bool movingBlocker)
+// `blockerDistance`: to an opaque blocker, not always the nearest; negative without one.
+float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
+                            out bool movingBlocker, out float blockerDistance)
 {
     movingBlocker = false;
+    blockerDistance = -1.0;
     float3 transmittance = float3(1.0);
     float remaining = distance;
     bool walk = kExtendedMaterials && (frame.flags & kFrameTransmissive) != 0;
@@ -136,6 +149,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
             if (hit)
             {
                 movingBlocker = movingInstance(frame, query.CommittedInstanceID());
+                blockerDistance = query.CommittedRayT();
                 return float3(0.0);
             }
             transmittance = float3(fogTransmittance(frame, origin, direction, distance));
@@ -174,8 +188,32 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
     return transmittance;
 }
 
-float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
+// segmentTransmittance over the whole way to a light, which leads over the mirrors of `mirrorLight` after
+// `distance` (common/mirror_lights.slang). `blockerDistance` is measured along the way.
+float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mirrorLight,
+                           out bool movingBlocker, out float blockerDistance)
+{
+    float3 transmittance = float3(1.0);
+    float before = 0.0;
+    uint mirrors = mirrorLight == kNoMirrorLight ? 0 : frame.mirrorLights[mirrorLight].mirrorCount;
+    [loop]
+    while (true)
+    {
+        transmittance *= segmentTransmittance(frame, origin, direction, distance, movingBlocker, blockerDistance);
+        blockerDistance += blockerDistance >= 0.0 ? before : 0.0;
+        if (mirrors == 0 || all(transmittance <= 0.0))
+        {
+            return transmittance;
+        }
+        before += distance;
+        distance = followMirrorLight(frame, frame.mirrorLights[mirrorLight], --mirrors, origin, direction);
+    }
+}
+
+float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
+                           uint mirrorLight = kNoMirrorLight)
 {
     bool movingBlocker;
-    return shadowTransmittance(frame, origin, direction, distance, movingBlocker);
+    float blockerDistance;
+    return shadowTransmittance(frame, origin, direction, distance, mirrorLight, movingBlocker, blockerDistance);
 }

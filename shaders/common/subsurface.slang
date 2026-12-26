@@ -176,5 +176,5 @@ float3 lambertDirect(FrameConstants* frame, Surface x, float3 n, inout Random ra
     }
     float3 origin = offsetRayOrigin(x.position, x.geometricNormal);
     float4 ray = rayToEnd(origin, x.position, ls.direction, ls.distance);
-    return ls.value * (cosine / kPi) * shadowTransmittance(frame, origin, ray.xyz, ray.w);
+    return ls.value * (cosine / kPi) * shadowTransmittance(frame, origin, ray.xyz, ray.w, ls.mirrorLight);
 }

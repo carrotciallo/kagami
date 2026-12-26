@@ -84,7 +84,6 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -100,9 +99,6 @@ namespace {
 using namespace kagami; // NOLINT(google-build-using-namespace): application entry point.
 using mirror0::Options;
 
-/// Seconds of loading per frame behind the loading screen; without a window nobody waits.
-constexpr double kLoadPerFrame = 0.008;
-constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
 constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 
 struct Viewer {
@@ -528,13 +524,13 @@ void hotReload(Viewer& v) {
         }
         hotReload(v);
         if (idleOffscreenMcp) {
-            updateLevel(v, kLoadAtOnce); // After sim_step.
+            updateLevel(v, app::kLoadAtOnce); // After sim_step.
             continue;
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         const std::uint64_t sinceLastFrame = now - std::exchange(last, now);
         v.world.advance(sinceLastFrame);
-        updateLevel(v, v.window ? kLoadPerFrame : kLoadAtOnce);
+        updateLevel(v, v.window ? app::kLoadPerFrame : app::kLoadAtOnce);
         replay(session, path, frame);
         const auto cont = renderStep(v, session, perf, options, sinceLastFrame);
         if (!cont) {

@@ -422,7 +422,8 @@ add_test(NAME apps.physics COMMAND kagami_app_physics_tests)
 # A4 report semantics (synthetic CPU timestamps; no GPU required).
 add_executable(kagami_mirror0_perf_tests
     apps/mirror0_perf_test.cpp "${PROJECT_SOURCE_DIR}/apps/mirror0/perf.cpp")
-target_include_directories(kagami_mirror0_perf_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
+target_include_directories(kagami_mirror0_perf_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0"
+    "${PROJECT_SOURCE_DIR}/apps/common")
 target_link_libraries(kagami_mirror0_perf_tests PRIVATE kagami::runtime)
 kagami_configure_target(kagami_mirror0_perf_tests)
 set(_kagami_completion_overlap "median 15[.]000 ms, p95 15[.]000 ms \\(2 intervals\\)")
