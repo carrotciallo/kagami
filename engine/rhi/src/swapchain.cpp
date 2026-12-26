@@ -432,6 +432,25 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
     return true;
 }
 
+namespace {
+
+[[nodiscard]] Result<void> resetAcquireSemaphores(Device::Impl& d, SwapchainRecord& record) {
+    const VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (VkSemaphore& acquire : record.acquireReady) {
+        if (acquire != VK_NULL_HANDLE) {
+            vkDestroySemaphore(d.device, acquire, nullptr);
+            acquire = VK_NULL_HANDLE;
+        }
+        if (const VkResult result = vkCreateSemaphore(d.device, &semaphoreInfo, nullptr, &acquire);
+            result != VK_SUCCESS) {
+            return std::unexpected(d.fail(result, "vkCreateSemaphore(acquire)"));
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 Result<SwapchainHandle> Device::createSwapchain(const SwapchainDesc& desc) {
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
@@ -466,14 +485,9 @@ Result<SwapchainHandle> Device::createSwapchain(const SwapchainDesc& desc) {
     record.debugName = std::string(desc.debugName);
     record.desc.debugName = record.debugName;
     record.surface = *surface;
-    const VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    for (VkSemaphore& semaphore : record.acquireReady) {
-        if (const VkResult result =
-                vkCreateSemaphore(d.device, &semaphoreInfo, nullptr, &semaphore);
-            result != VK_SUCCESS) {
-            destroySwapchain(*handle);
-            return std::unexpected(d.fail(result, "vkCreateSemaphore(acquire)"));
-        }
+    if (auto created = resetAcquireSemaphores(d, record); !created) {
+        destroySwapchain(*handle);
+        return std::unexpected(created.error());
     }
     if (auto built = d.buildSwapchain(record, desc.extent); !built) {
         destroySwapchain(*handle);
@@ -529,15 +543,17 @@ Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle ha
     if (extent.width == 0 || extent.height == 0) {
         return std::optional<AcquiredImage>{};
     }
-    // The acquire semaphore of this frame slot was last waited on kFramesInFlight frames ago,
-    // and beginFrame() has waited for that submission.
-    VkSemaphore semaphore = record->acquireReady[d.frameIndex % kFramesInFlight];
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (record->outOfDate || extent != record->requestedExtent) {
             // Recreation is a resize hitch, not steady state; the old images may still be
             // presented, so wait for the queues before retiring them.
             if (const VkResult result = d.waitDevice(); result != VK_SUCCESS) {
                 return std::unexpected(d.fail(result, "vkDeviceWaitIdle(resize)"));
+            }
+            // Recreate acquire semaphores after waitDevice() so an abandoned acquire never leaves
+            // a signaled semaphore on any slot (VUID-vkAcquireNextImageKHR-semaphore-01286).
+            if (auto reset = resetAcquireSemaphores(d, *record); !reset) {
+                return std::unexpected(reset.error());
             }
             auto built = d.buildSwapchain(*record, extent);
             if (!built) {
@@ -547,6 +563,9 @@ Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle ha
                 return std::optional<AcquiredImage>{}; // Surface is zero-sized.
             }
         }
+        // The acquire semaphore of this frame slot was last waited on kFramesInFlight frames ago,
+        // and beginFrame() has waited for that submission.
+        VkSemaphore semaphore = record->acquireReady[d.frameIndex % kFramesInFlight];
         std::uint32_t index = 0;
         const VkResult result = record->functions.acquire(
             d.device, record->swapchain, ~std::uint64_t{0}, semaphore, VK_NULL_HANDLE, &index);

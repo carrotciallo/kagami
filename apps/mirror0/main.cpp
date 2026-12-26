@@ -346,6 +346,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
     } else {
         frame = buildFrame(v, session, options, sinceLastFrame);
         if (!frame) {
+            v.device->abandonAcquiredImage(v.swapchain);
             return std::unexpected(frame.error());
         }
 #if KAGAMI_DEBUG_OVERLAY
@@ -357,6 +358,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
 #endif
     }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
+        v.device->abandonAcquiredImage(v.swapchain);
         return std::unexpected(rendered.error());
     }
 #if KAGAMI_DEBUG_OVERLAY
