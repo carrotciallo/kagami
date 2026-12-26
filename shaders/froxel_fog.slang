@@ -99,6 +99,8 @@ void previousSource(float3 uvw, out float4 camera, out float4 nee, out float4 in
 // The previous frame's volumes at `uvw` for a cell to carry on, from the taps on the same side of the
 // surfaces as the nearest one (`camera.w` is negative behind them): between cell centers, plain
 // filtering would mix the air behind a wall into the air in front of it again on every frame.
+// Taps without a medium hold no light (`camera.w` is 0) and do not count either; when none is left,
+// `camera.w` is 0 and the cell starts over.
 void previousCell(float3 uvw, out float4 camera, out float4 nee, out float4 indirect)
 {
     uint3 grid;
@@ -122,7 +124,7 @@ void previousCell(float3 uvw, out float4 camera, out float4 nee, out float4 indi
         float w = w3.x * w3.y * w3.z;
         int4 c = int4(clamp(base + corner, int3(0), last), 0);
         float4 tap = cameras.Load(c);
-        if ((tap.w < 0.0) != behind)
+        if (tap.w == 0.0 || (tap.w < 0.0) != behind)
         {
             continue;
         }
@@ -130,6 +132,10 @@ void previousCell(float3 uvw, out float4 camera, out float4 nee, out float4 indi
         nee += w * nees.Load(c);
         indirect += w * indirects.Load(c);
         weight += w;
+    }
+    if (weight <= 0.0)
+    {
+        return;
     }
     float scale = gParams.frame.exposureRatio / weight;
     camera = float4(camera.rgb * scale, camera.w / weight);
@@ -376,10 +382,13 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             float4 nee;
             float4 indirect;
             previousCell(uvw, camera, nee, indirect);
-            gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), side * camera.w);
-            gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
-            gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
-            return;
+            if (camera.w > 0.0)
+            {
+                gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), side * camera.w);
+                gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
+                gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
+                return;
+            }
         }
         alpha *= float(kFogHiddenPeriod);
     }

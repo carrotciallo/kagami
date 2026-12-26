@@ -664,7 +664,8 @@ sky pixels already include it.
   shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
   A moving camera reads the history between the cell centers, and the same mixing came back, a little
   more on every frame (2026-12-26). So the sign of `w` in the camera source marks the cells behind every
-  surface of their column, and a cell carries on only the taps on the side of the nearest one. Fog
+  surface of their column, and a cell carries on only the taps on the side of the nearest one,
+  and none without a medium (away from every local volume). Fog
   gallery, camera strafing at 1 m/s, SDR RMSE of 16×16 block means against Converge:
 
   | Frames in motion | 15 | 30 | 45 | 60 | 75 | 105 |
