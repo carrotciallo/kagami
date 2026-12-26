@@ -183,7 +183,7 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
             return transmittance;
         }
         remaining -= hitDistance;
-        origin = offsetRayOrigin(s.position, -s.geometricNormal);
+        origin = leaveSurface(s, -s.geometricNormal);
     }
     return transmittance;
 }

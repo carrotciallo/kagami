@@ -77,7 +77,7 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
             {
                 return 0.0;
             }
-            origin = offsetRayOrigin(s.position, -s.geometricNormal);
+            origin = leaveSurface(s, -s.geometricNormal);
             distance -= hit.distance;
         }
     }
