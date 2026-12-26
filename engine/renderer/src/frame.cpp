@@ -386,11 +386,23 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     beginCompaction();
     updateStreaming(frame, slotIndex);
     const float previousExposure = autoExposure.previousExposure;
+    const std::uint32_t savedFramesSinceReset = framesSinceReset;
+    const std::uint32_t savedFramesSinceMoving = framesSinceMoving;
+    const std::uint32_t savedColdCacheFrames = coldCacheFrames;
+    const std::uint32_t savedCacheFadeFrames = cacheFadeFrames;
+    const bool savedClearCache = clearCache;
+    const std::uint32_t savedJitterIndex = jitterIndex;
     auto drawn = drawFrame(frame, target, *output, slotIndex);
     std::string overrun;
     while (!drawn && drawn.error().code == ErrorCode::OutOfMemory && lowerFitScale(frame, target)) {
         overrun = std::move(drawn.error().message);
         autoExposure.previousExposure = previousExposure;
+        framesSinceReset = savedFramesSinceReset;
+        framesSinceMoving = savedFramesSinceMoving;
+        coldCacheFrames = savedColdCacheFrames;
+        cacheFadeFrames = savedCacheFadeFrames;
+        clearCache = savedClearCache;
+        jitterIndex = savedJitterIndex;
         if (auto r = beginUpscaling(frame, target); !r) {
             return r;
         }

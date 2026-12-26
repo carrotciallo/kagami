@@ -457,6 +457,15 @@ bool isWine() {
     return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
 }
 
+/// The text services framework follows the window in front. While another process has it, SetFocus
+/// still moves the keyboard focus of this thread, but the focus of the framework stays where it is.
+void bringToFront(HWND window) {
+    SetForegroundWindow(window);
+    SetFocus(window);
+    REQUIRE(GetForegroundWindow() == window);
+    REQUIRE(GetFocus() == window);
+}
+
 const kagami::platform::TextInputState kTextField{
     .enabled = true, .cursorRect = {12, 16, 8, 20}, .surroundingText = {}};
 
@@ -466,11 +475,9 @@ TEST_CASE("Win32 text services edit the document of an active text field only") 
     using namespace kagami::platform;
     auto window = makeWindow("kagami win32 TSF test");
     const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
-    // The focus of the framework moves at once only in a window with the keyboard focus, which any
-    // window that opens on the desktop during the test takes away.
+    // Any window that opens on the desktop during the test may come to the front.
     const auto setFocusedTextInput = [&](const TextInputState& state) {
-        SetFocus(hwnd);
-        REQUIRE(GetFocus() == hwnd);
+        bringToFront(hwnd);
         window->setTextInput(state);
     };
     const TextService service;
@@ -527,11 +534,11 @@ TEST_CASE("Win32 text services edit the document of an active text field only") 
     setFocusedTextInput(kTextField);
     SetFocus(nullptr);
     window->setTextInput(password);
-    SetFocus(hwnd);
+    bringToFront(hwnd);
     CHECK(service.focusedContext() != context);
     SetFocus(nullptr);
     window->setTextInput(kTextField);
-    SetFocus(hwnd);
+    bringToFront(hwnd);
     CHECK(service.focusedContext() == context);
     CHECK(textChanges(*window).empty());
 }
@@ -539,7 +546,7 @@ TEST_CASE("Win32 text services edit the document of an active text field only") 
 TEST_CASE("Win32 text services compose, commit in parts and are cut off") {
     using namespace kagami::platform;
     auto window = makeWindow("kagami win32 TSF composition test");
-    SetFocus(static_cast<HWND>(window->nativeHandle().surface));
+    bringToFront(static_cast<HWND>(window->nativeHandle().surface));
     const TextService service;
     window->setTextInput(kTextField);
     const ComPtr<ITfContext> context = service.focusedContext();
