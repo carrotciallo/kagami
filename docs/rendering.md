@@ -1957,14 +1957,17 @@ How the jittered and unjittered matrices are used:
    both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
 4. **Blend**:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
-   - `α = max(1 / historyLength, 0.8 · max(reactive, moved))`, with history length capped at
-     `max(16, phaseCount)`.
+   - `α = max(1 / historyLength, max(0.8 · reactive, moved))`, with history length dropped toward 0
+     by `moved` (`min(lerp(historyLength, 0, moved) + 1, max(16, phaseCount))`) and the anti-flicker
+     weight faded out by `moved` so dark shadow history does not cling to newly lit pixels (2026-12-26,
+     #442).
    - `moved` (2026-12-26) is lighting that moves over a surface, a shadow edge above all, which motion
      vectors do not describe. It rises from 0 to 1 while the mean of the history over the 3×3 samples'
-     area differs from their mean by 0.5 to 0.9 of their deviation. The current sample then widens to
-     σ = 0.5 internal pixels, as one frame alone would show the internal grid. Without it, the clip box
-     of a pixel near the edge holds both sides and keeps the old edge until the edge has left the box:
-     shadows of moving objects lagged, and their edges had steps of 3×3 internal pixels.
+     area differs from their mean by 0.3 to 0.7 of their deviation (0.5 to 0.9 before #442). The
+     current sample then widens to σ = 0.42 internal pixels (0.5 before #442), as one frame alone
+     would show the internal grid. Without it, the clip box of a pixel near the edge holds both sides
+     and keeps the old edge until the edge has left the box: shadows of moving objects lagged, and
+     their edges had steps of 3×3 internal pixels (D-d moving shadow edge RMS 0.24 → 0.15 → 0.12).
      `moved` is 0 where the age of dynamic direct light (`dn_dynamic`, §6.2) is 0. A still line thinner
      than an internal pixel looks the same to the test: some jitter phases miss it, the clip drops it from
      the history, and the next phase that hits it came back at α = 0.8, a flash once per jitter sequence

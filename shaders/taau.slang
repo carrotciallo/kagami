@@ -11,8 +11,9 @@
 //   4. Lighting that moved: where the mean of the history differs from that of the 3x3 samples, in units
 //      of their deviation, the history is dropped, and a wider Gaussian makes up for it (movedLighting).
 //      Only where the denoiser found direct light that moves (dn_dynamic).
-//   5. Blend: alpha = max(1 / historyLength, 0.8 * max(reactive, moved)) with the anti-flicker weight
-//      1 / (1 + Y) on each side, Y the pre-exposed luminance.
+//   5. Blend: alpha = max(1 / historyLength, max(0.8 * reactive, moved)) with the anti-flicker weight
+//      1 / (1 + Y) on each side, Y the pre-exposed luminance (faded out with `moved` so dark shadow
+//      history does not cling to newly lit pixels).
 // The history holds pre-exposed rgb and the history length; a pixel whose history falls off-screen
 // restarts.
 
@@ -27,7 +28,7 @@ import "common/signals.slang";
 
 static const float kSigma = 0.4; // Native pixels.
 // One frame alone needs a wider reconstruction, or the pixels follow the nearest internal sample.
-static const float kSingleSigma = 0.5; // Internal pixels.
+static const float kSingleSigma = 0.42; // Internal pixels.
 
 float3 toYCoCg(float3 c)
 {
@@ -78,7 +79,7 @@ float3 catmullRom(float2 p, float2 size)
 // which motion vectors know nothing of. The variance clip does not notice, as both sides of the edge
 // are within its box: it kept the old edge until the box had left it, and the edge followed blocks of
 // 3x3 internal pixels. `mean` and `deviation` are those of Y over the 3x3 samples, and `centre` is
-// where the middle one was in the previous image. A still edge under jitter stays below 0.5 deviations.
+// where the middle one was in the previous image. Only runs where dn_dynamic found moving direct light.
 float movedLighting(float2 centre, float2 internalSize, float exposureRatio, float mean, float deviation)
 {
     float contrast = saturate(deviation / (0.05 * mean + 1e-6) - 1.0);
@@ -91,7 +92,7 @@ float movedLighting(float2 centre, float2 internalSize, float exposureRatio, flo
     float3 sum = historyTap(centre + o) + historyTap(centre - o) + historyTap(centre + float2(o.x, -o.y)) +
                  historyTap(centre + float2(-o.x, o.y));
     float before = 0.25 * exposureRatio * toYCoCg(sum).x;
-    return contrast * smoothstep(0.5, 0.9, abs(mean - before) / deviation);
+    return contrast * smoothstep(0.3, 0.7, abs(mean - before) / deviation);
 }
 
 [shader("compute")]
@@ -191,11 +192,11 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         }
         current = lerp(current, singleSum / singleWeights, moved);
     }
-    historyLength = min(historyLength + 1.0, gParams.maxHistory);
+    historyLength = min(lerp(historyLength, 0.0, moved) + 1.0, gParams.maxHistory);
     float reactive = gStorageTextures[gParams.reactive][clamp(int2(q), int2(0), int2(frame.extent) - 1)].r;
-    float alpha = max(1.0 / historyLength, 0.8 * max(reactive, moved));
-    float currentWeight = alpha / (1.0 + luminance(current));
-    float historyWeight = (1.0 - alpha) / (1.0 + luminance(history));
+    float alpha = max(1.0 / historyLength, max(0.8 * reactive, moved));
+    float currentWeight = alpha / (1.0 + lerp(luminance(current), 0.0, moved));
+    float historyWeight = (1.0 - alpha) / (1.0 + lerp(luminance(history), 0.0, moved));
     float3 result = (current * currentWeight + history * historyWeight) / (currentWeight + historyWeight);
 
     gStorageTextures[gParams.historyOut][id.xy] = float4(min(result, float3(6e4)), historyLength);

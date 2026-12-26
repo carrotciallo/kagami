@@ -294,9 +294,9 @@ TEST_CASE("D-d: edges of moving shadows upscaled by TAAU") {
     // Motion vectors do not describe a shadow that runs over a still floor.
     const RendererFixture f;
     RunScene scene(f);
-    // 0.15; 0.24 without TAAU's test for lighting that moved, 0.17 with the denoised signal at the
-    // edges.
-    CHECK(edgeError(f, [&](std::uint32_t i) { return scene.at(i); }) <= 0.165);
+    // 0.12; 0.15 before history reset and linear blend on moved lighting (#442), 0.24 without
+    // TAAU's test for lighting that moved, 0.17 with the denoised signal at the edges.
+    CHECK(edgeError(f, [&](std::uint32_t i) { return scene.at(i); }) <= 0.135);
 }
 
 TEST_CASE("D-d: edges of still shadows upscaled by TAAU under a moving camera") {
