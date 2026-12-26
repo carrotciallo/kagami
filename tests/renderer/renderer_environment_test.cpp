@@ -176,6 +176,61 @@ TEST_CASE("the small sun of an environment map lights a wall") {
     CHECK(std::abs((realtime / expected) - 1.0) <= 0.05);
 }
 
+TEST_CASE("metal sends the light of an environment map into its shade as in the reference") {
+    // A tenth of a radian around `bright` outshines the rest of the map; a metal wall reflects it
+    // to the floor in front. Its GI rays that leave the wall by the lobe and miss share that light
+    // with the samples of the map: on a mirror the rays bring nearly all of it, on rough metal both
+    // do.
+    constexpr std::array<double, 3> kBright{-0.8, 0.6, 0.0};
+    const auto radiance = [&](int x, int y) {
+        const std::array<double, 3> d = directionOf(x, y, kRotation);
+        const double cosine = (d[0] * kBright[0]) + (d[1] * kBright[1]) + (d[2] * kBright[2]);
+        return cosine > std::cos(0.1) ? 100.0F : 0.5F;
+    };
+    const auto render = [&](float roughness, bool wall, Accumulation accumulation,
+                            std::uint32_t frames) {
+        const RendererFixture f;
+        const renderer::MeshId quad = f.addMesh(makeQuad());
+        const renderer::MaterialId gray = f.addMaterial(
+            {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+        const renderer::MaterialId metal =
+            f.addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F},
+                           .metallic = 1.0F,
+                           .roughness = roughness});
+        const renderer::Placement floor =
+            placeAt({}, {40.0F, 40.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi));
+        const renderer::Placement panel =
+            placeAt({0.0, 2.0, 0.0}, {10.0F, 4.0F, 1.0F}, // Faces -X.
+                    quatFromAxisAngle({0.0F, 1.0F, 0.0F}, -0.5F * kPi));
+        const std::array instances{
+            renderer::InstanceDesc{
+                .mesh = quad, .material = gray, .current = floor, .previous = floor},
+            renderer::InstanceDesc{
+                .mesh = quad, .material = metal, .current = panel, .previous = panel}};
+        // Straight down, on nothing but the floor.
+        renderer::CameraDesc camera = cameraAt({-1.5, 1.5, 0.0}, 0.9F);
+        camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+        const renderer::FrameDesc frame{.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = std::span(instances).first(wall ? 2 : 1),
+                                        .environment = upload(f, kRotation, radiance),
+                                        .accumulation = accumulation};
+        return meanOf(f.render(
+            frame, {.extent = {.width = 32, .height = 32}, .readbacks = Readback::Radiance},
+            frames));
+    };
+    const double open = render(0.0F, false, Accumulation::Converge, 256);
+    for (const float roughness : {0.0F, 0.3F}) {
+        const double reference = render(roughness, true, Accumulation::Converge, 1024);
+        const double realtime = render(roughness, true, Accumulation::Temporal, 64);
+        CAPTURE(roughness);
+        MESSAGE("with / without the wall " << reference / open << ", real-time / reference "
+                                           << realtime / reference);
+        CHECK(reference > 1.3 * open); // The wall does send light to the floor.
+        CHECK(std::abs((realtime / reference) - 1.0) <= 0.05);
+    }
+}
+
 TEST_CASE("an environment map with a small sun: the real-time path against the reference") {
     constexpr platform::Extent kExtent{.width = 192, .height = 128};
     const RendererFixture f;

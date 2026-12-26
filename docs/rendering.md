@@ -1171,10 +1171,23 @@ only further bounces from the cache.
 - Emissive triangles along specular continuations (#168): in `spec_trace` and `gi_trace`, a
   continuation ray that samples a vertex's specular lobes adds the emission of the emissive
   triangle it hits, and that vertex's NEE weights the specular part of its triangle samples by the
-  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights, the
-  sky and diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
+  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights and
+  diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
   almost never lands in a 0.15-roughness floor's lobe, so the floor a mirror sphere reflects in
   `gallery_night` stayed black in Temporal.
+- The sky, the atmosphere or an environment map, takes the same weights where such a ray misses
+  (2026-12-26, `reflectedEmitters`). No sky
+  sample lands in the lobe of a mirror, so paths that met one lost the sky it reflects: the shade in
+  front of a mirror wall had 68 % of its light, and has 100 % now ("a mirror sends the sky into its
+  shade"), and metal balls were black in each other's reflections. `cache_update`, `fog_inject` and the
+  particles collect both kinds of emitters too. SDR RMSE of 16×16 block means against 1024-frame
+  Converge, at 64 frames: `gallery_metals` 2.29 → 1.11, `gallery_animation` 5.25 → 2.51,
+  `gallery_sunset` 1.00 → 0.82, `gallery_night` 4.17 → 4.13. The first vertex seen through or by a
+  translucent surface keeps its RIS sample at weight 1 and collects none. The sun stays with NEE: its
+  reflection by a mirror is a caustic, which Temporal leaves out (#317).
+- In `gallery_animation` the shade in front of the mirror still has 0.83 of its light while the foxes
+  move, against 0.99 with still ones. Without antilag it was a tenth brighter (measured before this
+  change), so its clamp of short, noisy histories is most of the gap.
 
 **Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
 history reset started dark, while the cache's unbounded fixed point eventually passed the
@@ -1500,6 +1513,13 @@ from cancelling two rounded values.
        to surface motion. The test reads the texel under the unjittered virtual position, the
        grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
+     - The virtual point of a mirror pixel also moves with what it shows (2026-12-26): `spec_trace`
+       writes the displacement of the hit since the previous frame, reflected across the mirror, to
+       `image_motion` (Rgba16Float), and the reprojection adds it, times the magnification `image / hd` of
+       a convex mirror. Without it a moving object kept its hit distance, passed the test above and
+       blurred its own image over six frames (#317). Wider lobes take no such motion. Stripes that
+       slide past a mirror by a fifth of their width per frame keep 1.00 of their contrast instead of
+       0.82, and 0.95 instead of 0.71 under TAAU (§7.2). It costs nothing measurable on an NVIDIA L4.
      - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
        otherwise `clamp(0.5 · radius / travel, 4, 64)`, the frames in which the virtual point
        drifts half a footprint against the surface. `travel` is its motion in pixels and `radius`
@@ -1896,6 +1916,10 @@ How the jittered and unjittered matrices are used:
    (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
+   - Where a mirror's specular albedo exceeds its diffuse one, `dn_temporal` replaces `motion` with that
+     of the image (§6.2), as `translucent_temporal` does behind refracting surfaces (2026-12-26). FSR,
+     motion blur and frame generation read the same motion. When a vendor's upscaler denoises,
+     `dn_temporal` does not run and the motion stays that of the mirror.
 3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8,
    intersected with the range of the 3×3 samples. Beside a hard edge the variance box alone reaches past
    both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
@@ -3261,6 +3285,10 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - `gallery_animation` is the view of Phase 9a: two foxes, one running and one walking, in front of a
   mirror under the sun. It needs `--animate`. With that option Converge comes after the Temporal
   frames, so both show the same pose.
+  Converge shows white dots on the floor to the right of the mirror, and a line of them to its left.
+  They are not self-hits: the sun lies behind the mirror, and all 46 dots of a 1024-frame reference lie
+  where its back and its side face reflect sunlight onto the floor. A path finds this caustic only when
+  a diffuse bounce meets the mirror in the direction of the sun, so few pixels do (#317).
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle
@@ -3296,8 +3324,8 @@ not fail on these. They stay open as issues:
 - #184, resolved by the three-signal denoiser (measured 2026-12-23): short bright dashes along
   Mirror-0's ceiling–wall creases. A smooth +1.5 % offset remains on the crease rows.
 - #219: the mottling on the anisotropic spheres (view 6) and the blotches at mirror hits
-  (`gallery_sunset`) are gone. Mirror hits still read darker than Converge near the floor contact
-  (57 against 66 SDR).
+  (`gallery_sunset`) are gone. Mirror hits near the floor contact read up to 9 SDR levels under
+  Converge because the paths lost the sky that mirrors reflect; since 2026-12-26 they are within 1.4 (§5.1).
 - #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
   These belong to Phase 10a hardware parity.
   Rays that left a ray hit on a large triangle could meet it again on NVIDIA: a mirror showed the 1 km

@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kagami::test {
@@ -487,6 +489,82 @@ TEST_CASE("a mirror shows a 1 km floor in full sunlight") {
                          inMirror(renderer::Accumulation::Converge, 64);
     MESSAGE("Sunlit floor in a mirror: " << ratio << " of the reference");
     CHECK(std::abs(ratio - 1.0) <= 0.02);
+}
+
+// The mirror image of a moving object moves with it: the histories of the denoiser and of TAAU
+// follow the object, not only the camera (docs/rendering.md §6.2, §7.2). A mirror fills the view.
+// Glowing and black stripes slide past it behind the camera, by a fifth of their width per frame.
+TEST_CASE("D-c: a mirror shows moving stripes sharply") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId mirror = f.addMaterial(
+        {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+    const std::array stripes{
+        f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F}),
+        f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                       .emissive = {1.0F, 1.0F, 1.0F},
+                       .metallic = 0.0F})};
+    constexpr double kWidth = 0.1;
+    constexpr double kStep = 0.02; // Per frame.
+    constexpr std::uint32_t kLast = 31;
+    const renderer::CameraDesc camera = [] {
+        renderer::CameraDesc c = cameraAt({0.0, 1.8, 1.0}, 0.5F);
+        c.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.22F);
+        return c;
+    }();
+    std::vector<renderer::InstanceDesc> instances;
+    const auto sceneAt = [&](std::uint32_t i, std::uint32_t previous) {
+        const renderer::Placement panel = placeAt({0.0, 1.0, -2.0}, {4.0F, 2.0F, 1.0F});
+        instances = {{.mesh = quad, .material = mirror, .current = panel, .previous = panel}};
+        const auto stripeAt = [&](std::size_t n, std::uint32_t frame) {
+            return placeAt({(kWidth * (static_cast<double>(n) - 9.0)) + (kStep * frame), 0.6, 1.2},
+                           {static_cast<float>(kWidth), 0.6F, 1.0F},
+                           quatFromAxisAngle({0.0F, 1.0F, 0.0F}, kPi));
+        };
+        for (std::size_t n = 0; n < 12; ++n) {
+            instances.push_back({.mesh = quad,
+                                 .material = stripes.at(n % 2),
+                                 .current = stripeAt(n, i),
+                                 .previous = stripeAt(n, previous)});
+        }
+        return renderer::FrameDesc{.camera = camera,
+                                   .previousCamera = camera,
+                                   .instances = instances,
+                                   .environment = {.radiance = {0.2F, 0.2F, 0.2F}}};
+    };
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    const std::vector<double> reference = radianceLuminance(
+        renderConverge(*f.device, *f.renderer, sceneAt(kLast, kLast), target, 64));
+    // The swing of the glowing stripes about the mean that the image keeps: 1 when they are sharp.
+    std::vector<bool> glowing(reference.size());
+    std::vector<bool> black(reference.size());
+    for (std::size_t i = 0; i < reference.size(); ++i) {
+        glowing[i] = reference[i] > 0.6;
+        black[i] = reference[i] < 0.1;
+    }
+    const auto swing = [&](const std::vector<double>& image) {
+        return maskedMean(image, glowing) - maskedMean(image, black);
+    };
+    const std::array<std::pair<std::string_view, renderer::Upscaling>, 2> cases{
+        std::pair{"no upscaler", renderer::NoUpscale{}},
+        std::pair{"TAAU", renderer::Taau{.renderScale = 1.0F}}};
+    for (const auto& [name, upscaling] : cases) {
+        renderer::FrameReadback realtime;
+        runTemporal(
+            *f.device, *f.renderer, target, kLast + 1,
+            [&](std::uint32_t i) {
+                renderer::FrameDesc frame = sceneAt(i, i == 0 ? 0 : i - 1);
+                frame.upscaling = upscaling;
+                return frame;
+            },
+            [&](std::uint32_t i) {
+                return i == kLast ? renderer::Readback::Radiance : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { realtime = r; });
+        const double contrast = swing(radianceLuminance(realtime)) / swing(reference);
+        MESSAGE("Moving stripes in a mirror, " << name << ": " << contrast << " of their contrast");
+        CHECK(contrast >= 0.9);
+    }
 }
 
 } // namespace kagami::test

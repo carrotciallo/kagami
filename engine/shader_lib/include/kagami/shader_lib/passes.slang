@@ -283,6 +283,8 @@ struct SpecTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint imageMotion;
+    uint padding;
 };
 
 struct SubsurfaceParams
@@ -346,7 +348,9 @@ struct DenoiseTemporalParams
     uint dynamic;
     uint directIn;
     uint directOut;
-    uint padding;
+    uint imageMotion;
+    uint diffuseAlbedo;
+    uint specularAlbedo;
 };
 
 struct DenoiseDynamicParams

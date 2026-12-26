@@ -108,13 +108,12 @@ bool skySampled(FrameConstants* frame, float3 d)
 }
 
 // Solid-angle pdf with which light selection (common/emitters.slang) produces the sky direction
-// `d`, selection included; 0 when the sky has no NEE.
-float skyHitPdf(FrameConstants* frame, float3 d)
+// `d` when it picks the sky with probability `selection`; 0 when the sky has no NEE.
+float skyHitPdf(FrameConstants* frame, float selection, float3 d)
 {
-    if (frame.skyProbability <= 0.0)
+    if (selection <= 0.0)
     {
         return 0.0;
     }
-    float pdf = frame.environmentMap != 0 ? environmentMapPdf(frame, d) : skyDirectionPdf(frame.sky, d);
-    return frame.skyProbability * pdf;
+    return selection * (frame.environmentMap != 0 ? environmentMapPdf(frame, d) : skyDirectionPdf(frame.sky, d));
 }

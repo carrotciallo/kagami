@@ -237,8 +237,8 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
         FogEvent event = sampleFogEvent(frame, p, direction, random);
         if (event.distance >= (found ? x.distance : kSkyDistance))
         {
-            float3 light = found ? vertexDirect(frame, x, random) +
-                                       vertexIndirect(frame, x, kFogTextureLod, 0.0, random)
+            float3 light = found ? vertexDirect(frame, x, random, continuationSpecularShare(x)) +
+                                       vertexIndirect(frame, x, kFogTextureLod, 0.0, random, true)
                                  : missRadiance(frame, direction);
             radiance += throughput * light;
             break;
