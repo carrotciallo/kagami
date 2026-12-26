@@ -226,6 +226,9 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
     }
     float previousFraction = reflectionFraction(hdThere, depth);
     float confidence = 1.0 - smoothstep(0.04, 0.20, abs(previousFraction - reflectionFraction(hd, depth)));
+    // Falling back to surface motion drags an old reflection across a moving silhouette; shorten
+    // the history when parallax disagrees.
+    maxLength = lerp(1.0, maxLength, confidence);
     return surfacePixel + offset * (wVirtual * confidence);
 }
 

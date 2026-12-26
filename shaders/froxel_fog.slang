@@ -99,12 +99,12 @@ void previousSource(float3 uvw, out float4 camera, out float4 nee, out float4 in
         gSampledTextures3D[NonUniformResourceIndex(gParams.historyIndirect)].SampleLevel(s, saturate(uvw), 0.0) * ratio;
 }
 
-// The previous frame's volumes at `uvw` for a cell to carry on, from the taps on the same side of the
-// surfaces as the nearest one (`camera.w` is negative behind them): between cell centers, plain
+// The previous frame's volumes at `uvw` for a cell to carry on, from the taps on the requested
+// side of the surfaces (`behind`, where `camera.w` is negative): between cell centers, plain
 // filtering would mix the air behind a wall into the air in front of it again on every frame.
 // Taps without a medium hold no light (`camera.w` is 0) and do not count either; when none is left,
 // `camera.w` is 0 and the cell starts over.
-void previousCell(float3 uvw, out float4 camera, out float4 nee, out float4 indirect)
+void previousCell(float3 uvw, bool behind, out float4 camera, out float4 nee, out float4 indirect)
 {
     uint3 grid;
     gStorageTextures3D[gParams.source].GetDimensions(grid.x, grid.y, grid.z);
@@ -115,7 +115,6 @@ void previousCell(float3 uvw, out float4 camera, out float4 nee, out float4 indi
     int3 base = int3(floor(x));
     float3 f = x - float3(base);
     int3 last = int3(grid) - 1;
-    bool behind = cameras.Load(int4(clamp(int3(floor(x + 0.5)), int3(0), last), 0)).w < 0.0;
     camera = float4(0.0);
     nee = float4(0.0);
     indirect = float4(0.0);
@@ -371,12 +370,18 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     // depth also keeps the next slice (potentially behind a wall) out of the history.
     float2 centerUv = (float2(id.xy) + 0.5) / float2(grid.xy);
     float2 center = centerUv * float2(frame.extent) - frame.jitter;
-    float3 centerPoint = cameraRayOrigin(frame, center) + cameraRay(frame, center) * froxelDistance(float(id.z) + 0.5);
+    // Behind every surface of its own column: the air there may be lit very differently.
+    float tileFar = gStorageTextures[gParams.tiles][id.xy].x;
+    float side = froxelDistance(float(id.z)) > tileFar ? -1.0 : 1.0;
+    // Keep the reprojection point in front of a surface that intersects this slice, so moving
+    // cameras do not reproject a front slice behind a wall.
+    float centerDist = side > 0.0 ? min(froxelDistance(float(id.z) + 0.5), tileFar) : froxelDistance(float(id.z) + 0.5);
+    float3 centerPoint = cameraRayOrigin(frame, center) + cameraRay(frame, center) * centerDist;
     bool reprojected = gParams.historyValid != 0 &&
                        previousFroxel(frame, centerPoint, uvw);
-    // Behind every surface of its own column: the air there may be lit very differently.
-    float side = froxelDistance(float(id.z)) > gStorageTextures[gParams.tiles][id.xy].x ? -1.0 : 1.0;
-    float alpha = kFogHistoryAlpha;
+    float3 currentUvw = float3((float2(id.xy) + 0.5) / float2(grid.xy), (float(id.z) + 0.5) / float(grid.z));
+    float moveCells = reprojected ? length((uvw - currentUvw) * float3(grid)) : 0.0;
+    float alpha = clamp(kFogHistoryAlpha + 0.15 * moveCells, kFogHistoryAlpha, 0.35);
     if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
     {
         if ((id.z + frame.frameIndex) % kFogHiddenPeriod != 0)
@@ -384,7 +389,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             float4 camera;
             float4 nee;
             float4 indirect;
-            previousCell(uvw, camera, nee, indirect);
+            previousCell(uvw, side < 0.0, camera, nee, indirect);
             if (camera.w > 0.0)
             {
                 gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), side * camera.w);
@@ -429,7 +434,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float4 previousIndirect = float4(0.0);
     if (reprojected)
     {
-        previousCell(uvw, previousCamera, previousNee, previousIndirect);
+        previousCell(uvw, side < 0.0, previousCamera, previousNee, previousIndirect);
     }
     float frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
 
@@ -461,7 +466,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         float phase;
         float pdf;
         float3 l = sampleScatter(medium.g, direction, random, phase, pdf);
-        uint events = frames <= kFogColdFrames ? kFogColdEvents : 0;
+        float maxAlbedo = max(medium.albedo.r, max(medium.albedo.g, medium.albedo.b));
+        uint events = frames <= kFogColdFrames ? kFogColdEvents : (maxAlbedo > 0.7 && random.next() < 0.5 ? 2 : 0);
         events = gParams.historyValid != 0 ? events : kFogFirstEvents;
         float3 incident = indirectLight(frame, p, l, events, random);
         camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, l)) * incident / pdf;
@@ -486,6 +492,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         nee = float4(0.0);
         indirect = float4(0.0);
     }
+    // Stochastic f16 rounding keeps small EMA steps from stalling in high-albedo fog (#308).
+    source = float3(stochasticHalf(source.r, random.next()), stochasticHalf(source.g, random.next()),
+                    stochasticHalf(source.b, random.next()));
     gStorageTextures3D[gParams.source][id] = float4(min(source, float3(kMaxSignal)), side * frames);
     gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
     gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
@@ -530,7 +539,9 @@ void fogCellsMain(uint id : SV_DispatchThreadID)
         }
     }
     float3 l = sampleHg(0.0, float3(0.0, 1.0, 0.0), random.next2());
-    float3 rest = medium.albedo * indirectLight(frame, p, l, 0, random);
+    float maxAlbedo = max(medium.albedo.r, max(medium.albedo.g, medium.albedo.b));
+    uint cellEvents = cacheFogSamples(frame, p) < kFogCellYoungSamples ? kFogColdEvents : (maxAlbedo > 0.7 ? 4 : 0);
+    float3 rest = medium.albedo * indirectLight(frame, p, l, cellEvents, random);
     cacheFogDeposit(frame, gParams.cacheStaging, frame.exposure, p, light / (4.0 * kPi), lightFrom, rest, l);
 }
 
