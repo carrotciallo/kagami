@@ -263,14 +263,18 @@ struct FogResources {
     /// 3D Rgba16Float, ping-pong with `source`: the luminance bands 0 and 1 of albedo times the
     /// indirect and multiply scattered light.
     std::array<rhi::TextureHandle, 2> indirect;
+    /// 3D, ping-pong with `source`: `source` without the light of the shaft maps.
+    std::array<rhi::TextureHandle, 2> soft;
     rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
     std::array<bool, 2> sourceWritten{};
     bool scatteringWritten = false;
     std::uint32_t parity = 0;
-    bool historyValid = false;   ///< source[parity] holds the previous frame's fog.
-    bool active = false;         ///< This frame runs fog_inject and fog_integrate.
-    gpu::Float2 range{};         ///< FrameConstants::fogRange of this frame.
-    gpu::Float2 previousRange{}; ///< The range that source[parity] was made with.
+    bool historyValid = false;      ///< source[parity] holds the previous frame's fog.
+    bool active = false;            ///< This frame runs fog_inject and fog_integrate.
+    gpu::Float2 range{};            ///< FrameConstants::fogRange of this frame.
+    std::uint32_t shaftSuns = 0;    ///< Directional lights with a shaft map this frame.
+    std::uint32_t shaftMirrors = 0; ///< Mirror lights with one.
+    gpu::Float2 previousRange{};    ///< The range that source[parity] was made with.
 };
 
 /// Levels of the largest image (16384 x 16384).
@@ -454,9 +458,11 @@ inline constexpr std::size_t kDnSlow = 0;
 inline constexpr std::size_t kDnFast = 3;
 inline constexpr std::size_t kDnMoments = 4; ///< Rgba16Float: diffuse and specular (m1, deviation).
 inline constexpr std::size_t kDnDirect = 5;  ///< Rgba16Float: direct (luminance, 0, m1, deviation).
-inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
-inline constexpr std::size_t kDnDynamic = 7; ///< R8Unorm: dynamic-lighting age.
-inline constexpr std::size_t kDenoiserTextureCount = 8;
+/// Rgba16Float, one texel per 8x8 pixels: how the diffuse light changes (DenoiseTemporalParams).
+inline constexpr std::size_t kDnChange = 6;
+inline constexpr std::size_t kDnGuide = 7;   ///< R32Uint: instance id.
+inline constexpr std::size_t kDnDynamic = 8; ///< R8Unorm: dynamic-lighting age.
+inline constexpr std::size_t kDenoiserTextureCount = 9;
 /// Frames after a reset of the denoiser in which it and the GI rays do extra work (§6.2).
 inline constexpr std::uint32_t kDenoiserWarmFrames = 64;
 /// FitMemory's render scales are sixteenths; this one is native resolution.

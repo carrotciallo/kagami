@@ -37,6 +37,7 @@ import "kagami/shader_lib/scene.slang";
 import "common/color.slang";
 import "common/emitters.slang";
 import "common/fog.slang";
+import "common/fog_gather.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/mirror_lights.slang";
@@ -51,6 +52,9 @@ import "common/trace.slang";
 
 static const float kFogHistoryAlpha = 0.05;
 static const float kFogHistoryFrames = 80.0; // Past the ramp to kFogHistoryAlpha at update 77.
+// The same for the light without shafts while nothing in the scene moves: its noise is slow and wide.
+static const float kFogStillAlpha = 0.02;
+static const float kFogStillFrames = 200.0; // Past the ramp to kFogStillAlpha at update 197.
 static const uint kFogHiddenPeriod = 4;
 // Settled froxels trace their indirect ray every so many frames, alternating by slice: whole groups skip it
 // together, as a few rays cost a group almost as much as all, and the sum along the view evens the steps out.
@@ -120,12 +124,13 @@ void previousSource(float3 uvw, out float4 camera, out float4 nee, out float4 in
 // filtering would mix the air behind a wall into the air in front of it again on every frame.
 // Taps without a medium hold no light (`camera.w` is 0) and do not count either; when none is left,
 // `camera.w` is 0 and the cell starts over.
-void previousCell(float3 uvw, bool behind, out float4 camera, out float4 nee, out float4 indirect)
+void previousCell(float3 uvw, bool behind, out float4 camera, out float4 nee, out float4 indirect, out float3 soft)
 {
     uint3 grid;
     gStorageTextures3D[gParams.source].GetDimensions(grid.x, grid.y, grid.z);
     Texture3D<float4> cameras = gSampledTextures3D[NonUniformResourceIndex(gParams.history)];
     Texture3D<float4> nees = gSampledTextures3D[NonUniformResourceIndex(gParams.historyDirection)];
+    Texture3D<float4> softs = gSampledTextures3D[NonUniformResourceIndex(gParams.historySoft)];
     Texture3D<float4> indirects = gSampledTextures3D[NonUniformResourceIndex(gParams.historyIndirect)];
     float3 x = uvw * float3(grid) - 0.5;
     int3 base = int3(floor(x));
@@ -134,6 +139,7 @@ void previousCell(float3 uvw, bool behind, out float4 camera, out float4 nee, ou
     camera = float4(0.0);
     nee = float4(0.0);
     indirect = float4(0.0);
+    soft = float3(0.0);
     float weight = 0.0;
     for (uint i = 0; i < 8; ++i)
     {
@@ -149,6 +155,7 @@ void previousCell(float3 uvw, bool behind, out float4 camera, out float4 nee, ou
         camera += w * float4(tap.rgb, abs(tap.w));
         nee += w * nees.Load(c);
         indirect += w * indirects.Load(c);
+        soft += w * softs.Load(c).rgb;
         weight += w;
     }
     if (weight <= 0.0)
@@ -159,6 +166,7 @@ void previousCell(float3 uvw, bool behind, out float4 camera, out float4 nee, ou
     camera = float4(camera.rgb * scale, camera.w / weight);
     nee *= scale;
     indirect *= scale;
+    soft *= scale;
 }
 
 // Whether the segment from `p` to the camera, along `towards`, first meets the back face of a
@@ -371,27 +379,6 @@ bool mirrorLightMoved(FrameConstants* frame, float3 p)
     return false;
 }
 
-// The light that a froxel gathers (fogInjectMain).
-struct FogGather
-{
-    float3 camera; // The incident radiance weighted by the albedo and the phase towards the camera, each sample L / q.
-    float4 nee;    // The luminance of albedo times the NEE light projected onto bands 0 and 1.
-
-    // `ls` at `p`, a point of the cell whose medium is `medium` at `mediumPoint`, with its shadow ray.
-    [mutating]
-    void add(FrameConstants* frame, LightSample ls, float3 p, FogMedium medium, float3 mediumPoint, float margin,
-             float3 direction)
-    {
-        if (!ls.valid)
-        {
-            return;
-        }
-        float3 light = ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance, ls.mirrorLight);
-        camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, ls.direction)) * light;
-        nee += luminance(medium.albedo * light) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
-    }
-};
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void fogInjectMain(uint3 id : SV_DispatchThreadID)
@@ -416,6 +403,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     if (medium.extinction <= 0.0)
     {
         gStorageTextures3D[gParams.source][id] = float4(0.0);
+        gStorageTextures3D[gParams.sourceSoft][id] = float4(0.0);
         gStorageTextures3D[gParams.sourceDirection][id] = float4(0.0);
         gStorageTextures3D[gParams.sourceIndirect][id] = float4(0.0);
         return;
@@ -449,10 +437,12 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             float4 camera;
             float4 nee;
             float4 indirect;
-            previousCell(uvw, side < 0.0, camera, nee, indirect);
+            float3 soft;
+            previousCell(uvw, side < 0.0, camera, nee, indirect, soft);
             if (camera.w > 0.0)
             {
                 gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), side * camera.w);
+                gStorageTextures3D[gParams.sourceSoft][id] = float4(min(soft, float3(kMaxSignal)), side * camera.w);
                 gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
                 gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
                 return;
@@ -491,12 +481,14 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
 
     float4 previousCamera = float4(0.0);
     float4 previousNee = float4(0.0);
+    float3 previousSoft = float3(0.0);
     float4 previousIndirect = float4(0.0);
     if (reprojected)
     {
-        previousCell(uvw, side < 0.0, previousCamera, previousNee, previousIndirect);
+        previousCell(uvw, side < 0.0, previousCamera, previousNee, previousIndirect, previousSoft);
     }
-    float frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
+    bool still = (frame.flags & kFrameDynamicLighting) == 0;
+    float frames = min(previousCamera.w + 1.0, still ? kFogStillFrames : kFogHistoryFrames);
     if (frames > kFogMovedFrames && mirrorLightMoved(frame, p))
     {
         frames = kFogMovedFrames;
@@ -529,7 +521,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
                     ls = sampleMirrorLight(frame, firstbitlow(images), p, random.next2());
                     images &= images - 1;
                 }
-                gather.add(frame, ls, p, medium, mediumPoint, margin, direction);
+                bool shaft = (frame.flags & kFrameLightShafts) != 0 &&
+                             (i < kMaxShaftSuns || i >= frame.directionalCount);
+                gather.add(frame, ls, p, medium, mediumPoint, margin, direction, shaft);
             }
             float rest = mix.sky + mix.finite;
             samples = rest > 0.0 ? 1 : 0;
@@ -538,10 +532,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         [loop]
         for (uint i = 0; i < samples; ++i)
         {
-            uint kind;
-            LightSample ls = sampleEmitters(frame, mix, p, float3(random.next(), random.next2()), kind);
+            LightSample ls = sampleLamps(frame, mix, p, random);
             ls.value /= float(samples);
-            gather.add(frame, ls, p, medium, mediumPoint, margin, direction);
+            gather.add(frame, ls, p, medium, mediumPoint, margin, direction, false);
         }
     }
     uint period = !hidden && frames >= kFogGateFrames ? kFogIndirectPeriod : 1;
@@ -560,11 +553,14 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         float band0 = luminance(medium.albedo * incident) / (4.0 * kPi * pdf);
         float limit = kFogRayOutlier * previousIndirect.w / frame.exposure;
         float kept = period > 1 && band0 > limit ? limit / band0 : 1.0;
-        gather.camera +=
+        float3 towards =
             fogScattering(frame, medium, mediumPoint, margin, dot(direction, l)) * incident * (kept / pdf);
+        gather.camera += towards;
+        gather.soft += towards;
         indirect = band0 * kept * float4(3.0 * l, 1.0);
     }
     float3 source = gather.camera * frame.exposure;
+    float3 soft = gather.soft * frame.exposure;
     float4 nee = gather.nee * frame.exposure;
     indirect *= frame.exposure;
 
@@ -572,21 +568,28 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     // accumulated history a quarter of its usual weight until the steady blend takes over.
     if (reprojected)
     {
-        alpha = max(alpha, 4.0 / (frames + 3.0));
+        float ramp = 4.0 / (frames + 3.0);
+        float softAlpha = max(still ? alpha * (kFogStillAlpha / kFogHistoryAlpha) : alpha, ramp);
+        alpha = max(alpha, ramp);
         source = lerp(previousCamera.rgb, source, alpha);
+        soft = lerp(previousSoft, soft, softAlpha);
         nee = lerp(previousNee, nee, alpha);
         indirect = lerp(previousIndirect, indirect, alpha);
     }
     if (!all(isfinite(source)) || !all(isfinite(nee)) || !all(isfinite(indirect)))
     {
         source = float3(0.0);
+        soft = float3(0.0);
         nee = float4(0.0);
         indirect = float4(0.0);
     }
     // Stochastic f16 rounding keeps small EMA steps from stalling in high-albedo fog (#308).
     source = float3(stochasticHalf(source.r, random.next()), stochasticHalf(source.g, random.next()),
                     stochasticHalf(source.b, random.next()));
+    soft = float3(stochasticHalf(soft.r, random.next()), stochasticHalf(soft.g, random.next()),
+                  stochasticHalf(soft.b, random.next()));
     gStorageTextures3D[gParams.source][id] = float4(min(source, float3(kMaxSignal)), side * frames);
+    gStorageTextures3D[gParams.sourceSoft][id] = float4(min(soft, float3(kMaxSignal)), side * frames);
     gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
     gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
 }
@@ -689,7 +692,9 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
         // A young froxel holds a few heavy-tailed samples: hardly a gate, or each outlier would stay a
         // dot. It closes as the history grows. Until kFogColdFrames the taps also lie twice as far
         // apart, and the odd slices fill the even ones' gaps.
-        bool young = own.w < kFogColdFrames;
+        // So do those of the soft light, all that is left with the shafts in their maps.
+        bool shafts = (frame.flags & kFrameLightShafts) != 0;
+        bool young = shafts || own.w < kFogColdFrames;
         float gate = kFogGate * exp2(max(kFogGateFrames - own.w, 0.0) / kFogGateHalving);
         float weight = 0.0;
         float3 source = float3(0.0);

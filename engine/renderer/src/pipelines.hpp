@@ -89,6 +89,7 @@ struct Pipelines {
     rhi::PipelineHandle skyView;
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
+    rhi::PipelineHandle shaftMap;
     rhi::PipelineHandle fogTiles;
     rhi::PipelineHandle fogInject;
     rhi::PipelineHandle fogCells;
@@ -108,10 +109,10 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 89> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 90> all() const {
         // 4 slots are LightingPipelines::giTrace{,Sparse}Glass on base/extended (used only on
         // Impl::lighting, aliased from pipelines.giTrace{,Sparse}Glass).
-        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * (89 + 4),
+        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * (90 + 4),
                       "update Pipelines::all() when adding or removing a pipeline");
         return {visbuffer,
                 visbufferMasked,
@@ -173,6 +174,7 @@ struct Pipelines {
                 skyView,
                 skyImportance,
                 aerialPerspective,
+                shaftMap,
                 fogTiles,
                 fogInject,
                 fogCells,

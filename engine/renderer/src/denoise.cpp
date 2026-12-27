@@ -43,8 +43,8 @@ constexpr std::uint32_t kSmoothWarmFrames = 4;
 constexpr std::uint32_t kDynamicQuietFrames = 10;
 
 constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{
-    "dn_slow_diffuse", "dn_slow_specular", "dn_slow_direct", "dn_fast",
-    "dn_moments",      "dn_direct",        "dn_guide",       "dn_dynamic"};
+    "dn_slow_diffuse", "dn_slow_specular", "dn_slow_direct", "dn_fast",   "dn_moments",
+    "dn_direct",       "dn_change",        "dn_guide",       "dn_dynamic"};
 
 using Signals = std::array<rg::TextureId, 3>; ///< diffuse, specular, direct
 
@@ -95,8 +95,9 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
         } else if (index == kDnDynamic) {
             format = rhi::Format::R8Unorm;
         }
-        return rhi::TextureDesc{.width = extent.width,
-                                .height = extent.height,
+        const std::uint32_t edge = index == kDnChange ? 8 : 1;
+        return rhi::TextureDesc{.width = (extent.width + edge - 1) / edge,
+                                .height = (extent.height + edge - 1) / edge,
                                 .format = format,
                                 // Readback::Denoiser copies the fast history.
                                 .usage = index == kDnFast ? rhi::TextureUsage::Storage |
@@ -295,6 +296,8 @@ void Renderer::Impl::declareFilters(bool reset) {
                     .dynamic = storageSlot(c, out[kDnDynamic]),
                     .directIn = storageSlot(c, in[kDnDirect]),
                     .directOut = storageSlot(c, out[kDnDirect]),
+                    .changeIn = storageSlot(c, in[kDnChange]),
+                    .changeOut = storageSlot(c, out[kDnChange]),
                     .imageMotion = storageSlot(c, ids.imageMotion),
                     .diffuseAlbedo = storageSlot(c, ids.signals[2]),
                     .specularAlbedo = storageSlot(c, ids.signals[3]),
@@ -323,17 +326,23 @@ void Renderer::Impl::declareFilters(bool reset) {
 }
 
 void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 3>& filtered) {
-    auto pass =
-        graph.addPass("dn_compose", rhi::QueueType::Graphics, [this, filtered](rg::PassContext& c) {
+    declareShaftMaps();
+    const bool shafts = fog.shaftSuns + fog.shaftMirrors > 0;
+    auto pass = graph.addPass(
+        "dn_compose", rhi::QueueType::Graphics, [this, filtered, shafts](rg::PassContext& c) {
             c.commands().bindPipeline(pipelines.dnCompose);
-            c.commands().pushConstants(
-                gpu::DenoiseComposeParams{.frame = frameAddress,
-                                          .gbuffer = gbufferSlots(c),
-                                          .signals = signalSlots(c),
-                                          .filtered = signalSet(c, filtered),
-                                          .radiance = storageSlot(c, ids.radiance)});
+            c.commands().pushConstants(gpu::DenoiseComposeParams{
+                .frame = frameAddress,
+                .gbuffer = gbufferSlots(c),
+                .signals = signalSlots(c),
+                .filtered = signalSet(c, filtered),
+                .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0,
+                .radiance = storageSlot(c, ids.radiance)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
+    if (shafts) {
+        pass.read(ids.shafts, rg::Access::StorageRead, kCompute);
+    }
     readGuides(pass);
     for (const rg::TextureId t : {ids.signals[2], ids.signals[3], ids.signals[4]}) {
         pass.read(t, rg::Access::StorageRead, kCompute);

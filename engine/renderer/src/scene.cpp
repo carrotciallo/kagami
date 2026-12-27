@@ -756,11 +756,13 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.tlas = device->accelerationStructureAddress(slot.tlas);
     constants.tlasTransmissive = device->accelerationStructureAddress(slot.tlasTransmissive);
     constants.frameIndex = frame.frameIndex;
+    trackLighting(frame.environment);
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
                       (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
-                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U);
+                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
+                      (dynamicLighting ? gpu::kFrameDynamicLighting : 0U);
     if (auto r = prepareFog(frame, constants); !r) {
         return std::unexpected(r.error());
     }

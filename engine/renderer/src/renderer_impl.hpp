@@ -484,6 +484,8 @@ struct Renderer::Impl {
     void declareFog();
     /// Declares the fog reads of a pass that calls applyFroxelFog.
     void readFog(rg::PassBuilder& pass) const;
+    /// Traces where the directional lights reach the fog (light_shafts.slang).
+    void declareShaftMaps();
     void finishFog();
     /// After a frame executes: the new source becomes the history.
     void commitFog();

@@ -284,6 +284,11 @@ struct DiEval
     float3 specular;
     float3 direction;
     float distance;
+    // The most that one sample of an emitter with an area may weigh. Beside an emitter that touches the surface
+    // the light of a sample has no bound, and single pixels along the edge outshone the emitter for a frame. No
+    // emitter lights a surface more than one that fills the hemisphere (pi, weighted by the cosine), and no
+    // surface reflects more than that emitter's own radiance.
+    float maxWeight;
 };
 
 // The light that a sample brings to a position, unshadowed, in the sample's measure.
@@ -292,6 +297,7 @@ struct IncidentLight
     float3 radiance; // Times the geometry term of the emitter's side.
     float3 direction;
     float distance;
+    float geometry; // Solid angle per area of an emitter with one, else 0.
 };
 
 IncidentLight incidentLight(FrameConstants* frame, DiSample s, float3 position)
@@ -300,6 +306,7 @@ IncidentLight incidentLight(FrameConstants* frame, DiSample s, float3 position)
     l.radiance = float3(0.0);
     l.direction = float3(0.0, 0.0, 1.0);
     l.distance = 0.0;
+    l.geometry = 0.0;
     if (s.light == kDiLightNone)
     {
         return l;
@@ -341,7 +348,8 @@ IncidentLight incidentLight(FrameConstants* frame, DiSample s, float3 position)
         {
             float cosLight = dot(unpackOctahedral(s.normal), -l.direction);
             cosLight = (s.normal & 1u) != 0 ? abs(cosLight) : cosLight;
-            l.radiance = cosLight > 0.0 ? s.radiance * (cosLight / d2) : float3(0.0);
+            l.geometry = max(cosLight, 0.0) / d2;
+            l.radiance = s.radiance * l.geometry;
         }
         else
         {
@@ -349,7 +357,8 @@ IncidentLight incidentLight(FrameConstants* frame, DiSample s, float3 position)
             if (light.type == kLightRect)
             {
                 float cosLight = dot(-l.direction, light.direction);
-                l.radiance = cosLight > 0.0 ? light.color * light.intensity * (cosLight / d2) : float3(0.0);
+                l.geometry = max(cosLight, 0.0) / d2;
+                l.radiance = light.color * light.intensity * l.geometry;
             }
             else if (light.radius <= 0.0)
             {
@@ -361,7 +370,8 @@ IncidentLight incidentLight(FrameConstants* frame, DiSample s, float3 position)
                 float cosLight = dot(normalize(s.point - light.position), -l.direction);
                 float3 emitted = light.color * spotEmission(light, outward) *
                                  (light.intensity / (kPi * light.radius * light.radius));
-                l.radiance = cosLight > 0.0 ? emitted * (cosLight / d2) : float3(0.0);
+                l.geometry = max(cosLight, 0.0) / d2;
+                l.radiance = emitted * l.geometry;
             }
         }
     }
@@ -377,6 +387,7 @@ DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight inciden
     e.specular = float3(0.0);
     e.direction = incident.direction;
     e.distance = incident.distance;
+    e.maxWeight = 1e30;
     // The toon passes shade the key light on toon receivers (docs/rendering.md §4.6). Leaving it out
     // of the target keeps reuse across the material's border unbiased.
     if (!r.valid || (r.toon && s.light == frame.toonKey) || all(incident.radiance <= 0.0) ||
@@ -389,6 +400,11 @@ DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight inciden
     e.diffuse = f.diffuse * incident.radiance;
     e.specular = f.specular * incident.radiance;
     e.value = e.diffuse + e.specular;
+    if (incident.geometry > 0.0)
+    {
+        float reflected = max(luminance(e.value), 1e-30);
+        e.maxWeight = min(kPi, luminance(incident.radiance) / reflected) / incident.geometry;
+    }
     return e;
 }
 

@@ -70,6 +70,16 @@ inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
 inline constexpr std::uint32_t kFrameTransmissive = 1U << 3U;
 /// The froxel fog volume (fogScattering, fogSource, fogSourceDirection, fogSourceIndirect) holds this frame's fog (docs/rendering.md §4.5).
 inline constexpr std::uint32_t kFrameFroxelFog = 1U << 4U;
+/// The light of directional lights and their mirror images in the fog comes from the shaft maps (common/light_shafts.slang) and not from the froxels.
+inline constexpr std::uint32_t kFrameLightShafts = 1U << 6U;
+/// An instance moves or the lights changed since the previous frame: histories that average many frames shorten.
+inline constexpr std::uint32_t kFrameDynamicLighting = 1U << 7U;
+/// Directional lights with a shaft map; the froxels hold the light of others.
+inline constexpr std::uint32_t kMaxShaftSuns = 2U;
+/// Edge of the shaft map of a directional light.
+inline constexpr std::uint32_t kShaftSunTexels = 1024U;
+/// Edge of the shaft map of a mirror light.
+inline constexpr std::uint32_t kShaftMirrorTexels = 256U;
 /// Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through rough transmission and 3 dispersed ones, one per channel.
 inline constexpr std::uint32_t kFrameUltraTransmission = 1U << 5U;
 /// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
@@ -143,6 +153,8 @@ inline constexpr std::uint32_t kFroxelHeight = 90U;
 inline constexpr std::uint32_t kFroxelDepth = 64U;
 /// A fog volume slot that is absent (CacheUpdateParams.fogSource).
 inline constexpr std::uint32_t kNoFogVolume = 4294967295U;
+/// DiCandidatesParams.directHistory after a reset, or where a vendor denoises.
+inline constexpr std::uint32_t kNoDirectHistory = 4294967295U;
 /// DiCandidatesParams.dynamic without a dn_dynamic age, or with one that is 0 everywhere.
 inline constexpr std::uint32_t kNoDynamicAge = 4294967295U;
 /// World-space radiance cache slots (docs/rendering.md §5.1): 2^21.
@@ -619,6 +631,21 @@ static_assert(offsetof(FogVolumeRecord, heightFalloff) == 64);
 static_assert(offsetof(FogVolumeRecord, centerY) == 68);
 static_assert(offsetof(FogVolumeRecord, g) == 72);
 static_assert(offsetof(FogVolumeRecord, shape) == 76);
+
+/// One ray of a light's shaft map (docs/rendering.md §4.5).
+struct ShaftTexel {
+    float depth; ///< From the plane of the map to the opaque surface that stops the light.
+    float glassDepth; ///< To the first transmissive surface.
+    std::uint32_t light; ///< Share of the light that reaches the plane, R11G11B10 unorm.
+    std::uint32_t tint; ///< Transmittance of all the glass before `depth`, R11G11B10 unorm.
+};
+
+static_assert(kIsGpuPod<ShaftTexel>);
+static_assert(sizeof(ShaftTexel) == 16 && alignof(ShaftTexel) == 4);
+static_assert(offsetof(ShaftTexel, depth) == 0);
+static_assert(offsetof(ShaftTexel, glassDepth) == 4);
+static_assert(offsetof(ShaftTexel, light) == 8);
+static_assert(offsetof(ShaftTexel, tint) == 12);
 
 /// One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.
 struct TaskItem {
@@ -1183,6 +1210,14 @@ inline constexpr std::array<reflect::FieldInfo, 7> kFogVolumeRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kFogVolumeRecordInfo{.name = "FogVolumeRecord", .size = 80, .alignment = 4, .fields = kFogVolumeRecordFields};
 
+inline constexpr std::array<reflect::FieldInfo, 4> kShaftTexelFields{{
+    {.name = "depth", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "glassDepth", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "light", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "tint", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kShaftTexelInfo{.name = "ShaftTexel", .size = 16, .alignment = 4, .fields = kShaftTexelFields};
+
 inline constexpr std::array<reflect::FieldInfo, 4> kTaskItemFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "meshletBase", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
@@ -1342,7 +1377,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 25> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 26> kSceneTypes{{
     &kMeshVertexInfo,
     &kSkinInfluenceInfo,
     &kMeshletInfo,
@@ -1358,6 +1393,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 25> kSceneTypes{{
     &kMirrorLightInfo,
     &kDecalRecordInfo,
     &kFogVolumeRecordInfo,
+    &kShaftTexelInfo,
     &kTaskItemInfo,
     &kCullItemInfo,
     &kDrawSlotInfo,

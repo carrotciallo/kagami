@@ -28,6 +28,11 @@ static const uint kFrameIndirectLighting = 1u << 1;
 static const uint kFrameAtmosphere = 1u << 2;
 static const uint kFrameTransmissive = 1u << 3;
 static const uint kFrameFroxelFog = 1u << 4;
+static const uint kFrameLightShafts = 1u << 6;
+static const uint kFrameDynamicLighting = 1u << 7;
+static const uint kMaxShaftSuns = 2u;
+static const uint kShaftSunTexels = 1024u;
+static const uint kShaftMirrorTexels = 256u;
 static const uint kFrameUltraTransmission = 1u << 5;
 static const uint kMaterialAlphaModeMask = 3u;
 static const uint kAlphaModeMask = 1u;
@@ -69,6 +74,7 @@ static const uint kFroxelWidth = 160u;
 static const uint kFroxelHeight = 90u;
 static const uint kFroxelDepth = 64u;
 static const uint kNoFogVolume = 4294967295u;
+static const uint kNoDirectHistory = 4294967295u;
 static const uint kNoDynamicAge = 4294967295u;
 static const uint kCacheSlots = 2097152u;
 static const uint kLightMixCells = 1048576u;
@@ -316,6 +322,14 @@ struct FogVolumeRecord
     float centerY;
     float g;
     uint shape;
+};
+
+struct ShaftTexel
+{
+    float depth;
+    float glassDepth;
+    uint light;
+    uint tint;
 };
 
 struct TaskItem

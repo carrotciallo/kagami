@@ -18,11 +18,17 @@ import "common/signals.slang";
 [[vk::push_constant]] ConstantBuffer<DenoiseDynamicParams> gDynamic;
 
 static const float kDiffuseMaxLength = 32.0;
-// Longest history of diffuse light, and of specular light but in mirrors, where a moving instance
-// changes the lighting (dn_dynamic). Shortening is enough: rays that meet the instance mark much of
-// a room, and clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their diffuse
-// energy, and a floor before a mirror a tenth of all its light.
-static const float kDynamicIndirectLength = 6.0;
+// Diffuse light keeps this many frames where it does not change: 32 left slow patches in evenly lit rooms.
+// Where it does, dn_temporal measures how fast (steadyLength) and keeps the history short enough to lag
+// behind by no more than kDiffuseLag of the light, however many rays meet something that moves.
+static const float kIndirectMaxLength = 128.0;
+static const float kDiffuseLag = 0.02;
+static const float kChangeFrames = 12.0; // Memory of a tile.
+static const float kChangeSigmas = 2.5; // A smaller difference counts as noise, which would cut the history again and again.
+// Longest history of specular light but in mirrors, where a moving instance changes the lighting
+// (dn_dynamic). Shortening is enough: rays that meet the instance mark much of a room, and clamping
+// such pixels to their 3x3 neighborhood cost a floor before a mirror a tenth of all its light.
+static const float kDynamicSpecularLength = 6.0;
 // The same for direct light, which carries little noise: a third frame, and the widening of
 // a new history, blurred the edge of a moving shadow over 3 px more.
 static const float kDynamicDirectLength = 2.0;
@@ -386,14 +392,61 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
     return (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void dnTemporalMain(uint3 id : SV_DispatchThreadID)
+// Per 8x8 pixels: by how much this frame's diffuse samples differ from the histories that they join (x),
+// the light of those histories (y), their length (z) and the second moment of x (w), each averaged over
+// kChangeFrames frames. A pixel's sample is far too noisy to tell; the mean over the tiles around it is not.
+groupshared float4 gTiles[9];
+groupshared float4 gPixels[64];
+
+// The history length up to which the light around `pixel` lags by kDiffuseLag. A history of n frames trails
+// light that changes by d per frame by n * d, which is what the tiles measure at their own length.
+float steadyLength(uint2 pixel)
+{
+    // The quadratic B-spline over the pixel's tile and those around it.
+    float2 t = (float2(pixel % 8) + 0.5) / 8.0;
+    float2 w[3] = { 0.5 * (1.0 - t) * (1.0 - t), 0.75 - (t - 0.5) * (t - 0.5), 0.5 * t * t };
+    float4 sum = float4(0.0);
+    float noise = 0.0;
+    float weight = 0.0;
+    for (uint i = 0; i < 9; ++i)
+    {
+        float4 tile = gTiles[i];
+        float share = tile.z > 0.0 ? w[i % 3].x * w[i / 3].y : 0.0;
+        sum += tile * share;
+        noise += max(tile.w - tile.x * tile.x, 0.0) * share * share;
+        weight += share;
+    }
+    if (weight <= 0.0)
+    {
+        return kDiffuseMaxLength;
+    }
+    // The variance of an exponential mean over n frames is that of one frame over 2n - 1.
+    float change = max(abs(sum.x) - kChangeSigmas * sqrt(noise / (2.0 * kChangeFrames - 1.0)), 0.0) / weight;
+    float light = sum.y / weight;
+    return clamp(sum.z / weight * kDiffuseLag * light / max(change, 1e-6), kFixLength, kIndirectMaxLength);
+}
+
+float4 loadTile(int2 tile)
+{
+    DenoiseTemporalParams p = gTemporal;
+    int2 tiles = int2((p.frame.prevInternalExtent + 7) / 8);
+    if (p.reset != 0 || any(tile < 0) || any(tile >= tiles) ||
+        any(p.frame.extent != p.frame.prevInternalExtent))
+    {
+        return float4(0.0);
+    }
+    float r = p.frame.exposureRatio;
+    return gStorageTextures[p.changeIn][uint2(tile)] * float4(r, r, 1.0, r * r);
+}
+
+// The pixel's share of its tile: the sample minus the history's light, that light and its length, and 1; 0
+// without a history.
+float4 temporalPixel(uint3 id)
 {
     FrameConstants* frame = gTemporal.frame;
     if (any(id.xy >= frame.extent))
     {
-        return;
+        return float4(0.0);
     }
     DenoiseTemporalParams p = gTemporal;
     gStorageTexturesUint[p.guideOut][id.xy] = uint4(gStorageTexturesUint[p.gbuffer.visibility][id.xy].x, 0, 0, 0);
@@ -409,7 +462,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[p.slowOut.direct][id.xy] = float4(0.0);
         gStorageTextures[p.directOut][id.xy] = float4(0.0);
         gStorageTextures[p.filtered.direct][id.xy] = float4(0.0);
-        return;
+        return float4(0.0);
     }
     int2 extent = int2(frame.extent);
     float depth = footprintDistance(frame, current.position);
@@ -470,6 +523,9 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     momentsIn *= float4(r, r * r, r, r * r);
     fastIn *= float4(r, 1.0, r, 1.0);
     float guide = diffuseHistory.a > 0.0 ? luminance(diffuseHistory.rgb) * r : 0.0;
+    float4 change = diffuseHistory.a > 0.0 && !diffuseInput.restart
+                        ? float4(luminance(diffuseInput.value.rgb) - guide, guide, diffuseHistory.a, 1.0)
+                        : float4(0.0);
     preBlur(p, current, id.xy, diffuseHistory.a, guide, momentsIn.xy, diffuseInput);
     Random random = Random(id.xy, frame.frameIndex, kRandomDenoise);
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
@@ -481,11 +537,11 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     float directScale = ages.x == kUncoveredAge ? 0.0 : lengthScale;
     bool dynamic = any(ages > 0); // What changes the direct light also changes the light it reflects.
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   dynamic ? kDynamicIndirectLength : kDiffuseMaxLength, lengthScale, false,
+                                   steadyLength(id.xy), lengthScale, false,
                                    r, random);
     bool image = current.roughness < kMirrorRoughness;
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   dynamic && !image ? min(specularMaxLength, kDynamicIndirectLength) : specularMaxLength,
+                                   dynamic && !image ? min(specularMaxLength, kDynamicSpecularLength) : specularMaxLength,
                                    lengthScale, dynamic && image, r, random);
     PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent, depth);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
@@ -514,6 +570,36 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.momentsOut][id.xy] = float4(d.moments, s.moments);
     gStorageTextures[p.filtered.diffuse][id.xy] = d.filtered;
     gStorageTextures[p.filtered.specular][id.xy] = s.filtered;
+    return change;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void dnTemporalMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex)
+{
+    DenoiseTemporalParams p = gTemporal;
+    if (index < 9)
+    {
+        uint2 center = min(group.xy * 8 + 4, p.frame.extent - 1);
+        int2 moved = int2(round(gStorageTextures[p.motion][center].xy / 8.0));
+        gTiles[index] = loadTile(int2(group.xy) + moved + int2(index % 3, index / 3) - 1);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    gPixels[index] = temporalPixel(id);
+    GroupMemoryBarrierWithGroupSync();
+    if (index == 0)
+    {
+        float4 sum = float4(0.0);
+        for (uint i = 0; i < 64; ++i)
+        {
+            sum += gPixels[i];
+        }
+        float3 mean = sum.xyz / max(sum.w, 1.0);
+        float4 now = float4(mean, mean.x * mean.x);
+        float4 before = gTiles[4];
+        gStorageTextures[p.changeOut][group.xy] =
+            sum.w == 0.0 ? float4(0.0) : before.z > 0.0 ? lerp(before, now, 1.0 / kChangeFrames) : now;
+    }
 }
 
 // dn_guide: the instance ids that dn_temporal writes, for frames that a vendor denoises.

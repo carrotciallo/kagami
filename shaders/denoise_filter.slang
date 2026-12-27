@@ -8,6 +8,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
 import "common/fog.slang";
+import "common/light_shafts.slang";
 import "common/geometry.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
@@ -19,6 +20,11 @@ import "common/signals.slang";
 [[vk::push_constant]] ConstantBuffer<DenoiseComposeParams> gCompose;
 
 static const float kLuminanceSigma = 4.0;
+// Diffuse light also mixes over differences of up to this share of the light, within kDiffuseLuminanceSigma: with the
+// narrow range alone the outliers of rays that found a sunlit patch kept apart, as blotches that stood on the wall for
+// seconds, and the pixels along a crease stayed too dark. The edge of a shadow in it differs by more.
+static const float kDiffuseContrast = 0.25;
+static const float kDiffuseLuminanceSigma = 64.0;
 static const float kDiffuseNormalPower = 64.0;
 // Smoothest surface whose specular signal takes the wide steps too: from here on it comes from the
 // GI ray, as noisy as the diffuse one (§5.3).
@@ -92,6 +98,10 @@ void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, f
     // that a noisy penumbra cannot wash out the umbra next to it.
     float deviation = direct ? min(a.center.a, tap.a) : max(a.center.a, tap.a);
     float scale = kLuminanceSigma * deviation + 1e-4;
+    if (!specular && !direct)
+    {
+        scale = max(scale, min(kDiffuseLuminanceSigma * deviation, kDiffuseContrast * max(l, lc)));
+    }
     float wg = w * normal * a.support;
     float wl = wg * exp(-abs(l - lc) / scale);
     a.sum += tap.rgb * wl;
@@ -253,5 +263,15 @@ void dnComposeMain(uint3 id : SV_DispatchThreadID)
                                  gStorageTextures[p.filtered.specular][id.xy].rgb,
                                  gStorageTextures[p.filtered.direct][id.xy].rgb, p.frame.exposure);
     float distance = gStorageTextures[p.gbuffer.position][id.xy].w;
-    gStorageTextures[p.radiance][id.xy] = float4(composeDenoised(p.frame, id.xy, distance, radiance), 1.0);
+    radiance = composeDenoised(p.frame, id.xy, distance, radiance);
+    if ((p.frame.flags & kFrameLightShafts) != 0)
+    {
+        // Interleaved gradient noise, shifted per frame: TAAU averages the steps' offsets.
+        float offset = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))) +
+                            float(p.frame.frameIndex & 63u) * 0.61803399);
+        float2 pixel = float2(id.xy) + 0.5;
+        radiance += lightShafts(p.frame, p.shafts, cameraRayOrigin(p.frame, pixel), cameraRay(p.frame, pixel),
+                                distance > 0.0 ? distance : kSkyDistance, offset);
+    }
+    gStorageTextures[p.radiance][id.xy] = float4(radiance, 1.0);
 }

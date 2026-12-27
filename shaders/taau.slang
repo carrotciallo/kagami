@@ -29,6 +29,7 @@ import "common/signals.slang";
 static const float kSigma = 0.4; // Native pixels.
 // One frame alone needs a wider reconstruction, or the pixels follow the nearest internal sample.
 static const float kSingleSigma = 0.42; // Internal pixels.
+static const float kPlaneBend = 0.25; // In pixels, how far three samples in a row may be off a line (onePlane).
 
 float3 toYCoCg(float3 c)
 {
@@ -95,6 +96,28 @@ float movedLighting(float2 centre, float2 internalSize, float exposureRatio, flo
     return contrast * smoothstep(0.3, 0.7, abs(mean - before) / deviation);
 }
 
+// Whether the 3x3 samples lie on one plane, from their distances. The contrast across an edge of the geometry
+// is no moving shadow: taking it for one showed a face thinner than an internal pixel, beside a glowing frame,
+// at full strength in each frame whose jitter hit it.
+bool onePlane(FrameConstants* frame, float distances[9], int2 pixel)
+{
+    // Linear in the image over a plane: the view depth of an orthographic image, else its reciprocal.
+    float v[9];
+    for (int i = 0; i < 9; ++i)
+    {
+        float3 ray = cameraRay(frame, float2(pixel + int2(i % 3, i / 3) - 1) + 0.5);
+        v[i] = orthographic(frame) ? distances[i]
+               : distances[i] > 0.0 ? 1.0 / (distances[i] * dot(ray, cameraRay(frame, float2(pixel) + 0.5)))
+                                    : 0.0;
+    }
+    float bend = max(max(abs(v[0] + v[8] - 2.0 * v[4]), abs(v[2] + v[6] - 2.0 * v[4])),
+                     max(abs(v[1] + v[7] - 2.0 * v[4]), abs(v[3] + v[5] - 2.0 * v[4])));
+    float depth = distances[4];
+    float3 p = cameraRay(frame, float2(pixel) + 0.5) * depth;
+    float limit = kPlaneBend * pixelSizeAt(frame, float2(pixel), p);
+    return depth > 0.0 && bend * (orthographic(frame) ? 1.0 : depth * depth) < limit;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void taauMain(uint3 id : SV_DispatchThreadID)
@@ -121,6 +144,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     float3 highest = float3(-1e30);
     float closest = 1e30;
     int2 closestPixel = int2(-1);
+    float distances[9];
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
@@ -141,6 +165,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
             highest = max(highest, y);
             float4 position = gStorageTextures[gParams.position][p];
             float depth = position.w;
+            distances[(dy + 1) * 3 + dx + 1] = depth;
             if (depth > 0.0 && depth < closest)
             {
                 closest = depth;
@@ -186,7 +211,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         // phases miss a line thinner than an internal pixel, the clip drops it from the history, and the
         // next phase that hits it would flash.
         int2 middle = clamp(nearest, int2(0), int2(frame.extent) - 1);
-        if (unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0)
+        if (unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0 && onePlane(frame, distances, middle))
         {
             moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
         }

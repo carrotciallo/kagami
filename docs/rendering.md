@@ -58,6 +58,7 @@ follow Charter §13.
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI; before `cache_update` in the first frame after a reset (§4.5) |
+| 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `dn_compose` |
 | 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2 (×4 for 64 frames after a reset), `dn_compose` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
@@ -421,6 +422,10 @@ lights and the sky are sampled apart from them (step 6).
      and is 0.15 now. On an L4 `di_candidates` takes 1.54 → 1.78 ms at 2304×1296. 8 candidates of 2
      entries each have the same noise and cost 0.1 ms more.
    - Pixels with roughness ≥ 0.5 take no BSDF candidate (§12 knob 3, applied in M2).
+   - Where the denoiser holds fewer than 8 frames of direct light, a pixel takes 16 light candidates, each
+     from a tile of its own (2026-12-27): a lamp that lit up was grainy for a second. In its first frame the
+     noise of 8-pixel blocks fell from 2.35 to 0.74 SDR levels. One tile for the workgroup would give its
+     pixels the same noise, which the filter cannot remove.
    - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality, and 8
      until 2026-12-27.
    - Light candidates come from **presampled light tiles** (Wyman and Panteleev 2021).
@@ -434,6 +439,12 @@ lights and the sky are sampled apart from them (step 6).
        packed normal (`packEmitterNormal`), so evaluating it needs no search for its instance.
    - Target function `p̂`: the luminance of the unshadowed contribution.
    - The initial confidence weight is `c = 1`.
+   - A sample's weight is bounded by `min(π, L / reflected) / geometry` (`DiEval::maxWeight`, 2026-12-27): no
+     surface reflects more than the emitter's own radiance. Where an emitter touches the receiver, `1/d²` of
+     an area sample has no bound, and single frames sparked by up to 189 SDR levels. For the same reason one
+     NEE sample of an emissive triangle at a ray hit stands for at most 16π sr (`kMaxSampleSolidAngle`). Both
+     lose a little light next to such contacts. Pixels that jumped by more than 25 levels within 950 frames
+     beside a glowing frame, while a mirror turned (with the TAAU change of §7.2): 795 → 8.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
    candidate, whose ray was already traced. If no winner is visible, `W = 0` and `c` is kept.
    - The ray is only needed when a reservoir is reused. Without steps 3 and 4, step 5 tests the
@@ -764,6 +775,26 @@ sky pixels already include it.
   | and the limit | 1.32 ms | 0.0076 | 45 |
 
   The limit takes 0.4 % of the light of the dark room, whose fog is lit by one small patch.
+- **Shaft maps (2026-12-27)**: a shaft narrower than a few froxels showed their grid and their noise. In
+  Temporal frames whose fog is local volumes alone, the light that the fog scatters to the camera from up to 2
+  directional lights and from all mirror images comes from maps instead (`light_shafts.slang`). Fog
+  everywhere has no bounds that a map could cover, so it keeps the froxels.
+  - `shaft_maps` traces a grid of rays along each light: 1024² across the volumes for the light itself, 256²
+    across the last mirror for an image. A texel holds how much light passes the plane of the map, how far it
+    goes, and the first glass on the way with its tint.
+  - `dn_compose` integrates along the view ray of each pixel, in steps of 0.15 m and at most 64 per light. No
+    ray and no random number of a froxel is left in a shaft.
+  - `fog_inject` keeps a second source volume without that light (`fog_soft`), which `fog_integrate` reads.
+    The first one still serves GI, reflections and multiple scattering, so shafts seen in a mirror come from
+    the froxels. The soft light takes the wide filter of young froxels at every age, and
+    `applyFroxelFog` reads the result with a cubic B-spline, as linear filtering shows the grid.
+  - While nothing in the scene moves (`kFrameDynamicLighting` is clear), the soft light blends at 0.02 instead
+    of 0.05.
+  - A froxel draws 8 samples of the lamps and the sky and traces one, in proportion to their light at its
+    point. With one draw a lamp that lit up left blobs around it for a second (block noise 5.4 → 1.2 levels).
+  - Showcase game, 4K at scale 0.6, RX 7900 XT: noise in a shaft 0.263 → 0.070 levels, on the wall behind it
+    0.188 → 0.060, both between seeds whose histories overlapped, so the true values are up to twice as
+    large. The maps and their integration cost 1.4 ms, most of it in `dn_compose`.
 - **First frame after a reset (2026-12-23)**: `cache_update` takes the in-scattering of its training
   segments from the previous frame's volume. After a cut there was none, so the first cells were
   trained in dark fog: raw GI had 75 % of its settled energy at frame 1, and the histories carried
@@ -1602,7 +1633,14 @@ from cancelling two rounded values.
        - the instance id matches;
        - `history_reset` is clear.
      - Weights are renormalized over the valid taps.
-     - Slow history is capped at 32. The fast history (the antilag reference) averages 6 frames,
+     - Slow history is capped at 128, and shorter where the light changes (2026-12-27; 32 before, and 6 wherever
+       a ray met something that moves). One texel per 8×8 pixels (`dn_change`) averages over 12 frames the
+       difference between the samples and the histories they join. `steadyLength` reads the 3×3 texels
+       around a pixel, takes off 2.5 standard deviations as noise, and picks the length at which the history
+       lags by at most 2 % of the light. While the sun turned, frame-to-frame noise in a corner fell from
+       0.100 to 0.035 levels, and the error against the reference went from 1.39 to 1.47. At 1.5
+       deviations over 6 frames the noise itself cut histories and left blotches. `dn_temporal` +0.17 ms.
+     - The fast history (the antilag reference) averages 6 frames,
        3 on dynamic pixels (M4: a 4-frame raw-sample average, `0.75⁸ = 0.10`, left no margin for
        the D-b 10 %-in-8-frames criterion).
    - **Specular**:
@@ -1711,8 +1749,8 @@ from cancelling two rounded values.
          0.170 → 0.119 of the lit floor). One frame gives 0.099 but noisier lamp light.
        - *Specular* in a mirror (`r < 0.035`) averages the reference over 3 frames, keeps only the
          spatial term of the box and spares a history by `1 / (1 + 2 · length)`.
-       - *Diffuse* light, and the specular light of rougher surfaces (2026-12-26, #317), only
-         shorten their history to 6 frames. GI rays that meet the instance mark much of a room, and
+       - The specular light of rougher surfaces (2026-12-26, #317) only shortens its history to 6 frames.
+         *Diffuse* light did the same until 2026-12-27 and now measures the change (`steadyLength`, above). GI rays that meet the instance mark much of a room, and
          clamping those pixels cost them 3.4 % of their diffuse energy. 4 and 3 frames follow the
          light better still, but flicker (8×8 blocks: 0.024 levels at 8 frames, 0.028 at 6, 0.036 at
          4, 0.046 at 3). A floor seen flat before a mirror gets part of its gloss from rare rays that
@@ -1796,6 +1834,11 @@ from cancelling two rounded values.
        direct light the smaller one, so that a noisy penumbra cannot wash out the umbra (glass
        umbra with the larger: 1.122). The test must be symmetric: a centre-only scale lets a
        low-variance dark pixel depress a noisy neighbour without accepting light in return.
+     - for diffuse light the scale is at least `min(64σ, 0.25 · light)` (2026-12-27): the narrow range kept
+       outliers of rays that found a sunlit patch apart, as blotches that stood on a wall for seconds, and
+       left a dark line along creases. With independent seeds the noise of such a wall fell from 0.29 to
+       0.12 levels, the change of the tile threshold above included. The edge of a shadow in the light
+       differs by more than a quarter.
    - **Energy**: the weight the luminance test rejects goes to the centre, `out = (Σ w·r·tap +
      (w₀ + Σ w·(1 − r)) · centre) / (w₀ + Σ w)`, `w` the kernel times the geometric weights and
      `r` the luminance weight. Normalizing by `Σ w·r` instead loses part of every bright outlier:
@@ -2075,6 +2118,8 @@ How the jittered and unjittered matrices are used:
      would show the internal grid. Without it, the clip box of a pixel near the edge holds both sides
      and keeps the old edge until the edge has left the box: shadows of moving objects lagged, and
      their edges had steps of 3×3 internal pixels (D-d moving shadow edge RMS 0.24 → 0.15 → 0.12).
+     `moved` is also 0 where the 3×3 samples do not lie on one plane (2026-12-27, `onePlane`): an edge of the
+     geometry passed for a shadow edge and dropped the history that hid the noise of a lamp beside it.
      `moved` is 0 where the age of dynamic direct light (`dn_dynamic`, §6.2) is 0. A still line thinner
      than an internal pixel looks the same to the test: some jitter phases miss it, the clip drops it from
      the history, and the next phase that hits it came back at α = 0.8, a flash once per jitter sequence
@@ -3047,6 +3092,11 @@ or fails with `Unsupported`. Offscreen scRGB targets read back as RGBA16F (two w
 **DRT output space**: `hudless` is always in the encoding's space:
 - Rec.2020 linear for HDR10 and scRGB;
 - Rec.709 for SDR.
+
+**Dither** (2026-12-27): `encode` adds at most half a step of interleaved gradient noise to 8-bit sRGB and to
+10-bit PQ, fixed on the screen and shifted per channel. Without it, dark gradients had tinted contours, as
+each channel steps elsewhere. Values that are exact in the encoding, like those of the UI, do not change, and
+scRGB has no dither.
 
 The ACES 2.0 output transform clamps in its limiting primaries. A new
 `AcesParams.limitToEncoding` matrix (for example P3-D65 → Rec.2020) then converts into the

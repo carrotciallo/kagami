@@ -35,6 +35,7 @@ kagami_add_slang_spirv(kagami_shaders
         reference_pt.slang
         sky.slang
         froxel_fog.slang
+        light_shafts.slang
         bloom.slang
         dof.slang
         motion_blur.slang
