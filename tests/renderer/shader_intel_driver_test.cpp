@@ -19,18 +19,23 @@ enum Op : Word {
     TypePointer = 32,
     Constant = 43,
     ConstantNull = 46,
+    Variable = 59,
+    Load = 61,
+    Store = 62,
     AccessChain = 65,
     InBoundsAccessChain = 66,
     PtrAccessChain = 67,
     InBoundsPtrAccessChain = 70,
+    CopyObject = 83,
     TypeAccelerationStructure = 5341,
 };
 
 constexpr Word kPushConstant = 9;
+constexpr Word kPhysicalStorageBuffer = 5349;
 constexpr Word kMeshNv = 5268;
 constexpr Word kMeshExt = 5365;
 
-enum class Pattern { mixedMesh, accelerationArray, dynamicPushArray };
+enum class Pattern { mixedMesh, accelerationArray, dynamicPushArray, chainedPhysicalStore };
 
 const char* description(Pattern pattern) {
     switch (pattern) {
@@ -40,6 +45,8 @@ const char* description(Pattern pattern) {
         return "array of acceleration structures";
     case Pattern::dynamicPushArray:
         return "dynamic index into a push-constant array";
+    case Pattern::chainedPhysicalStore:
+        return "store through chained physical-buffer pointer arithmetic";
     }
     return "";
 }
@@ -59,6 +66,10 @@ Findings inspect(const std::vector<Word>& words) {
     std::unordered_map<Word, Word> pushValues;
     std::unordered_map<Word, Word> constants;
     std::unordered_set<Word> accelerationTypes;
+    std::unordered_set<Word> physicalPointers;
+    std::unordered_set<Word> offsetPointers;
+    std::unordered_set<Word> chainedPointers;
+    bool chainedStore = false;
     for (std::size_t i = 5; i < words.size();) {
         const std::size_t count = words[i] >> 16U;
         const Word op = words[i] & 0xFFFFU;
@@ -92,6 +103,8 @@ Findings inspect(const std::vector<Word>& words) {
             REQUIRE(args.size() >= 3);
             if (args[1] == kPushConstant) {
                 pushPointers.emplace(args[0], args[2]);
+            } else if (args[1] == kPhysicalStorageBuffer) {
+                physicalPointers.insert(args[0]);
             }
             break;
         case Constant:
@@ -104,12 +117,21 @@ Findings inspect(const std::vector<Word>& words) {
         case PtrAccessChain:
         case InBoundsPtrAccessChain: {
             REQUIRE(args.size() >= 3);
+            const bool ptrChain = op == PtrAccessChain || op == InBoundsPtrAccessChain;
+            REQUIRE(args.size() >= (ptrChain ? 4U : 3U));
+            if (physicalPointers.contains(args[0])) {
+                if (chainedPointers.contains(args[2]) ||
+                    (ptrChain && offsetPointers.contains(args[2]))) {
+                    chainedPointers.insert(args[1]);
+                }
+                if (ptrChain || offsetPointers.contains(args[2])) {
+                    offsetPointers.insert(args[1]);
+                }
+            }
             const auto pointer = pushPointers.find(args[0]);
             if (pointer == pushPointers.end()) {
                 break;
             }
-            const bool ptrChain = op == PtrAccessChain || op == InBoundsPtrAccessChain;
-            REQUIRE(args.size() >= (ptrChain ? 4U : 3U));
             // The result pointer describes the final pointee. The base's pointer type
             // supplies the aggregate traversed by this instruction.
             const auto base = pushValues.find(args[2]);
@@ -137,7 +159,20 @@ Findings inspect(const std::vector<Word>& words) {
             pushValues.emplace(args[1], pointer->second);
             break;
         }
-        case 59: { // OpVariable
+        case CopyObject:
+            REQUIRE(args.size() >= 3);
+            if (offsetPointers.contains(args[2])) {
+                offsetPointers.insert(args[1]);
+            }
+            if (chainedPointers.contains(args[2])) {
+                chainedPointers.insert(args[1]);
+            }
+            break;
+        case Store:
+            REQUIRE(args.size() >= 2);
+            chainedStore |= chainedPointers.contains(args[0]);
+            break;
+        case Variable: {
             REQUIRE(args.size() >= 3);
             if (const auto pointer = pushPointers.find(args[0]); pointer != pushPointers.end()) {
                 pushValues.emplace(args[1], pointer->second);
@@ -147,6 +182,9 @@ Findings inspect(const std::vector<Word>& words) {
         default:
             break;
         }
+    }
+    if (chainedStore) {
+        result.patterns.push_back(Pattern::chainedPhysicalStore);
     }
     if (mesh && otherStage) {
         result.patterns.push_back(Pattern::mixedMesh);
@@ -171,7 +209,7 @@ std::vector<Word> module(std::initializer_list<std::initializer_list<Word>> inst
 
 } // namespace
 
-TEST_CASE("Intel Windows SPIR-V guard rejects the three known patterns") {
+TEST_CASE("Intel Windows SPIR-V guard rejects the three original patterns") {
     CHECK(inspect(module({{EntryPoint, kMeshExt, 1, 0}, {EntryPoint, 5, 2, 0}})).patterns ==
           std::vector{Pattern::mixedMesh});
     CHECK(inspect(module({{EntryPoint, kMeshExt, 1, 0}})).patterns.empty());
@@ -185,12 +223,31 @@ TEST_CASE("Intel Windows SPIR-V guard rejects the three known patterns") {
                                    {TypeStruct, 3, 2},
                                    {TypePointer, 4, kPushConstant, 3},
                                    {TypePointer, 5, kPushConstant, 1},
-                                   {59, 4, 6, kPushConstant},
+                                   {Variable, 4, 6, kPushConstant},
                                    {AccessChain, 5, 7, 6, 8, element}});
         const auto expected =
             element == 8 ? std::vector<Pattern>{} : std::vector{Pattern::dynamicPushArray};
         CHECK(inspect(words).patterns == expected);
     }
+}
+
+TEST_CASE("Intel Windows SPIR-V guard distinguishes chained physical loads from stores") {
+    const auto words = [](bool store, Word storeTarget) {
+        auto instructions = module({{TypePointer, 1, kPhysicalStorageBuffer, 2},
+                                    {PtrAccessChain, 1, 4, 3, 20},
+                                    {InBoundsPtrAccessChain, 1, 5, 4, 21},
+                                    {AccessChain, 1, 6, 5, 22},
+                                    {CopyObject, 1, 7, 6}});
+        if (store) {
+            instructions.insert(instructions.end(), {(3U << 16U) | Store, storeTarget, 23});
+        } else {
+            instructions.insert(instructions.end(), {(4U << 16U) | Load, 2, 8, 7});
+        }
+        return instructions;
+    };
+    CHECK(inspect(words(true, 7)).patterns == std::vector{Pattern::chainedPhysicalStore});
+    CHECK(inspect(words(true, 4)).patterns.empty());
+    CHECK(inspect(words(false, 0)).patterns.empty());
 }
 
 TEST_CASE("Compiled renderer SPIR-V avoids Intel Windows driver failures from #231") {
@@ -206,8 +263,8 @@ TEST_CASE("Compiled renderer SPIR-V avoids Intel Windows driver failures from #2
             entries += " " + name;
         }
         for (const Pattern pattern : result.patterns) {
-            FAIL_CHECK(entry.path().filename().string()
-                       << " entry points:" << entries << ": " << description(pattern) << " (#231)");
+            FAIL_CHECK((entry.path().filename().string() + " entry points:" + entries + ": " +
+                        description(pattern) + " (#231)"));
         }
     }
     CHECK(modules > 0);
