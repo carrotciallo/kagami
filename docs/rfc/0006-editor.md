@@ -221,9 +221,9 @@ a trial of their own; what `render_2d` gained stays useful for games.
 
 ### 5.3 Dear ImGui leaves
 
-Its only user is the debug panel of Mirror-0 (F3). ED0b rebuilds that panel with the components and then removes, in
+**Done on 2026-12-27.** Its only user was the debug panel of Mirror-0 (F3). ED0b rebuilt that panel with the components and removed, in
 one change: `engine/render_2d/src/debug_overlay/`, `debug_overlay.hpp`, `shaders/` for its triangles, its test, the pin, its
-license notice, and the mentions in README, Charter §14.4, `ui.md` §7 and `shipping.md`. Until then it stays as it is.
+license notice, and the mentions in README, Charter §14.4, `ui.md` §7 and `shipping.md`.
 
 - The panel stays out of release builds behind the same option, `KAGAMI_DEBUG_OVERLAY`. Gate G-strip searches for a marker
   string of the panel and of the editor in place of `imgui`, and a test shows that it finds them.
@@ -290,7 +290,7 @@ The work view comes with ED0c and ED1, the full view with ED2, because its tray 
 
 ## 8. Dependencies
 
-None are added, and Dear ImGui goes (§5.3). A monospaced font under OFL-1.1 (§6) and icons need a source with a license that
+None are added, and Dear ImGui is gone (§5.3). A monospaced font under OFL-1.1 (§6) and icons need a source with a license that
 AGENTS.md §3.4 allows, or are drawn for the editor. The gizmos are
 written in the editor: they need `double` positions and orthographic views, and must draw in the HDR composite.
 The animation graph view is our own as well (ED6).

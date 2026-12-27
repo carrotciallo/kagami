@@ -14,7 +14,7 @@ add_test(NAME repo.asset_licenses
     COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiAssetLicenses.cmake")
 
-# G-strip (docs/ui.md §8): release builds contain no Dear ImGui.
+# G-strip (docs/ui.md §8): release builds contain no debug panel.
 set(_strip_script "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckStrip.cmake")
 if(NOT KAGAMI_DEBUG_OVERLAY)
     add_test(NAME repo.strip
@@ -33,8 +33,9 @@ endfunction()
 kagami_test_strip_detects(mcp kagami_mirror0 "the MCP server")
 kagami_test_strip_detects(paths kagami_mirror0 "build paths")
 if(KAGAMI_DEBUG_OVERLAY)
-    kagami_test_strip_detects(imgui kagami_mirror0 "Dear ImGui")
+    kagami_test_strip_detects(debug_panel kagami_mirror0 "the debug panel")
 endif()
+kagami_test_strip_detects(editor kagami_mirror0 "the editor")
 if(KAGAMI_ENABLE_TRACY)
     kagami_test_strip_detects(tracy kagami_mirror0 "Tracy")
 endif()

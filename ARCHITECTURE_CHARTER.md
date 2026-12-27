@@ -306,7 +306,6 @@ flowchart TD
 
 ### 14.4 UI
 - Game UI, developer debug overlays and the editor share one retained, data-driven layer over `render_2d`. No second GUI library is added. Debug overlays and the editor are stripped from shipping Release builds.
-- Dear ImGui remains only for the existing debug overlay, under the same stripping rule, until Phase 12 (ED0b) replaces that overlay and removes it.
 
 ---
 

@@ -189,10 +189,6 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
         ${_kagami_reference_cache_definitions}
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}")
-    if(KAGAMI_DEBUG_OVERLAY)
-        target_sources(kagami_renderer_gpu_tests PRIVATE renderer/renderer_debug_overlay_test.cpp)
-        target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami_debug_overlay)
-    endif()
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
         "${CMAKE_CURRENT_SOURCE_DIR}/runtime" "${PROJECT_SOURCE_DIR}/engine/renderer/src")
@@ -361,6 +357,11 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
         KAGAMI_UI_GALLERY_DOCUMENT="${CMAKE_CURRENT_SOURCE_DIR}/data/ui_gallery.ui.json"
         KAGAMI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/goldens")
+    if(KAGAMI_DEBUG_OVERLAY)
+        target_sources(kagami_agent_mcp_gpu_tests PRIVATE apps/debug_panel_gpu_test.cpp
+            ../apps/mirror0/debug_panel.cpp)
+        target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
+    endif()
     kagami_configure_target(kagami_agent_mcp_gpu_tests)
     target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"

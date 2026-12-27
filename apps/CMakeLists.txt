@@ -27,15 +27,14 @@ target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_DEBUG_OVERLAY=$<BOOL:${KAGAMI_DEBUG_OVERLAY}>)
 if(NOT KAGAMI_SHIPPING)
     target_sources(kagami_mirror0 PRIVATE editor/trial.cpp editor/trial_panels.cpp
-        editor/overlay.cpp)
+        editor/overlay.cpp common/ui_overlay.cpp)
     target_link_libraries(kagami_mirror0 PRIVATE kagami_widgets)
     target_include_directories(kagami_mirror0 PRIVATE editor)
     target_compile_definitions(kagami_mirror0 PRIVATE KAGAMI_EDITOR_TRIAL=1
-        KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
 endif()
 if(KAGAMI_DEBUG_OVERLAY)
     target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp)
-    target_link_libraries(kagami_mirror0 PRIVATE kagami_debug_overlay)
 endif()
 kagami_configure_target(kagami_mirror0)
 add_dependencies(kagami_mirror0 kagami_shaders)
