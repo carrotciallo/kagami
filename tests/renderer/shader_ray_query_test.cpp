@@ -5,14 +5,14 @@
 // opaque gi_trace LDS and occupancy: 10 objects instead of 6, 20 KiB LDS and 3 subgroups per SIMD
 // instead of 5 (docs/rendering.md §3.1). Raise a bound only with a measurement.
 
+#include "../support/spirv_words.hpp"
+
 #include <doctest/doctest.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,7 +20,8 @@
 
 namespace {
 
-constexpr std::uint32_t kMagic = 0x07230203U;
+using kagami::test::spirv::literalString;
+using kagami::test::spirv::readWords;
 constexpr std::uint16_t kOpEntryPoint = 15;
 constexpr std::uint16_t kOpTypePointer = 32;
 constexpr std::uint16_t kOpFunction = 54;
@@ -39,36 +40,6 @@ struct Module {
     std::unordered_map<std::string, std::uint32_t> entryPoints;
     std::unordered_map<std::uint32_t, Function> functions;
 };
-
-std::vector<std::uint32_t> readWords(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    REQUIRE_MESSAGE(file.good(), "missing " << path.string());
-    const auto bytes = static_cast<std::size_t>(std::filesystem::file_size(path));
-    REQUIRE(bytes % sizeof(std::uint32_t) == 0);
-    std::vector<char> raw(bytes);
-    file.read(raw.data(), static_cast<std::streamsize>(bytes));
-    REQUIRE(file.good());
-    std::vector<std::uint32_t> words(bytes / sizeof(std::uint32_t));
-    std::memcpy(words.data(), raw.data(), bytes);
-    REQUIRE(words.size() > 5);
-    REQUIRE(words[0] == kMagic);
-    return words;
-}
-
-std::string literalString(const std::vector<std::uint32_t>& words, std::size_t first,
-                          std::size_t end) {
-    std::string out;
-    for (std::size_t i = first; i < end; ++i) {
-        for (std::uint32_t shift = 0; shift < 32; shift += 8) {
-            const auto c = static_cast<char>((words[i] >> shift) & 0xFFU);
-            if (c == '\0') {
-                return out;
-            }
-            out.push_back(c);
-        }
-    }
-    return out;
-}
 
 Module parse(const std::filesystem::path& path) {
     const std::vector<std::uint32_t> words = readWords(path);

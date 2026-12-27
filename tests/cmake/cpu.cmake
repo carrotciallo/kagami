@@ -217,7 +217,8 @@ kagami_configure_target(kagami_ldr_flip_tests)
 add_test(NAME renderer.ldr_flip COMMAND kagami_ldr_flip_tests)
 
 # CPU check on the compiled lighting kernels (no GPU): ray query objects per opaque entry point.
-add_executable(kagami_shader_ray_query_tests renderer/shader_ray_query_test.cpp)
+add_executable(kagami_shader_ray_query_tests renderer/shader_ray_query_test.cpp
+    renderer/shader_intel_driver_test.cpp)
 target_link_libraries(kagami_shader_ray_query_tests PRIVATE doctest::doctest_with_main)
 target_compile_definitions(kagami_shader_ray_query_tests PRIVATE KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")
 kagami_configure_target(kagami_shader_ray_query_tests)
