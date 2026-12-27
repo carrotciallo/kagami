@@ -7,7 +7,8 @@ namespace kagami::widgets::icons {
 
 using render_2d::UiIcon;
 extern const UiIcon kSearch;
-extern const UiIcon kOpen;   ///< Chevron down.
+extern const UiIcon kOpen; ///< Chevron down.
+extern const UiIcon kUp;
 extern const UiIcon kClosed; ///< Chevron right.
 extern const UiIcon kCheck;
 extern const UiIcon kClose;

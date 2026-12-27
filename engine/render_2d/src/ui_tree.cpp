@@ -161,8 +161,10 @@ bool UiTree::setStyle(UiNodeId id, const UiStyle& style) {
     if (node == nullptr) {
         return false;
     }
-    node->desc.style = style;
-    impl_->dirty(id);
+    if (node->desc.style != style) {
+        node->desc.style = style;
+        impl_->dirty(id);
+    }
     return true;
 }
 
@@ -228,6 +230,15 @@ bool UiTree::setIcon(UiNodeId id, UiIcon icon) {
     return true;
 }
 
+bool UiTree::setPlots(UiNodeId id, std::vector<UiPlot> plots) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.plots = std::move(plots);
+    return true;
+}
+
 void UiTree::setFallback(std::span<const FontId> fallback) {
     impl_->fallback.assign(fallback.begin(), fallback.end());
     for (const UiNodeId id : nodes()) {
@@ -284,16 +295,6 @@ bool UiTree::setEnabled(UiNodeId id, bool enabled) {
     if (std::exchange(node->desc.enabled, enabled) && !enabled) {
         impl_->letGo(id);
     }
-    return true;
-}
-
-bool UiTree::setScroll(UiNodeId id, float logicalOffset) {
-    auto* node = impl_->nodes.get(id);
-    if (node == nullptr || (node->desc.kind != UiKind::Scroll && node->desc.kind != UiKind::List)) {
-        return false;
-    }
-    node->scroll = std::max(0.0F, logicalOffset);
-    impl_->dirty(id);
     return true;
 }
 

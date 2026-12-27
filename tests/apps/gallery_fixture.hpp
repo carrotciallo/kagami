@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gallery.hpp"
+#include "gallery_data.hpp"
 #include "kit.hpp"
 
 #include <kagami/platform/system.hpp>
@@ -18,32 +19,40 @@ namespace p = platform;
 namespace ui = render_2d;
 namespace w = widgets;
 
-/// The gallery page in a window of its own, driven as an application does.
-struct GalleryFixture {
+/// A page of components in a window of its own, driven as an application does.
+struct PageFixture {
     p::ResizeEvent viewport{800, 700, 1.0};
     ui::UiTree tree;
     ui::UiNodeId root = w::Kit(tree).add({}, {.id = "root", .paint = {.fill = w::theme::kPanel}});
     w::Hints hints{tree};
     w::Toasts toasts{tree};
-    w::Gallery gallery{tree, root, hints, toasts};
     std::vector<ui::UiEvent> events; ///< Of the last frame.
 
-    GalleryFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
-        : tree(fonts, chain, w::Gallery::kNodes) {
+    PageFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain,
+                std::uint32_t nodes)
+        : tree(fonts, chain, nodes) {
         tree.setPointerFocusRing(false); // As in the editor.
-        frame();
     }
+    virtual ~PageFixture() = default;
+    PageFixture(const PageFixture&) = delete;
+    PageFixture& operator=(const PageFixture&) = delete;
+    PageFixture(PageFixture&&) = delete;
+    PageFixture& operator=(PageFixture&&) = delete;
+    virtual void handle(const ui::UiEvent& event) = 0;
+    /// True if the page changed by itself.
+    virtual bool update(float seconds) = 0;
+
     /// True if the components changed by themselves.
     bool frame(float seconds = 0.0F) {
         events = tree.takeEvents();
         for (const auto& event : events) {
-            gallery.handle(event);
+            handle(event);
         }
         const bool toast = toasts.update(seconds);
         const bool hint = hints.update(seconds);
-        const bool menu = gallery.update(seconds);
+        const bool page = update(seconds);
         tree.layout(viewport);
-        return toast || hint || menu;
+        return toast || hint || page;
     }
     [[nodiscard]] ui::UiRect rect(std::string_view id) const {
         const auto found = tree.rect(tree.find(id));
@@ -58,6 +67,17 @@ struct GalleryFixture {
         tree.route(p::MouseButtonEvent{which, down});
         frame();
     }
+    /// Presses at `id` and lets go `x` and `y` logical pixels further.
+    void drag(std::string_view id, double x, double y) {
+        const ui::UiRect at = rect(id);
+        const double fromX = at.x + (at.width / 2.0);
+        const double fromY = at.y + (at.height / 2.0);
+        tree.route(p::MouseMoveEvent{fromX, fromY});
+        button(true);
+        tree.route(p::MouseMoveEvent{fromX + (x * viewport.scale), fromY + (y * viewport.scale)});
+        frame();
+        button(false);
+    }
     void click(std::string_view id, p::MouseButton which = p::MouseButton::Left) {
         over(id);
         button(true, which);
@@ -67,6 +87,7 @@ struct GalleryFixture {
         tree.route(p::KeyEvent{.key = key, .pressed = true});
         frame();
     }
+    void hold(p::KeyCode key, bool down) { tree.route(p::KeyEvent{.key = key, .pressed = down}); }
     void type(const char* text) {
         tree.route(p::TextInputEvent{p::Commit{text}});
         frame();
@@ -78,6 +99,29 @@ struct GalleryFixture {
         return *desc;
     }
     [[nodiscard]] bool checked(std::string_view id) const { return !node(id).icon.empty(); }
+};
+
+struct GalleryFixture : PageFixture {
+    w::Gallery gallery{tree, root, hints, toasts};
+
+    GalleryFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
+        : PageFixture(fonts, chain, w::Gallery::kNodes) {
+        frame();
+    }
+    void handle(const ui::UiEvent& event) override { gallery.handle(event); }
+    bool update(float seconds) override { return gallery.update(seconds); }
+};
+
+struct DataFixture : PageFixture {
+    w::DataGallery gallery{tree, root, toasts};
+
+    DataFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
+        : PageFixture(fonts, chain, w::DataGallery::kNodes) {
+        frame();
+        frame(); // The lists know their size now.
+    }
+    void handle(const ui::UiEvent& event) override { gallery.handle(event); }
+    bool update(float /*seconds*/) override { return gallery.update(); }
 };
 
 } // namespace kagami::test

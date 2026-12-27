@@ -151,12 +151,16 @@ bool UiTree::Impl::activate(UiNodeId id) {
     case UiKind::TextField:
         emit(UiEventKind::Submit, *node, node->desc.text);
         return true;
+    case UiKind::List:
+    case UiKind::Scroll:
+        if (node->desc.keys) {
+            emit(UiEventKind::Activate, *node);
+        }
+        return node->desc.keys;
     case UiKind::Box:
     case UiKind::Text:
     case UiKind::Image:
     case UiKind::Slider:
-    case UiKind::List:
-    case UiKind::Scroll:
         return false;
     }
     std::unreachable();
@@ -171,6 +175,23 @@ void UiTree::Impl::slide(UiNodeRecord& node) {
             emit(UiEventKind::ValueChanged, node, value);
         }
     }
+}
+
+void UiTree::Impl::point(const UiNodeRecord& node) {
+    const UiRect& box = node.pixels;
+    if (box.width > 0.0F && box.height > 0.0F) {
+        emit(UiEventKind::Point, node,
+             UiPoint{std::clamp((mouseX - box.x) / box.width, 0.0F, 1.0F),
+                     std::clamp((mouseY - box.y) / box.height, 0.0F, 1.0F)});
+    }
+}
+
+std::optional<UiPoint> UiTree::pointerIn(UiNodeId id) const {
+    const auto box = rect(id);
+    if (!box) {
+        return std::nullopt;
+    }
+    return UiPoint{(impl_->mouseX - box->x) / box->width, (impl_->mouseY - box->y) / box->height};
 }
 
 void UiTree::Impl::drag(const UiNodeRecord& node) {
@@ -240,17 +261,21 @@ void UiTree::Impl::press(UiNodeId under, std::uint8_t count) {
     const auto id = interactive(under);
     auto* node = nodes.get(id);
     if (node == nullptr) {
-        setFocus({});
+        const UiNodeId holder = focusHolder(under); // Beside its rows.
+        setFocus(canFocus(holder) ? holder : UiNodeId{});
+        ring = pointerRing;
         return;
     }
     capture = id;
     clicks = count;
     dragX = mouseX;
     dragY = mouseY;
-    setFocus(id);
+    setFocus(focusHolder(id));
     ring = pointerRing;
     if (node->desc.kind == UiKind::Slider) {
         slide(*node);
+    } else if (node->desc.area) {
+        point(*node);
     } else if (node->field && node->paragraph) {
         const Origin origin = textOrigin(*node);
         node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y,
@@ -316,6 +341,8 @@ bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
         scrollTo(*node);
     } else if (node->desc.kind == UiKind::Slider) {
         slide(*node);
+    } else if (node->desc.area) {
+        point(*node);
     } else if (node->desc.draggable) {
         drag(*node);
     } else if (!node->desc.carries.empty()) {
@@ -435,9 +462,23 @@ void UiTree::sync(platform::Window& window) {
     }
 }
 
+UiNodeId UiTree::Impl::focusHolder(UiNodeId id) const {
+    const auto* node = nodes.get(id);
+    if (node == nullptr || node->field || node->desc.kind == UiKind::Slider) {
+        return id;
+    }
+    for (UiNodeId at = id; node != nullptr; node = nodes.get(at)) {
+        if (node->desc.keys) {
+            return at;
+        }
+        at = node->parent;
+    }
+    return id;
+}
+
 bool UiTree::Impl::canFocus(UiNodeId id) const {
     const auto* node = nodes.get(id);
-    if (node == nullptr || !uiFocusable(node->desc.kind)) {
+    if (node == nullptr || (!uiFocusable(node->desc.kind) && !node->desc.keys)) {
         return false;
     }
     while (node != nullptr && node->desc.shown) {
@@ -447,6 +488,7 @@ bool UiTree::Impl::canFocus(UiNodeId id) const {
 }
 
 bool UiTree::focus(UiNodeId id) {
+    id = impl_->focusHolder(id);
     if (!impl_->canFocus(id)) {
         return false;
     }
@@ -482,7 +524,7 @@ Result<void> UiTree::activate(UiNodeId id) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("UI node '{}' is disabled", node->desc.id));
     }
-    impl_->setFocus(id);
+    impl_->setFocus(impl_->focusHolder(id));
     impl_->activate(id);
     return {};
 }

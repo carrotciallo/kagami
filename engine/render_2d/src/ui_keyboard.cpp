@@ -26,6 +26,21 @@ std::optional<UiNav> arrow(platform::KeyCode key) {
     return key == platform::KeyCode::Down ? std::optional(UiNav::Down) : std::nullopt;
 }
 
+std::optional<UiKey> listKey(platform::KeyCode key) {
+    using platform::KeyCode;
+    constexpr std::array kKeys{
+        std::pair{KeyCode::Left, UiKey::Left},     std::pair{KeyCode::Right, UiKey::Right},
+        std::pair{KeyCode::Up, UiKey::Up},         std::pair{KeyCode::Down, UiKey::Down},
+        std::pair{KeyCode::PageUp, UiKey::PageUp}, std::pair{KeyCode::PageDown, UiKey::PageDown},
+        std::pair{KeyCode::Home, UiKey::Home},     std::pair{KeyCode::End, UiKey::End}};
+    for (const auto& [code, value] : kKeys) {
+        if (code == key) {
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+
 /// The key by its label, which tests may leave out.
 platform::KeyCode labelled(const platform::KeyEvent& data) {
     return data.label != platform::KeyCode::Unknown ? data.label : data.key;
@@ -43,7 +58,8 @@ void UiTree::Impl::focusables(UiNodeId id, std::vector<UiNodeId>& candidates) co
             continue;
         }
         const auto visible = intersectUiRects(node->pixels, node->clip);
-        if (uiFocusable(node->desc.kind) && visible.width > 0.0F && visible.height > 0.0F) {
+        if ((uiFocusable(node->desc.kind) || node->desc.keys) && focusHolder(current) == current &&
+            visible.width > 0.0F && visible.height > 0.0F) {
             candidates.push_back(current);
         }
         pending.insert(pending.end(), node->laidOut.rbegin(), node->laidOut.rend());
@@ -75,6 +91,11 @@ bool UiTree::Impl::navigate(UiNav direction) {
     auto* from = nodes.get(focus);
     if (from == nullptr) {
         return tab(false);
+    }
+    if (from->desc.keys) { // Of a gamepad.
+        constexpr std::array kKeys{UiKey::Left, UiKey::Right, UiKey::Up, UiKey::Down};
+        emit(UiEventKind::Key, *from, kKeys[static_cast<std::size_t>(direction)]);
+        return true;
     }
     const bool horizontal = direction == UiNav::Left || direction == UiNav::Right;
     if (from->desc.kind == UiKind::Slider && horizontal) {
@@ -208,7 +229,14 @@ bool UiTree::Impl::nodeKey(UiNodeRecord& node, const platform::KeyEvent& data) {
     if (with.control || with.alt) {
         return false; // For a shortcut.
     }
-    if ((node.desc.kind == UiKind::Button || node.desc.kind == UiKind::Toggle) &&
+    if (const auto key = node.desc.keys ? listKey(data.key) : std::nullopt) {
+        if (data.pressed) {
+            ring = true;
+            emit(UiEventKind::Key, node, *key);
+        }
+        return true;
+    }
+    if ((node.desc.kind == UiKind::Button || node.desc.kind == UiKind::Toggle || node.desc.keys) &&
         (data.key == KeyCode::Enter || data.key == KeyCode::Space)) {
         return !data.pressed || activate(focus);
     }
@@ -225,7 +253,8 @@ bool UiTree::Impl::keyRepeat(const platform::KeyRepeatEvent& data) {
         data.key == KeyCode::Escape) {
         return false;
     }
-    return (node->field || node->desc.kind == UiKind::Slider) &&
+    const bool moves = node->desc.kind == UiKind::Slider || (node->desc.keys && listKey(data.key));
+    return (node->field || moves) &&
            nodeKey(*nodes.get(focus), {.key = data.key, .pressed = true, .label = data.label});
 }
 

@@ -133,10 +133,12 @@ UiQuad (48 B)
 | `sdf` | outline or shadow: edge offset in pixels (the A-channel true SDF) |
 | `shadow` | unused; `uv0` = corner radius and sigma of a Gaussian blur, the quad reaches three sigma past the shape |
 | `line` | width; `uv0` and `uv1` are the ends, which are round |
+| `gradient` | corner radius; `color` is the color at the top left, and `uv0` and `uv1.x` hold the other three as numbers `0xRRGGBB` |
 
-One quad has one color. A bordered rounded box is two quads (fill, then border), and outlined or
+One quad has one color, except a `gradient`, which mixes its four as encoded values, as color pickers
+expect. A bordered rounded box is two quads (fill, then border), and outlined or
 shadowed text is drawn as its `sdf` quads first, then its `msdf` quads, so no quad needs a second
-color. Gradients are not a primitive; they come from images. `setGroup()` moves and fades the quads added after it,
+color. `setGroup()` moves and fades the quads added after it,
 each on its own, so overlapping quads of a fading group show through each other.
 
 Quads are drawn in submission order (painter's algorithm), so there is no depth. Clip rectangles
@@ -361,6 +363,10 @@ whole pixels happens after scaling, so 1 px borders stay sharp.
 A node that is not `shown` takes no space and no input and draws nothing. The root is always shown. A node that
 is not `enabled` keeps its place, but it and everything in it are dim and take neither focus nor input.
 
+**Long lists**: a `list` lays out the rows in view only. With `setRowCount()` it needs nodes for no others
+either: `rowsInView()` tells which rows to have, `setRows()` says which child stands in which row, and
+`revealRow()` scrolls to one. `setOrder()` puts the children of any node into another order without new nodes.
+
 **Bindings** refresh every frame: `text` of a string or a number, `value` of a toggle or
 slider, and `shown`, which hides the node while the value is 0. Their `source` is a component field
 (`ecs`), a slot of a `ScriptState` (`luau`) or the application itself (`app`), which is for what is no part of
@@ -370,6 +376,7 @@ the world, such as settings.
 
 - **Pointer**: hit test in reverse paint order; hover, press and release with capture. A `draggable` button reports
   its drags to the side once the pointer has moved 3 logical pixels, and then no click.
+  An `area` button reports the point of the pointer in it from the press on, for example for a color.
   Buttons report double clicks after both clicks. A right click goes to the nearest node with
   `contextMenu`.
 - **Drag and drop**: a button `carries` a kind of thing, and a node `accepts` one. The button reports
@@ -394,6 +401,8 @@ the world, such as settings.
   cut and paste; a password is never copied, and line ends become spaces. Ctrl+Z undoes, Ctrl+Y or
   Ctrl+Shift+Z redoes, up to 100 steps; typing without a move of the caret is one step. A double click selects
   a word, a third click all.
+- **Lists with `keys`**: a `list` or `scroll` node can hold the focus for the buttons and toggles in it. It reports the arrow
+  keys, Page Up and Down, Home and End as `Key`, and Enter or Space as `Activate`; Tab passes its rows.
 - **Shortcuts**: `addShortcut()` names a key by its label, with exactly its modifiers; AltGr is none, since it types.
   A focused text field edits and types first, and open menus and dialogs hold shortcuts back.
 - **Window**: once a frame `UiTree::sync()` hands the window the text input state (§5.1), copied text, the wish to paste
@@ -429,6 +438,8 @@ rectangle draw nothing; lists only visit visible rows.
   (`setPointerFocusRing(false)`); a text field then shows its focus by its border.
 - **Shadows and icons**: a node may cast a blurred shadow. Icons are lines, frames and boxes on a 16-unit grid in
   the text color of their node (`UiIcon`), so they need no asset and are sharp at any scale.
+- **Gradients and plots**: `UiPaint::gradient` gives a node four corner colors in place of its fill. `setPlots()` draws
+  lines through a row of values over the fill, with gaps where a value is NaN.
 - **Transitions**: with a `transition`, hover, press, a toggle and the appearance of a node take that many seconds.
   The owner calls `advance()` before it draws; false means that the last quads are still right, so an idle
   UI records none. Without that call nothing fades.
@@ -467,7 +478,7 @@ Run `kagami_mirror0 --editor-trial` in a non-shipping build. The trial in `apps/
 window, input events and linear-light overlay path with Mirror-0. It pauses simulation and replaces
 the F3 panel. Offscreen rendering, MCP and sequence playback are unavailable during the trial.
 The interface is Chinese when the locale is. Its components come from `apps/common/widgets/` (RFC 0006 §5.1), and
-*View > Component gallery* shows them all.
+*View > Component gallery* and *View > Data components* show them all.
 
 - **Work view and full view**: F4 changes between docked panels and floating ones over the whole scene.
 - **Outliner**: rows by kind, a filter by name.

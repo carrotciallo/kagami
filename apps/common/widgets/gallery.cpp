@@ -132,13 +132,7 @@ void Gallery::addFields() {
     const auto sliders = addRow("gallery-sliders", "Slider");
     for (const bool enabled : {true, false}) {
         const std::string id = enabled ? "gallery-slider" : "gallery-slider-dim";
-        tree_->setEnabled(
-            kit.add(cell(sliders, id), {.kind = ui::UiKind::Slider,
-                                        .id = id,
-                                        .height = 14,
-                                        .paint = {.fill = theme::kThumb, .accent = theme::kAccent},
-                                        .value = 0.4F}),
-            enabled);
+        tree_->setEnabled(kit.slider(cell(sliders, id), id, 0.4F), enabled);
     }
 }
 

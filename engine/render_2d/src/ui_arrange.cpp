@@ -164,7 +164,7 @@ void UiTree::Impl::arrange(Placement entry, std::vector<Placement>& pending) {
         node.shapedScale = 0.0;
     }
     node.contentHeight = entry.logical.height;
-    if (node.children.empty()) {
+    if (node.children.empty() && !node.rows) {
         return;
     }
     if (kind == UiKind::List) {
@@ -173,30 +173,6 @@ void UiTree::Impl::arrange(Placement entry, std::vector<Placement>& pending) {
         const auto clip =
             kind == UiKind::Scroll ? intersectUiRects(node.clip, node.pixels) : node.clip;
         placeFlow(node, clip, pending);
-    }
-}
-
-void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
-                             std::vector<Placement>& pending) const {
-    const auto logical = node.logical;
-    const float rowHeight = std::max(1.0F, node.desc.rowHeight);
-    const float inset = node.desc.style.padding;
-    const float insetX = uiInsetX(node.desc.style);
-    const float viewportHeight = std::max(0.0F, logical.height - (inset * 2.0F));
-    node.contentHeight = (static_cast<float>(node.children.size()) * rowHeight) + (inset * 2.0F);
-    node.scroll = std::min(node.scroll, std::max(0.0F, node.contentHeight - logical.height));
-    const auto visible =
-        visibleUiRows(node.children.size(), rowHeight, node.scroll, viewportHeight);
-    for (std::size_t i = visible.begin; i < visible.end; ++i) {
-        const auto child = node.children[i];
-        if (!nodes.get(child)->desc.shown) {
-            continue; // Its row stays empty.
-        }
-        const float rowTop = static_cast<float>(i) * rowHeight;
-        const UiRect box{logical.x + insetX, logical.y + inset + rowTop - node.scroll,
-                         std::max(0.0F, logical.width - (insetX * 2.0F)), rowHeight};
-        node.laidOut.push_back(child);
-        pending.push_back(Placement{child, box, childClip});
     }
 }
 

@@ -148,6 +148,17 @@ UiNodeId Kit::toggle(UiNodeId parent, std::string id, bool on) {
                         .transition = theme::kFade});
 }
 
+UiNodeId Kit::slider(UiNodeId parent, std::string id, float value) {
+    return add(parent, {.kind = UiKind::Slider,
+                        .id = std::move(id),
+                        .style = {.grow = 1},
+                        .width = 1,
+                        .height = 14,
+                        .paint = {.fill = theme::kThumb, .accent = theme::kAccent},
+                        .value = value,
+                        .transition = theme::kFade});
+}
+
 UiNodeId Kit::field(UiNodeId parent, std::string id, std::string text, std::string placeholder) {
     return add(parent, {.kind = UiKind::TextField,
                         .id = std::move(id),

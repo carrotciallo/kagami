@@ -5,9 +5,13 @@
 #include "kit.hpp"
 #include "parse_number.hpp"
 
+#include <kagami/core/assert.hpp>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <tuple>
 #include <utility>
 
 namespace kagami::widgets {
@@ -66,10 +70,13 @@ void NumberField::show() {
 }
 
 void NumberField::set(double value) {
-    cancel();
-    dragged_.reset();
+    const std::string before = format();
     value_ = value;
-    show();
+    if (format() != before) {
+        cancel();
+        dragged_.reset();
+        show();
+    }
 }
 
 bool NumberField::change(double value) {
@@ -144,9 +151,53 @@ bool NumberField::handle(const ui::UiEvent& event) {
     case ui::UiEventKind::Drop:
     case ui::UiEventKind::Closed:
     case ui::UiEventKind::Shortcut:
+    case ui::UiEventKind::Point:
+    case ui::UiEventKind::Key:
         return false;
     }
     std::unreachable();
+}
+
+VectorField::VectorField(ui::UiTree& tree, UiNodeId parent, const NumberField::Desc& each,
+                         std::size_t count, bool axes) {
+    constexpr std::array kAxes{
+        std::tuple{"-x", "X", theme::kAxisX}, std::tuple{"-y", "Y", theme::kAxisY},
+        std::tuple{"-z", "Z", theme::kAxisZ}, std::tuple{"-w", "W", theme::kSecondary}};
+    KAGAMI_ASSERT(count > 0 && count <= kAxes.size(), "a vector field has one to four numbers");
+    for (std::size_t i = 0; i < count; ++i) {
+        NumberField::Desc desc = each;
+        if (count > 1) {
+            const auto& [suffix, label, color] = kAxes[i];
+            desc.id += suffix;
+            desc.label = axes ? label : "";
+            desc.labelColor = color;
+        }
+        fields_.emplace_back(tree, parent, std::move(desc));
+    }
+}
+
+std::vector<double> VectorField::values() const {
+    std::vector<double> values;
+    values.reserve(fields_.size());
+    for (const NumberField& field : fields_) {
+        values.push_back(field.value());
+    }
+    return values;
+}
+
+void VectorField::set(std::span<const double> values) {
+    KAGAMI_ASSERT(values.size() == fields_.size(), "a vector field needs all of its numbers");
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        fields_[i].set(values[i]);
+    }
+}
+
+bool VectorField::handle(const ui::UiEvent& event) {
+    return std::ranges::any_of(fields_, [&](NumberField& field) { return field.handle(event); });
+}
+
+bool VectorField::cancel() {
+    return std::ranges::any_of(fields_, [](NumberField& field) { return field.cancel(); });
 }
 
 SearchField::SearchField(ui::UiTree& tree, UiNodeId parent, const std::string& id,

@@ -17,6 +17,7 @@ constexpr UiIconPart frame(float x, float y, float width, float height, float ra
 
 constexpr std::array kSearchParts{frame(2, 2, 9.5F, 9.5F, 4.75F), line(10.3F, 10.3F, 13.5F, 13.5F)};
 constexpr std::array kOpenParts{line(4.5F, 6.5F, 8, 10), line(8, 10, 11.5F, 6.5F)};
+constexpr std::array kUpParts{line(4.5F, 9.5F, 8, 6), line(8, 6, 11.5F, 9.5F)};
 constexpr std::array kClosedParts{line(6.5F, 4.5F, 10, 8), line(10, 8, 6.5F, 11.5F)};
 constexpr std::array kCheckParts{line(3.5F, 8.5F, 6.5F, 11.5F), line(6.5F, 11.5F, 12.5F, 4.5F)};
 constexpr std::array kCloseParts{line(4.5F, 4.5F, 11.5F, 11.5F), line(11.5F, 4.5F, 4.5F, 11.5F)};
@@ -58,6 +59,7 @@ constexpr std::array kEntityParts{frame(3.5F, 3.5F, 9, 9, 4.5F)};
 
 const UiIcon kSearch = kSearchParts;
 const UiIcon kOpen = kOpenParts;
+const UiIcon kUp = kUpParts;
 const UiIcon kClosed = kClosedParts;
 const UiIcon kCheck = kCheckParts;
 const UiIcon kClose = kCloseParts;

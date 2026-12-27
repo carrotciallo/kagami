@@ -209,4 +209,19 @@ TEST_CASE("ED0a: menus close on a click beside them, and the full view hides the
     f.click("reset");
     CHECK(f.trial.exposureOffset() == 0);
 }
+
+TEST_CASE("ED0b: a page of data components covers the scene and comes to rest") {
+    Fixture f;
+    f.settle();
+    f.click("view");
+    f.click("toggle-data");
+    REQUIRE(f.shown("data-table-0"));
+    CHECK_FALSE(f.shown("gallery-components"));
+    CHECK_FALSE(f.layout());
+    f.click("data-table-3");
+    CHECK(f.text("selection") == "Box"); // The scene has a selection of its own.
+    f.click("view");
+    f.click("toggle-data");
+    CHECK_FALSE(f.shown("data-table-0"));
+}
 } // namespace

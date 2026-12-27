@@ -26,14 +26,16 @@ struct Pictures {
     TextFixture t;
 
     /// `act` brings a new page into the state to show, at the content scales 1 to `scales`.
-    template <typename Act>
+    template <typename Page, typename Act>
     void check(const std::string& name, std::uint32_t scales, const Act& act) {
         for (std::uint32_t scale = 1; scale <= scales; ++scale) {
             const std::array font{t.chain.back()}; // Noto Sans SC alone, as in the editor.
-            GalleryFixture page(t.fonts, font);
+            Page page(t.fonts, font);
             page.viewport = {800 * scale, 700 * scale, static_cast<double>(scale)};
             page.frame();
+            page.frame(); // Lists need a layout for their rows.
             act(page);
+            page.frame();
             page.tree.advance(1.0F);      // Past the fades.
             for (int i = 0; i < 2; ++i) { // The second pass has the glyphs the first one asked for.
                 t.batcher->clear();
@@ -60,8 +62,8 @@ struct Pictures {
 
 TEST_CASE("widgets: the gallery looks as its goldens") {
     Pictures pictures;
-    pictures.check("rest", 2, [](GalleryFixture&) {});
-    pictures.check("menu", 2, [](GalleryFixture& page) {
+    pictures.check<GalleryFixture>("rest", 2, [](GalleryFixture&) {});
+    pictures.check<GalleryFixture>("menu", 2, [](GalleryFixture& page) {
         page.click("gallery-search");
         page.type("灯 light");
         page.click("gallery-open-menu");
@@ -69,7 +71,7 @@ TEST_CASE("widgets: the gallery looks as its goldens") {
         page.click("gallery-light");
         page.over("gallery-spot");
     });
-    pictures.check("hint", 1, [](GalleryFixture& page) {
+    pictures.check<GalleryFixture>("hint", 1, [](GalleryFixture& page) {
         page.click("gallery-toast-good");
         page.click("gallery-toast-bad");
         page.press(platform::KeyCode::Tab);
@@ -77,15 +79,29 @@ TEST_CASE("widgets: the gallery looks as its goldens") {
         page.frame();
         page.frame(0.6F);
     });
-    pictures.check("dialog", 1, [](GalleryFixture& page) {
+    pictures.check<GalleryFixture>("dialog", 1, [](GalleryFixture& page) {
         page.click("gallery-open-dialog");
         page.over("gallery-lose");
         page.button(true);
     });
-    pictures.check("focus", 1, [](GalleryFixture& page) {
+    pictures.check<GalleryFixture>("focus", 1, [](GalleryFixture& page) {
         page.click("gallery-hint");
         page.type("Lantern 灯笼");
         page.over("gallery-primary");
+    });
+}
+
+TEST_CASE("widgets: the data components look as their goldens") {
+    Pictures pictures;
+    pictures.check<DataFixture>("data", 2, [](DataFixture& page) {
+        page.click("data-table-column-1");
+        page.click("data-table-4");
+        page.over("data-graph-plot");
+    });
+    pictures.check<DataFixture>("color", 2, [](DataFixture& page) {
+        page.click("data-grid-shadows");
+        page.click("data-outliner-2-fold");
+        page.click("data-grid-color");
     });
 }
 

@@ -33,6 +33,8 @@ inline constexpr std::uint32_t kUiSdf = 4U;
 inline constexpr std::uint32_t kUiShadow = 5U;
 /// A line with round ends.
 inline constexpr std::uint32_t kUiLine = 6U;
+/// A rounded rectangle with a color at each corner: 0xRRGGBB as numbers in uv0 and uv1.x.
+inline constexpr std::uint32_t kUiGradient = 7U;
 inline constexpr float kUiShadowReach = 3.0F;
 /// Distance the glyph fields span, in atlas texels: half inside, half outside the outline.
 inline constexpr float kUiGlyphRange = 12.0F;

@@ -125,6 +125,19 @@ float glyphCoverage(UiQuad quad, uint kind, float2 p, float luminance)
     return lerp(1.0 - pow(1.0 - a, kUiTextGamma), pow(a, kUiTextGamma), luminance);
 }
 
+// Encoded color of a gradient at `p`; `color` is the one at the top left.
+float3 gradientColor(UiQuad quad, float3 color, float2 p)
+{
+    uint3 corners = uint3(uint2(quad.uv0), uint(quad.uv1.x));
+    float3 other[3];
+    for (uint i = 0; i < 3; ++i)
+    {
+        other[i] = float3((corners[i] >> uint3(16, 8, 0)) & 0xFFu) / 255.0;
+    }
+    float2 t = saturate((p - quad.position) / quad.size);
+    return lerp(lerp(color, other[0], t.x), lerp(other[1], other[2], t.x), t.y);
+}
+
 [shader("fragment")]
 float4 uiFragmentMain(VertexOut input) : SV_Target0
 {
@@ -132,16 +145,21 @@ float4 uiFragmentMain(VertexOut input) : SV_Target0
     UiClip clip = gParams.clips[quad.kindClip >> 8];
     float2 p = input.position.xy;
     float4 color = float4((quad.color >> uint4(24, 16, 8, 0)) & 0xFFu) / 255.0;
+    uint kind = quad.kindClip & 0xFFu;
+    if (kind == kUiGradient)
+    {
+        color.rgb = gradientColor(quad, color.rgb, p);
+    }
     color.rgb = srgbDecode(color.rgb);
     float coverage;
-    uint kind = quad.kindClip & 0xFFu;
-    if (kind == kUiRounded)
+    if (kind == kUiRounded || kind == kUiGradient)
     {
+        bool filled = kind == kUiGradient || quad.param <= 0.0;
         float2 extent = quad.size * 0.5;
-        float radius = min(quad.uv0.x, min(extent.x, extent.y));
+        float radius = min(kind == kUiGradient ? quad.param : quad.uv0.x, min(extent.x, extent.y));
         float distance = roundedBoxDistance(p - quad.position - extent, extent, radius);
         coverage = saturate(0.5 - distance);
-        if (quad.param > 0.0)
+        if (!filled)
         {
             coverage -= saturate(0.5 - distance - quad.param);
         }

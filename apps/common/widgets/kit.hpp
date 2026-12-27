@@ -37,6 +37,8 @@ public:
                                    render_2d::UiIcon icon);
     /// For what takes effect at once; a CheckBox is for a choice in a form.
     render_2d::UiNodeId toggle(render_2d::UiNodeId parent, std::string id, bool on);
+    /// Of a value from 0 to 1.
+    render_2d::UiNodeId slider(render_2d::UiNodeId parent, std::string id, float value);
     render_2d::UiNodeId field(render_2d::UiNodeId parent, std::string id, std::string text,
                               std::string placeholder = {});
     /// Marks the text of a field as one that cannot be used.

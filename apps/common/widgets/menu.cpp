@@ -128,6 +128,12 @@ std::optional<std::string> Menu::handle(const ui::UiEvent& event) {
     return item->id;
 }
 
+void Menu::remove() {
+    for (const Level& level : levels_) {
+        tree_->remove(level.popup);
+    }
+}
+
 std::optional<std::size_t> Menu::itemUnderPointer() const {
     UiNodeId id = tree_->hovered();
     while (id.isValid()) {
@@ -229,6 +235,11 @@ bool Select::handle(const ui::UiEvent& event) {
     const bool changed = index != selected_;
     set(index);
     return changed;
+}
+
+void Select::remove() {
+    menu_.remove();
+    tree_->remove(tree_->find(id_));
 }
 
 } // namespace kagami::widgets

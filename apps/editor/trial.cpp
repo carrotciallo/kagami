@@ -73,14 +73,20 @@ Quat fromDegrees(const Vec3d& degrees) {
 Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
              std::span<const ui::FontId> chain, Language language)
     : scene_(&scene), language_(language),
-      tree_(fonts, chain, (scene.size() * 3U) + 256U + widgets::Gallery::kNodes) {
+      tree_(fonts, chain,
+            (scene.size() * 3U) + 256U + widgets::Gallery::kNodes + widgets::DataGallery::kNodes) {
     tree_.setPointerFocusRing(false);
     tree_.addShortcut(platform::KeyCode::F4, {}, "toggle-full");
     buildExposure(root_);
     buildOutliner(root_);
     buildInspector(root_);
     const auto gallery = Kit(tree_).add(root_, {.id = "gallery", .transition = theme::kFade});
-    gallery_ = std::make_unique<widgets::Gallery>(tree_, gallery, hints_, toasts_);
+    const auto page = [&](std::string id) {
+        return Kit(tree_).add(gallery, {.id = std::move(id), .style = {.grow = 1}});
+    };
+    gallery_ =
+        std::make_unique<widgets::Gallery>(tree_, page("gallery-components"), hints_, toasts_);
+    data_ = std::make_unique<widgets::DataGallery>(tree_, page("gallery-data"), toasts_);
     buildBar(root_);
     KAGAMI_ASSERT(fields_.size() == std::to_underlying(Field::Height) + 1U,
                   "the number fields must follow Field");
@@ -316,6 +322,11 @@ void Trial::setExposure(float offset) {
     tree_.setText(tree_.find("ev"), std::format("{:+.2f} EV", offset));
 }
 
+void Trial::togglePage(Page page) {
+    page_ = page_ == page ? Page::None : page;
+    moved_ = true;
+}
+
 void Trial::activate(std::string_view id) {
     if (id == "view") {
         viewMenu_.openBelow(tree_.find(id));
@@ -331,9 +342,8 @@ void Trial::activate(std::string_view id) {
     } else if (id == "toggle") {
         inspector_ = !inspector_;
         moved_ = true;
-    } else if (id == "toggle-gallery") {
-        galleryShown_ = !galleryShown_;
-        moved_ = true;
+    } else if (id == "toggle-gallery" || id == "toggle-data") {
+        togglePage(id == "toggle-data" ? Page::Data : Page::Components);
     } else if (id == "reset") {
         setExposure(0);
         tree_.setValue(tree_.find("exposure"), 0.5F);
@@ -391,6 +401,7 @@ bool Trial::route(const platform::WindowEventPayload& event) {
             }
         }
         gallery_->handle(action);
+        data_->handle(action);
         auto chosen = viewMenu_.handle(action);
         chosen = chosen ? chosen : objectMenu_.handle(action);
         if (chosen) {
@@ -418,6 +429,7 @@ bool Trial::layout(platform::ResizeEvent viewport, float seconds) {
     dirty_ = hints_.update(seconds) || dirty_;
     dirty_ = viewMenu_.update(seconds) || dirty_;
     dirty_ = gallery_->update(seconds) || dirty_;
+    dirty_ = data_->update() || dirty_;
     const bool moving = tree_.advance(seconds);
     if (std::exchange(moved_, false)) {
         dirty_ = false;

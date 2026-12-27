@@ -3,9 +3,11 @@
 
 if(NOT KAGAMI_SHIPPING)
     # The components of the editor and of the debug panels (RFC 0006 §5.1). No game links them.
-    add_library(kagami_widgets STATIC common/widgets/choice.cpp common/widgets/fields.cpp
-        common/widgets/floating.cpp common/widgets/gallery.cpp common/widgets/icons.cpp
-        common/widgets/kit.cpp common/widgets/menu.cpp)
+    add_library(kagami_widgets STATIC common/widgets/choice.cpp common/widgets/color.cpp
+        common/widgets/fields.cpp common/widgets/floating.cpp common/widgets/gallery.cpp
+        common/widgets/gallery_data.cpp common/widgets/graph.cpp common/widgets/icons.cpp
+        common/widgets/kit.cpp common/widgets/menu.cpp common/widgets/properties.cpp
+        common/widgets/table.cpp)
     target_include_directories(kagami_widgets PUBLIC common/widgets PRIVATE common)
     target_link_libraries(kagami_widgets PUBLIC kagami::render_2d)
     kagami_configure_target(kagami_widgets)

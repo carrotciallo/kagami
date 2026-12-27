@@ -68,6 +68,12 @@
       "doc": "A line with round ends."
     },
     {
+      "name": "kUiGradient",
+      "type": "uint32",
+      "value": 7,
+      "doc": "A rounded rectangle with a color at each corner: 0xRRGGBB as numbers in uv0 and uv1.x."
+    },
+    {
       "name": "kUiShadowReach",
       "type": "float",
       "value": 3.0

@@ -4,6 +4,7 @@
 #include "fields.hpp"
 #include "floating.hpp"
 #include "gallery.hpp"
+#include "gallery_data.hpp"
 #include "icons.hpp"
 #include "kit.hpp"
 #include "menu.hpp"
@@ -69,6 +70,8 @@ private:
         Width,
         Height
     };
+    /// What covers the scene.
+    enum class Page : std::uint8_t { None, Components, Data };
     struct Group {
         std::string id;
         std::vector<runtime::Entity> entities;
@@ -102,6 +105,7 @@ private:
     void queue(const Edit& edit);
     void filterRows();
     void setExposure(float offset);
+    void togglePage(Page page);
     void activate(std::string_view id);
     void place();
     void placeWork(float width, float height);
@@ -119,6 +123,7 @@ private:
     widgets::Menu objectMenu_{tree_, "object-menu", objectItems()};
     std::unique_ptr<widgets::SearchField> filter_;
     std::unique_ptr<widgets::Gallery> gallery_;
+    std::unique_ptr<widgets::DataGallery> data_;
     std::vector<NumberField> fields_; ///< In the order of Field.
     std::vector<Group> groups_;
     std::vector<Section> sections_;
@@ -129,7 +134,7 @@ private:
     float offset_ = 0;
     std::array<bool, 2> outliner_{true, false}; ///< Shown in the work view and the full view.
     bool inspector_ = true;
-    bool galleryShown_ = false;
+    Page page_ = Page::None;
     bool full_ = false;
     bool moved_ = true; ///< The panels need new places.
     bool dirty_ = true;

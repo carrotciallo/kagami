@@ -230,14 +230,7 @@ void Trial::buildExposure(UiNodeId root) {
     Kit kit(tree_);
     const auto strip = kit.add(root, {.id = "exposure-strip", .style = barStyle(10)});
     kit.text(strip, "exposure-label", say("Exposure", "曝光"), theme::kSecondary);
-    kit.add(strip, {.kind = UiKind::Slider,
-                    .id = "exposure",
-                    .style = {.grow = 1},
-                    .width = 1,
-                    .height = 14,
-                    .paint = {.fill = 0x4A4A4AFFU, .accent = theme::kAccent},
-                    .value = 0.5F,
-                    .transition = theme::kFade});
+    kit.slider(strip, "exposure", 0.5F);
     kit.text(strip, "ev", "+0.00 EV", theme::kSelectedText, 62);
     hints_.add(kit.iconButton(strip, "reset", icons::kRevert),
                say("Reset the exposure", "重置曝光"));
@@ -248,7 +241,8 @@ std::vector<widgets::MenuItem> Trial::viewItems() const {
         {.id = "toggle-full", .title = say("Full view", "全景视图"), .key = "F4"},
         {.id = "toggle-outliner", .title = say("Outliner", "大纲")},
         {.id = "toggle", .title = say("Inspector", "检查器")},
-        {.id = "toggle-gallery", .title = say("Component gallery", "组件展示"), .separated = true}};
+        {.id = "toggle-gallery", .title = say("Component gallery", "组件展示"), .separated = true},
+        {.id = "toggle-data", .title = say("Data components", "数据组件")}};
 }
 
 std::vector<widgets::MenuItem> Trial::objectItems() const {
@@ -327,11 +321,14 @@ void Trial::place() {
     }
     tree_.setShown(tree_.find("outliner"), outliner_[full_ ? 1 : 0]);
     tree_.setShown(tree_.find("inspector"), inspector_);
-    tree_.setShown(tree_.find("gallery"), galleryShown_);
+    tree_.setShown(tree_.find("gallery"), page_ != Page::None);
+    tree_.setShown(tree_.find("gallery-components"), page_ == Page::Components);
+    tree_.setShown(tree_.find("gallery-data"), page_ == Page::Data);
     viewMenu_.setChecked("toggle-full", full_);
     viewMenu_.setChecked("toggle-outliner", outliner_[full_ ? 1 : 0]);
     viewMenu_.setChecked("toggle", inspector_);
-    viewMenu_.setChecked("toggle-gallery", galleryShown_);
+    viewMenu_.setChecked("toggle-gallery", page_ == Page::Components);
+    viewMenu_.setChecked("toggle-data", page_ == Page::Data);
     const auto width = static_cast<float>(viewport_.width / viewport_.scale);
     const auto height = static_cast<float>(viewport_.height / viewport_.scale);
     if (full_) {

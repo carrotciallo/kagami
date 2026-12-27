@@ -11,6 +11,7 @@ static const uint kUiMsdf = 3u;
 static const uint kUiSdf = 4u;
 static const uint kUiShadow = 5u;
 static const uint kUiLine = 6u;
+static const uint kUiGradient = 7u;
 static const float kUiShadowReach = 3.0;
 static const float kUiGlyphRange = 12.0;
 static const float kUiTextGamma = 2.2;
