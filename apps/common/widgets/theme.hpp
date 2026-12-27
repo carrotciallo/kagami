@@ -8,6 +8,7 @@
 /// The tokens of RFC 0006 §6. Every component takes its values from here.
 namespace kagami::widgets::theme {
 
+inline constexpr std::uint32_t kWindow = 0x161616FFU; ///< Between panels.
 inline constexpr std::uint32_t kHeader = 0x1C1C1CFFU;
 inline constexpr std::uint32_t kPanel = 0x242424FFU;
 inline constexpr std::uint32_t kSection = 0x2C2C2CFFU;

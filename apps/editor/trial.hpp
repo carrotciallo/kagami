@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "dock.hpp"
 #include "fields.hpp"
 #include "floating.hpp"
 #include "gallery.hpp"
 #include "gallery_data.hpp"
+#include "gallery_dock.hpp"
 #include "icons.hpp"
 #include "kit.hpp"
 #include "menu.hpp"
@@ -71,7 +73,7 @@ private:
         Height
     };
     /// What covers the scene.
-    enum class Page : std::uint8_t { None, Components, Data };
+    enum class Page : std::uint8_t { None, Components, Data, Docking };
     struct Group {
         std::string id;
         std::vector<runtime::Entity> entities;
@@ -83,10 +85,13 @@ private:
     };
 
     [[nodiscard]] std::string say(std::string_view english, std::string_view chinese) const;
-    void buildBar(render_2d::UiNodeId root);
-    void buildOutliner(render_2d::UiNodeId root);
-    void buildInspector(render_2d::UiNodeId root);
-    void buildExposure(render_2d::UiNodeId root);
+    [[nodiscard]] std::vector<widgets::DockPanel> panels() const;
+    [[nodiscard]] static widgets::DockLayout defaultLayout();
+    void buildBar();
+    void buildStage();
+    void buildOutliner();
+    void buildInspector();
+    void buildExposure();
     [[nodiscard]] std::vector<widgets::MenuItem> viewItems() const;
     [[nodiscard]] std::vector<widgets::MenuItem> objectItems() const;
     void addRow(render_2d::UiNodeId parent, runtime::Entity entity);
@@ -106,9 +111,14 @@ private:
     void filterRows();
     void setExposure(float offset);
     void togglePage(Page page);
+    /// In the view that shows now; each has its own panels.
+    [[nodiscard]] bool panelShown(std::string_view panel) const;
+    void togglePanel(std::string_view panel);
     void activate(std::string_view id);
+    /// Below the bar in the work view, all of the window in the full view.
+    [[nodiscard]] render_2d::UiRect dockArea() const;
     void place();
-    void placeWork(float width, float height);
+    void placeWork();
     void placeFull(float width, float height);
     /// Whether the pointer is over a panel, and not over the scene.
     [[nodiscard]] bool overPanel() const;
@@ -118,12 +128,16 @@ private:
     render_2d::UiTree tree_;
     render_2d::UiNodeId root_ = Kit(tree_).add({}, {.id = "root"});
     widgets::Hints hints_{tree_};
+    widgets::Dock dock_{tree_, root_, "dock", panels(), defaultLayout()}; ///< Of the work view.
+    render_2d::UiNodeId stage_ =
+        Kit(tree_).add(dock_.center(), {.id = "stage", .style = {.grow = 1}});
     widgets::Toasts toasts_{tree_};
     widgets::Menu viewMenu_{tree_, "view-menu", viewItems()};
     widgets::Menu objectMenu_{tree_, "object-menu", objectItems()};
     std::unique_ptr<widgets::SearchField> filter_;
     std::unique_ptr<widgets::Gallery> gallery_;
     std::unique_ptr<widgets::DataGallery> data_;
+    std::unique_ptr<widgets::DockGallery> docking_;
     std::vector<NumberField> fields_; ///< In the order of Field.
     std::vector<Group> groups_;
     std::vector<Section> sections_;
@@ -132,8 +146,8 @@ private:
     Edit current_;
     platform::ResizeEvent viewport_{};
     float offset_ = 0;
-    std::array<bool, 2> outliner_{true, false}; ///< Shown in the work view and the full view.
-    bool inspector_ = true;
+    bool fullOutliner_ = false; ///< Shown in the full view.
+    bool fullInspector_ = true;
     Page page_ = Page::None;
     bool full_ = false;
     bool moved_ = true; ///< The panels need new places.

@@ -37,9 +37,34 @@ ui::UiStyle placed(ui::UiStyle style, UiRect rect) {
 }
 } // namespace
 
-void Trial::buildBar(UiNodeId root) {
+std::vector<widgets::DockPanel> Trial::panels() const {
+    return {{.id = "outliner", .title = say("Outliner", "大纲")},
+            {.id = "inspector", .title = say("Inspector", "检查器")}};
+}
+
+widgets::DockLayout Trial::defaultLayout() {
+    widgets::DockLayout layout;
+    layout.dock("outliner",
+                widgets::DockEdge{.side = widgets::DockSide::Left, .size = kOutlinerWidth});
+    layout.dock("inspector",
+                widgets::DockEdge{.side = widgets::DockSide::Right, .size = kInspectorWidth});
+    return layout;
+}
+
+void Trial::buildStage() {
+    const auto gallery = Kit(tree_).add(stage_, {.id = "gallery", .transition = theme::kFade});
+    const auto page = [&](std::string id) {
+        return Kit(tree_).add(gallery, {.id = std::move(id), .style = {.grow = 1}});
+    };
+    gallery_ =
+        std::make_unique<widgets::Gallery>(tree_, page("gallery-components"), hints_, toasts_);
+    data_ = std::make_unique<widgets::DataGallery>(tree_, page("gallery-data"), toasts_);
+    docking_ = std::make_unique<widgets::DockGallery>(tree_, page("gallery-docking"), toasts_);
+}
+
+void Trial::buildBar() {
     Kit kit(tree_);
-    const auto bar = kit.add(root, {.id = "bar", .style = barStyle(4)});
+    const auto bar = kit.add(root_, {.id = "bar", .style = barStyle(4)});
     kit.add(bar, {.kind = UiKind::Text,
                   .id = "brand",
                   .style = {.paddingX = 4},
@@ -60,10 +85,9 @@ void Trial::buildBar(UiNodeId root) {
     hints_.add(kit.iconButton(bar, "full", icons::kExpand), say("Full view", "全景视图"), "F4");
 }
 
-void Trial::buildOutliner(UiNodeId root) {
+void Trial::buildOutliner() {
     Kit kit(tree_);
-    const auto panel = kit.add(
-        root, {.id = "outliner", .paint = {.fill = theme::kPanel}, .transition = theme::kFade});
+    const auto panel = kit.add(dock_.body("outliner"), {.id = "outliner", .style = {.grow = 1}});
     const auto search = kit.add(panel, {.id = "search", .style = {.padding = 8}});
     filter_ = std::make_unique<widgets::SearchField>(tree_, search, "filter",
                                                      say("Find by name", "按名称查找"));
@@ -136,10 +160,9 @@ void Trial::addNumbers(UiNodeId parent, const std::string& id, std::string label
     }
 }
 
-void Trial::buildInspector(UiNodeId root) {
+void Trial::buildInspector() {
     Kit kit(tree_);
-    const auto panel = kit.add(
-        root, {.id = "inspector", .paint = {.fill = theme::kPanel}, .transition = theme::kFade});
+    const auto panel = kit.add(dock_.body("inspector"), {.id = "inspector", .style = {.grow = 1}});
     const auto head =
         kit.add(panel, {.id = "inspector-head", .style = barStyle(8), .height = kFloatHeight});
     kit.icon(head, "selection-icon", icons::kEntity, theme::kAccent);
@@ -226,9 +249,9 @@ void Trial::buildInspector(UiNodeId root) {
                   .maxLines = 1});
 }
 
-void Trial::buildExposure(UiNodeId root) {
+void Trial::buildExposure() {
     Kit kit(tree_);
-    const auto strip = kit.add(root, {.id = "exposure-strip", .style = barStyle(10)});
+    const auto strip = kit.add(stage_, {.id = "exposure-strip", .style = barStyle(10)});
     kit.text(strip, "exposure-label", say("Exposure", "曝光"), theme::kSecondary);
     kit.slider(strip, "exposure", 0.5F);
     kit.text(strip, "ev", "+0.00 EV", theme::kSelectedText, 62);
@@ -241,8 +264,10 @@ std::vector<widgets::MenuItem> Trial::viewItems() const {
         {.id = "toggle-full", .title = say("Full view", "全景视图"), .key = "F4"},
         {.id = "toggle-outliner", .title = say("Outliner", "大纲")},
         {.id = "toggle", .title = say("Inspector", "检查器")},
+        {.id = "reset-panels", .title = say("Reset the panels", "重置面板")},
         {.id = "toggle-gallery", .title = say("Component gallery", "组件展示"), .separated = true},
-        {.id = "toggle-data", .title = say("Data components", "数据组件")}};
+        {.id = "toggle-data", .title = say("Data components", "数据组件")},
+        {.id = "toggle-docking", .title = say("Docking", "停靠面板")}};
 }
 
 std::vector<widgets::MenuItem> Trial::objectItems() const {
@@ -250,18 +275,22 @@ std::vector<widgets::MenuItem> Trial::objectItems() const {
             {.id = "revert-all", .title = say("Revert all", "全部还原")}};
 }
 
-void Trial::placeWork(float width, float height) {
-    const float left = outliner_[0] ? std::min(kOutlinerWidth, width * 0.3F) : 0.0F;
-    const float right = inspector_ ? std::min(kInspectorWidth, width * 0.35F) : 0.0F;
+UiRect Trial::dockArea() const {
+    const auto width = static_cast<float>(viewport_.width / viewport_.scale);
+    const auto height = static_cast<float>(viewport_.height / viewport_.scale);
+    return full_ ? UiRect{0, 0, width, height}
+                 : UiRect{0, kBar, width, std::max(0.0F, height - kBar)};
+}
+
+void Trial::placeWork() {
+    const auto width = static_cast<float>(viewport_.width / viewport_.scale);
     tree_.setStyle(tree_.find("bar"), placed(barStyle(4), {0, 0, width, kBar}));
-    tree_.setStyle(tree_.find("outliner"), placed({}, {0, kBar, left, height - kBar}));
-    tree_.setStyle(tree_.find("inspector"),
-                   placed({}, {width - right, kBar, right, height - kBar}));
-    tree_.setStyle(tree_.find("gallery"),
-                   placed({}, {left, kBar, width - left - right, height - kBar - kExposure}));
-    tree_.setStyle(
-        tree_.find("exposure-strip"),
-        placed(barStyle(10), {left, height - kExposure, width - left - right, kExposure}));
+    tree_.setStyle(stage_, {.grow = 1, .mainAlign = UiAlign::End});
+    tree_.setStyle(tree_.find("gallery"), {.grow = 1});
+    ui::UiStyle strip = barStyle(10);
+    strip.minHeight = kExposure;
+    tree_.setStyle(tree_.find("exposure-strip"), strip);
+    tree_.layout(viewport_);
 }
 
 void Trial::placeFull(float width, float height) {
@@ -270,7 +299,7 @@ void Trial::placeFull(float width, float height) {
     tree_.setStyle(
         tree_.find("exposure-strip"),
         placed(barStyle(10), {(width - strip) / 2.0F, bottom - kFloatHeight, strip, kFloatHeight}));
-    tree_.setStyle(tree_.find("outliner"),
+    tree_.setStyle(dock_.body("outliner"),
                    placed({}, {kFloatMargin, (2.0F * kFloatMargin) + kFloatHeight, kOutlinerWidth,
                                bottom - (2.0F * kFloatMargin) - kFloatHeight}));
     const float side = kInspectorWidth + (2.0F * kFloatMargin);
@@ -287,7 +316,7 @@ void Trial::placeFull(float width, float height) {
         const float tall = std::min(inspectorHeight, height - (2.0F * kFloatMargin));
         tree_.setStyle(tree_.find("bar"),
                        placed(barStyle(4), {kFloatMargin, kFloatMargin, barWidth, kFloatHeight}));
-        tree_.setStyle(tree_.find("inspector"),
+        tree_.setStyle(dock_.body("inspector"),
                        placed({}, {width - kFloatMargin - kInspectorWidth, (height - tall) / 2.0F,
                                    kInspectorWidth, tall}));
         tree_.layout(viewport_);
@@ -296,7 +325,7 @@ void Trial::placeFull(float width, float height) {
     tree_.setScroll(tree_.find("inspector-body"), 0);
     tree_.layout(viewport_);
     float content = kFloatHeight;
-    if (inspector_) { // It starts at the margin now.
+    if (fullInspector_) { // It starts at the margin now.
         for (const Section& section : sections_) {
             content = std::max(content, end(section.id + "-section", true) - kFloatMargin);
         }
@@ -306,37 +335,38 @@ void Trial::placeFull(float width, float height) {
 }
 
 void Trial::place() {
-    const auto paint = [&](std::string_view id, std::uint32_t fill) {
-        const auto node = tree_.find(id);
+    const auto paint = [&](UiNodeId node, std::uint32_t fill) {
         tree_.setPaint(node, {.fill = fill, .radius = full_ ? kFloatRadius : 0.0F});
         tree_.setShadow(node, full_ ? theme::kFloating : ui::UiShadow{});
     };
-    paint("bar", theme::kHeader);
-    paint("outliner", theme::kPanel);
-    paint("inspector", theme::kPanel);
-    paint("gallery", theme::kPanel);
-    paint("exposure-strip", theme::kHeader);
+    paint(tree_.find("bar"), theme::kHeader);
+    paint(tree_.find("gallery"), theme::kPanel);
+    paint(tree_.find("exposure-strip"), theme::kHeader);
+    if (full_) { // Else the dock does it.
+        for (const std::string_view panel : {"outliner", "inspector"}) {
+            paint(dock_.body(panel), theme::kPanel);
+            tree_.setShown(dock_.body(panel), panelShown(panel));
+        }
+    }
     for (const std::string_view id : {"bar-space", "mode"}) {
         tree_.setShown(tree_.find(id), !full_);
     }
-    tree_.setShown(tree_.find("outliner"), outliner_[full_ ? 1 : 0]);
-    tree_.setShown(tree_.find("inspector"), inspector_);
     tree_.setShown(tree_.find("gallery"), page_ != Page::None);
     tree_.setShown(tree_.find("gallery-components"), page_ == Page::Components);
     tree_.setShown(tree_.find("gallery-data"), page_ == Page::Data);
+    tree_.setShown(tree_.find("gallery-docking"), page_ == Page::Docking);
     viewMenu_.setChecked("toggle-full", full_);
-    viewMenu_.setChecked("toggle-outliner", outliner_[full_ ? 1 : 0]);
-    viewMenu_.setChecked("toggle", inspector_);
+    viewMenu_.setChecked("toggle-outliner", panelShown("outliner"));
+    viewMenu_.setChecked("toggle", panelShown("inspector"));
     viewMenu_.setChecked("toggle-gallery", page_ == Page::Components);
     viewMenu_.setChecked("toggle-data", page_ == Page::Data);
-    const auto width = static_cast<float>(viewport_.width / viewport_.scale);
-    const auto height = static_cast<float>(viewport_.height / viewport_.scale);
+    viewMenu_.setChecked("toggle-docking", page_ == Page::Docking);
+    viewMenu_.setEnabled("reset-panels", !full_);
     if (full_) {
-        placeFull(width, height);
+        placeFull(static_cast<float>(viewport_.width / viewport_.scale),
+                  static_cast<float>(viewport_.height / viewport_.scale));
     } else {
-        placeWork(width, height);
-        tree_.layout(viewport_);
+        placeWork();
     }
 }
-
 } // namespace kagami::editor

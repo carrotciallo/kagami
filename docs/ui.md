@@ -31,8 +31,8 @@ are set from the first measurement of the milestone that builds them and then fr
 | `encodeMain` composites nothing: "Mirror-0 has no UI target" (`output.slang`) | Stage 7 `UIColorAndAlpha` composited in linear light before the single encode (§2) |
 | `PaperWhiteNits` fixed at 203 (rendering.md §10.3) | A `FrameTarget` field, 203 by default (§2.2) |
 | `TextEvent` carries ≤ 4 bytes of committed UTF-8; no preedit | `text-input-v3` / IMM32 preedit and commit events (§5) |
-| No retained UI, no debug overlay | Retained UI layer (§6) and a Dear ImGui overlay in dev builds (§7) |
-| The RHI draws only mesh tasks (`drawMeshTasks`) | Unchanged: UI and ImGui geometry are emitted by mesh shaders (§3.2) |
+| No retained UI, no debug overlay | Retained UI layer (§6) and a debug panel in dev builds (§7) |
+| The RHI draws only mesh tasks (`drawMeshTasks`) | Unchanged: UI geometry is emitted by mesh shaders (§3.2) |
 
 ## 2. Frame Integration (Stages 7 and 8)
 
@@ -150,8 +150,7 @@ fractional edges. Rounded rectangles use an exact SDF.
 `ui_quads` is one mesh-shader draw per frame. Each workgroup takes 32 quads and emits 128
 vertices and 64 triangles, so the RHI gains no vertex-input draw. Quads and clip rectangles come from
 one upload buffer per frame in flight by buffer device address; it grows to the largest frame. All
-textures are bindless, so the whole UI is one draw (up to 2,097,120 quads, the mesh-workgroup limit). Dear
-ImGui's triangle lists (§7) use a second mesh shader in a pass of their own.
+textures are bindless, so the whole UI is one draw (up to 2,097,120 quads, the mesh-workgroup limit).
 
 ### 3.3 Images
 
@@ -166,7 +165,7 @@ existing KTX2 path and kept fully resident; Phase 7b streaming does not apply to
 - `copyBufferToTextureRegion(buffer, offset, texture, mip, x, y, width, height)` for new glyph
   images.
 
-Nothing else: UI and ImGui draw with mesh shaders, which the RHI already supports.
+Nothing else: the UI draws with mesh shaders, which the RHI already supports.
 
 ## 4. Text
 
@@ -374,8 +373,8 @@ the world, such as settings.
 
 ### 6.3 Input
 
-- **Pointer**: hit test in reverse paint order; hover, press and release with capture. A `draggable` button reports
-  its drags to the side once the pointer has moved 3 logical pixels, and then no click.
+- **Pointer**: hit test in reverse paint order; hover, press and release with capture. A button with a `drag`
+  (to the side, up and down, or both ways) reports its drags once the pointer has moved 3 logical pixels, and then no click.
   An `area` button reports the point of the pointer in it from the press on, for example for a color.
   Buttons report double clicks after both clicks. A right click goes to the nearest node with
   `contextMenu`.
@@ -406,7 +405,7 @@ the world, such as settings.
 - **Shortcuts**: `addShortcut()` names a key by its label, with exactly its modifiers; AltGr is none, since it types.
   A focused text field edits and types first, and open menus and dialogs hold shortcuts back.
 - **Window**: once a frame `UiTree::sync()` hands the window the text input state (§5.1), copied text, the wish to paste
-  and the shape of the pointer: a text cursor over text fields, a horizontal arrow over draggable buttons. A paste
+  and the shape of the pointer: a text cursor over text fields, an arrow over buttons that drag, in the direction in which they do. A paste
   whose field has lost the focus meanwhile is dropped.
 - **Gamepad**: spatial navigation picks the nearest focusable node in the pressed direction,
   weighted by alignment. A node may name explicit neighbors. Left and right move a focused slider.
@@ -478,9 +477,13 @@ Run `kagami_mirror0 --editor-trial` in a non-shipping build. The trial in `apps/
 window, input events and linear-light overlay path with Mirror-0. It pauses simulation and replaces
 the F3 panel. Offscreen rendering, MCP and sequence playback are unavailable during the trial.
 The interface is Chinese when the locale is. Its components come from `apps/common/widgets/` (RFC 0006 §5.1), and
-*View > Component gallery* and *View > Data components* show them all.
+*View > Component gallery*, *View > Data components* and *View > Docking* show them all.
 
 - **Work view and full view**: F4 changes between docked panels and floating ones over the whole scene.
+- **Docking**: in the work view a panel moves by its tab: into another group, beside a group or the scene, to an edge of the
+  window, or over the scene, where it floats. A colored area shows the place first, and Escape gives up. The gaps between
+  panels resize them. *View > Reset the panels* brings the first layout back. The layout is not kept over a restart yet
+  (ED0c); `DockLayout::save()` and `parse()` turn it into text and back.
 - **Outliner**: rows by kind, a filter by name.
 - **Inspector**: transform and light of the selection. Drag a number to the side, with Shift for a tenth and Ctrl for ten
   times the speed, or click it to type; Enter takes the number, Escape does not. Edits go to the world as commands
@@ -492,32 +495,18 @@ To check IME, compose Chinese in the filter, check the preedit and candidate pos
 the HDR check, add `--hdr`, confirm HDR10 output and compare UI white with paper white. See
 [RFC 0006 §5.2](rfc/0006-editor.md#52-trial-first-ed0a) for the acceptance criteria.
 
-## 7. Dear ImGui Debug Overlay
+## 7. Debug Panel
 
-Phase 12 replaces this overlay with components of the retained UI and removes Dear ImGui ([RFC 0006 §5.3](./rfc/0006-editor.md#53-dear-imgui-leaves)). Until then this section holds.
+In a window of Mirror-0, F3 shows frame times, GPU passes, memory and the residency of streamed resources
+(`apps/mirror0/debug_panel.*`). It replaced a Dear ImGui overlay in Phase 12 ([RFC 0006 §5.3](./rfc/0006-editor.md#53-dear-imgui-leaves)).
 
-- Pinned Dear ImGui 1.93.1 (MIT, approved 2026-12-15), private to a `kagami_debug_overlay`
-  target. The CMake option `KAGAMI_DEBUG_OVERLAY` defaults to ON unless `CMAKE_BUILD_TYPE` is
-  `Release`, so every non-release preset (dev, gcc-dev, asan, tsan, msvc-dev, mingw-cross,
-  profile) builds it without editing `CMakePresets.json`. With it OFF, the target, its sources and
-  the ImGui sources are not compiled.
-- The backend lives in `engine/render_2d/src/debug_overlay/`. `kagami_add_module` globs `src/`
-  recursively, so it excludes that directory the same way it excludes `src/win32/` and
-  `src/linux/`, and the overlay target adds it back.
-- **Drawing**: `DebugOverlay::record()` adds a Stage 7 pass that clears `UIColorAndAlpha` or keeps the
-  UI already in it. `ui_triangles` is one mesh draw per ImGui draw command, with 42 triangles per
-  workgroup; the fragment shader discards outside the command's clip rectangle. Colors are decoded
-  from sRGB and blended in linear light like the UI, without the text weight remap, so overlay text
-  looks slightly bolder than in other ImGui applications. The font atlas is created, updated and
-  destroyed as ImGui asks, so a new content scale re-renders its glyphs.
-- **Input**: `push()` maps platform events to ImGui and reports the presses, scrolls and text its
-  windows take. Releases and pointer motion always pass on to the application, so nothing stays
-  held. ImGui text fields go through `setTextInput`; they show no preedit, only committed text.
-- **Interface**: the public header contains no ImGui types. It offers the widgets its users need:
-  windows, sections, text, two-column tables, line graphs and a text field. ImGui's files, shell
-  commands and demo windows are compiled out.
-- Apps guard overlay use with `#if KAGAMI_DEBUG_OVERLAY`. The first user is Mirror-0: in a window, F3
-  shows frame times, GPU passes (with a name filter), memory and the Phase 7b residency counters.
+- It is a panel of the components in `apps/common/widgets/` (RFC 0006 §5.1): it floats, moves by its header, resizes, and
+  docks at the sides of the window. Its graph follows every frame. The table below it changes four times a second, so that one
+  can read it, folds its sections and filters them by name.
+- **Input**: presses, the wheel and typed text over the panel do not reach the viewer; releases always do, so nothing stays held.
+- The CMake option `KAGAMI_DEBUG_OVERLAY` defaults to ON unless `CMAKE_BUILD_TYPE` is `Release`. With it OFF, the panel is not
+  compiled.
+- `app::UiOverlay` (`apps/common/`) draws the panel and the editor trial over the frame.
 
 ## 8. Gates
 
@@ -532,8 +521,8 @@ a private headless compositor, never the live desktop.
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences to a window whose frame loop feeds a `text_field`; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; commits stop once the text settles. The live Hyprland check is opt-in and was not run |
 | G-clip | mock compositor with `wl_data_device_manager` and `wp_cursor_shape_manager_v1`; the real clipboard and cursor under Wine | a copy larger than a pipe arrives whole; a reader that leaves does not end the process; broken text and an owner that never answers are dropped |
 | G-ui | layout, hit testing, focus, popups, drag and drop, shortcuts, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
-| G-widgets | `apps.widgets`: the component gallery driven by pointer and keys. `widgets_gpu_test.cpp`: its pictures at rest and with open menus, a hint, messages, a dialog and a focused field, at content scale 1, the first two also at 2 | the values and nodes expected; at most 0.02 % of the pixels have an LDR-FLIP error over 0.1 against `tests/data/goldens/widgets_*.png` (`KAGAMI_UPDATE_GOLDENS=1` rewrites them) |
-| G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
+| G-widgets | `apps.widgets`: the component gallery driven by pointer and keys. `widgets_gpu_test.cpp`: its pictures at rest and with open menus, a hint, messages, a dialog and a focused field, at content scale 1, the first two also at 2; docked panels, at rest and while one is carried. `apps.debug_panel` and `debug_panel_gpu_test.cpp` do the same for the debug panel | the values and nodes expected; at most 0.02 % of the pixels have an LDR-FLIP error over 0.1 against `tests/data/goldens/widgets_*.png` (`KAGAMI_UPDATE_GOLDENS=1` rewrites them) |
+| G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: none has the text that the debug panel logs as it starts. Other builds run it on the viewer, where it must find that text and the one of the editor. Packages of games must have neither ([shipping.md §8](./shipping.md)) |
 | G-budget | `renderer.gpu.perf`: 5,000 rounded quads that cover the frame once and 2,000 glyphs at 24 px, over a lit frame at 1440p, without validation | median GPU time of stages 7+8 ≤ 0.15 ms on RX 7900 XT (measured 0.099: 0.065 for stage 7, 0.034 for stage 8, which takes 0.021 without UI), inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling. Other GPUs report their time until they have a limit |
 | VLM | `ui_gallery_gpu_test.cpp` (opt-in): a settings screen and text specimens over the Mirror-0 room in English, Chinese, Arabic and Hebrew at content scale 1.5, in SDR and as false color of the HDR10 output | no visible artifacts. Passed 2026-12-22, after the first captures showed that boxes ignored the size of their content (§6.2) |
 
@@ -545,12 +534,11 @@ a private headless compositor, never the live desktop.
 | U1 | Atlas upload, MSDF quads, coverage remap, paragraph layout, libunibreak line breaking | G-text, G-layout |
 | U2 | `TextInputEvent`, Wayland `text-input-v3`, Win32 IMM32, mock compositor support; `text_field` | G-ime |
 | U3 | Retained UI tree, layout, input routing, gamepad navigation; runtime documents, bindings, string tables; MCP `ui_describe`/`ui_activate` | G-ui |
-| U4 | Dear ImGui overlay and the release strip check | G-strip |
+| U4 | Dear ImGui overlay (replaced in Phase 12, §7) and the release strip check | G-strip |
 | U5 | Budget, VLM gate, external audit, docs, README | G-budget, VLM |
 
 U0 touches only `encodeMain` and `FrameTarget` in the renderer, so it can land while Phase 7b
-works on Stage 3. U2 (platform) can run in parallel with U1. U4's draw path can too, but its
-ImGui text-input hookup follows U2.
+works on Stage 3. U2 (platform) can run in parallel with U1.
 
 ## 10. Decisions
 
@@ -559,7 +547,7 @@ Signed off by the owner on 2026-12-16. Each can still be reversed before its mil
    (§2.1).
 2. UI is authored in sRGB and composited in linear light with a luminance-based coverage remap
    for text weight (§2.2).
-3. Mesh shaders draw UI and ImGui geometry. The RHI gains no vertex-input draw (§3.2).
+3. Mesh shaders draw UI geometry. The RHI gains no vertex-input draw (§3.2).
 4. Layout is an in-house flexbox subset, with no Yoga dependency (§6.2).
 5. UI interactions enter replay as the actions they produce (§6.4).
 6. IMM32 on Windows in Phase 8, TSF next to it in Phase 10a (§5.3).

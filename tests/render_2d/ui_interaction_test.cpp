@@ -70,7 +70,8 @@ TEST_CASE("UI chooses the shape of the pointer, and a drag keeps it") {
     Fixture f;
     RecordingWindow window;
     f.add({.kind = ui::UiKind::TextField, .id = "field", .height = 20});
-    f.add({.kind = ui::UiKind::Button, .id = "number", .height = 20, .draggable = true});
+    f.add(
+        {.kind = ui::UiKind::Button, .id = "number", .height = 20, .drag = ui::UiDrag::Horizontal});
     f.add({.kind = ui::UiKind::Button, .id = "button", .height = 20});
     f.tree.layout(kViewport);
     const auto at = [&](double y) {
@@ -122,9 +123,34 @@ TEST_CASE("UI text fields select with Shift, Ctrl+A and the pointer, and typing 
     CHECK(f.text(field) == "0two");
 }
 
+TEST_CASE("UI drags go down or both ways, with a pointer that shows it") {
+    Fixture f;
+    RecordingWindow window;
+    f.add({.kind = ui::UiKind::Button, .id = "edge", .height = 20, .drag = ui::UiDrag::Vertical});
+    f.add({.kind = ui::UiKind::Button, .id = "corner", .height = 20, .drag = ui::UiDrag::Corner});
+    f.add({.kind = ui::UiKind::Button, .id = "title", .height = 20, .drag = ui::UiDrag::Move});
+    f.tree.layout(kViewport);
+    const auto drag = [&](double y) {
+        f.move(20, y);
+        f.button(true);
+        (void)f.tree.takeEvents();
+        f.move(40, y + 30);
+        f.tree.sync(window);
+        f.button(false);
+        return f.tree.takeEvents().at(0).value;
+    };
+    CHECK(std::get<float>(drag(20)) == 15.0F);
+    CHECK((window.cursor == p::CursorShape::ResizeVertical));
+    CHECK((std::get<ui::UiPoint>(drag(60)) == ui::UiPoint{10, 15}));
+    CHECK((window.cursor == p::CursorShape::ResizeCorner));
+    CHECK((std::get<ui::UiPoint>(drag(100)) == ui::UiPoint{10, 15}));
+    CHECK((window.cursor == p::CursorShape::Arrow));
+}
+
 TEST_CASE("UI drags start after a few pixels, report logical ones and press no button") {
     Fixture f;
-    f.add({.kind = ui::UiKind::Button, .id = "number", .height = 30, .draggable = true});
+    f.add(
+        {.kind = ui::UiKind::Button, .id = "number", .height = 30, .drag = ui::UiDrag::Horizontal});
     f.tree.layout(kViewport);
     f.move(20, 20);
     f.button(true);

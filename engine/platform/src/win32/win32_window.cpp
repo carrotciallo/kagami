@@ -56,6 +56,10 @@ HCURSOR systemCursor(CursorShape shape) {
         return LoadCursorW(nullptr, IDC_IBEAM);
     case CursorShape::ResizeHorizontal:
         return LoadCursorW(nullptr, IDC_SIZEWE);
+    case CursorShape::ResizeVertical:
+        return LoadCursorW(nullptr, IDC_SIZENS);
+    case CursorShape::ResizeCorner:
+        return LoadCursorW(nullptr, IDC_SIZENWSE);
     case CursorShape::NotAllowed:
         return LoadCursorW(nullptr, IDC_NO);
     }

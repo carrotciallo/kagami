@@ -3,62 +3,11 @@
 // states that need the pointer or keys.
 
 #include "gallery_fixture.hpp"
-#include "golden.hpp"
-#include "text_fixture.hpp"
+#include "widget_pictures.hpp"
 
 #include <doctest/doctest.h>
 
-#include <algorithm>
-#include <array>
-#include <cstdint>
-#include <format>
-#include <string>
-
 namespace kagami::test {
-namespace {
-
-/// An error that shows when one flips between two pictures, and the share of pixels that may have
-/// one: drivers round differently at the edges of glyphs.
-constexpr float kVisible = 0.1F;
-constexpr double kVisibleShare = 0.0002;
-
-struct Pictures {
-    TextFixture t;
-
-    /// `act` brings a new page into the state to show, at the content scales 1 to `scales`.
-    template <typename Page, typename Act>
-    void check(const std::string& name, std::uint32_t scales, const Act& act) {
-        for (std::uint32_t scale = 1; scale <= scales; ++scale) {
-            const std::array font{t.chain.back()}; // Noto Sans SC alone, as in the editor.
-            Page page(t.fonts, font);
-            page.viewport = {800 * scale, 700 * scale, static_cast<double>(scale)};
-            page.frame();
-            page.frame(); // Lists need a layout for their rows.
-            act(page);
-            page.frame();
-            page.tree.advance(1.0F);      // Past the fades.
-            for (int i = 0; i < 2; ++i) { // The second pass has the glyphs the first one asked for.
-                t.batcher->clear();
-                page.tree.draw(*t.batcher);
-                t.atlas->waitForGlyphs();
-            }
-            const auto shown = compareGolden(
-                std::format("widgets_{}_{}x", name, scale),
-                t.renderOverlay({.width = page.viewport.width, .height = page.viewport.height},
-                                rhi::DisplayEncoding::Sdr));
-            const auto wrong =
-                std::ranges::count_if(shown.error, [](float e) { return e > kVisible; });
-            CAPTURE(name);
-            CAPTURE(scale);
-            MESSAGE(name << " " << scale << "x: mean FLIP " << shown.mean << ", " << wrong
-                         << " pixels differ visibly");
-            CHECK(static_cast<double>(wrong) <=
-                  kVisibleShare * page.viewport.width * page.viewport.height);
-        }
-    }
-};
-
-} // namespace
 
 TEST_CASE("widgets: the gallery looks as its goldens") {
     Pictures pictures;
@@ -102,6 +51,17 @@ TEST_CASE("widgets: the data components look as their goldens") {
         page.click("data-grid-shadows");
         page.click("data-outliner-2-fold");
         page.click("data-grid-color");
+    });
+}
+
+TEST_CASE("widgets: docked panels look as their goldens") {
+    Pictures pictures;
+    pictures.check<DockFixture>("dock", 2, [](DockFixture&) {});
+    pictures.check<DockFixture>("dock_drag", 1, [](DockFixture& page) {
+        page.over("sample-dock-tab-history");
+        page.button(true);
+        page.tree.route(platform::MouseMoveEvent{480, 480});
+        page.frame();
     });
 }
 

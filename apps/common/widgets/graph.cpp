@@ -47,6 +47,8 @@ Graph::Graph(ui::UiTree& tree, UiNodeId parent, Desc desc)
         frame, {.id = desc_.id + "-head",
                 .style = {.gap = 6, .direction = UiDirection::Row, .crossAlign = UiAlign::Center}});
     kit.text(head, desc_.id + "-title", desc_.title);
+    // Not on the plot, where a line at that height would cross it.
+    top_ = kit.text(head, desc_.id + "-top", "", theme::kSecondary);
     kit.spacer(head, desc_.id + "-space");
     for (std::size_t i = 0; i < desc_.series.size(); ++i) {
         const std::string id = std::format("{}-{}", desc_.id, i);
@@ -64,10 +66,8 @@ Graph::Graph(ui::UiTree& tree, UiNodeId parent, Desc desc)
                                          .textAlign = ui::TextAlign::End}));
     }
     plot_ = kit.add(frame, {.id = desc_.id + "-plot",
-                            .style = {.padding = 2, .paddingX = 4},
                             .height = desc_.height,
                             .paint = {.fill = theme::kField, .radius = theme::kRadius}});
-    top_ = kit.text(plot_, desc_.id + "-top", "", theme::kSecondary);
 }
 
 void Graph::push(std::span<const float> values) {
@@ -87,7 +87,7 @@ void Graph::showLines() {
         }
     }
     const float top = roundUp(most);
-    tree_->setText(top_, std::format("{:g} {}", top, desc_.unit));
+    tree_->setText(top_, std::format("0 to {:g} {}", top, desc_.unit));
     std::vector<ui::UiPlot> plots{{.values = {0.5F, 0.5F}, .color = theme::kEdge}};
     for (std::size_t i = 0; i < samples_.size(); ++i) {
         std::vector<float> line = samples_[i];
@@ -108,7 +108,7 @@ void Graph::showLines() {
 void Graph::showValues() {
     for (std::size_t i = 0; i < samples_.size(); ++i) {
         const float sample = over_ ? samples_[i][*over_] : samples_[i].back();
-        tree_->setText(values_[i], std::isnan(sample) ? "–"
+        tree_->setText(values_[i], std::isnan(sample) ? "-"
                                                       : std::format("{:.{}f} {}", sample,
                                                                     desc_.decimals, desc_.unit));
     }
@@ -116,9 +116,8 @@ void Graph::showValues() {
 
 bool Graph::update() {
     std::optional<std::size_t> over;
-    const UiNodeId hovered = tree_->hovered();
     const auto at = tree_->pointerIn(plot_);
-    if (at && (hovered == plot_ || hovered == top_)) {
+    if (at && tree_->hovered() == plot_) {
         const auto last = static_cast<float>(desc_.samples - 1);
         over = static_cast<std::size_t>(std::lround(std::clamp(at->x, 0.0F, 1.0F) * last));
     }

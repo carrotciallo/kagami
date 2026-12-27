@@ -2,24 +2,23 @@
 #pragma once
 
 #include "trial.hpp"
+#include "ui_overlay.hpp"
 
-#include <kagami/render_2d/quad_batcher.hpp>
-#include <kagami/renderer/renderer.hpp>
 #include <kagami/runtime/frame_builder.hpp>
+
+#include <memory>
 
 namespace kagami::editor {
 struct Overlay {
-    render_2d::FontLibrary fonts;
-    render_2d::GlyphAtlas atlas;
-    std::unique_ptr<render_2d::QuadBatcher> batch;
+    std::unique_ptr<app::UiOverlay> ui;
     std::unique_ptr<Trial> trial;
-    std::uint64_t shownAt = 0; ///< Nanoseconds.
 
-    explicit Overlay(JobSystem& jobs) : atlas(fonts, jobs) {}
-    Result<void> init(const runtime::Registry& scene, rhi::Device& device,
+    Result<void> init(const runtime::Registry& scene, JobSystem& jobs, rhi::Device& device,
                       std::string_view shaders);
     /// Applies the edits of the user to `world`, before `builder` builds the next frame from it.
     void apply(runtime::World& world, runtime::FrameBuilder& builder) const;
-    renderer::OverlayRecorder build(platform::ResizeEvent viewport);
+    /// `seconds` after the last call.
+    [[nodiscard]] renderer::OverlayRecorder build(platform::ResizeEvent viewport,
+                                                  float seconds) const;
 };
 } // namespace kagami::editor
