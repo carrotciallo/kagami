@@ -117,8 +117,8 @@ TEST_CASE("Viewport: a scene in a part of the target is the one that has a targe
             const std::uint32_t dy = y - kViewport.y;
             const bool inside = dx < kViewport.extent.width && dy < kViewport.extent.height;
             const std::uint32_t expected = inside ? displayAt(b, dx, dy) : 0xFF000000U;
-            different += displayAt(a, x, y) != expected ? 1 : 0;
-            lit += inside && expected != 0xFF000000U ? 1 : 0;
+            different += displayAt(a, x, y) != expected ? 1U : 0U;
+            lit += inside && expected != 0xFF000000U ? 1U : 0U;
         }
     }
     CHECK(different == 0);
@@ -145,7 +145,7 @@ TEST_CASE("Viewport: a held image stays under a new overlay, and its histories g
             for (std::uint32_t x = 0; x < kWindow.width; ++x) {
                 const bool covered = x >= 20 && x < 60 && y >= 20 && y < 30;
                 const std::uint32_t expected = covered ? 0xFFFFFFFFU : displayAt(last, x, y);
-                different += displayAt(held, x, y) != expected ? 1 : 0;
+                different += displayAt(held, x, y) != expected ? 1U : 0U;
             }
         }
         CHECK(different == 0);
