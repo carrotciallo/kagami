@@ -87,8 +87,9 @@ public:
     /// Luau bytecode of `source`, or the compile error.
     [[nodiscard]] static Result<std::string> compile(std::string_view source);
 
-    /// Replaces the loaded scripts (sorted by name); each source must compile.
-    void load(std::span<const ScriptSource> scripts);
+    /// Replaces the loaded scripts (sorted by name). Optional compiled chunks match scripts
+    /// in order; otherwise each source must compile.
+    void load(std::span<const ScriptSource> scripts, std::span<const std::string> compiled = {});
     /// Installs one script's compiled bytecode, or unloads the script when `bytecode` is empty.
     void set(std::string_view name, std::string_view bytecode);
 

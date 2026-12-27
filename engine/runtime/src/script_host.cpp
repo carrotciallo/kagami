@@ -276,7 +276,9 @@ int ScriptHost::loadChunk(std::string_view name, std::string_view bytecode) {
     return LUA_REFNIL;
 }
 
-void ScriptHost::load(std::span<const ScriptSource> scripts) {
+void ScriptHost::load(std::span<const ScriptSource> scripts,
+                      std::span<const std::string> compiled) {
+    KAGAMI_ASSERT(compiled.empty() || compiled.size() == scripts.size(), "script count mismatch");
     for (const LoadedScript& loaded : scripts_) {
         lua_unref(state_, loaded.chunkRef);
     }
@@ -284,10 +286,16 @@ void ScriptHost::load(std::span<const ScriptSource> scripts) {
     lua_gc(state_, LUA_GCCOLLECT, 0);
     collected_ = true;
     for (const ScriptSource& script : scripts) {
-        auto bytes = compile(script.source);
-        KAGAMI_ASSERT(bytes.has_value(), "loaded scripts were validated by SetScript");
-        scripts_.push_back(
-            LoadedScript{.name = script.name, .chunkRef = loadChunk(script.name, *bytes)});
+        if (!compiled.empty()) {
+            scripts_.push_back(LoadedScript{.name = script.name,
+                                            .chunkRef = loadChunk(script.name, compiled.front())});
+            compiled = compiled.subspan(1);
+        } else {
+            auto bytes = compile(script.source);
+            KAGAMI_ASSERT(bytes.has_value(), "loaded scripts were validated by SetScript");
+            scripts_.push_back(
+                LoadedScript{.name = script.name, .chunkRef = loadChunk(script.name, *bytes)});
+        }
     }
 }
 

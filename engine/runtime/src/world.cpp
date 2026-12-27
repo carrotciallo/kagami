@@ -153,7 +153,6 @@ World::World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics
              JobSystem* jobs)
     : registry_(std::move(registry)), physics_(std::move(physics)), scripts_(std::move(scripts)),
       host_(new ScriptHost), navigator_(new Navigator(jobs)), schedule_(simulation()), jobs_(jobs) {
-    host_->load(scripts_);
 }
 
 Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary* library) {
@@ -188,6 +187,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         }
     }
     World world(std::move(initial), {}, std::move(*physics), jobs);
+    world.host_->load({});
     if (auto loaded = world.host_->loadAssets(world.scripts_, library, world.registry_); !loaded) {
         return std::unexpected(loaded.error());
     }
@@ -195,15 +195,19 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
 }
 
 Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs, SimulationLibrary* library) {
+    std::vector<std::string> compiledScripts;
+    compiledScripts.reserve(snapshot.scripts.size());
     for (std::size_t i = 0; i < snapshot.scripts.size(); ++i) {
         const ScriptSource& script = snapshot.scripts[i];
         if (!validScriptName(script.name) || script.source.size() > kMaxScriptBytes ||
             (i > 0 && snapshot.scripts[i - 1].name >= script.name)) {
             return makeError(ErrorCode::InvalidArgument, "snapshot scripts are malformed");
         }
-        if (auto compiled = ScriptHost::compile(script.source); !compiled) {
+        auto compiled = ScriptHost::compile(script.source);
+        if (!compiled) {
             return std::unexpected(compiled.error());
         }
+        compiledScripts.push_back(std::move(*compiled));
     }
     if (auto valid = validateActionState(snapshot.actions); !valid) {
         return std::unexpected(valid.error());
@@ -241,6 +245,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs, Simulatio
         return std::unexpected(restored.error());
     }
     World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
+    world.host_->load(world.scripts_, compiledScripts);
     world.tickIndex_ = snapshot.tick;
     world.soundEvents_ = {SoundRewind{.tick = snapshot.tick}};
     world.actions_ = snapshot.actions;

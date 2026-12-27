@@ -635,7 +635,12 @@ TEST_CASE("scripts install, replace and unload one at a time in any name order")
     const Entity m = spawnScripted(world, "m");
     const Entity c = spawnScripted(world, "c");
     const Entity x = spawnScripted(world, "x");
+    auto restored = World::create(world.snapshot());
+    REQUIRE(restored.has_value());
+    restored->tick();
+    CHECK(restored->scriptErrors().empty());
     world.tick();
+    CHECK(restored->stateHash() == world.stateHash());
     CHECK(stateOf(world, m).values[0] == 1.0);
     CHECK(stateOf(world, c).values[0] == 2.0);
     CHECK(stateOf(world, x).values[0] == 3.0);
