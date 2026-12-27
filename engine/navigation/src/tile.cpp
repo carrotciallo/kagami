@@ -146,6 +146,21 @@ private:
         return made;
     }
 
+    // Return the active column spans to this field's own Recast pool; keep the scratch for the next
+    // solid.
+    static void clearField(rcHeightfield& field) {
+        const auto size =
+            static_cast<std::size_t>(field.width) * static_cast<std::size_t>(field.height);
+        for (rcSpan*& stack : std::span(field.spans, size)) {
+            while (stack != nullptr) {
+                rcSpan* span = stack;
+                stack = stack->next;
+                span->next = field.freelist;
+                field.freelist = span;
+            }
+        }
+    }
+
     /// The triangles that look up or down (or, for 0, all of them, pressed flat), into `field`.
     [[nodiscard]] bool raster(std::span<const Vec3> vertices, int facing, rcHeightfield& field) {
         chosen_.clear();
@@ -210,22 +225,27 @@ private:
         const auto [lowest, highest] = std::ranges::minmax(vertices, {}, &Vec3::y);
         const bool fromBottom = lowest.y < 0.0F;
         const bool toTop = highest.y > reach_.max.y;
-        const Heightfield footprint = field();
-        const Heightfield tops = field();
-        const Heightfield undersides = field();
-        if (footprint == nullptr || tops == nullptr || undersides == nullptr ||
-            !raster(vertices, 0, *footprint) || !raster(vertices, 1, *tops) ||
-            !raster(vertices, -1, *undersides)) {
+        if (!footprint_) {
+            footprint_ = field();
+            tops_ = field();
+            undersides_ = field();
+        } else {
+            clearField(*footprint_);
+            clearField(*tops_);
+            clearField(*undersides_);
+        }
+        if (!footprint_ || !tops_ || !undersides_ || !raster(vertices, 0, *footprint_) ||
+            !raster(vertices, 1, *tops_) || !raster(vertices, -1, *undersides_)) {
             return false;
         }
         const auto layers =
             static_cast<unsigned int>(std::max(reach_.max.y / voxels_.height, 1.0F));
         for (int i = 0; i < voxels_.side * voxels_.side; ++i) {
-            if (columns(*footprint)[static_cast<std::size_t>(i)] == nullptr) {
+            if (columns(*footprint_)[static_cast<std::size_t>(i)] == nullptr) {
                 continue;
             }
-            const rcSpan* top = highestOf(*tops, i);
-            const rcSpan* underside = columns(*undersides)[static_cast<std::size_t>(i)];
+            const rcSpan* top = highestOf(*tops_, i);
+            const rcSpan* underside = columns(*undersides_)[static_cast<std::size_t>(i)];
             if ((top == nullptr && !toTop) ||
                 (top == nullptr && underside == nullptr && !(fromBottom && fills(vertices, i)))) {
                 continue;
@@ -253,6 +273,9 @@ private:
     Box reach_;
     float minUp_; ///< Of the normal of the steepest walkable triangle.
     Heightfield solid_;
+    Heightfield footprint_;
+    Heightfield tops_;
+    Heightfield undersides_;
     std::vector<Vec3> chosen_; ///< Scratch.
     std::vector<unsigned char> areas_;
 };
