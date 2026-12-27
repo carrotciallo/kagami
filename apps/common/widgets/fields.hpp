@@ -5,9 +5,12 @@
 
 #include <kagami/render_2d/ui.hpp>
 
+#include <cstddef>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace kagami::widgets {
 
@@ -27,7 +30,7 @@ public:
     NumberField(render_2d::UiTree& tree, render_2d::UiNodeId parent, Desc desc);
 
     [[nodiscard]] double value() const { return value_; }
-    /// Also ends typing.
+    /// Also ends typing and a drag, unless it shows this value already.
     void set(double value);
     /// True if the user changed the value. A drag has a tenth of its speed with Shift and tenfold
     /// speed with Control.
@@ -50,6 +53,25 @@ private:
     double value_ = 0.0;
     std::optional<double> dragged_; ///< Before rounding.
     bool typing_ = false;
+};
+
+/// A few numbers that belong together, or a single one.
+class VectorField {
+public:
+    /// `each` is for all of them; the ids of more than one end in -x, -y, -z and -w. With `axes`
+    /// they have these as labels. `parent` is a row.
+    VectorField(render_2d::UiTree& tree, render_2d::UiNodeId parent, const NumberField::Desc& each,
+                std::size_t count, bool axes);
+
+    [[nodiscard]] std::vector<double> values() const;
+    void set(std::span<const double> values);
+    /// True if the user changed one.
+    [[nodiscard]] bool handle(const render_2d::UiEvent& event);
+    /// Ends typing without a change. False if nobody typed.
+    bool cancel();
+
+private:
+    std::vector<NumberField> fields_;
 };
 
 /// A text field that filters a list, with a button that empties it.

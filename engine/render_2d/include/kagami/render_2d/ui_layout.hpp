@@ -35,6 +35,7 @@ struct UiStyle {
     UiAlign crossAlign = UiAlign::Stretch;
     /// Positioned relative to the parent's origin, outside normal flow.
     std::optional<UiRect> absolute;
+    friend bool operator==(const UiStyle&, const UiStyle&) = default;
 };
 
 /// Room at the left, and the same at the right, of the content.

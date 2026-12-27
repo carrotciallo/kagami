@@ -48,7 +48,7 @@ This file defines mandatory architectural, directory, build, verification, and G
 
 Read [RFC 0006](docs/rfc/0006-editor.md) and [UI §§5–6](docs/ui.md) before editor work. Keep editor code in `apps/editor/`, outside shipping builds. Use the retained UI, the existing text sources and cooker, and the same frame-boundary transactions as MCP. Keep engine modules independent of editor code.
 - ED0a trials the outliner, inspector and menu over Mirror-0. Record owner feedback, Chinese IME composition, HDR10 paper white and idle quad reuse separately.
-- After owner acceptance, ED0b builds shared widgets and replaces the F3 overlay before removing Dear ImGui. ED0c owns docking and the viewport rectangle.
+- After owner acceptance, ED0b builds shared widgets, docking among them, and the F3 debug panel from them. ED0c owns the shell of the editor and the viewport rectangle.
 
 ## 2. Canonical Repository Layout (Anti-Sprawl Policy)
 

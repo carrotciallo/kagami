@@ -32,6 +32,8 @@ public:
     void setEnabled(std::string_view item, bool enabled);
     /// The item that the user chose, here or by its shortcut. Closes the menu.
     [[nodiscard]] std::optional<std::string> handle(const render_2d::UiEvent& event);
+    /// Takes its nodes out of the tree. Only its destruction may follow.
+    void remove();
     /// Opens the menu of an item under the pointer. True if one opened or closed.
     bool update(float seconds);
 
@@ -70,6 +72,8 @@ public:
     void set(std::size_t selected);
     /// True if the user changed it.
     [[nodiscard]] bool handle(const render_2d::UiEvent& event);
+    /// Takes its nodes out of the tree, the options too. Only its destruction may follow.
+    void remove();
 
 private:
     [[nodiscard]] std::string option(std::size_t index) const;

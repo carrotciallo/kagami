@@ -65,15 +65,6 @@ foreach(_entry IN ITEMS uiMeshMain uiFragmentMain)
         INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
     list(APPEND _stage_targets kagami_ui_quads_${_entry})
 endforeach()
-if(KAGAMI_DEBUG_OVERLAY)
-    foreach(_entry IN ITEMS uiTriangleMeshMain uiTriangleFragmentMain)
-        kagami_add_slang_spirv(kagami_ui_triangles_${_entry}
-            SOURCES ui_triangles.slang
-            ENTRY ${_entry}
-            INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
-        list(APPEND _stage_targets kagami_ui_triangles_${_entry})
-    endforeach()
-endif()
 
 # FSR 3.1 (docs/rendering.md §7.4): the SDK's headers behind the engine's resource access.
 kagami_add_slang_spirv(kagami_fsr3

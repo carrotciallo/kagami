@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -163,6 +164,32 @@ public:
             batcher_->rounded(rect, logicalRadius * scale_, color);
         }
     }
+    void gradient(const UiRect& rect, float logicalRadius, const UiGradient& colors) {
+        if (shows(colors.topLeft) && !empty(rect)) {
+            batcher_->gradient(rect, logicalRadius * scale_, colors);
+        }
+    }
+    void plot(const UiRect& rect, const UiPlot& plot) {
+        const std::span<const float> values = plot.values;
+        const float width = plot.width * scale_;
+        // Lines at 0 and 1 stay inside.
+        const UiRect inner = grown(rect, -width / 2.0F);
+        const float step =
+            inner.width / static_cast<float>(std::max<std::size_t>(values.size(), 2) - 1);
+        const auto gap = [&](std::size_t i) { return i >= values.size() || std::isnan(values[i]); };
+        const auto x = [&](std::size_t i) { return inner.x + (static_cast<float>(i) * step); };
+        const auto y = [&](std::size_t i) {
+            return inner.y + ((1.0F - std::clamp(values[i], 0.0F, 1.0F)) * inner.height);
+        };
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const bool ends = gap(i + 1);
+            if (gap(i) || (ends && i > 0 && !gap(i - 1))) {
+                continue; // The line before ends here.
+            }
+            const std::size_t to = ends ? i : i + 1;
+            batcher_->line(x(i), y(i), x(to), y(to), width, plot.color);
+        }
+    }
     void border(const UiRect& rect, float logicalRadius, std::uint32_t color, float logicalWidth) {
         if (shows(color) && !empty(rect) && logicalWidth > 0.0F) {
             batcher_->rounded(rect, logicalRadius * scale_, color, pixels(logicalWidth));
@@ -247,6 +274,17 @@ public:
         }
     }
     void body(const UiRect& rect, const UiNodeRecord& node, const Look& look, std::uint32_t fill) {
+        if (const auto& gradient = node.desc.paint.gradient) {
+            this->gradient(rect, look.radius, *gradient);
+        } else {
+            kind(rect, node, look, fill);
+        }
+        for (const UiPlot& plot : node.desc.plots) {
+            this->plot(rect, plot);
+        }
+    }
+    /// What the kind of a node looks like.
+    void kind(const UiRect& rect, const UiNodeRecord& node, const Look& look, std::uint32_t fill) {
         const UiNodeDesc& desc = node.desc;
         switch (desc.kind) {
         case UiKind::Toggle:

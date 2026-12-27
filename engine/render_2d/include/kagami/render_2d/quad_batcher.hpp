@@ -24,6 +24,8 @@
 
 namespace kagami::render_2d {
 
+struct UiGradient;
+
 class QuadBatcher {
 public:
     /// `shaderDirectory` holds the compiled shaders/ modules. text() needs `glyphs`, which serves
@@ -49,6 +51,8 @@ public:
     void rounded(const UiRect& rect, float radius, std::uint32_t color, float borderWidth = 0.0F);
     /// The shadow of a rounded rectangle: its shape blurred over about `blur` pixels to each side.
     void shadow(const UiRect& rect, float radius, float blur, std::uint32_t color);
+    /// A rounded rectangle with a color at each corner.
+    void gradient(const UiRect& rect, float radius, const UiGradient& colors);
     /// A line with round ends, `width` pixels wide.
     void line(float fromX, float fromY, float toX, float toY, float width, std::uint32_t color);
     /// Everything added from now on, clip rectangles too, moves down by `offsetY` pixels and has

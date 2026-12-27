@@ -2,6 +2,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/render_2d/quad_batcher.hpp>
+#include <kagami/render_2d/ui.hpp>
 #include <kagami/rhi/spirv.hpp>
 
 #include <algorithm>
@@ -132,6 +133,17 @@ void QuadBatcher::shadow(const UiRect& rect, float radius, float blur, std::uint
     const float reach = gpu::kUiShadowReach * sigma;
     add({rect.x - reach, rect.y - reach, rect.width + (2.0F * reach), rect.height + (2.0F * reach)},
         gpu::UiQuad{.uv0 = {radius, sigma}, .color = color}, gpu::kUiShadow);
+}
+
+void QuadBatcher::gradient(const UiRect& rect, float radius, const UiGradient& colors) {
+    // A float holds 24 bits exactly.
+    const auto rgb = [](std::uint32_t color) { return static_cast<float>(color >> 8U); };
+    add(rect,
+        gpu::UiQuad{.uv0 = {rgb(colors.topRight), rgb(colors.bottomLeft)},
+                    .uv1 = {rgb(colors.bottomRight), 0.0F},
+                    .color = colors.topLeft,
+                    .param = radius},
+        gpu::kUiGradient);
 }
 
 void QuadBatcher::line(float fromX, float fromY, float toX, float toY, float width,

@@ -34,12 +34,38 @@ enum class UiKind : std::uint8_t {
     Scroll
 };
 enum class UiNav : std::uint8_t { Left, Right, Up, Down };
+/// How the pointer drags a button (UiEventKind::Drag).
+enum class UiDrag : std::uint8_t {
+    None,
+    Horizontal,
+    Vertical,
+    Corner, ///< Both ways, as the lower right corner of something.
+    Move    ///< Both ways.
+};
+/// What a node with `keys` reports. Enter and Space come as Activate.
+enum class UiKey : std::uint8_t { Left, Right, Up, Down, PageUp, PageDown, Home, End };
 
 struct UiTextRun {
     std::uint32_t begin = 0;
     std::uint32_t end = 0;
     TextStyle style;
     std::vector<FontId> fallback;
+};
+
+/// sRGB colors 0xRRGGBBAA at the corners, mixed as encoded values. All have the alpha of the first.
+struct UiGradient {
+    std::uint32_t topLeft = 0;
+    std::uint32_t topRight = 0;
+    std::uint32_t bottomLeft = 0;
+    std::uint32_t bottomRight = 0;
+};
+
+/// A line through values from 0 (bottom) to 1 (top), at even steps from the left edge of a node to
+/// the right one. NaN leaves a gap; a value between two gaps is a dot.
+struct UiPlot {
+    std::vector<float> values;
+    std::uint32_t color = 0xFFFFFFFFU;
+    float width = 1.0F; ///< Logical pixels.
 };
 
 /// Overrides of a kind's built-in look. Colors are sRGB 0xRRGGBBAA, lengths logical pixels.
@@ -52,6 +78,7 @@ struct UiPaint {
     std::optional<std::uint32_t> hover; ///< Fill under the pointer; none is a lighter fill.
     /// A bar that shows how far a list or scroll node is scrolled, and that the pointer drags.
     std::optional<std::uint32_t> thumb;
+    std::optional<UiGradient> gradient; ///< In place of the fill.
 };
 
 /// Falls below the node, blurred over `blur` logical pixels.
@@ -91,14 +118,19 @@ struct UiNodeDesc {
     std::string placeholder; ///< Of an empty text field.
     std::uint32_t placeholderColor = 0x808080FFU;
     UiShadow shadow;
-    UiIcon icon; ///< In the middle of the node, in the color of textStyle.
+    UiIcon icon;               ///< In the middle of the node, in the color of textStyle.
+    std::vector<UiPlot> plots; ///< Over the fill, the first one at the bottom.
     float iconSize = kUiIconGrid;
     /// Seconds in which hover, press and a toggle change and the node appears; see advance().
     float transition = 0.0F;
     /// Of a button: what the pointer can carry from it onto a node that accepts the same.
     std::string carries;
     std::string accepts;
-    bool draggable = false;   ///< Of a button: the pointer drags it (UiEventKind::Drag).
+    UiDrag drag = UiDrag::None; ///< Of a button.
+    bool area = false;          ///< Of a button: a press and its drag report UiEventKind::Point.
+    /// Of a list or scroll node: it has the focus in place of the buttons and toggles in it, and
+    /// reports UiEventKind::Key.
+    bool keys = false;
     bool contextMenu = false; ///< The right button reports UiEventKind::ContextMenu.
     bool enabled = true;      ///< Otherwise it is dim, with all it holds, and takes no input.
     bool shown =
@@ -110,16 +142,26 @@ enum class UiEventKind : std::uint8_t {
     ValueChanged,
     FocusChanged,
     Submit,
-    Drag,        ///< The value is the way to the right since the last event, in logical pixels.
+    /// The value is the way since the last event in logical pixels, to the right or down: a float,
+    /// or a UiPoint for the drags that go both ways.
+    Drag,
     DragEnd,     ///< Comes in place of Activate. Also ends a carry, dropped or not.
     DoubleClick, ///< Of a button; after the second Activate.
     ContextMenu,
     CarryStart, ///< The pointer has picked up what the button carries.
     Drop,       ///< Onto this node; the value is the id of the button that was carried.
     Closed,     ///< A popup, but not by setShown() or remove().
-    Shortcut    ///< The id is the one given to addShortcut().
+    Shortcut,   ///< The id is the one given to addShortcut().
+    Point,      ///< The value is the UiPoint of the pointer in the node.
+    Key         ///< The value is a UiKey.
 };
-using UiValue = std::variant<std::monostate, bool, float, std::string>;
+/// In a node, (0, 0) is its top-left corner and (1, 1) the bottom-right one.
+struct UiPoint {
+    float x = 0.0F;
+    float y = 0.0F;
+    friend bool operator==(const UiPoint&, const UiPoint&) = default;
+};
+using UiValue = std::variant<std::monostate, bool, float, std::string, UiPoint, UiKey>;
 
 struct UiEvent {
     UiEventKind kind{};
@@ -152,6 +194,12 @@ struct UiModifiers {
     friend bool operator==(const UiModifiers&, const UiModifiers&) = default;
 };
 
+/// A child of a list and the row it stands in.
+struct UiListRow {
+    UiNodeId node;
+    std::size_t row = 0;
+};
+
 class UiTree {
 public:
     /// The font library outlives the tree. The font chain is copied.
@@ -177,6 +225,9 @@ public:
     bool setPaint(UiNodeId id, const UiPaint& paint);
     bool setShadow(UiNodeId id, const UiShadow& shadow);
     bool setIcon(UiNodeId id, UiIcon icon);
+    bool setPlots(UiNodeId id, std::vector<UiPlot> plots);
+    /// Puts the children of a node into this order. False unless `children` are exactly those.
+    bool setOrder(UiNodeId id, std::span<const UiNodeId> children);
     /// Lays every text out again with another font chain, which is copied.
     void setFallback(std::span<const FontId> fallback);
     bool setValue(UiNodeId id, float value);
@@ -185,6 +236,15 @@ public:
     /// Disabling also ends focus, hover and pointer capture inside the node.
     bool setEnabled(UiNodeId id, bool enabled);
     bool setScroll(UiNodeId id, float logicalOffset);
+    /// Gives a list `count` rows, of which only some have a node; setRows() tells which.
+    bool setRowCount(UiNodeId list, std::size_t count);
+    /// Orders the children of such a list and gives them their rows. False unless `rows` has all
+    /// of them and nothing else.
+    bool setRows(UiNodeId list, std::span<const UiListRow> rows);
+    /// The rows of a list to have nodes for, at its size in the last layout().
+    [[nodiscard]] UiRows rowsInView(UiNodeId list) const;
+    /// Scrolls a list as little as it takes to show all of `row`.
+    bool revealRow(UiNodeId list, std::size_t row);
     bool setNeighbor(UiNodeId id, UiNav direction, UiNodeId neighbor);
 
     /// Width, height and all exposed rectangles are framebuffer pixels.
@@ -201,6 +261,8 @@ public:
     [[nodiscard]] UiNodeId focused() const;
     [[nodiscard]] UiNodeId hovered() const;
     [[nodiscard]] UiNodeId captured() const;
+    /// Where the pointer is in a node, outside 0 to 1 when beside it. None before a layout().
+    [[nodiscard]] std::optional<UiPoint> pointerIn(UiNodeId id) const;
     /// AltGr is none of them.
     [[nodiscard]] UiModifiers modifiers() const;
     /// What a drop of the carried button would go onto.

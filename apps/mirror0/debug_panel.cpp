@@ -1,132 +1,184 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "debug_panel.hpp"
 
+#include "kit.hpp"
+
+#include <kagami/core/log.hpp>
+
 #include <algorithm>
+#include <array>
 #include <format>
-#include <iterator>
-#include <string>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace kagami::mirror0 {
 namespace {
 
-using Row = render_2d::DebugOverlay::Row;
+namespace ui = render_2d;
+namespace theme = widgets::theme;
+using widgets::Kit;
 
-[[nodiscard]] std::string mebibytes(std::uint64_t bytes) {
-    return std::format("{:.1f}", static_cast<double>(bytes) / (1024.0 * 1024.0));
+constexpr std::string_view kPanel = "statistics";
+constexpr std::uint32_t kNodes = 2048; ///< For a table as high as a window of 4K.
+constexpr std::size_t kFrames = 120;
+constexpr float kRefresh = 0.25F; ///< Seconds; numbers that change with each frame cannot be read.
+
+widgets::DockLayout floating() {
+    widgets::DockLayout layout;
+    layout.dock(std::string(kPanel), widgets::DockFloat{.rect = {16, 16, 400, 640}});
+    return layout;
 }
 
-void addResidency(std::vector<Row>& rows, std::string_view name,
-                  const renderer::GpuStats::Residency& r) {
-    rows.push_back({.name = std::string(name),
-                    .value = std::format("{} of {} MiB", mebibytes(r.residentBytes),
-                                         mebibytes(r.wantedBytes))});
-    rows.push_back({.name = "  missing, evicted, failed",
-                    .value = std::format("{}, {}, {}", r.missing, r.evicted, r.failedAllocations)});
+std::string mebibytes(std::uint64_t bytes) {
+    return std::format("{:.1f}", static_cast<double>(bytes) / (1024.0 * 1024.0));
 }
 
 } // namespace
 
-Result<std::unique_ptr<DebugPanel>> DebugPanel::create(rhi::Device& device,
-                                                       std::string_view shaders) {
-    auto overlay = render_2d::DebugOverlay::create(device, shaders);
-    if (!overlay) {
-        return std::unexpected(overlay.error());
-    }
-    return std::unique_ptr<DebugPanel>(new DebugPanel(std::move(*overlay)));
+DebugPanel::DebugPanel(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
+    : tree_(fonts, chain, kNodes), root_(Kit(tree_).add({}, {.id = "root"})),
+      dock_(tree_, root_, "debug", {{.id = std::string(kPanel), .title = "Mirror-0"}}, floating()),
+      content_(addContent()), graph_(tree_, content_,
+                                     {.id = "frame-times",
+                                      .title = "Frame",
+                                      .unit = "ms",
+                                      .decimals = 2,
+                                      .series = {{.title = "Time", .color = theme::kAccent}},
+                                      .samples = kFrames}),
+      filter_(tree_, content_, "filter", "Filter by name"),
+      table_(
+          tree_,
+          Kit(tree_).add(
+              content_, {.id = "table-frame", .style = {.grow = 1, .minHeight = 120}, .height = 1}),
+          {.id = "numbers",
+           .columns = {{}, {.width = 170, .number = true}},
+           .header = false,
+           .tree = true}) {
+    tree_.setPointerFocusRing(false);
+    dock_.setOpen(kPanel, false);
+    // KagamiCheckStrip.cmake looks for this text.
+    logInfo("mirror0: F3 shows the debug panel");
 }
 
-bool DebugPanel::handle(const platform::WindowEvent& event) {
-    const auto* key = std::get_if<platform::KeyEvent>(&event.payload);
+ui::UiNodeId DebugPanel::addContent() {
+    return Kit(tree_).add(dock_.body(kPanel),
+                          {.id = "content", .style = {.padding = 8, .gap = 8, .grow = 1}});
+}
+
+bool DebugPanel::visible() const {
+    return dock_.layout().isOpen(kPanel);
+}
+
+bool DebugPanel::route(const platform::WindowEventPayload& event) {
+    const auto* key = std::get_if<platform::KeyEvent>(&event);
     if (key != nullptr && key->key == platform::KeyCode::F3) {
-        visible_ = visible_ != key->pressed;
+        if (key->pressed) {
+            dock_.setOpen(kPanel, !visible());
+            stale_ = true;
+        }
         return true;
     }
-    return overlay_->push(event.payload);
+    if (tree_.route(event)) {
+        return true;
+    }
+    // Presses and the wheel do not reach the camera through the panel; releases do, for a look that
+    // started over the scene.
+    const auto* button = std::get_if<platform::MouseButtonEvent>(&event);
+    const bool acts = (button != nullptr && button->pressed) ||
+                      std::holds_alternative<platform::ScrollEvent>(event);
+    return acts && visible() && tree_.hovered().isValid() && tree_.hovered() != root_ &&
+           !dock_.overCenter();
 }
 
-renderer::OverlayRecorder DebugPanel::build(const renderer::GpuStats& stats,
-                                            double timestampPeriodNs,
-                                            platform::ResizeEvent viewport, std::uint64_t nowNs) {
-    const float seconds = lastNs_ == 0 ? 0.0F : static_cast<float>(nowNs - lastNs_) * 1e-9F;
-    lastNs_ = nowNs;
-    std::ranges::rotate(frameMs_, std::next(frameMs_.begin()));
-    frameMs_.back() = seconds * 1e3F;
-    overlay_->begin(viewport, seconds);
-    if (visible_) {
-        if (overlay_->beginWindow("Mirror-0", 420.0F, 640.0F)) {
-            frame(stats);
-            passes(stats, timestampPeriodNs);
-            memory(stats);
+void DebugPanel::handleEvents() {
+    for (const ui::UiEvent& event : tree_.takeEvents()) {
+        if (dock_.handle(event)) {
+            continue;
         }
-        overlay_->endWindow();
+        stale_ = filter_.handle(event) || stale_;
+        (void)table_.handle(event); // Only its folds and its selection, which it keeps itself.
     }
-    return {.record =
-                [](void* context, rg::RenderGraph& graph, rg::TextureId target,
-                   platform::Extent extent) {
-                    return static_cast<render_2d::DebugOverlay*>(context)->record(
-                        graph, target, extent, rhi::LoadOp::Clear);
-                },
-            .context = overlay_.get()};
 }
 
-void DebugPanel::frame(const renderer::GpuStats& stats) {
-    const float worst = std::ranges::max(frameMs_);
-    overlay_->plot(std::format("frame {:.2f} ms, worst {:.2f} ms", frameMs_.back(), worst).c_str(),
-                   frameMs_, worst);
-    const std::array rows{
-        Row{.name = "Internal resolution",
-            .value =
-                std::format("{} x {}", stats.internalExtent.width, stats.internalExtent.height)},
-        Row{.name = "EV100", .value = std::format("{:.2f}", stats.ev100)},
-        Row{.name = "Triangles submitted", .value = std::format("{}", stats.triangles)},
-        Row{.name = "Meshlets drawn", .value = std::format("{}", stats.drawnMeshlets)}};
-    overlay_->table("frame", rows);
+bool DebugPanel::update(const renderer::GpuStats& stats, double timestampPeriodNs,
+                        platform::ResizeEvent viewport, float seconds) {
+    frameMs_.push_back(seconds * 1e3F);
+    if (frameMs_.size() > kFrames) {
+        frameMs_.erase(frameMs_.begin());
+    }
+    graph_.push(std::array{frameMs_.back()});
+    handleEvents();
+    const bool shown = visible();
+    if (shown) {
+        shownFor_ += seconds;
+        if (std::exchange(stale_, false) || shownFor_ >= kRefresh) {
+            shownFor_ = 0.0F;
+            showRows(stats, timestampPeriodNs);
+        }
+        graph_.update();
+        table_.update();
+    }
+    dock_.update({0, 0, static_cast<float>(viewport.width / viewport.scale),
+                  static_cast<float>(viewport.height / viewport.scale)});
+    tree_.advance(seconds);
+    tree_.layout(viewport);
+    return shown;
 }
 
-void DebugPanel::passes(const renderer::GpuStats& stats, double timestampPeriodNs) {
-    if (!overlay_->section("GPU passes, ms")) {
-        return;
+void DebugPanel::addSection(Section section, std::string title) {
+    nextKey_ = std::uint64_t{std::to_underlying(section)} << 32U;
+    rows_.push_back({.key = nextKey_, .cells = {std::move(title), ""}});
+}
+
+void DebugPanel::addRow(std::string_view name, std::string value) {
+    ++nextKey_; // A name keeps its key whatever the filter leaves out.
+    if (name.contains(filter_.text())) {
+        rows_.push_back(
+            {.key = nextKey_, .cells = {std::string(name), std::move(value)}, .level = 1});
     }
-    overlay_->input("Filter by name", filter_);
-    const std::string_view filter(filter_.data());
-    std::vector<Row> rows;
-    rows.reserve(stats.passes.size());
+}
+
+void DebugPanel::addResidency(std::string_view name,
+                              const renderer::GpuStats::Residency& residency) {
+    addRow(name, std::format("{} of {}", mebibytes(residency.residentBytes),
+                             mebibytes(residency.wantedBytes)));
+    addRow(std::format("{}: missing", name), std::format("{}", residency.missing));
+    addRow(std::format("{}: evicted", name), std::format("{}", residency.evicted));
+    addRow(std::format("{}: failed", name), std::format("{}", residency.failedAllocations));
+}
+
+void DebugPanel::showRows(const renderer::GpuStats& stats, double timestampPeriodNs) {
+    rows_.clear();
+    addSection(Section::Frame, "Frame");
+    addRow(std::format("Slowest of {} frames", kFrames),
+           std::format("{:.2f} ms", std::ranges::max(frameMs_)));
+    addRow("Internal resolution",
+           std::format("{} x {}", stats.internalExtent.width, stats.internalExtent.height));
+    addRow("EV100", std::format("{:.2f}", stats.ev100));
+    addRow("Triangles submitted", std::format("{}", stats.triangles));
+    addRow("Meshlets drawn", std::format("{}", stats.drawnMeshlets));
+
+    addSection(Section::Passes, "GPU passes, ms");
     for (const rg::PassTiming& pass : stats.passes) {
-        if (pass.name.contains(filter)) {
-            rows.push_back(
-                {.name = std::string(pass.name),
-                 .value = std::format("{:.3f}", static_cast<double>(pass.end - pass.begin) *
-                                                    timestampPeriodNs * 1e-6)});
-        }
+        addRow(pass.name, std::format("{:.3f}", static_cast<double>(pass.end - pass.begin) *
+                                                    timestampPeriodNs * 1e-6));
     }
-    overlay_->table("passes", rows);
-}
 
-void DebugPanel::memory(const renderer::GpuStats& stats) {
-    if (overlay_->section("GPU memory, MiB")) {
-        std::vector<Row> rows;
-        rows.reserve(rhi::kMemoryCategoryCount + 1);
-        for (std::size_t c = 0; c < rhi::kMemoryCategoryCount; ++c) {
-            const rhi::MemoryCategoryStats& category = stats.memory.categories.at(c);
-            rows.push_back({.name = std::string(rhi::toString(static_cast<rhi::MemoryCategory>(c))),
-                            .value = std::format("{} of {}", mebibytes(category.used),
-                                                 mebibytes(category.budget))});
-        }
-        rows.push_back({.name = "Device-local (driver)",
-                        .value = std::format("{} of {}", mebibytes(stats.memory.deviceLocalUsage),
-                                             mebibytes(stats.memory.deviceLocalBudget))});
-        overlay_->table("memory", rows);
+    addSection(Section::Memory, "GPU memory, MiB");
+    for (std::size_t i = 0; i < rhi::kMemoryCategoryCount; ++i) {
+        const rhi::MemoryCategoryStats& category = stats.memory.categories.at(i);
+        addRow(rhi::toString(static_cast<rhi::MemoryCategory>(i)),
+               std::format("{} of {}", mebibytes(category.used), mebibytes(category.budget)));
     }
-    if (overlay_->section("Streaming")) {
-        std::vector<Row> rows;
-        addResidency(rows, "Textures", stats.textures);
-        addResidency(rows, "Geometry", stats.geometry);
-        addResidency(rows, "Acceleration structures", stats.accelerationStructures);
-        overlay_->table("streaming", rows);
-    }
+    addRow("Device-local (driver)",
+           std::format("{} of {}", mebibytes(stats.memory.deviceLocalUsage),
+                       mebibytes(stats.memory.deviceLocalBudget)));
+
+    addSection(Section::Streaming, "Streaming, MiB");
+    addResidency("Textures", stats.textures);
+    addResidency("Geometry", stats.geometry);
+    addResidency("Acceleration structures", stats.accelerationStructures);
+    table_.setRows(std::exchange(rows_, {}));
 }
 
 } // namespace kagami::mirror0

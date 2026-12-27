@@ -73,15 +73,16 @@ Quat fromDegrees(const Vec3d& degrees) {
 Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
              std::span<const ui::FontId> chain, Language language)
     : scene_(&scene), language_(language),
-      tree_(fonts, chain, (scene.size() * 3U) + 256U + widgets::Gallery::kNodes) {
+      tree_(fonts, chain,
+            (scene.size() * 3U) + 320U + widgets::Gallery::kNodes + widgets::DataGallery::kNodes +
+                widgets::DockGallery::kNodes) {
     tree_.setPointerFocusRing(false);
     tree_.addShortcut(platform::KeyCode::F4, {}, "toggle-full");
-    buildExposure(root_);
-    buildOutliner(root_);
-    buildInspector(root_);
-    const auto gallery = Kit(tree_).add(root_, {.id = "gallery", .transition = theme::kFade});
-    gallery_ = std::make_unique<widgets::Gallery>(tree_, gallery, hints_, toasts_);
-    buildBar(root_);
+    buildStage();
+    buildExposure();
+    buildOutliner();
+    buildInspector();
+    buildBar();
     KAGAMI_ASSERT(fields_.size() == std::to_underlying(Field::Height) + 1U,
                   "the number fields must follow Field");
     filterRows();
@@ -316,6 +317,28 @@ void Trial::setExposure(float offset) {
     tree_.setText(tree_.find("ev"), std::format("{:+.2f} EV", offset));
 }
 
+void Trial::togglePage(Page page) {
+    page_ = page_ == page ? Page::None : page;
+    moved_ = true;
+}
+
+bool Trial::panelShown(std::string_view panel) const {
+    if (!full_) {
+        return dock_.layout().isOpen(panel);
+    }
+    return panel == "outliner" ? fullOutliner_ : fullInspector_;
+}
+
+void Trial::togglePanel(std::string_view panel) {
+    if (full_) {
+        bool& shown = panel == "outliner" ? fullOutliner_ : fullInspector_;
+        shown = !shown;
+    } else {
+        dock_.setOpen(panel, !panelShown(panel));
+    }
+    moved_ = true;
+}
+
 void Trial::activate(std::string_view id) {
     if (id == "view") {
         viewMenu_.openBelow(tree_.find(id));
@@ -325,15 +348,18 @@ void Trial::activate(std::string_view id) {
         full_ = !full_;
         moved_ = true;
     } else if (id == "toggle-outliner") {
-        bool& shown = outliner_[full_ ? 1 : 0];
-        shown = !shown;
-        moved_ = true;
+        togglePanel("outliner");
     } else if (id == "toggle") {
-        inspector_ = !inspector_;
+        togglePanel("inspector");
+    } else if (id == "reset-panels") {
+        dock_.setLayout(defaultLayout());
         moved_ = true;
     } else if (id == "toggle-gallery") {
-        galleryShown_ = !galleryShown_;
-        moved_ = true;
+        togglePage(Page::Components);
+    } else if (id == "toggle-data") {
+        togglePage(Page::Data);
+    } else if (id == "toggle-docking") {
+        togglePage(Page::Docking);
     } else if (id == "reset") {
         setExposure(0);
         tree_.setValue(tree_.find("exposure"), 0.5F);
@@ -367,7 +393,7 @@ void Trial::activate(std::string_view id) {
 
 bool Trial::overPanel() const {
     const UiNodeId hovered = tree_.hovered();
-    return hovered.isValid() && hovered != root_;
+    return hovered.isValid() && hovered != root_ && hovered != stage_ && !dock_.overCenter();
 }
 
 bool Trial::route(const platform::WindowEventPayload& event) {
@@ -385,12 +411,18 @@ bool Trial::route(const platform::WindowEventPayload& event) {
     dirty_ = dirty_ || used || std::holds_alternative<platform::FocusEvent>(event);
     for (const auto& action : tree_.takeEvents()) {
         dirty_ = true;
+        if (dock_.handle(action)) {
+            moved_ = true;
+            continue;
+        }
         for (std::size_t i = 0; i < fields_.size(); ++i) {
             if (fields_[i].handle(action)) {
                 changed(static_cast<Field>(i));
             }
         }
         gallery_->handle(action);
+        data_->handle(action);
+        docking_->handle(action);
         auto chosen = viewMenu_.handle(action);
         chosen = chosen ? chosen : objectMenu_.handle(action);
         if (chosen) {
@@ -418,6 +450,10 @@ bool Trial::layout(platform::ResizeEvent viewport, float seconds) {
     dirty_ = hints_.update(seconds) || dirty_;
     dirty_ = viewMenu_.update(seconds) || dirty_;
     dirty_ = gallery_->update(seconds) || dirty_;
+    dirty_ = data_->update() || dirty_;
+    dirty_ = docking_->update(viewport.scale) || dirty_;
+    dock_.setDocked(!full_);
+    dirty_ = dock_.update(dockArea()) || dirty_;
     const bool moving = tree_.advance(seconds);
     if (std::exchange(moved_, false)) {
         dirty_ = false;

@@ -1,32 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The components of the editor (RFC 0006 §5.1), driven through the gallery page.
+#include "editor_font.hpp"
 #include "gallery_fixture.hpp"
-
-#include <kagami/platform/system.hpp>
-#include <kagami/render_2d/text.hpp>
 
 #include <doctest/doctest.h>
 
-#include <array>
-
 namespace kagami::test {
 namespace {
-
-struct EditorFont {
-    ui::FontLibrary fonts;
-    std::array<ui::FontId, 1> chain{load()};
-
-    ui::FontId load() {
-        const auto bytes = p::readFile(KAGAMI_EDITOR_FONT);
-        REQUIRE(bytes);
-        return fonts.addFont(*bytes).value();
-    }
-};
-
-const EditorFont& editorFont() {
-    static const EditorFont font;
-    return font;
-}
 
 struct Fixture : GalleryFixture {
     Fixture() : GalleryFixture(editorFont().fonts, editorFont().chain) {}

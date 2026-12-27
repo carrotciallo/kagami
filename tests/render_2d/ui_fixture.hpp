@@ -33,6 +33,9 @@ struct Fixture {
     render_2d::UiNodeId add(render_2d::UiNodeDesc desc) {
         return tree.add(root, std::move(desc)).value();
     }
+    [[nodiscard]] float top(render_2d::UiNodeId id) const {
+        return tree.rect(id).value_or(render_2d::UiRect{.y = -1.0F}).y;
+    }
     bool press(platform::KeyCode key) {
         return tree.route(platform::KeyEvent{.key = key, .pressed = true});
     }

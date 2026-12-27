@@ -209,4 +209,50 @@ TEST_CASE("ED0a: menus close on a click beside them, and the full view hides the
     f.click("reset");
     CHECK(f.trial.exposureOffset() == 0);
 }
+
+TEST_CASE("ED0b: a page of data components covers the scene and comes to rest") {
+    Fixture f;
+    f.settle();
+    f.click("view");
+    f.click("toggle-data");
+    REQUIRE(f.shown("data-table-0"));
+    CHECK_FALSE(f.shown("gallery-components"));
+    CHECK_FALSE(f.layout());
+    f.click("data-table-3");
+    CHECK(f.text("selection") == "Box"); // The scene has a selection of its own.
+    f.click("view");
+    f.click("toggle-data");
+    CHECK_FALSE(f.shown("data-table-0"));
+}
+
+TEST_CASE("ED0b: panels dock elsewhere in the work view, and the full view keeps its own places") {
+    Fixture f;
+    f.settle();
+    CHECK(f.rect("outliner").x == 0.0F);
+    f.press("dock-tab-outliner");
+    f.trial.route(p::MouseMoveEvent{1276, 400});
+    f.settle();
+    CHECK(f.shown("dock-preview"));
+    f.release();
+    CHECK(f.rect("dock-center").x == 0.0F);
+    const auto docked = f.rect("outliner");
+    CHECK(docked.x + docked.width == 1280.0F);
+    CHECK(f.shown(Fixture::row(f.lamp)));
+
+    REQUIRE(f.key(p::KeyCode::F4));
+    f.settle();
+    CHECK_FALSE(f.trial.tree().find("dock-tab-outliner").isValid());
+    CHECK(f.shown("inspector"));
+    REQUIRE(f.key(p::KeyCode::F4));
+    f.settle();
+    CHECK(f.rect("outliner") == docked);
+    f.click("dock-close-inspector");
+    CHECK_FALSE(f.shown("inspector"));
+
+    f.click("view");
+    f.click("reset-panels");
+    CHECK(f.rect("outliner").x == 0.0F);
+    CHECK(f.shown("inspector"));
+    CHECK_FALSE(f.layout());
+}
 } // namespace

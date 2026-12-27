@@ -1,48 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "dock.hpp"
+#include "fields.hpp"
+#include "graph.hpp"
+#include "table.hpp"
+
 #include <kagami/platform/window.hpp>
-#include <kagami/render_2d/debug_overlay.hpp>
+#include <kagami/render_2d/ui.hpp>
 #include <kagami/renderer/renderer.hpp>
 
-#include <array>
 #include <cstdint>
-#include <memory>
-#include <optional>
+#include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace kagami::mirror0 {
 
-/// F3 shows or hides a window of frame, pass, memory and residency statistics.
+/// F3 shows or hides a floating panel of frame, pass, memory and residency statistics, which also
+/// docks at the sides of the window.
 class DebugPanel {
 public:
-    [[nodiscard]] static Result<std::unique_ptr<DebugPanel>> create(rhi::Device& device,
-                                                                    std::string_view shaders);
+    /// The font library outlives the panel.
+    DebugPanel(const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain);
 
     /// True if the viewer must not act on the event.
-    bool handle(const platform::WindowEvent& event);
-    /// Builds the frame's window; draw it with the returned recorder.
-    [[nodiscard]] renderer::OverlayRecorder build(const renderer::GpuStats& stats,
-                                                  double timestampPeriodNs,
-                                                  platform::ResizeEvent viewport,
-                                                  std::uint64_t nowNs);
-    /// When present, pass the state to Window::setTextInput.
-    [[nodiscard]] std::optional<platform::TextInputState> takeTextInputState() {
-        return overlay_->takeTextInputState();
-    }
+    bool route(const platform::WindowEventPayload& event);
+    /// Shows the numbers of a frame, `seconds` after the last one. False while the panel is hidden;
+    /// otherwise it needs a new picture.
+    [[nodiscard]] bool update(const renderer::GpuStats& stats, double timestampPeriodNs,
+                              platform::ResizeEvent viewport, float seconds);
+    [[nodiscard]] render_2d::UiTree& tree() { return tree_; }
 
 private:
-    explicit DebugPanel(std::unique_ptr<render_2d::DebugOverlay> overlay)
-        : overlay_(std::move(overlay)) {}
-    void frame(const renderer::GpuStats& stats);
-    void passes(const renderer::GpuStats& stats, double timestampPeriodNs);
-    void memory(const renderer::GpuStats& stats);
+    /// Rows of the table, which come under one heading.
+    enum class Section : std::uint8_t { Frame, Passes, Memory, Streaming };
 
-    std::unique_ptr<render_2d::DebugOverlay> overlay_;
-    bool visible_ = false;
-    std::uint64_t lastNs_ = 0;
-    std::array<float, 120> frameMs_{}; ///< Oldest first.
-    std::array<char, 32> filter_{};    ///< Shows the passes whose name contains it.
+    [[nodiscard]] bool visible() const;
+    [[nodiscard]] render_2d::UiNodeId addContent();
+    void handleEvents();
+    void addSection(Section section, std::string title);
+    /// Unless the filter leaves it out.
+    void addRow(std::string_view name, std::string value);
+    void addResidency(std::string_view name, const renderer::GpuStats::Residency& residency);
+    void showRows(const renderer::GpuStats& stats, double timestampPeriodNs);
+
+    render_2d::UiTree tree_;
+    render_2d::UiNodeId root_;
+    widgets::Dock dock_;
+    render_2d::UiNodeId content_;
+    widgets::Graph graph_;
+    widgets::SearchField filter_;
+    widgets::Table table_;
+    std::vector<widgets::Table::Row> rows_; ///< For the table, while they come together.
+    std::uint64_t nextKey_ = 0;
+    std::vector<float> frameMs_; ///< The last ones, oldest first.
+    float shownFor_ = 0.0F;      ///< Seconds that the table has had its numbers.
+    bool stale_ = true;
 };
 
 } // namespace kagami::mirror0

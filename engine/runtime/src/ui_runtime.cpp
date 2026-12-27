@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <format>
 #include <iterator>
+#include <type_traits>
 #include <utility>
 
 namespace kagami::runtime {
@@ -67,6 +68,19 @@ std::optional<float> asNumber(const UiValue& value) {
     }
     const auto* number = std::get_if<float>(&value);
     return number == nullptr ? std::nullopt : std::optional(*number);
+}
+
+/// Of a ValueChanged event, which has a value that can be bound.
+UiValue bindable(const render_2d::UiValue& value) {
+    return std::visit(
+        [](const auto& held) -> UiValue {
+            if constexpr (std::is_constructible_v<UiValue, decltype(held)>) {
+                return held;
+            } else {
+                return {};
+            }
+        },
+        value);
 }
 
 void pulse(ActionState& state, ActionSlot slot) {
@@ -245,7 +259,7 @@ bool UiRuntime::dispatchToApp(const render_2d::UiEvent& event) const {
     const UiBinding* binding = written(event);
     bool world = binding != nullptr && binding->source != UiBindingSource::App;
     if (binding != nullptr && !world && app_.write) {
-        app_.write(binding->key, event.value);
+        app_.write(binding->key, bindable(event.value));
     }
     for (const UiDispatch& dispatch : dispatch_) {
         if (dispatch.node != event.id || dispatch.event != event.kind) {
@@ -333,7 +347,8 @@ Result<void> UiRuntime::writeBinding(World& world, const render_2d::UiEvent& eve
     if (binding == nullptr || binding->source == UiBindingSource::App) {
         return {};
     }
-    return world.writeUiValue(binding->source, binding->entity, binding->key, event.value);
+    return world.writeUiValue(binding->source, binding->entity, binding->key,
+                              bindable(event.value));
 }
 
 Result<void> UiRuntime::dispatchEvent(World& world, const ActionMap& map,

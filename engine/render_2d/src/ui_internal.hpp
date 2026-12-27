@@ -23,7 +23,9 @@ struct UiNodeRecord {
     UiRect clip;
     float contentHeight = 0.0F;
     float scroll = 0.0F;
-    float textScroll = 0.0F; ///< Pixels of a text field's paragraph above its box.
+    std::optional<std::size_t> rows; ///< Of a list with nodes for some of them only.
+    std::size_t row = 0;             ///< Of a child of such a list.
+    float textScroll = 0.0F;         ///< Pixels of a text field's paragraph above its box.
     /// The size UiTree::Impl::measure() found for one available width and content scale.
     struct Measured {
         float available = 0.0F;
@@ -124,6 +126,13 @@ struct UiTree::Impl {
     /// The node under the pointer, unless a dialog keeps it from input.
     [[nodiscard]] UiNodeId underPointer() const;
     [[nodiscard]] bool canFocus(UiNodeId id) const;
+    /// What has the focus for `id`: a node with `keys` around a button or toggle, or `id`.
+    [[nodiscard]] UiNodeId focusHolder(UiNodeId id) const;
+    /// Its scroll offset, within the rows it has now.
+    [[nodiscard]] static float listScroll(const UiNodeRecord& list);
+    /// Whether `ordered` holds the children of `node` and nothing else.
+    [[nodiscard]] static bool sameChildren(const UiNodeRecord& node,
+                                           std::span<const UiNodeId> ordered);
     [[nodiscard]] bool enabled(UiNodeId id) const;
     [[nodiscard]] std::optional<UiRect> pixelsOf(UiNodeId id) const;
     [[nodiscard]] bool visible(UiNodeId id) const;
@@ -192,6 +201,7 @@ struct UiTree::Impl {
     bool button(const platform::MouseButtonEvent& data);
     bool wheel(const platform::ScrollEvent& data);
     void slide(UiNodeRecord& node);
+    void point(const UiNodeRecord& node);
     /// The nearest node that scrolls and has its bar under the pointer.
     [[nodiscard]] UiNodeId scrollBar(UiNodeId under) const;
     /// Moves the thumb of the captured scroll bar to the pointer.
@@ -209,7 +219,7 @@ struct UiTree::Impl {
 };
 
 [[nodiscard]] bool uiContains(UiRect rect, float x, float y);
-[[nodiscard]] bool uiFocusable(UiKind kind);
+[[nodiscard]] bool uiFocusable(UiKind kind); ///< Those that take presses.
 [[nodiscard]] bool uiShowsText(const UiNodeDesc& desc);
 [[nodiscard]] float uiTextHeight(const TextLayout& paragraph);
 

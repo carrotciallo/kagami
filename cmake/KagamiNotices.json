@@ -29,8 +29,7 @@
         {"name": "SheenBidi", "declared": "kagami_sheenbidi", "version": "3.0.0", "license": "Apache-2.0", "ships": ["linux", "windows"], "texts": ["LICENSE"]},
         {"name": "msdfgen", "declared": "kagami_msdfgen", "version": "1.13.1", "license": "MIT", "ships": ["linux", "windows"], "texts": ["LICENSE.txt"]},
         {"name": "libunibreak", "declared": "kagami_libunibreak", "version": "8.0.1", "license": "Zlib", "ships": ["linux", "windows"], "texts": ["LICENCE"]},
-        {"name": "liburing", "declared": "kagami_liburing", "version": "2.15", "license": "MIT OR LGPL-2.1-or-later", "ships": ["linux"], "texts": ["LICENSE"]},
-        {"name": "Dear ImGui", "declared": "kagami_imgui", "version": "1.93.1", "license": "MIT", "ships": [], "texts": ["LICENSE.txt"]}
+        {"name": "liburing", "declared": "kagami_liburing", "version": "2.15", "license": "MIT OR LGPL-2.1-or-later", "ships": ["linux"], "texts": ["LICENSE"]}
     ],
     "adapted": [
         {"name": "ACES 2.0 Output Transform (aces-core)", "version": "069b0bc3", "license": "Apache-2.0", "ships": ["linux", "windows"], "texts": ["engine/renderer/src/aces.cpp", "LICENSE"]},
