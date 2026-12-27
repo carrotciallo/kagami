@@ -109,7 +109,7 @@ std::vector<std::size_t> DockLayout::order() const {
         pending.pop_back();
         out.push_back(node);
         if (const auto* split = std::get_if<Split>(&nodes_[node].content)) {
-            pending.append_range(split->children | std::views::reverse);
+            pending.insert(pending.end(), split->children.rbegin(), split->children.rend());
         }
     }
     return out;
@@ -327,7 +327,7 @@ void DockLayout::simplify(std::size_t node) {
         const auto* inner = std::get_if<Split>(&content);
         const auto* group = std::get_if<Group>(&content);
         if (inner != nullptr && inner->direction == split.direction) {
-            children.append_range(inner->children);
+            children.insert(children.end(), inner->children.begin(), inner->children.end());
         } else if ((inner == nullptr || !inner->children.empty()) &&
                    (group == nullptr || !group->tabs.empty())) {
             children.push_back(child);

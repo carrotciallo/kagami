@@ -269,14 +269,14 @@ void Dock::order() const {
             std::erase(hidden, to.back());
         }
         if (frame.floating) {
-            to.append_range(frame.grips);
+            to.insert(to.end(), frame.grips.begin(), frame.grips.end());
         }
     }
     for (const Bar& bar : bars_) {
         nodes.push_back(bar.node);
     }
-    nodes.append_range(above);
-    nodes.append_range(hidden);
+    nodes.insert(nodes.end(), above.begin(), above.end());
+    nodes.insert(nodes.end(), hidden.begin(), hidden.end());
     nodes.push_back(preview_);
     const bool ordered = tree_->setOrder(host_, nodes);
     KAGAMI_ASSERT(ordered, "the dock lost one of its nodes");
