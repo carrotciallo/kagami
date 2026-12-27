@@ -267,8 +267,10 @@ struct FogResources {
     std::array<bool, 2> sourceWritten{};
     bool scatteringWritten = false;
     std::uint32_t parity = 0;
-    bool historyValid = false; ///< source[parity] holds the previous frame's fog.
-    bool active = false;       ///< This frame runs fog_inject and fog_integrate.
+    bool historyValid = false;   ///< source[parity] holds the previous frame's fog.
+    bool active = false;         ///< This frame runs fog_inject and fog_integrate.
+    gpu::Float2 range{};         ///< FrameConstants::fogRange of this frame.
+    gpu::Float2 previousRange{}; ///< The range that source[parity] was made with.
 };
 
 /// Levels of the largest image (16384 x 16384).

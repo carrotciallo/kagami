@@ -459,6 +459,8 @@
       {"name": "fogSampler", "type": "uint32", "doc": "With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes."},
       {"name": "fogSourceDirection", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5)."},
       {"name": "fogSourceIndirect", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5)."},
+      {"name": "fogRange", "type": "float2", "doc": "With kFrameFroxelFog: the distances, in meters, between which the froxel volume spreads its slices (common/fog.slang froxelDistance). It has fog only there, and up to the camera when the first is 0."},
+      {"name": "prevFogRange", "type": "float2", "doc": "With kFrameFroxelFog: fogRange of the previous frame's volumes."},
       {"name": "rayLightCount", "type": "uint32", "doc": "Number of non-delta analytic lights that BSDF rays can hit."},
       {"name": "rayLights", "type": "address", "pointee": "uint", "doc": "Original lights[] indices of the ray-hittable analytic lights, in order."},
       {"name": "eye", "type": "float4", "doc": "Homogeneous camera position: (0, 0, 0, 1), or for an orthographic view the unit direction towards the camera and 0 (docs/orthographic.md)."},

@@ -11,9 +11,12 @@
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace kagami::renderer {
@@ -32,6 +35,61 @@ constexpr platform::Extent gridExtent(FogGrid grid) {
         return {gpu::kFroxelWidth * 2, gpu::kFroxelHeight * 2};
     }
     return {gpu::kFroxelWidth, gpu::kFroxelHeight}; // Unreachable: GCC warns without a return.
+}
+
+constexpr float kFarthestFroxel = 100.0F; // Meters.
+
+/// `distance` rounded down or up to one of few steps, so that a moving camera seldom changes the
+/// slices: each change resamples the history.
+float roundedDistance(float distance, float (*round)(float)) {
+    constexpr float kStepsPerDoubling = 4.0F;
+    return std::exp2(round(std::log2(1.0F + distance) * kStepsPerDoubling) / kStepsPerDoubling) -
+           1.0F;
+}
+
+/// The distances along the camera rays between which `constants` and `volumes` have fog: a room
+/// seen from outside gets all slices, instead of the few that a grid from the camera to
+/// kFarthestFroxel has there.
+gpu::Float2 froxelRange(const gpu::FrameConstants& constants,
+                        std::span<const gpu::FogVolumeRecord> volumes) {
+    constexpr gpu::Float2 kEverywhere{0.0F, kFarthestFroxel};
+    if (constants.fogDensity > 0.0F) {
+        return kEverywhere;
+    }
+    const gpu::Float4& eye = constants.eye;
+    float nearest = kFarthestFroxel;
+    float farthest = 0.0F;
+    for (const gpu::FogVolumeRecord& volume : volumes) {
+        // Of the box around it. Its axes are orthogonal, and each row takes one to [-1, 1].
+        float nearSquared = 0.0F;
+        float farSquared = 0.0F;
+        float depth = 0.0F;
+        float halfDepth = 0.0F;
+        for (const gpu::Float4& row : volume.rows) {
+            const Vec3 axis{row.x, row.y, row.z};
+            const float axisSquared = dot(axis, axis);
+            const float inside = std::max(std::abs(row.w) - 1.0F, 0.0F);
+            const float outside = std::abs(row.w) + 1.0F;
+            nearSquared += inside * inside / axisSquared;
+            farSquared += outside * outside / axisSquared;
+            const float along = -dot(axis, {eye.x, eye.y, eye.z}) / axisSquared;
+            depth -= row.w * along;
+            halfDepth += std::abs(along);
+        }
+        const bool orthographic = eye.w == 0.0F;
+        const float from =
+            orthographic ? std::max(depth - halfDepth, 0.0F) : std::sqrt(nearSquared);
+        const float to = orthographic ? depth + halfDepth : std::sqrt(farSquared);
+        if (to > 0.0F && from < kFarthestFroxel) {
+            nearest = std::min(nearest, from);
+            farthest = std::max(farthest, to);
+        }
+    }
+    if (farthest <= 0.0F) {
+        return kEverywhere;
+    }
+    return {roundedDistance(nearest, std::floor),
+            std::min(roundedDistance(farthest, std::ceil), kFarthestFroxel)};
 }
 
 } // namespace
@@ -109,6 +167,9 @@ Result<void> Renderer::Impl::prepareFog(const FrameDesc& frame, gpu::FrameConsta
     constants.fogSourceDirection = device->sampledIndex(fog.direction[1 - fog.parity]);
     constants.fogSourceIndirect = device->sampledIndex(fog.indirect[1 - fog.parity]);
     constants.fogSampler = device->samplerIndex(clampSampler);
+    fog.range = froxelRange(constants, scratchFogVolumes);
+    constants.fogRange = fog.range;
+    constants.prevFogRange = fog.historyValid ? fog.previousRange : fog.range;
     return {};
 }
 
@@ -284,6 +345,7 @@ void Renderer::Impl::commitFog() {
         return;
     }
     fog.parity = 1 - fog.parity;
+    fog.previousRange = fog.range;
     fog.sourceWritten[fog.parity] = true;
     fog.scatteringWritten = true;
 }

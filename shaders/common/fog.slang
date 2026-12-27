@@ -284,22 +284,37 @@ float3 sampleHg(float g, float3 direction, float2 u)
 }
 
 // --- Froxel volume (docs/rendering.md §4.5) ------------------------------------------------------
-// kFroxelDepth slices along the view ray out to kFroxelRange meters, linear within ~kFroxelScale
-// of the camera and exponential beyond: distance(w) = scale * ((1 + range / scale)^(w / N) - 1).
+// kFroxelDepth slices along the view ray between the distances `range` (FrameConstants::fogRange), linear
+// within ~kFroxelScale of the camera and exponential beyond. When it does not start at the camera, the
+// first slice covers the way there, which has no fog.
 
-static const float kFroxelRange = 100.0;
 static const float kFroxelScale = 1.0;
 // Distance stand-in for sky pixels.
 static const float kSkyDistance = 1e30;
 
-float froxelDistance(float w)
+// The start of slice `w`.
+float froxelDistance(float2 range, float w)
 {
-    return kFroxelScale * (pow(1.0 + kFroxelRange / kFroxelScale, w / float(kFroxelDepth)) - 1.0);
+    float first = range.x > 0.0 ? 1.0 : 0.0;
+    if (w < first)
+    {
+        return range.x * w;
+    }
+    float begin = kFroxelScale + range.x;
+    return begin * pow((kFroxelScale + range.y) / begin, (w - first) / (float(kFroxelDepth) - first)) - kFroxelScale;
 }
 
-float froxelSlice(float distance)
+// The inverse of froxelDistance.
+float froxelSlice(float2 range, float distance)
 {
-    return float(kFroxelDepth) * log(1.0 + distance / kFroxelScale) / log(1.0 + kFroxelRange / kFroxelScale);
+    if (distance < range.x)
+    {
+        return distance / range.x;
+    }
+    float first = range.x > 0.0 ? 1.0 : 0.0;
+    float begin = kFroxelScale + range.x;
+    return first + (float(kFroxelDepth) - first) * log((kFroxelScale + distance) / begin) /
+                       log((kFroxelScale + range.y) / begin);
 }
 
 // The froxel volumes lie on the unjittered screen grid (rays cameraRay(uv * extent - jitter)), so
@@ -324,16 +339,16 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
     float3 rayOrigin = cameraRayOrigin(frame, uv * float2(frame.extent));
     uv = froxelScreenUv(frame, uv);
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
-    float w = froxelSlice(min(distance, kFroxelRange));
+    float w = froxelSlice(frame.fogRange, min(distance, frame.fogRange.y));
     float4 fog = gSampledTextures3D[NonUniformResourceIndex(frame.fogScattering)].SampleLevel(
         s, float3(uv, (max(w, 1.0) - 0.5) / float(kFroxelDepth)), 0.0);
     fog = lerp(float4(0.0, 0.0, 0.0, 1.0), fog, saturate(w));
     float3 inScattered = fog.rgb;
     float transmittance = fog.a;
-    if (distance > kFroxelRange)
+    if (distance > frame.fogRange.y)
     {
-        float3 end = rayOrigin + direction * kFroxelRange;
-        float far = fogTransmittance(frame, end, direction, distance - kFroxelRange);
+        float3 end = rayOrigin + direction * frame.fogRange.y;
+        float far = fogTransmittance(frame, end, direction, distance - frame.fogRange.y);
         float3 source = gSampledTextures3D[NonUniformResourceIndex(frame.fogSource)].SampleLevel(
             s, float3(uv, 1.0 - 0.5 / float(kFroxelDepth)), 0.0).rgb;
         inScattered += transmittance * source * (1.0 - far);
@@ -423,13 +438,23 @@ bool insideFroxels(FrameConstants* frame, float3 q)
 {
     float4 clip = mul(frame.viewProjection, float4(q, 1.0));
     float distance = viewDistance(frame, q);
-    return clip.w > 0.0 && all(abs(clip.xy) <= clip.w) && distance >= 0.0 && distance <= kFroxelRange;
+    return clip.w > 0.0 && all(abs(clip.xy) <= clip.w) && distance >= 0.0 && distance <= frame.fogRange.y;
 }
 
+// The froxel volumes of a frame: their gSampledTextures3D slots, `source` kNoFogVolume without any, and the
+// exposure and fogRange they were made with.
+struct FroxelVolumes
+{
+    uint source;
+    uint nee;
+    uint indirect;
+    float exposure;
+    float2 range;
+};
+
 // The source (nits) at the camera-relative point q towards ray direction `u`: that of the froxel
-// volumes `source`, `nee` and `indirect`, pre-exposed with `exposure`, or outside them the radiance
-// cache's fog cell. A point without a cell takes the volume's edge.
-float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float exposure, float3 q, float3 u)
+// volumes, or outside them the radiance cache's fog cell. A point without a cell takes the volume's edge.
+float3 sampleFogSource(FrameConstants* frame, FroxelVolumes volumes, float3 q, float3 u)
 {
     float3 cell;
     if (!insideFroxels(frame, q) && fogCellToward(frame, q, u, false, cell))
@@ -437,48 +462,55 @@ float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indire
         return cell;
     }
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
-    float3 uvw = froxelUvw(frame, q);
-    float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
-    float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
-    float4 i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(fogMediumAt(frame, q, kFogSurfaceMargin).g, camera, n, i, u) / exposure;
+    float3 uvw = froxelUvw(frame, volumes.range, q);
+    float3 camera = gSampledTextures3D[NonUniformResourceIndex(volumes.source)].SampleLevel(s, uvw, 0.0).rgb;
+    float4 n = gSampledTextures3D[NonUniformResourceIndex(volumes.nee)].SampleLevel(s, uvw, 0.0);
+    float4 i = gSampledTextures3D[NonUniformResourceIndex(volumes.indirect)].SampleLevel(s, uvw, 0.0);
+    return fogSourceToward(fogMediumAt(frame, q, kFogSurfaceMargin).g, camera, n, i, u) / volumes.exposure;
 }
 
-// Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
-// the camera maps to the screen edge on its side.
-float3 froxelUvw(FrameConstants* frame, float3 q)
+// Coordinates of the camera-relative point q in a froxel volume over `range`, clamped to the grid; a point
+// behind the camera maps to the screen edge on its side.
+float3 froxelUvw(FrameConstants* frame, float2 range, float3 q)
 {
     float4 clip = mul(frame.viewProjection, float4(q, 1.0));
     float2 ndc = clip.w > 0.0 ? clip.xy / clip.w : clip.xy * 1e6;
-    float slice = froxelSlice(max(viewDistance(frame, q), 0.0));
+    float slice = froxelSlice(range, max(viewDistance(frame, q), 0.0));
     return saturate(float3(froxelScreenUv(frame, ndc * 0.5 + 0.5), slice / float(kFroxelDepth)));
 }
 
 // Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky) that
-// left the far end as `radiance`: attenuated, plus the in-scattering of the froxel volumes `source`
-// (kNoFogVolume: none), `nee` and `indirect`, pre-exposed with `exposure`. The in-scattering takes
-// the source at one point, the quantile `at` in [0, 1) of the free flights that end on the segment,
-// with the phase function along it. A uniform `at` makes that unbiased; 0.5 always reads the middle
-// of the in-scattering, which is free of noise but overlit a closed room with a light shaft by 2 %.
-float3 fogAlongIn(FrameConstants* frame, uint source, uint nee, uint indirect, float exposure, float3 origin,
-                  float3 direction, float distance, float3 radiance, float at)
+// left the far end as `radiance`: attenuated, plus the in-scattering of the froxel `volumes`. The
+// in-scattering takes the mean source of `taps` points, the quantiles (i + at) / taps, `at` in [0, 1), of the
+// free flights that end on the segment, with the phase function along it. A uniform `at` makes that
+// unbiased; one tap at 0.5 always reads the middle of the in-scattering, which is free of noise but overlit a
+// closed room with a light shaft by 2 %.
+float3 fogAlongIn(FrameConstants* frame, FroxelVolumes volumes, float3 origin, float3 direction, float distance,
+                  float3 radiance, float at, uint taps = 1)
 {
     float transmittance = fogTransmittance(frame, origin, direction, distance);
-    if (source == kNoFogVolume || transmittance >= 1.0)
+    if (volumes.source == kNoFogVolume || transmittance >= 1.0)
     {
         return radiance * transmittance;
     }
-    float flight = fogFlightQuantile(frame, origin, direction, distance, transmittance, at);
-    float3 inScattered = sampleFogSource(frame, source, nee, indirect, exposure, origin + direction * flight, direction);
-    return radiance * transmittance + inScattered * (1.0 - transmittance);
+    float3 source = float3(0.0);
+    [loop]
+    for (uint i = 0; i < taps; ++i)
+    {
+        float quantile = (float(i) + at) / float(taps);
+        float flight = fogFlightQuantile(frame, origin, direction, distance, transmittance, quantile);
+        source += sampleFogSource(frame, volumes, origin + direction * flight, direction);
+    }
+    return radiance * transmittance + source / float(taps) * (1.0 - transmittance);
 }
 
 // fogAlongIn with this frame's froxel volume when it is up.
-float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance, float at)
+float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance, float at,
+                uint taps = 1)
 {
-    uint source = (frame.flags & kFrameFroxelFog) != 0 ? frame.fogSource : kNoFogVolume;
-    return fogAlongIn(frame, source, frame.fogSourceDirection, frame.fogSourceIndirect, frame.exposure, origin,
-                      direction, distance, radiance, at);
+    FroxelVolumes volumes = { (frame.flags & kFrameFroxelFog) != 0 ? frame.fogSource : kNoFogVolume,
+                              frame.fogSourceDirection, frame.fogSourceIndirect, frame.exposure, frame.fogRange };
+    return fogAlongIn(frame, volumes, origin, direction, distance, radiance, at, taps);
 }
 
 // fogAlong between two camera-relative points.

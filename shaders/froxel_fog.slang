@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Froxel volumetric fog (docs/rendering.md §4.5), Temporal and Mean frames with an active Fog:
-// - fog_inject: per froxel, at a jittered point of its cell, the in-scattered radiance from two NEE
-//   samples of the shared light selection (common/emitters.slang: directional lights and the sky in
-//   atmosphere mode, then the finite emitters), each with its shadow ray, and one indirect ray
+// - fog_inject: per froxel, at a jittered point of its cell, the in-scattered radiance from every directional
+//   light and mirror image of one that reaches it and from an NEE sample of the other emitters
+//   (common/emitters.slang; two without directional lights), each with its shadow ray, and one indirect ray
 //   (half phase-sampled towards the camera, half uniform) with free flight: the previous frame's
 //   source towards this froxel where it scatters (multiple scattering, built up over frames), else
 //   the direct and radiance-cache light of the surface it hits or the uniform environment. Three
@@ -19,6 +19,7 @@
 //   multiple-scattering lookups, so instead of being skipped they update on one frame in
 //   kFogHiddenPeriod, at kFogHiddenPeriod times the blend weight (the same convergence time), and
 //   carry the reprojected history otherwise. The phase is per slice, so whole waves skip.
+//   Settled froxels trace their indirect ray only every kFogIndirectPeriod frames, by slice too.
 //   A second dispatch (fogCellsMain) trains the fog cells that lookups requested.
 //   Froxels without a medium, away from every local fog volume, hold zero.
 // - fog_tiles: per froxel column, the farthest surface distance over its pixels, unprojected from
@@ -38,6 +39,7 @@ import "common/emitters.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
+import "common/mirror_lights.slang";
 import "common/path.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
@@ -50,9 +52,20 @@ import "common/trace.slang";
 static const float kFogHistoryAlpha = 0.05;
 static const float kFogHistoryFrames = 80.0; // Past the ramp to kFogHistoryAlpha at update 77.
 static const uint kFogHiddenPeriod = 4;
+// Settled froxels trace their indirect ray every so many frames, alternating by slice: whole groups skip it
+// together, as a few rays cost a group almost as much as all, and the sum along the view evens the steps out.
+static const uint kFogIndirectPeriod = 2;
+// How far such a ray may exceed the froxel's indirect light so far. Rays that find a sunlit patch by chance
+// count twice here, and left dots.
+static const float kFogRayOutlier = 300.0;
 // Up to this age a froxel follows its indirect ray through kFogColdEvents scattering events.
 static const float kFogColdFrames = 16.0;
 static const uint kFogColdEvents = 7;
+// Extinction (1/m) above which bright fog keeps following some rays through more events.
+static const float kFogDense = 0.1;
+// History that a froxel keeps when light from a moving mirror reaches it or has just left it. More than
+// kFogColdFrames, or each step of a light would bring back the first frames' wide filter.
+static const float kFogMovedFrames = 17.0;
 // Fog cells with fewer samples also take those of the rays that pass through them.
 static const uint kFogCellYoungSamples = 32;
 // Without a previous volume to end in, every ray takes up to this many.
@@ -75,7 +88,8 @@ bool previousFroxel(FrameConstants* frame, float3 q, out float3 uvw)
 {
     float4 clip = mul(frame.prevViewProjection, float4(q, 1.0));
     uvw = float3(clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5,
-                 froxelSlice(max(viewDistance(frame, q - frame.prevOriginDelta), 0.0)) / float(kFroxelDepth));
+                 froxelSlice(frame.prevFogRange, max(viewDistance(frame, q - frame.prevOriginDelta), 0.0)) /
+                     float(kFroxelDepth));
     return clip.w > 0.0 && all(uvw >= 0.0) && all(uvw <= 1.0);
 }
 
@@ -309,7 +323,7 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
 float3 froxelCorner(FrameConstants* frame, uint3 id, uint3 grid)
 {
     float2 pixel = float2(id.xy) / float2(grid.xy) * float2(frame.extent) - frame.jitter;
-    return cameraRayOrigin(frame, pixel) + cameraRay(frame, pixel) * froxelDistance(float(id.z));
+    return cameraRayOrigin(frame, pixel) + cameraRay(frame, pixel) * froxelDistance(frame.fogRange, float(id.z));
 }
 
 // The medium whose light froxel `id` holds, sampled at its point `p` on the camera ray. Local
@@ -327,7 +341,7 @@ FogMedium cellMedium(FrameConstants* frame, uint3 id, uint3 grid, float3 origin,
     {
         return medium;
     }
-    float3 end = origin + direction * kFroxelRange;
+    float3 end = origin + direction * frame.fogRange.y;
     float beyond = fogTransmittance(frame, end, direction, kSkyDistance);
     if (beyond < 1.0)
     {
@@ -337,6 +351,46 @@ FogMedium cellMedium(FrameConstants* frame, uint3 id, uint3 grid, float3 origin,
     }
     return medium;
 }
+
+// Whether light that a mirror throws changes at `p`: it shines there or did in the previous frame, not
+// counting shadows. The lights themselves do not count, or a sun that crosses the sky would keep all fog young.
+bool mirrorLightMoved(FrameConstants* frame, float3 p)
+{
+    for (uint i = 0; i < frame.mirrorLightCount + frame.formerMirrorLightCount; ++i)
+    {
+        MirrorLight m = frame.mirrorLights[i];
+        const float kSpread = 0.01; // Radians; twice the radius of the sun.
+        float distance;
+        float total;
+        if ((i >= frame.mirrorLightCount || m.changed != 0) &&
+            reachesMirrorLight(frame, m, p, -m.direction, kSpread, distance, total))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The light that a froxel gathers (fogInjectMain).
+struct FogGather
+{
+    float3 camera; // The incident radiance weighted by the albedo and the phase towards the camera, each sample L / q.
+    float4 nee;    // The luminance of albedo times the NEE light projected onto bands 0 and 1.
+
+    // `ls` at `p`, a point of the cell whose medium is `medium` at `mediumPoint`, with its shadow ray.
+    [mutating]
+    void add(FrameConstants* frame, LightSample ls, float3 p, FogMedium medium, float3 mediumPoint, float margin,
+             float3 direction)
+    {
+        if (!ls.valid)
+        {
+            return;
+        }
+        float3 light = ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance, ls.mirrorLight);
+        camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, ls.direction)) * light;
+        nee += luminance(medium.albedo * light) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
+    }
+};
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -355,7 +409,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float2 screen = (float2(id.xy) + jitter.xy) / float2(grid.xy) * float2(frame.extent);
     float3 direction = cameraRay(frame, screen - frame.jitter);
     float3 origin = cameraRayOrigin(frame, screen - frame.jitter);
-    float3 p = origin + direction * froxelDistance(float(id.z) + jitter.z);
+    float3 p = origin + direction * froxelDistance(frame.fogRange, float(id.z) + jitter.z);
     float margin;
     FogMedium medium = cellMedium(frame, id, grid, origin, direction, p, margin);
     float3 mediumPoint = p; // `p` may move in front of a surface below.
@@ -374,17 +428,21 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float2 center = centerUv * float2(frame.extent) - frame.jitter;
     // Behind every surface of its own column: the air there may be lit very differently.
     float tileFar = gStorageTextures[gParams.tiles][id.xy].x;
-    float side = froxelDistance(float(id.z)) > tileFar ? -1.0 : 1.0;
+    float side = froxelDistance(frame.fogRange, float(id.z)) > tileFar ? -1.0 : 1.0;
     // Keep the reprojection point in front of a surface that intersects this slice, so moving
     // cameras do not reproject a front slice behind a wall.
-    float centerDist = side > 0.0 ? min(froxelDistance(float(id.z) + 0.5), tileFar) : froxelDistance(float(id.z) + 0.5);
+    float centerDist = froxelDistance(frame.fogRange, float(id.z) + 0.5);
+    centerDist = side > 0.0 ? min(centerDist, tileFar) : centerDist;
     float3 centerPoint = cameraRayOrigin(frame, center) + cameraRay(frame, center) * centerDist;
     bool reprojected = gParams.historyValid != 0 &&
                        previousFroxel(frame, centerPoint, uvw);
-    float3 currentUvw = float3((float2(id.xy) + 0.5) / float2(grid.xy), (float(id.z) + 0.5) / float(grid.z));
-    float moveCells = reprojected ? length((uvw - currentUvw) * float3(grid)) : 0.0;
+    // In cells of the previous volume, so that neither a surface in the slice nor a new range counts as motion.
+    float3 stillUvw = float3(centerUv, froxelSlice(frame.prevFogRange, centerDist) / float(kFroxelDepth));
+    float moveCells = reprojected ? length((uvw - stillUvw) * float3(grid)) : 0.0;
     float alpha = clamp(kFogHistoryAlpha + 0.15 * moveCells, kFogHistoryAlpha, 0.35);
-    if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
+    bool hidden = reprojected && id.z > 0 &&
+                  froxelDistance(frame.fogRange, float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy);
+    if (hidden)
     {
         if ((id.z + frame.frameIndex) % kFogHiddenPeriod != 0)
         {
@@ -415,7 +473,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         float2 ndc = (float2(pixel) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
         float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
         float surface = viewDistance(frame, q.xyz / q.w);
-        float surfaceSlice = froxelSlice(surface);
+        float surfaceSlice = froxelSlice(frame.fogRange, surface);
         float3 front;
         if (viewDistance(frame, p) > surface && surfaceSlice > float(id.z))
         {
@@ -423,7 +481,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             // it spreads the point uniformly over (0, f), in front of the surface.
             float f = surfaceSlice - float(id.z);
             float u = (jitter.z - f) / max(1.0 - f, 1e-6);
-            p = origin + direction * froxelDistance(float(id.z) + u * f);
+            p = origin + direction * froxelDistance(frame.fogRange, float(id.z) + u * f);
         }
         else if (viewDistance(frame, p) > surface && insideSolid(frame, p, -direction, front))
         {
@@ -439,44 +497,75 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         previousCell(uvw, side < 0.0, previousCamera, previousNee, previousIndirect);
     }
     float frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
+    if (frames > kFogMovedFrames && mirrorLightMoved(frame, p))
+    {
+        frames = kFogMovedFrames;
+    }
 
-    // `camera`: the incident radiance weighted by the albedo and the phase towards the camera, each
-    // sample L / q.
-    // `nee` and `indirect`: the luminance of albedo times the NEE and the indirect light projected
-    // onto bands 0 and 1, l0 = E[lum / (4 pi q)] and b = E[3 lum w / (4 pi q)]. They turn the
-    // source towards other directions (common/fog.slang fogSourceToward).
-    float3 camera = float3(0.0);
-    float4 nee = float4(0.0);
+    // The bands of FogGather::nee and `indirect`, l0 = E[lum / (4 pi q)] and b = E[3 lum w / (4 pi q)], turn
+    // the source towards other directions (common/fog.slang fogSourceToward).
+    FogGather gather = {};
     float4 indirect = float4(0.0);
     if ((frame.flags & kFrameDirectLighting) != 0)
     {
-        for (uint i = 0; i < 2; ++i)
+        // The directional lights are few, and a froxel is either in the light of each or not: drawing one of
+        // them per frame made the shafts shimmer slowly, as the history smooths the noise over time.
+        EmitterMix mix = frameMix(frame);
+        uint samples = 2;
+        if (mix.directional > 0.0)
+        {
+            uint images = mirrorLightsAt(frame, p);
+            uint count = frame.directionalCount + countbits(images);
+            [loop]
+            for (uint i = 0; i < count; ++i)
+            {
+                LightSample ls;
+                if (i < frame.directionalCount)
+                {
+                    ls = sampleLight(frame.lights[i], p, random.next2());
+                }
+                else
+                {
+                    ls = sampleMirrorLight(frame, firstbitlow(images), p, random.next2());
+                    images &= images - 1;
+                }
+                gather.add(frame, ls, p, medium, mediumPoint, margin, direction);
+            }
+            float rest = mix.sky + mix.finite;
+            samples = rest > 0.0 ? 1 : 0;
+            mix = { 0.0, mix.sky / max(rest, 1e-6), mix.finite / max(rest, 1e-6) };
+        }
+        [loop]
+        for (uint i = 0; i < samples; ++i)
         {
             uint kind;
-            LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
-            if (ls.valid)
-            {
-                float3 estimate =
-                    0.5 * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance, ls.mirrorLight);
-                camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, ls.direction)) * estimate;
-                nee += luminance(medium.albedo * estimate) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
-            }
+            LightSample ls = sampleEmitters(frame, mix, p, float3(random.next(), random.next2()), kind);
+            ls.value /= float(samples);
+            gather.add(frame, ls, p, medium, mediumPoint, margin, direction);
         }
     }
-    if ((frame.flags & kFrameIndirectLighting) != 0)
+    uint period = !hidden && frames >= kFogGateFrames ? kFogIndirectPeriod : 1;
+    if ((frame.flags & kFrameIndirectLighting) != 0 && (id.z + frame.frameIndex) % period == 0)
     {
         float phase;
         float pdf;
         float3 l = sampleScatter(medium.g, direction, random, phase, pdf);
+        pdf /= float(period);
         float maxAlbedo = max(medium.albedo.r, max(medium.albedo.g, medium.albedo.b));
-        uint events = frames <= kFogColdFrames ? kFogColdEvents : (maxAlbedo > 0.7 && random.next() < 0.5 ? 2 : 0);
+        // In thin fog hardly a ray scatters twice.
+        bool dense = maxAlbedo > 0.7 && medium.extinction > kFogDense;
+        uint events = frames <= kFogColdFrames ? kFogColdEvents : (dense && random.next() < 0.5 ? 2 : 0);
         events = gParams.historyValid != 0 ? events : kFogFirstEvents;
         float3 incident = indirectLight(frame, p, l, events, random);
-        camera += fogScattering(frame, medium, mediumPoint, margin, dot(direction, l)) * incident / pdf;
-        indirect = luminance(medium.albedo * incident) / (4.0 * kPi * pdf) * float4(3.0 * l, 1.0);
+        float band0 = luminance(medium.albedo * incident) / (4.0 * kPi * pdf);
+        float limit = kFogRayOutlier * previousIndirect.w / frame.exposure;
+        float kept = period > 1 && band0 > limit ? limit / band0 : 1.0;
+        gather.camera +=
+            fogScattering(frame, medium, mediumPoint, margin, dot(direction, l)) * incident * (kept / pdf);
+        indirect = band0 * kept * float4(3.0 * l, 1.0);
     }
-    float3 source = camera * frame.exposure;
-    nee *= frame.exposure;
+    float3 source = gather.camera * frame.exposure;
+    float4 nee = gather.nee * frame.exposure;
     indirect *= frame.exposure;
 
     // Early samples lack the bounces that feed back through the fog and the cache. Give the
@@ -575,7 +664,7 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
     float start = 0.0;
     for (uint slice = 0; slice < grid.z; ++slice)
     {
-        float end = froxelDistance(float(slice + 1));
+        float end = froxelDistance(frame.fogRange, float(slice + 1));
         float segment = fogTransmittance(frame, origin + direction * start, direction, end - start);
         // Non-negative, so the center tap always keeps its weight and `weight` stays above zero.
         float4 own = gStorageTextures3D[gParams.source][uint3(id.xy, slice)];

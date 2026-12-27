@@ -33,6 +33,7 @@ static const float kSpecTextureLod = 0.0;
 static const float kFootprintCells = 6.0;
 static const float kGlossyFootprintCells = 12.0;
 static const uint kMirroredRays = 4; // Glossy rays where the first one meets a mirror
+static const uint kMirrorFogTaps = 8; // A single one reads a froxel's own noise
 static const uint kMirrorNeeSamples = 8; // 16 gains 0.1 SDR RMSE on gallery_sunset's mirror
 
 // The cache lookup jitter for hit x (vertexIndirect), meters: the reflection's ray cone at x, from
@@ -187,7 +188,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         }
         float3 value = weight * fogAlong(frame, origin, direction, found ? length(x.position - origin) : kSkyDistance,
                                          radiance,
-                                         mirror ? 0.5 : random.next()); // Mirrors skip spatial filtering.
+                                         mirror ? 0.5 : random.next(), mirror ? kMirrorFogTaps : 1);
         sum += all(isfinite(value)) ? value : float3(0.0);
         count += 1.0;
     }

@@ -139,13 +139,14 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         {
             // The fog along the segment: its attenuation, and the in-scattering of the previous
             // frame's froxel volume, or of this frame's where there is no history.
-            float volumeExposure =
-                gUpdate.fogSource == frame.fogSource ? frame.exposure : frame.exposure / frame.exposureRatio;
+            bool current = gUpdate.fogSource == frame.fogSource;
+            FroxelVolumes volumes = { gUpdate.fogSource, gUpdate.fogSourceDirection, gUpdate.fogSourceIndirect,
+                                      current ? frame.exposure : frame.exposure / frame.exposureRatio,
+                                      current ? frame.fogRange : frame.prevFogRange };
             float reach = found ? x.distance : kSkyDistance;
             path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
             path[k].inScattered =
-                fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, gUpdate.fogSourceIndirect,
-                           volumeExposure, origin, direction, reach, float3(0.0), random.next());
+                fogAlongIn(frame, volumes, origin, direction, reach, float3(0.0), random.next());
         }
         if (!found)
         {

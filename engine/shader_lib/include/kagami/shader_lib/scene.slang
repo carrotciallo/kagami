@@ -444,6 +444,8 @@ struct FrameConstants
     uint fogSampler;
     uint fogSourceDirection;
     uint fogSourceIndirect;
+    float2 fogRange;
+    float2 prevFogRange;
     uint rayLightCount;
     uint padding0;
     uint* rayLights;

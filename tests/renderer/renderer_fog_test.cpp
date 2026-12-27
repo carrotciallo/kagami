@@ -195,14 +195,24 @@ TEST_CASE("M7 froxel fog: a room lit from beside the view soon has the reference
         .fog = {
             .density = 0.02F, .heightFalloff = 0.05F, .albedo = {0.95F, 0.95F, 0.95F}, .g = 0.6F}};
     const renderer::FrameTarget target{.extent = {480, 270}, .readbacks = Readback::Radiance};
-    const auto mean = [&](Accumulation accumulation, std::uint32_t frames) {
-        frame.accumulation = accumulation;
-        const std::vector<double> l = radianceLuminance(f.render(frame, target, frames));
+    const auto mean = [](const renderer::FrameReadback& r) {
+        const std::vector<double> l = radianceLuminance(r);
         return std::accumulate(l.begin(), l.end(), 0.0) / static_cast<double>(l.size());
     };
-    const double ratio = mean(Accumulation::Temporal, 32) / mean(Accumulation::Converge, 1024);
+    // A single frame 32 varies by 5 % with its random numbers: the mean of many cuts.
+    constexpr std::uint32_t kFrames = 32;
+    constexpr std::uint32_t kCuts = 32;
+    double light = 0.0;
+    for (std::uint32_t cut = 0; cut < kCuts; ++cut) {
+        runTemporal(
+            *f.device, *f.renderer, target, kFrames, [&](std::uint32_t) { return frame; },
+            [](std::uint32_t i) { return i + 1 == kFrames ? Readback::Radiance : Readback::None; },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { light += mean(r) / kCuts; },
+            cut * kFrames);
+    }
+    frame.accumulation = Accumulation::Converge;
+    const double ratio = light / mean(f.render(frame, target, 1024));
     MESSAGE("Fog room, window beside the view: frame 32 has " << ratio << " of the light");
-    // Measured 0.999; 1.043 while only the rays that pass by trained the cells.
     CHECK(std::abs(ratio - 1.0) <= 0.03);
 }
 
@@ -251,37 +261,44 @@ TEST_CASE("M7 froxel fog: no dots flash up in a dark room") {
         .lights = lights,
         .fog = {
             .density = 0.05F, .heightFalloff = 0.25F, .albedo = {0.95F, 0.95F, 0.95F}, .g = 0.4F}};
-    // The brightest each block of 3 x 3 pixels ever is against its mean over time.
+    // Blocks of 3 x 3 pixels that are ever 10 % brighter than their mean over time, in several
+    // runs: the brightest one alone depends on the random numbers more than on the fog.
+    constexpr std::uint32_t kRuns = 8;
     constexpr platform::Extent kExtent{.width = 480, .height = 270};
     constexpr std::uint32_t kWarmUp = 64;
     constexpr std::uint32_t kFrames = 264;
     constexpr std::size_t kBlock = 3;
     constexpr std::size_t kColumns = kExtent.width / kBlock;
     constexpr std::size_t kBlocks = kColumns * (kExtent.height / kBlock);
-    std::vector<double> highest(kBlocks);
-    std::vector<double> total(kBlocks);
-    runTemporal(
-        *f.device, *f.renderer, {.extent = kExtent}, kFrames, [&](std::uint32_t) { return frame; },
-        [](std::uint32_t i) { return i < kWarmUp ? Readback::None : Readback::Radiance; },
-        [&](std::uint32_t, const renderer::FrameReadback& r) {
-            const std::vector<double> l = radianceLuminance(r);
-            std::vector<double> sum(kBlocks);
-            for (std::size_t i = 0; i < l.size(); ++i) {
-                const std::size_t x = i % kExtent.width;
-                const std::size_t y = i / kExtent.width;
-                sum.at(((y / kBlock) * kColumns) + (x / kBlock)) += l[i];
-            }
-            for (std::size_t b = 0; b < kBlocks; ++b) {
-                highest.at(b) = std::max(highest.at(b), sum.at(b));
-                total.at(b) += sum.at(b);
-            }
-        });
-    double flash = 0.0;
-    for (std::size_t b = 0; b < kBlocks; ++b) {
-        flash = std::max(flash, highest.at(b) * (kFrames - kWarmUp) / total.at(b));
+    int flashes = 0;
+    for (std::uint32_t run = 0; run < kRuns; ++run) {
+        std::vector<double> highest(kBlocks);
+        std::vector<double> total(kBlocks);
+        runTemporal(
+            *f.device, *f.renderer, {.extent = kExtent}, kFrames,
+            [&](std::uint32_t) { return frame; },
+            [](std::uint32_t i) { return i < kWarmUp ? Readback::None : Readback::Radiance; },
+            [&](std::uint32_t, const renderer::FrameReadback& r) {
+                const std::vector<double> l = radianceLuminance(r);
+                std::vector<double> sum(kBlocks);
+                for (std::size_t i = 0; i < l.size(); ++i) {
+                    const std::size_t x = i % kExtent.width;
+                    const std::size_t y = i / kExtent.width;
+                    sum.at(((y / kBlock) * kColumns) + (x / kBlock)) += l[i];
+                }
+                for (std::size_t b = 0; b < kBlocks; ++b) {
+                    highest.at(b) = std::max(highest.at(b), sum.at(b));
+                    total.at(b) += sum.at(b);
+                }
+            },
+            run * kFrames);
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            flashes += highest.at(b) * (kFrames - kWarmUp) > 1.1 * total.at(b) ? 1 : 0;
+        }
     }
-    MESSAGE("Fog in a dark room: the largest flash is " << flash << " of the mean");
-    CHECK(flash <= 1.5); // Measured 1.09; 5.1 with the dots.
+    MESSAGE("Fog in a dark room: " << flashes << " blocks flash");
+    // Measured 11; 132 without fog_inject's limit on single rays, 30745 without fog_integrate's.
+    CHECK(flashes <= 100);
 }
 
 // The history of a moving camera is read between the cells. Air behind a wall must not get into the

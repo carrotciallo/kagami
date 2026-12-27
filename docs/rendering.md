@@ -612,8 +612,13 @@ sky pixels already include it.
 
 - **Grid**: default High at 160×90×64, Medium at 80×45×64, or Ultra at 320×180×64. Select the
   grid at renderer creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid
-  ultra|high|medium`). All use the same slice distribution out to 100 m:
-  `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
+  ultra|high|medium`). All spread their slices alike between two distances, `n` and `f` of
+  `FrameConstants::fogRange`: `distance(w) = (s + n) · ((s + f)/(s + n))^{w/N} − s` with `s = 1 m`. The
+  global fog takes 0 to 100 m. With local volumes alone (`froxelRange` in `fog.cpp`) the slices cover the
+  distances where these lie, at most 100 m, and the first slice covers the empty way there. Both ends are
+  rounded outwards to a quarter of a doubling of `s + distance`, because every change resamples the history,
+  which is read with the range it was made with (`prevFogRange`). Before (2026-12-26), a room seen from 12 m
+  away had 13 of the 64 slices, each 1 m deep, as deep as its light shafts are wide. Each froxel stores
   its source towards the camera, `albedo · ∫ p L_in` (exposed; alpha: frames in its history),
   and the luminance bands 0 and 1 of `albedo · L_in` from its NEE samples (xyz: band-1 vector,
   w: band 0) and from its indirect ray (the indirect and multiple scattering), each in a
@@ -641,8 +646,9 @@ sky pixels already include it.
   Beyond 100 m, where the in-scattering continues with the last slice's source, a last-slice froxel
   without a medium of its own takes its light at the middle of the scattering behind it.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
-  point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
-  fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
+  point, one sample of each directional light and of each mirror light (§4.7) that reaches the point, one
+  NEE sample of the other emitters (two in a scene without directional lights), all with shadow rays (which
+  include the fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
   camera and half uniformly (one-sample MIS: the camera source and the bands both keep weights
   of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray
   takes a free-flight distance in the medium. If it scatters before its hit, it reads the previous
@@ -668,7 +674,8 @@ sky pixels already include it.
   volumes lie on the unjittered screen grid: inject and integrate cast `cameraRay(uv·extent −
   jitter)`, and lookups shift a pixel's `uv` by `+jitter/extent`, so the TAA jitter does not move
   the cells between frames against the unjittered `prevViewProjection`. Stores clamp to
-  `kMaxSignal` (the luminance bands scale uniformly, keeping their direction).
+  `kMaxSignal` (the luminance bands scale uniformly, keeping their direction). Where the light of a moving
+  mirror shines, or did in the previous frame, the history counts as at most 17 updates.
   Reprojecting along the jittered ray mixed neighboring columns on every frame, even with a
   stationary camera, spreading the shaft into shadow. Read at
   the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is
@@ -723,6 +730,33 @@ sky pixels already include it.
   have neighbors on two sides, also where it runs along the view. The largest flash in such a room fell
   from 5.1 to 1.1 times the mean; the mean light of the showcase game's room moved by less than 0.1 %.
   `fog_integrate` moves from 0.106 to 0.136 ms there.
+- **Steady shafts (2026-12-26)**: the fog of the showcase game shimmered slowly in its light shafts. Two NEE
+  samples drew among the moon and its mirror images at random, and the points of a froxel as deep as a shaft
+  is wide were in the light or not. The history turned both into slow noise. Standard deviation over time of
+  32×32 pixel blocks, 8-bit levels, 4K at scale 0.6, one cabinet, on an NVIDIA L4:
+
+  | | Shafts | Mirrors | `fog_inject` |
+  |---|---:|---:|---:|
+  | no fog | 0.24 | 0.25 | |
+  | before | 0.71 | 0.42 | 0.70 ms |
+  | each directional light | 0.50 | 0.39 | 0.69 ms |
+  | and the slices where the fog is, and 8 fog taps in mirrors | 0.31 | 0.24 | 1.06 ms |
+
+  A history three times as long, on top of the second step, reached 0.35 only, and changes of the light would
+  take three times as long to show. Shorter slices cost rays: more froxels lie in the fog.
+- **Half-rate indirect rays (2026-12-27)**: the indirect ray is three quarters of `fog_inject`. A froxel with 64
+  updates traces it every second frame, at twice the weight, and only follows it through more scattering events
+  in fog denser than 0.1/m. The slices take turns: a pattern within the slices saved less than half as much,
+  because the rays of a group end together. Rays that find a sunlit patch by chance also count twice, so a ray
+  adds at most 300 times the froxel's indirect light so far. RX 7900 XT:
+
+  | | `fog_inject` (`gallery_fog`) | Shaft shimmer | Flashing blocks, dark room, 24 runs |
+  |---|---:|---:|---:|
+  | every frame | 1.78 ms | 0.0061 | 119 |
+  | every second frame | 1.32 ms | 0.0076 | 322 |
+  | and the limit | 1.32 ms | 0.0076 | 45 |
+
+  The limit takes 0.4 % of the light of the dark room, whose fog is lit by one small patch.
 - **First frame after a reset (2026-12-23)**: `cache_update` takes the in-scattering of its training
   segments from the previous frame's volume. After a cut there was none, so the first cells were
   trained in dark fog: raw GI had 75 % of its settled energy at frame 1, and the histories carried
@@ -754,8 +788,8 @@ sky pixels already include it.
   RX 7900 XT, `fog_integrate` moves from 0.036 to 0.060 ms.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
   in-scattering `(1 − T) · S`. `S` is the froxel source at a random free-flight distance on the
-  segment, or the fog cell of a point outside the frustum (next item). Mirrors take the median distance instead,
-  as nothing filters their noise. Multiple-scattering feedback and cache training read the source
+  segment, or the fog cell of a point outside the frustum (next item). Mirrors take the mean of 8 quantiles
+  of the distance instead, as nothing filters their noise; the median alone showed the noise of single froxels. Multiple-scattering feedback and cache training read the source
   the same way. The bands give it its direction, in the color of the camera source:
   - The NEE part takes its phase along the segment: an isotropic part plus one light along the
     band-1 vector with the same band 1, exact for a single directional light.
@@ -784,7 +818,7 @@ sky pixels already include it.
   the continued path takes the fog's extinction in its shadow rays but no in-scattering.
   With stochastic f16 rounding in `fog_inject` and `cache_resolve`, keeping `cache_resolve`'s
   sample cap at `kCacheMaxSamples` while `kFogNewWeight = 4`, and extra multi-scatter events in
-  high-albedo fog (`maxAlbedo > 0.7`: 2 events half the frames in `fog_inject`, 7 for young fog
+  high-albedo fog (`maxAlbedo > 0.7`: 2 events for half the rays of `fog_inject` above 0.1/m, 7 for young fog
   cells / 4 for settled high-albedo fog cells in `fog_cells`), 0.3 / 1.0 reaches 0.969 by frame 768
   on NVIDIA L4 with no cost when fog is off (2026-12-26, #308).
 
@@ -1069,8 +1103,8 @@ of Schlick's of each mirror.
 
 **Sampling**:
 - `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each and
-  more in penumbrae. All
-  other next-event estimation (GI and cache rays, fog, subsurface, translucents, particles, the
+  more in penumbrae. So does `fog_inject` at its froxels (§4.5). All
+  other next-event estimation (GI and cache rays, subsurface, translucents, particles, the
   reference) draws uniformly among the directional lights and the mirror lights that reach the point.
 - `reachesMirrorLight` tests the way back against each rectangle in turn. The outline of a mirror
   has the penumbra of the sun over the whole length of the way.
