@@ -105,4 +105,15 @@ TEST_CASE("widgets: the data components look as their goldens") {
     });
 }
 
+TEST_CASE("widgets: docked panels look as their goldens") {
+    Pictures pictures;
+    pictures.check<DockFixture>("dock", 2, [](DockFixture&) {});
+    pictures.check<DockFixture>("dock_drag", 1, [](DockFixture& page) {
+        page.over("sample-dock-tab-history");
+        page.button(true);
+        page.tree.route(platform::MouseMoveEvent{480, 480});
+        page.frame();
+    });
+}
+
 } // namespace kagami::test

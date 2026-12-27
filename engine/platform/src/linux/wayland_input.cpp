@@ -65,6 +65,10 @@ wp_cursor_shape_device_v1_shape protocolShape(CursorShape shape) noexcept {
         return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
     case CursorShape::ResizeHorizontal:
         return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+    case CursorShape::ResizeVertical:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+    case CursorShape::ResizeCorner:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
     case CursorShape::NotAllowed:
         return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED;
     }

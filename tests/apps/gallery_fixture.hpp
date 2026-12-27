@@ -3,6 +3,7 @@
 
 #include "gallery.hpp"
 #include "gallery_data.hpp"
+#include "gallery_dock.hpp"
 #include "kit.hpp"
 
 #include <kagami/platform/system.hpp>
@@ -122,6 +123,18 @@ struct DataFixture : PageFixture {
     }
     void handle(const ui::UiEvent& event) override { gallery.handle(event); }
     bool update(float /*seconds*/) override { return gallery.update(); }
+};
+
+struct DockFixture : PageFixture {
+    w::DockGallery gallery{tree, root, toasts};
+
+    DockFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
+        : PageFixture(fonts, chain, w::DockGallery::kNodes) {
+        frame();
+        frame(); // The page knows its size now.
+    }
+    void handle(const ui::UiEvent& event) override { gallery.handle(event); }
+    bool update(float /*seconds*/) override { return gallery.update(viewport.scale); }
 };
 
 } // namespace kagami::test

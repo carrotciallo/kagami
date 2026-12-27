@@ -40,7 +40,7 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
                                        .radius = theme::kRadius,
                                        .hover = theme::kRaised},
                              .transition = theme::kFade,
-                             .draggable = true});
+                             .drag = ui::UiDrag::Horizontal});
     if (!desc_.label.empty()) {
         kit.text(button_, desc_.id + "-label", desc_.label, desc_.labelColor);
     }

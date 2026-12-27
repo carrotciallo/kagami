@@ -484,7 +484,8 @@ if(TARGET kagami_diorama_assets)
     add_test(NAME apps.diorama COMMAND kagami_diorama_tests)
 endif()
 
-add_executable(kagami_widgets_tests apps/widgets_test.cpp apps/widgets_data_test.cpp)
+add_executable(kagami_widgets_tests apps/widgets_test.cpp apps/widgets_data_test.cpp
+    apps/widgets_dock_test.cpp)
 target_compile_definitions(kagami_widgets_tests PRIVATE
     KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
 target_link_libraries(kagami_widgets_tests PRIVATE kagami_widgets doctest::doctest_with_main)

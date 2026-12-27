@@ -82,7 +82,7 @@ void Table::addHeader(UiNodeId parent) {
                                          .crossAlign = UiAlign::Center,
                                          .absolute = {{-kGap, 0, kGap, theme::kRow}}},
                                .paint = {.fill = 0U, .accent = theme::kAccent},
-                               .draggable = true});
+                               .drag = ui::UiDrag::Horizontal});
             kit.add(
                 handle,
                 {.id = id + "-line", .width = 1, .height = 12, .paint = {.fill = theme::kThumb}});

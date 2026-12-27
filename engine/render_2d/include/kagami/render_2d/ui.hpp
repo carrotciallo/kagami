@@ -34,6 +34,14 @@ enum class UiKind : std::uint8_t {
     Scroll
 };
 enum class UiNav : std::uint8_t { Left, Right, Up, Down };
+/// How the pointer drags a button (UiEventKind::Drag).
+enum class UiDrag : std::uint8_t {
+    None,
+    Horizontal,
+    Vertical,
+    Corner, ///< Both ways, as the lower right corner of something.
+    Move    ///< Both ways.
+};
 /// What a node with `keys` reports. Enter and Space come as Activate.
 enum class UiKey : std::uint8_t { Left, Right, Up, Down, PageUp, PageDown, Home, End };
 
@@ -118,8 +126,8 @@ struct UiNodeDesc {
     /// Of a button: what the pointer can carry from it onto a node that accepts the same.
     std::string carries;
     std::string accepts;
-    bool draggable = false; ///< Of a button: the pointer drags it (UiEventKind::Drag).
-    bool area = false;      ///< Of a button: a press and its drag report UiEventKind::Point.
+    UiDrag drag = UiDrag::None; ///< Of a button.
+    bool area = false;          ///< Of a button: a press and its drag report UiEventKind::Point.
     /// Of a list or scroll node: it has the focus in place of the buttons and toggles in it, and
     /// reports UiEventKind::Key.
     bool keys = false;
@@ -134,7 +142,9 @@ enum class UiEventKind : std::uint8_t {
     ValueChanged,
     FocusChanged,
     Submit,
-    Drag,        ///< The value is the way to the right since the last event, in logical pixels.
+    /// The value is the way since the last event in logical pixels, to the right or down: a float,
+    /// or a UiPoint for the drags that go both ways.
+    Drag,
     DragEnd,     ///< Comes in place of Activate. Also ends a carry, dropped or not.
     DoubleClick, ///< Of a button; after the second Activate.
     ContextMenu,
@@ -145,7 +155,7 @@ enum class UiEventKind : std::uint8_t {
     Point,      ///< The value is the UiPoint of the pointer in the node.
     Key         ///< The value is a UiKey.
 };
-/// In a node: (0, 0) is its top-left corner and (1, 1) the bottom-right one.
+/// In a node, (0, 0) is its top-left corner and (1, 1) the bottom-right one.
 struct UiPoint {
     float x = 0.0F;
     float y = 0.0F;

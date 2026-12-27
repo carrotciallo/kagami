@@ -195,13 +195,22 @@ std::optional<UiPoint> UiTree::pointerIn(UiNodeId id) const {
 }
 
 void UiTree::Impl::drag(const UiNodeRecord& node) {
-    const float moved = (mouseX - dragX) / static_cast<float>(viewport.scale);
-    if (!dragging && std::abs(moved) < kDragStart) {
+    const auto scale = static_cast<float>(viewport.scale);
+    const UiDrag way = node.desc.drag;
+    const UiPoint moved{.x = way == UiDrag::Vertical ? 0.0F : (mouseX - dragX) / scale,
+                        .y = way == UiDrag::Horizontal ? 0.0F : (mouseY - dragY) / scale};
+    if (!dragging && std::max(std::abs(moved.x), std::abs(moved.y)) < kDragStart) {
         return;
     }
     dragging = true;
-    if (moved != 0.0F) {
-        dragX = mouseX;
+    if (moved == UiPoint{}) {
+        return;
+    }
+    dragX = mouseX;
+    dragY = mouseY;
+    if (way == UiDrag::Horizontal || way == UiDrag::Vertical) {
+        emit(UiEventKind::Drag, node, moved.x + moved.y);
+    } else {
         emit(UiEventKind::Drag, node, moved);
     }
 }
@@ -343,7 +352,7 @@ bool UiTree::Impl::pointer(const platform::MouseMoveEvent& data) {
         slide(*node);
     } else if (node->desc.area) {
         point(*node);
-    } else if (node->desc.draggable) {
+    } else if (node->desc.drag != UiDrag::None) {
         drag(*node);
     } else if (!node->desc.carries.empty()) {
         carry(*node);
@@ -442,8 +451,18 @@ platform::CursorShape UiTree::Impl::cursorShape() const {
     if (node->field) {
         return platform::CursorShape::Text;
     }
-    return node->desc.draggable ? platform::CursorShape::ResizeHorizontal
-                                : platform::CursorShape::Arrow;
+    switch (node->desc.drag) {
+    case UiDrag::Horizontal:
+        return platform::CursorShape::ResizeHorizontal;
+    case UiDrag::Vertical:
+        return platform::CursorShape::ResizeVertical;
+    case UiDrag::Corner:
+        return platform::CursorShape::ResizeCorner;
+    case UiDrag::None:
+    case UiDrag::Move:
+        return platform::CursorShape::Arrow;
+    }
+    std::unreachable();
 }
 
 void UiTree::sync(platform::Window& window) {
