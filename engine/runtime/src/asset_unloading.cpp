@@ -31,6 +31,9 @@ std::vector<Guid> assetsOf(const Registry& registry, Entity entity) {
     if (const auto* emitter = registry.get<ParticleEmitter>(entity)) {
         add(emitter->texture);
     }
+    if (const auto* flurry = registry.get<Flurry>(entity)) {
+        add(flurry->asset);
+    }
     if (const auto* source = registry.get<AudioSource>(entity)) {
         add(source->sound);
     }

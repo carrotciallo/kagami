@@ -48,7 +48,8 @@ constexpr std::string_view kRotation =
          "Entities with their components (scene-file form), assets with bounds and clips, sounds, "
          "sound cues, music, prefabs, graphs, sequences and scripts by name and GUID, camera, "
          "environment and units. Lengths in meters (double), rotations as unit quaternions "
-         "[x,y,z,w], light intensities in the unit of their kind. Right-handed, +Y up, -Z forward.",
+         "[x,y,z,w], light intensities in the unit of their kind. light_sources reports exposure-"
+         "relative luminance for lights with emitting surfaces. Right-handed, +Y up, -Z forward.",
          kNoArguments},
         {"entity_get", Capability::Perception, Handler::GetEntity,
          "One entity's components in scene-file form, plus its world bounds.", ""},
@@ -148,7 +149,7 @@ constexpr std::string_view kRotation =
          "averages that many frames of the reference path tracer (1/N, simulation paused, no "
          "denoiser): ground truth, but grainy below about 256 frames, so judge image quality "
          "from the default or from 256+. p99_relative above 32 flags over-driven highlights. "
-         "max is informational only.",
+         "The false-color legend gives the pixel fraction in each band. max is informational only.",
          ""},
         {"script_load", Capability::SceneEdit, Handler::LoadScript,
          "Load, hot-reload or (empty source) unload a Luau script that Script components name. "
@@ -228,7 +229,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Mirror":"@Mirror","FogVolume":"@FogVolume","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","IkTarget":"@IkTarget","FootIk":"@FootIk","VirtualCamera":"@VirtualCamera","CameraRig":"@CameraRig","Sequence":"@Sequence","NavBlocker":"@NavBlocker","NavAgent":"@NavAgent","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Mirror":"@Mirror","FogVolume":"@FogVolume","Flurry":"@Flurry","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","IkTarget":"@IkTarget","FootIk":"@FootIk","VirtualCamera":"@VirtualCamera","CameraRig":"@CameraRig","Sequence":"@Sequence","NavBlocker":"@NavBlocker","NavAgent":"@NavAgent","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "prefab_spawn") {

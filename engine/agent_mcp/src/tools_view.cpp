@@ -256,11 +256,14 @@ ToolOutput Session::capture(const ToolCall& call) {
     yyjson_mut_obj_add_uint(d, root, "non_finite_pixels", stats.nonFinite);
     yyjson_mut_obj_add_bool(d, root, "overdriven", stats.overdriven);
     yyjson_mut_val* legend = yyjson_mut_arr(d);
-    for (const FalseColorBand& band : falseColorBands()) {
+    const auto bands = falseColorBands();
+    for (std::size_t i = 0; i < bands.size(); ++i) {
+        const FalseColorBand& band = bands[i];
         yyjson_mut_val* item = yyjson_mut_arr_add_obj(d, legend);
         const std::string color = hexColor(band.color);
         yyjson_mut_obj_add_strncpy(d, item, "color", color.data(), color.size());
         yyjson_mut_obj_add_strn(d, item, "label", band.label.data(), band.label.size());
+        yyjson_mut_obj_add_real(d, item, "fraction", stats.bandFractions[i]);
     }
     yyjson_mut_obj_add_val(d, root, "false_color_legend", legend);
     yyjson_mut_obj_add_str(d, root, "images",

@@ -214,6 +214,18 @@ TEST_CASE_FIXTURE(Fixture, "P-spawn: a prefab that does not fit fails in the scr
     CHECK_FALSE(bare->apply(SpawnPrefab{.prefab = kDoor}).has_value());
 }
 
+TEST_CASE_FIXTURE(Fixture, "what only reaches scripts or the music is not a scene edit") {
+    // The renderer drops its history with each new revision: a message per tick kept it noisy.
+    const Entity probe = script("probe", "function poke(self) end\nfunction tick(self) end");
+    const std::uint64_t revision = world.revision();
+    REQUIRE(world.apply(SendMessage{.entity = probe, .name = "poke"}));
+    REQUIRE(world.apply(CallUiScript{.entity = probe, .function = "poke"}));
+    REQUIRE(world.apply(SetMusic{}));
+    CHECK(world.revision() == revision);
+    REQUIRE(world.apply(RemoveEntity{probe}));
+    CHECK(world.revision() == revision + 1);
+}
+
 TEST_CASE_FIXTURE(Fixture, "P-events: messages arrive once, in order, and work as timers") {
     const Entity log = script("log", R"(
 function event(self, event)

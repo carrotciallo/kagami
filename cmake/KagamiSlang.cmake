@@ -31,7 +31,9 @@ set(KAGAMI_SLANG_FLAGS
 # LINK supplies link-time constants and appends the module stem to the output name.
 # ENTRY compiles only that entry point and appends "_<name>" to the output name. NVIDIA's driver
 # (580.82.07) does not pass the task payload to a mesh stage whose module holds several
-# TaskPayloadWorkgroupEXT variables (#148), so task and mesh stages use single-entry modules.
+# TaskPayloadWorkgroupEXT variables (#148), and Intel's Windows driver (32.0.101.9261 on Arc B580)
+# crashes inside its shader compiler when a mesh pipeline loads a multi-entry module (#231), so
+# every stage of a mesh pipeline uses a single-entry module.
 # CAPABILITIES widens the profile for these sources only. spvCooperativeMatrixKHR belongs here, not
 # in KAGAMI_SLANG_CAPABILITIES: declaring it makes Slang emit the Vulkan memory model for every
 # module, which changes the SPIR-V of all shaders and needs a device feature the RHI enables only

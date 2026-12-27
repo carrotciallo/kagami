@@ -25,20 +25,23 @@ namespace {
 
 // Push-constant mirror of tests/rhi/shaders/ray_query.slang (scalar layout).
 struct RayQueryParams {
-    std::uint64_t output;
-    std::uint32_t accelerationStructure;
-    std::uint32_t gridSize;
+    std::uint64_t output = 0;
+    std::uint64_t accelerationStructure = 0;
+    std::uint32_t gridSize = 0;
+    std::uint32_t padding = 0;
 };
+static_assert(sizeof(RayQueryParams) == 24);
 
 } // namespace
 
 TEST_CASE("mesh-shader triangle renders the expected pixels") {
     auto device = test::createDevice();
-    const auto spirv = test::loadSpirv("rhi/shaders/mesh_triangle");
+    const auto mesh = test::loadSpirv("rhi/shaders/mesh_triangle_meshMain");
+    const auto fragment = test::loadSpirv("rhi/shaders/mesh_triangle_fragmentMain");
     const std::array formats{rhi::Format::Rgba8Unorm};
     const auto pipeline = test::value(
-        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
-                                                         .fragment = {spirv, "fragmentMain"},
+        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {mesh, "meshMain"},
+                                                         .fragment = {fragment, "fragmentMain"},
                                                          .colorFormats = formats,
                                                          .debugName = "triangle"}),
         "createMeshPipeline");
@@ -182,9 +185,11 @@ TEST_CASE("compute RayQuery hits two batched BLASes before and after refits") {
         test::hostBuffer(*device, std::uint64_t{kGrid} * kGrid * sizeof(std::uint32_t),
                          rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage, "hits");
 
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
     const RayQueryParams traceParams{.output = device->bufferAddress(hits),
                                      .accelerationStructure =
-                                         device->accelerationStructureIndex(tlas),
+                                         device->accelerationStructureAddress(tlas),
                                      .gridSize = kGrid};
     // Both BLASes are built/refitted in one pass, then consumed by a separate TLAS pass.
     const auto declare = [&](rg::RenderGraph& g, bool initialBuild) {

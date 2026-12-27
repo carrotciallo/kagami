@@ -115,7 +115,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   16 per world, v29 the `Map` mode of `Environment` with its `map`, `strength` and `rotation`
   ([rendering.md §4.4](./rendering.md#44-physical-sky-and-aerial-perspective)), v30 the `FogVolume` component, a
   local medium with the fields of `Fog` in a box or an ellipsoid, at most 32 per world
-  ([rendering.md §4.5](./rendering.md#45-froxel-volumetric-fog-quality-gated)).
+  ([rendering.md §4.5](./rendering.md#45-froxel-volumetric-fog-quality-gated)), v31 the `Flurry` component
+  ([rendering.md §9.6](./rendering.md#96-petals-leaves-and-snow)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -179,6 +180,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `"subsurface"` in any other meta is an error. A procmesh recipe sets the path directly with the
   material's `"subsurfaceRadius"` (meters, each channel finite and >= 0; zero, the default,
   disables subsurface scattering).
+- **Waves** ([rendering.md §9.7](./rendering.md#97-waves)). The material of a procmesh recipe takes
+  `"waveSlope"` (the RMS slope, in [0, 1]; 0, the default, disables them) and `"waveLength"` (of the longest
+  wave, 0.01 to 100 m, 0.5 by default); cooked schema v18.
 - **Acoustic materials** ([audio.md §7](./audio.md#7-ray-traced-acoustics-p3)). The `"acoustic"` of a
   model's meta names the preset of all its materials, `"acoustic": "brick"`, or of single ones by glTF
   material name, `"acoustic": {"Wall": "brick"}` (`cooked::Material::acoustic`, cooked schema v15).

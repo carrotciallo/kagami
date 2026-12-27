@@ -3,7 +3,6 @@
 // is at the camera, straight through what is between them and by reflection. Every ray and path
 // vertex writes a record of its own; the CPU sums them up (engine/renderer/src/acoustics.cpp).
 
-import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/passes.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/acoustic_materials.slang";
@@ -48,7 +47,9 @@ float3 passedEnergy(FrameConstants* frame, float3 origin, float3 direction, floa
     ray.TMin = 0.0;
     ray.TMax = distance;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE,
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE,
                          kRayMaskAll, ray);
     while (query.Proceed())
     {
@@ -158,7 +159,10 @@ AcousticPath startPath(uint number)
 void pathsMain(uint thread : SV_DispatchThreadID)
 {
     FrameConstants* frame = gAcoustics.frame;
-    AcousticSample* samples = gAcoustics.samples + kMaxAcousticSources * kAcousticPoints + thread * kAcousticBounces;
+    // Index gAcoustics.samples directly instead of through an offset pointer: Intel Windows
+    // driver 32.0.101.9261 crashes compiling chained PhysicalStorageBuffer OpPtrAccessChain
+    // (#231).
+    uint sampleBase = kMaxAcousticSources * kAcousticPoints + thread * kAcousticBounces;
     Random random = Random(uint2(thread, 0), gAcoustics.seed, kRandomAcoustics);
     AcousticPath path = gAcoustics.paths[thread];
     path.origin -= gAcoustics.moved;
@@ -182,7 +186,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
         ended = !traceClosest(frame, ray, kRayMaskAll, 0.0, hit);
         if (ended)
         {
-            samples[i] = result;
+            gAcoustics.samples[sampleBase + i] = result;
             continue;
         }
         Surface s = hitSurface(frame, hit.instance, hit.primitive, hit.barycentrics, path.direction);
@@ -190,7 +194,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
         if ((s.flags & kInstanceLightProxy) != 0)
         {
             path.origin = leaveSurface(s, -s.geometricNormal);
-            samples[i] = result;
+            gAcoustics.samples[sampleBase + i] = result;
             continue;
         }
         AcousticMaterial material = acousticMaterial(frame.materials[s.material]);
@@ -215,7 +219,7 @@ void pathsMain(uint thread : SV_DispatchThreadID)
                             passedEnergy(frame, path.origin, toSource, distance, source.entity);
             result.tag |= index | (bin << 8);
         }
-        samples[i] = result;
+        gAcoustics.samples[sampleBase + i] = result;
 
         float3 reflected = 1.0 - material.absorption;
         float survival = max(reflected.x, max(reflected.y, reflected.z));

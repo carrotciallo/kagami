@@ -24,6 +24,25 @@ using kagami::test::Compositor;
 using kagami::test::Description;
 using kagami::test::drain;
 
+TEST_CASE("Wayland ends interactive resize even when the extent stays the same") {
+    Compositor compositor(1, Description::Parametric);
+    auto window = WaylandWindow::create({});
+    REQUIRE(window.has_value());
+    drain(**window);
+    CHECK_FALSE((*window)->interactivelyResizing());
+    const auto extent = (*window)->framebufferExtent();
+
+    compositor.resizeState(true);
+    drain(**window);
+    CHECK((*window)->interactivelyResizing());
+    CHECK((*window)->framebufferExtent() == extent);
+
+    compositor.resizeState(false);
+    drain(**window);
+    CHECK_FALSE((*window)->interactivelyResizing());
+    CHECK((*window)->framebufferExtent() == extent);
+}
+
 TEST_CASE("Wayland display feedback is read-only and supports protocol v1 and v2") {
     for (const auto version : {1U, 2U}) {
         Compositor compositor(version, Description::Parametric);

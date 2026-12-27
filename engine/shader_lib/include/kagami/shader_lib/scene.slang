@@ -3,6 +3,7 @@
 // Scalar layout, row-major matrices; the C++ mirror is the .hpp of the same name.
 
 static const uint kMaxDecals = 64u;
+static const float kWavePeriod = 1024.0;
 static const uint kMaxFogVolumes = 32u;
 static const uint kFogVolumeBox = 0u;
 static const uint kFogVolumeEllipsoid = 1u;
@@ -223,6 +224,8 @@ struct MaterialExtension
     uint diffuseTransmissionTexture;
     uint diffuseTransmissionColorTexture;
     float3 subsurfaceRadius;
+    float waveSlope;
+    float waveLength;
 };
 
 struct ToonRecord
@@ -401,6 +404,8 @@ struct FrameConstants
     SkyRecord* sky;
     DecalRecord* decals;
     FogVolumeRecord* fogVolumes;
+    uint64_t tlas;
+    uint64_t tlasTransmissive;
     float3 environment;
     float exposure;
     float exposureRatio;
@@ -409,8 +414,6 @@ struct FrameConstants
     uint toonKey;
     uint decalCount;
     uint fogVolumeCount;
-    uint tlas;
-    uint tlasTransmissive;
     uint frameIndex;
     uint flags;
     uint linearSampler;
@@ -455,6 +458,9 @@ struct FrameConstants
     uint environmentMap;
     uint environmentTable;
     float environmentRotation;
+    float2 waveOrigin;
+    float waveTime;
+    float waveStep;
 };
 
 struct PickResult

@@ -43,6 +43,9 @@ public:
     /// The tiles of the mesh as it is now.
     [[nodiscard]] NavTiles tiles(const Registry& registry, const EntityPhysics& physics);
 
+    /// One tick of every NavAgent, before the characters move.
+    void stepAgents(Registry& registry, const EntityPhysics& physics, float seconds);
+
 private:
     /// A place in the grid with something in it, by (z, x).
     struct Slot {
@@ -72,10 +75,7 @@ private:
     std::optional<navigation::Navmesh> mesh_;
     /// What this world built; an undone edit finds its tiles again.
     NavTiles built_;
+    std::vector<Entity> agents_; ///< Scratch list, rebuilt each tick before writing inputs.
 };
-
-/// One tick of every NavAgent, before the characters move.
-void stepAgents(Registry& registry, const EntityPhysics& physics, Navigator& navigator,
-                float seconds);
 
 } // namespace kagami::runtime

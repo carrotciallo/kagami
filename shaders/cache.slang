@@ -245,8 +245,11 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
     float alpha = clamp(weight * n / (previous + n + weight - 1.0), 1.0 / float(kCacheMaxSamples), 1.0);
     // Capped at the largest finite f16: PackHalf2x16 may turn anything above into infinity (it does
     // not on RADV), and no later sample would bring the cell back from that.
+    Random roundRandom = Random(uint2(index & 0xFFFFu, index >> 16), frame.frameIndex, kRandomCacheResolve);
     float3 radiance = min(lerp(slotRadiance(s), mean, alpha), kMaxHalf);
-    uint samples = min(old + uint(n), uint(weight) * kCacheMaxSamples);
+    radiance = float3(stochasticHalf(radiance.r, roundRandom.next()), stochasticHalf(radiance.g, roundRandom.next()),
+                      stochasticHalf(radiance.b, roundRandom.next()));
+    uint samples = min(old + uint(n), kCacheMaxSamples);
     s.radianceRG = packHalfPair(radiance.rg);
     s.radianceB = packHalfPair(float2(radiance.b, 0.0)) | (samples << 16);
     s.lastUsed = frame.frameIndex;

@@ -77,7 +77,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | :--- | :--- | :--- |
 | `visibility`, `depth`, `motion` | Rg32Uint, D32F, Rg16F | Unchanged from Mirror-0, except that `motion` is stored unjittered (§7.1) |
 | `history_reset` | R8Uint | `HistoryResetMask`. Written only by `visbuffer`. Resets denoiser and TAAU history |
-| `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by the upscaler |
+| `reactive` | R8Unorm | `ReactiveMask`. `resolve` writes how fast waves turn a reflection (§9.7), 0 elsewhere; `translucent` raises it (MAX blend). Read by `dn_temporal` before that, and by the upscaler |
 | `position` | Rgba32F | Camera-relative. Kept (Charter §6.3); depth reconstruction is a 7b memory item |
 | `normal_roughness` | Rgba16F | World-space shading normal in RGB, roughness in A. The roughness is the specular guide of the denoiser and of ray reconstruction. For a coated material it is the smoother of base and coat, kept at or above `kMirrorRoughness` unless the base is a mirror. The guide follows the coat's sharp reflection in the specular signal: with the base roughness, the À-Trous blurred those reflections into crosses and darkened the coated spheres of gallery_clearcoat by 12–19 %. Lighting evaluates coated (extended) materials again from the VisBuffer, so it keeps the base roughness. The stored normal is up to 5e-4 too long or short, and lighting normalizes it (`loadGBuffer`): the peak of a GGX lobe depends on `1 − (n·h)²` at the scale of `α²`, so at roughness 0.2 single pixels of a highlight were off by up to 57 % of its peak. |
 | `surface_flags` | R16Uint | Mirror, emissive, sky, SSS and decal flags. Never packed into a float channel |
@@ -499,6 +499,14 @@ lights and the sky are sampled apart from them (step 6).
      pattern of 0.6–0.8 % between 4 and 16 pixels in the diorama's garden at 4K; now it is 0.03–0.12 %.
      Two approximations: penumbrae lose the difference of the darkening between the channels, and a disk
      of radius `R` is dimmed by `0.22 R²`, which is 5e-6 for the sun.
+   - **Penumbrae** (2026-12-26, #494): one ray per frame is noise of 0 or 1 there. Light thrown by mirrors
+     (§4.7) has the penumbra of its whole way, several pixels wide, and its edge was ragged while a mirror
+     turned and shimmered at rest. So the first rays of each 8×8 group vote. Where one of the first 8
+     lights has both lit pixels and pixels in a penumbra of at least 2.25 px, every pixel of the group
+     takes 3 more rays for it, spread by the R2 sequence. The vote hangs on 64 pixels and so hardly on a
+     pixel's own first ray. Glossy receivers and those with subsurface scattering keep one ray. In a
+     penumbra of 12 px, frame 3 after a reset is off by 6.5 % of the lit side (RMS), and by 23.7 % with one
+     ray. `di_reuse` stays at 0.65 ms in the showcase game (2304×1296 internal).
    - The sky takes one shadow ray towards the winner of 4 samples of its importance map (§4.4). Its light
      goes to the `diffuse` and `specular` signals (§6), as it is as noisy as indirect light.
    - The sky's ray does not mark its pixel dynamic (§6.2). Under an open sky some ray meets a mover
@@ -545,6 +553,12 @@ was the main remaining variance on smooth metals after 256-frame means (gallery_
 emitters stay with DI: their small solid angle suits light sampling. No MIS is needed, as each
 estimator covers a disjoint part of the integrand. The cutoff must not exceed the spec_trace
 cutoff (§5.3).
+
+An environment map can hold a sun of its own, which the VNDF ray meets by chance alone: its highlight on
+smooth metal was a scatter of fireflies. With a map, DI keeps these lobes for its sky samples and both
+estimators take their power-heuristic share, from the density of DI's four sky candidates
+(`glossySkyPdf`) and of the lobe (2026-12-26, #233). The uniform and the physical sky stay with the split
+above.
 
 **Forward-shaded fragments** (§9) cannot read the screen reservoirs. They run RIS with `M = 4`
 over §4.1, plus one shadow ray.
@@ -676,6 +690,12 @@ sky pixels already include it.
   | density 0.12, one side | 3.26 | 4.52 | 2.96 | 2.60 | 2.57 | 2.67 |
 
   Cubic weights on top gained at most 0.2 more and are left out. A still camera is unchanged.
+  For moving cameras (2026-12-26, #308), `previousCell` matches the current cell's side (`front` vs
+  `behind`) instead of trusting the previous frame's nearest tap, `centerPoint` clamps its depth to
+  `tileFar` for front slices so a surface crossing a slice does not reproject behind the wall, and
+  the blend rate rises with froxel-space parallax (`clamp(0.05 + 0.15 · moveCells, 0.05, 0.35)`),
+  leaving still cameras unchanged (`moveCells = 0`). `gallery_fog` 105-frame strafe 16×16 block
+  RMSE fell from 2.86 to 1.90 SDR levels, and the wall-leak test fell from 7e-5 to 1.6e-5.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -696,6 +716,13 @@ sky pixels already include it.
   the taps also lie twice as far apart, odd slices filling the gaps of the even ones. Fog gallery,
   RMSE of 16×16 block means: 6.7 → 5.5 at frame 4, 2.1 → 1.8 at frame 16. The rest at frame 4 was a
   dark bias (−5.0 levels), which the next item removes.
+  An old froxel has outliers too (2026-12-26, #494): in a dark room, few indirect rays that hit a small
+  sunlit patch also sample the sun there, and one that did left a froxel far above all others for dozens of
+  frames, which the cutoff kept as a dot. So the center is first capped at twice the second brightest of
+  10 neighbors: the 8 in its slice and the ones before and behind it. The froxels of a light shaft
+  have neighbors on two sides, also where it runs along the view. The largest flash in such a room fell
+  from 5.1 to 1.1 times the mean; the mean light of the showcase game's room moved by less than 0.1 %.
+  `fog_integrate` moves from 0.106 to 0.136 ms there.
 - **First frame after a reset (2026-12-23)**: `cache_update` takes the in-scattering of its training
   segments from the previous frame's volume. After a cut there was none, so the first cells were
   trained in dark fog: raw GI had 75 % of its settled energy at frame 1, and the histories carried
@@ -755,6 +782,11 @@ sky pixels already include it.
   Dense fog of high albedo is still too dark for long (0.95 at frame 3000 for 0.3 / 1.0): light
   scatters there dozens of times, each time through a history, and it starts at 0.55. On a cache miss
   the continued path takes the fog's extinction in its shadow rays but no in-scattering.
+  With stochastic f16 rounding in `fog_inject` and `cache_resolve`, keeping `cache_resolve`'s
+  sample cap at `kCacheMaxSamples` while `kFogNewWeight = 4`, and extra multi-scatter events in
+  high-albedo fog (`maxAlbedo > 0.7`: 2 events half the frames in `fog_inject`, 7 for young fog
+  cells / 4 for settled high-albedo fog cells in `fog_cells`), 0.3 / 1.0 reaches 0.969 by frame 768
+  on NVIDIA L4 with no cost when fog is off (2026-12-26, #308).
 
   Fog gallery, SDR RMSE of 16×16 block means (bias) at frame 768:
 
@@ -1036,7 +1068,8 @@ ones come first, so those past 32, which are dropped, are the faintest. The refl
 of Schlick's of each mirror.
 
 **Sampling**:
-- `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each. All
+- `di_reuse` adds the mirror lights to its loop over the directional lights (§4.2), one sample each and
+  more in penumbrae. All
   other next-event estimation (GI and cache rays, fog, subsurface, translucents, particles, the
   reference) draws uniformly among the directional lights and the mirror lights that reach the point.
 - `reachesMirrorLight` tests the way back against each rectangle in turn. The outline of a mirror
@@ -1057,7 +1090,7 @@ directional ones. Their caustics stay out of the image as before (§9.5).
 **Gates** (`renderer_mirror_light_test.cpp`): over one and two mirrors, Converge and Temporal match
 `E · cos · R · albedo / π` within 2 % (1.008 and 0.999 at 64 frames), nothing arrives beside the
 image, a blocker between the sun and the mirror darkens it, and 8 frames after the mirror turned less
-than 2 % of its light is left where it was.
+than 2 % of its light is left where it was. In a wide penumbra, frame 3 is within 8 % of the reference (RMS).
 
 ## 5. Indirect Lighting
 
@@ -1553,9 +1586,12 @@ from cancelling two rounded values.
        block means 18.0 → 10.3, of 16×16 means 14.7 → 6.5).
      - Glossy pixels (`0.035 ≤ r < 0.6`) blend the virtual motion in by the agreement of the
        reflection fraction with the previous frame's (`1 − smoothstep(0.04, 0.2, Δfraction)`)
-       instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
-       distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
-       one sky miss does not pull a nearby reflection to infinity.
+       instead of rejecting on the hit distance, and shorten `maxLength` toward 1 with that same
+       confidence so falling back to surface motion does not drag an old reflection across a moving
+       silhouette (2026-12-26, #308); mirror pixels keep the strict test. The hit distance uses the
+       3×3 spatial reflection fraction directly without surface-motion history smoothing (D-c lamps
+       glossy floor FLIP 0.099 → 0.086; `gallery_night` strafe mirror-ball block RMSE 13.19 → 12.76,
+       max error 71.5 → 59.2).
    - **No firefly limit** (removed 2026-12-16). It was `min(mean + 6σ, 16 · (m1 + σ))` of the
      3×3 neighbors (the second term without the brightest), raised once a pixel had history to
      `16 · (max(m1, stable) + σ_temporal)`. Clipping the tail darkened every view: SDR bias −1.1
@@ -1585,14 +1621,22 @@ from cancelling two rounded values.
        or that hits it marks the pixel (emission w), and so does a DI sample on a moving
        emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
        that a moving instance blocks: with several lights the blocked winner is dropped there and
-       another light wins, whose own ray says nothing (2026-12-23). `dn_dynamic` turns the marks of each 3×3
+       another light wins, whose own ray says nothing (2026-12-23).
+       A DI sample that sees its moving or changed emitter has a mark of its own (2026-12-26, #494): that
+       light changes smoothly, and cutting its history to 2 frames showed grain around every lamp that
+       moves. Blocked samples of such an emitter mark a moving shadow. `dn_dynamic` turns the marks of each 3×3
        neighborhood into two ages, that of the marks of DI and that of GI rays, which fall from 8 to
        0 frames through the reprojected history. Direct light follows the first alone; what changes it
        also changes the light it reflects, so the other two signals follow both (2026-12-26, #442).
        With one age, any mover that GI rays found cut the history of direct light all around it, and the
        still penumbrae there showed the noise of two frames (D-d: RMS error in them 6.2 → 4.2 % of the
-       lit floor). Where the age is above 0:
-       - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
+       lit floor). Where fewer than a quarter of the marks of DI in the 3×3 pixels are of a moving shadow,
+       only the smooth light counts: a lamp that moves also shades the light of dimmer emitters. Its age is
+       15 and falls to 0 past 9. *Direct* light then keeps 3 frames and the usual clamp and filter: with 4
+       frames 0.18 of the light from 16 frames earlier remained (D-b), with 3 it is 0.13 (0.08 before), and
+       more frames did not lower the grain. Around a lamp that grows, the grain fell by about a third.
+       Where the age is above 0:
+       - *Direct* light, with an age of at most 8, follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
          takes its variance from the 3×3 pixels too, as the moments still hold the light from
          before the edge arrived. Its history holds at most 2 frames, and À-Trous does not widen its
@@ -1951,14 +1995,23 @@ How the jittered and unjittered matrices are used:
    both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
 4. **Blend**:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
-   - `α = max(1 / historyLength, 0.8 · max(reactive, moved))`, with history length capped at
-     `max(16, phaseCount)`.
+   - `α = max(1 / historyLength, max(0.8 · reactive, moved))`, with history length dropped toward 0
+     by `moved` (`min(lerp(historyLength, 0, moved) + 1, max(16, phaseCount))`) and the anti-flicker
+     weight faded out by `moved` so dark shadow history does not cling to newly lit pixels (2026-12-26,
+     #442).
    - `moved` (2026-12-26) is lighting that moves over a surface, a shadow edge above all, which motion
      vectors do not describe. It rises from 0 to 1 while the mean of the history over the 3×3 samples'
-     area differs from their mean by 0.5 to 0.9 of their deviation. The current sample then widens to
-     σ = 0.5 internal pixels, as one frame alone would show the internal grid. Without it, the clip box
-     of a pixel near the edge holds both sides and keeps the old edge until the edge has left the box:
-     shadows of moving objects lagged, and their edges had steps of 3×3 internal pixels.
+     area differs from their mean by 0.3 to 0.7 of their deviation (0.5 to 0.9 before #442). The
+     current sample then widens to σ = 0.42 internal pixels (0.5 before #442), as one frame alone
+     would show the internal grid. Without it, the clip box of a pixel near the edge holds both sides
+     and keeps the old edge until the edge has left the box: shadows of moving objects lagged, and
+     their edges had steps of 3×3 internal pixels (D-d moving shadow edge RMS 0.24 → 0.15 → 0.12).
+     `moved` is 0 where the age of dynamic direct light (`dn_dynamic`, §6.2) is 0. A still line thinner
+     than an internal pixel looks the same to the test: some jitter phases miss it, the clip drops it from
+     the history, and the next phase that hits it came back at α = 0.8, a flash once per jitter sequence
+     (D-d: 0.44 of the light of such lines, now 0.10, as without `moved`). Telling lines from shadow edges
+     by their shape instead cost a quarter of what `moved` gains, as the raw samples of a moving edge
+     (§6.2) hold single bright and dark pixels.
 5. **Resets**: `history_reset` resets the pixel; discrete lighting steps reset the history
    with the denoiser (§6.1). *M5 status*: no depth-reprojection
    disocclusion test yet; the variance clip rejects disoccluded history, within gate T.
@@ -2011,6 +2064,12 @@ How the jittered and unjittered matrices are used:
     frames run TAAU at native resolution too, so that a step needs no new targets.
   - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
     2560×1536 at 0.75 and 3840×2160 at 0.5.
+
+  - During a compositor-reported interactive resize, the standalone Mirror-0 window uses TAAU
+    at 0.5 as a preview and keeps the swapchain at the compositor's size (#505). It returns to
+    the normal memory fit when the resize ends, even if the last configure keeps the same size.
+    The preview requires the native Wayland xdg-shell path and the default TAAU upscaler. MCP
+    sessions, vendor upscalers and frame generation keep their configured rendering path.
 
 **Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
 Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the
@@ -2835,7 +2894,8 @@ grow with the sample count.
   simulates them on the CPU against simulation time (`tickIndex + interpolationAlpha`), so they
   freeze while ticks pause; a step is capped at 0.25 s. They are not in `Snapshot` or the state
   hash. Every world revision change (edit, commit, rollback) restarts them, as it resets renderer
-  history.
+  history. Input and commands that only reach scripts or the music (`SendMessage`, `CallUiScript`,
+  `SetUiValue` of a script, `SetMusic`) change no revision.
 - **Renderer**: `FrameDesc::particles` is a flat list of `ParticleDesc` billboards. Temporal and
   Mean frames sort them back to front and draw them in one mesh-shader draw (`particles.slang`,
   32 particles per group, no task stage) inside `translucent`. The draw sits among the translucent
@@ -2858,6 +2918,52 @@ grow with the sample count.
     particle-free reference (0.057 without them), within the D-c bound (0.10).
   - Runtime: the cooked-scene test checks the texture dependency, the spawn count against
     simulation time and the restart on a revision change.
+
+### 9.6 Petals, leaves and snow
+
+What the wind carries and is large enough to have a shape is geometry, not a billboard: a `Flurry`
+component shows up to 1024 copies of a small model in the box of its entity (2026-12-26, #236).
+- **Rendering**: each copy is an instance of the model. The copies share its BLAS, so a frame only writes
+  their TLAS instances. They cast shadows, appear in mirrors and in Converge frames, and have exact motion
+  vectors, so they need no reactive mask. Alpha-tested and diffuse-transmitting materials work as on any
+  model.
+- **Motion**: a drift with the wind and the fall at a constant velocity, a sway, and tumbling about an axis
+  of its own for each copy. A copy that leaves the box comes in on the other side; near the sides it
+  crosses it shrinks to nothing, so nothing appears at once.
+- **Determinism**: places follow from the simulation time, the seed and the number of a copy alone
+  (`placeFlurry`). There is no state to save, roll back or warm up, and a film shows the same petals at the
+  same frame each time. Physics does not see them.
+- **Cost**: in `gallery_petals` at 1080p on High, 200 petals add 0.76 ms and 1000 add 1.97 ms to a frame of
+  7.04 ms (RX 7900 XT, RADV).
+- Authoring: the alternatives were a mesh mode of `ParticleEmitter` and flipbook billboards. An emitter
+  has state that restarts with every edit and must run for a lifetime before it is in balance; billboards
+  have no shadows or reflections.
+
+### 9.7 Waves
+
+Water that moves is a property of the material (`waveSlope`, `waveLength`), not of the mesh: waves turn the
+shading normal of level surfaces, up and down, and leave the surface flat (`common/waves.slang`, 2026-12-26,
+#236).
+- **Shape**: ten plane waves in directions a golden angle apart, each 0.75 of the length of the one before it
+  and with the same share of the slope. They run at the speed of deep water, `ω = √(g·k)`,
+  so the material sets no speed.
+- **Everywhere the same**: `evaluateMaterial` adds them, so camera rays, reflections, GI and Converge frames
+  see the same water. They need no texture, and their cost falls on waved surfaces alone.
+- **Far away**: a wave shorter than a pixel fades from the normal into the roughness, which takes over the
+  variance of its slope. The glitter of a far lake keeps its width and does not sparkle.
+- **Motion**: they follow `FrameDesc::time`, the simulation time, so a film shows the same water each time.
+  Position and time wrap after 1024 m and 1024 s, which hold whole numbers of waves and swings.
+- **History**: a turn of the normal by a small angle moves what the water reflects by twice that angle, many
+  pixels per frame and by another amount in each pixel, so no motion vector leads back to it. With the
+  history of still water, the reflections of moving water were a blur (`gallery_petals`). `resolve` therefore writes the RMS way
+  in pixels that the waves have moved a reflection since the previous frame (`FrameDesc::timeStep`), up to 1,
+  into `reactive`. `dn_temporal` keeps at most `0.5 / reactive` frames of the specular signal, and the
+  upscaler favors the new frame as for any reactive pixel. This fades out up to roughness 0.3, whose wide
+  lobe averages the waves and whose noise needs the history. Still water keeps its full history.
+- **Cost**: 0.96 ms in `gallery_petals` without petals, whose water fills about 40 % of the image: 6.08 ms
+  with still water, 7.04 ms with waves (1080p, High, RX 7900 XT, RADV).
+- **Limits**: the outline of the water is still, and nothing makes rings in it. The caustics that waves throw
+  on the bottom of a pond are not sampled (§9.5), and a `Mirror` throws light as if it were flat.
 
 ## 10. HDR Completion (Charter §11)
 
@@ -3246,7 +3352,7 @@ A `Decal` component (schema v9): an oriented-box projector, a material and an an
 
 ## 15. Optical Gallery and VLM Gate
 
-The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 16 views:
+The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 18 views:
 1. mirror and rough metals;
 2. a glass prism with TIR;
 3. a glass of water (volume absorption);
@@ -3262,7 +3368,9 @@ The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. 
 13. IES and gobo spotlights;
 14. SSS and decals;
 15. particles over glass;
-16. post-processing: DoF, tilt-shift, motion blur, bloom, glare, flare, vignette.
+16. post-processing: DoF, tilt-shift, motion blur, bloom, glare, flare, vignette;
+17. an environment map with a small sun;
+18. petals over moving water.
 
 Every view is also rendered under SDR, ACES HDR 1000, Matched, AgX and AgX-HDR.
 
@@ -3315,6 +3423,16 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   They are not self-hits: the sun lies behind the mirror, and all 46 dots of a 1024-frame reference lie
   where its back and its side face reflect sunlight onto the floor. A path finds this caustic only when
   a diffuse bounce meets the mirror in the direction of the sun, so few pixels do (#317).
+- `gallery_environment` (view 17): five spheres on a floor (a mirror, gold with r = 0.15, red paint, iron and
+  aluminium) under `environment_sky.hdr`, a computed 512 × 256 sky with clouds and a sun a few texels
+  wide. Against the 4096-frame reference, Temporal64 has a mean FLIP of 0.035 and an RMSE of 16×16 block
+  means of 1.69 SDR levels (NVIDIA L4, 2026-12-26). Before the MIS of §4.3 these were 0.037 and 2.14, and the
+  sun's highlight on the gold sphere was a ragged patch with stray sparks. The white dots of the reference,
+  most of the remaining FLIP, are the caustics of the spheres: a diffuse bounce finds the sun in one of them
+  by chance alone, and Temporal leaves them out (§9.5).
+- `gallery_petals` (view 18): 200 petals with diffuse transmission fall in a low sun onto a dark pool with
+  waves, between two posts (§9.6, §9.7). It needs `--animate`. Temporal64 against 1024 Converge frames on an
+  NVIDIA L4: mean FLIP 0.032, on the water 0.044. With the history of still water it was 0.054 and 0.094.
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle

@@ -99,14 +99,27 @@ namespace {
     return std::to_underlying(acoustic) << gpu::kMaterialAcousticShift;
 }
 
+// NaN fails every comparison, so it is rejected too.
+[[nodiscard]] Result<void> validateRanges(const MaterialDesc& m) {
+    if (!std::ranges::all_of(m.subsurfaceRadius, [](float r) { return r >= 0.0F && r < 1e3F; })) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "material subsurfaceRadius must be finite and non-negative");
+    }
+    const bool slope = m.waveSlope >= 0.0F && m.waveSlope <= 1.0F;
+    const bool length = m.waveLength >= kMinWaveLength && m.waveLength <= kMaxWaveLength;
+    if (!slope || !length) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "material waveSlope must be in [0, 1] and waveLength in [0.01, 100] m");
+    }
+    return {};
+}
+
 } // namespace
 
 Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                                                  const MaterialDesc& m) {
-    // NaN fails both comparisons, so it is rejected too.
-    if (!std::ranges::all_of(m.subsurfaceRadius, [](float r) { return r >= 0.0F && r < 1e3F; })) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "material subsurfaceRadius must be finite and non-negative");
+    if (auto valid = validateRanges(m); !valid) {
+        return std::unexpected(valid.error());
     }
     const ToonDesc toon = m.toon.value_or(ToonDesc{});
     auto toonGpu = toonRecord(toon);
@@ -200,7 +213,9 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                                      m.diffuseTransmissionColor[2]},
         .diffuseTransmissionTexture = diffuseTransmission,
         .diffuseTransmissionColorTexture = diffuseTransmissionColor,
-        .subsurfaceRadius = {m.subsurfaceRadius[0], m.subsurfaceRadius[1], m.subsurfaceRadius[2]}};
+        .subsurfaceRadius = {m.subsurfaceRadius[0], m.subsurfaceRadius[1], m.subsurfaceRadius[2]},
+        .waveSlope = m.waveSlope,
+        .waveLength = m.waveLength};
     const bool layered = m.clearcoat > 0.0F || m.sheenColor != std::array{0.0F, 0.0F, 0.0F} ||
                          m.anisotropyStrength > 0.0F || m.iridescence > 0.0F ||
                          m.diffuseTransmission > 0.0F;
@@ -210,7 +225,8 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
     const bool subsurface =
         m.subsurfaceRadius != std::array{0.0F, 0.0F, 0.0F} && surface && !toonShaded;
     const bool hasExtension = m.specularColor != std::array{1.0F, 1.0F, 1.0F} || m.ior != 1.5F ||
-                              m.transmission > 0.0F || m.dispersion > 0.0F || layered || subsurface;
+                              m.transmission > 0.0F || m.dispersion > 0.0F || layered ||
+                              subsurface || m.waveSlope > 0.0F;
     const auto cutoff =
         static_cast<std::uint32_t>(std::lround(std::clamp(m.alphaCutoff, 0.0F, 1.0F) * 65535.0F));
     const std::uint32_t flags =

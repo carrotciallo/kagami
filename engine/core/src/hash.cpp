@@ -22,6 +22,16 @@ Hash128 hash128(std::string_view text, std::uint64_t seed) noexcept {
     return hash128(std::as_bytes(std::span(text.data(), text.size())), seed);
 }
 
+Hash128 hash128(std::span<const std::span<const std::byte>> parts, std::uint64_t seed) noexcept {
+    XXH3_state_t state{};
+    XXH3_128bits_reset_withSeed(&state, seed);
+    for (const auto part : parts) {
+        XXH3_128bits_update(&state, part.data(), part.size());
+    }
+    const XXH128_hash_t hash = XXH3_128bits_digest(&state);
+    return {.high = hash.high64, .low = hash.low64};
+}
+
 std::string toHex(const Hash128& hash) {
     return std::format("{:016x}{:016x}", hash.high, hash.low);
 }

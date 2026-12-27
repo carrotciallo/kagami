@@ -125,6 +125,7 @@ template <typename T, typename F>
         .and_then([&] { return validateOptional(c.navBlocker, validateNavBlocker); })
         .and_then([&] { return validateOptional(c.navAgent, validateNavAgent); })
         .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
+        .and_then([&] { return validateOptional(c.flurry, validateFlurry); })
         .and_then([&] { return validateOptional(c.decal, validateDecal); })
         .and_then([&] { return validateOptional(c.mirror, validateMirror); })
         .and_then([&] { return validateOptional(c.fogVolume, validateFogVolume); })
@@ -212,6 +213,7 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     setOptional(registry, entity, c.navBlocker);
     setOptional(registry, entity, c.navAgent);
     setOptional(registry, entity, c.audioSource);
+    setOptional(registry, entity, c.flurry);
     setOptional(registry, entity, c.decal);
     setOptional(registry, entity, c.mirror);
     setOptional(registry, entity, c.fogVolume);

@@ -83,6 +83,12 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 /// Longest particle step, seconds: a stalled frame does not release a burst.
 constexpr double kMaxParticleStep = 0.25;
 
+/// Seconds. What follows it freezes while ticks pause.
+[[nodiscard]] double simulationTime(const World& world) {
+    return (static_cast<double>(world.tickIndex()) + world.interpolationAlpha()) /
+           World::kTicksPerSecond;
+}
+
 /// Moves what an entity names to `out`, or says of what it is missing.
 template <typename T>
 [[nodiscard]] Result<void> take(Result<T> loaded, std::string_view owner, T& out) {
@@ -377,10 +383,8 @@ Result<void> FrameBuilder::resolveEmitters(const World& world, AssetLibrary& ass
     return {};
 }
 
-void FrameBuilder::addParticles(const World& world, bool restart) {
-    // They follow simulation time, so they freeze while ticks pause.
-    const double time = (static_cast<double>(world.tickIndex()) + world.interpolationAlpha()) /
-                        World::kTicksPerSecond;
+double FrameBuilder::addParticles(const World& world, bool restart) {
+    const double time = simulationTime(world);
     if (restart) {
         emitters_.clear();
     }
@@ -415,6 +419,7 @@ void FrameBuilder::addParticles(const World& world, bool restart) {
         }
     }
     std::erase_if(emitters_, [](const auto& entry) { return !entry.second.seen; });
+    return step;
 }
 
 void FrameBuilder::releaseMaterials(renderer::Renderer& renderer) {
@@ -480,6 +485,9 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
             return std::unexpected(added.error());
         }
     }
+    if (auto added = addFlurries(world, simulationTime(world), assets, renderer); !added) {
+        return std::unexpected(added.error());
+    }
     if (auto resolved = resolveEmitters(world, assets, renderer); !resolved) {
         return std::unexpected(resolved.error());
     }
@@ -504,7 +512,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
     const bool cut = std::exchange(viewCuts_, cuts) != cuts;
     revision_ = world.revision();
     // Particles are not world state: a revision change (edit, commit, rollback) restarts them.
-    addParticles(world, reset);
+    const double timeStep = addParticles(world, reset);
     renderer::FrameDesc frame{
         .camera = camera,
         .previousCamera = cut ? camera : previousCamera_.value_or(camera),
@@ -519,6 +527,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, AssetLibrary
         .fogVolumes = fogVolumes_,
         .resetHistory = reset || cut,
         .frameIndex = frameIndex_++,
+        .time = simulationTime(world),
+        .timeStep = timeStep,
     };
     previousCamera_ = camera;
     return frame;

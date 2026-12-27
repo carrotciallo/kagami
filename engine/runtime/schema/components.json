@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 30,
+  "version": 31,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -226,6 +226,22 @@
       {"name": "opacityEnd", "type": "float", "default": 0},
       {"name": "emission", "type": "float3", "default": [0, 0, 0], "doc": "Linear Rec.2020 nits."},
       {"name": "texture", "type": "guid", "doc": "Manifest GUID of a texture multiplying color and emission; null is a soft round disk."}
+    ]},
+    {"name": "Flurry", "component": true,
+     "doc": ["Copies of a small model that the wind carries through a box: petals, leaves, snow",
+             "(docs/rendering.md §9.6). The box is the entity's Transform: the unit cube [-0.5, 0.5]^3",
+             "scaled by Transform.scale (meters). Unlike particles they are geometry, with shadows and",
+             "reflections. Where they are follows from the simulation time alone."],
+     "fields": [
+      {"name": "asset", "type": "guid", "doc": "Manifest GUID of a cooked model without a skeleton; null shows nothing."},
+      {"name": "count", "type": "uint32", "default": 100, "doc": "At most 1024."},
+      {"name": "velocity", "type": "float3", "default": [0.3, -0.6, 0], "doc": "World space, m/s; each copy keeps to 0.75 to 1.25 times it. Copies that leave the box come in on the other side."},
+      {"name": "sway", "type": "float", "default": 0.15, "doc": "Meters a copy swings to each side of its path."},
+      {"name": "swayPeriod", "type": "float", "default": 3, "doc": "Seconds."},
+      {"name": "spin", "type": "float", "default": 2, "doc": "Tumbling, rad/s, about an axis of its own for each copy."},
+      {"name": "scaleMin", "type": "float", "default": 1, "doc": "Copies are between scaleMin and scaleMax times the size of the model."},
+      {"name": "scaleMax", "type": "float", "default": 1},
+      {"name": "seed", "type": "uint32", "default": 1, "doc": "Of the places, sizes and axes of the copies."}
     ]},
     {"name": "Decal", "component": true,
      "doc": ["A projected decal (docs/rendering.md §14). Its box is the entity's Transform: the unit",

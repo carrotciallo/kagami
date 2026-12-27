@@ -550,8 +550,8 @@ A prototype samples every directional light and the sky once per frame, adds the
 **Stages** (RFC 0006 §4)
 - **ED0a — Trial of the look**: outliner, inspector and menu from the engine's own UI over Mirror-0. The owner judges look and feel before the rest is built.
 - **ED0b — Components**: a modern component library on `render_2d` with popups, text selection, clipboard, tree, table and docking; the debug panel of Mirror-0 moves to it, and Dear ImGui leaves the repository.
-- **ED0c — Shell**: the scene in a part of the window, history kept while objects are dragged, file drop, docked panels, theme.
-- **ED1 — Scene editing**: documents with undo and byte-stable saving, outliner, inspector from the schema, gizmos, recovery after a crash.
+- **ED0c — Shell**: the scene in a part of the window, history kept while objects are dragged, file drop, docked panels, theme. The viewport draws on demand: once the image has settled, it is held until something changes (RFC 0006 §3.8).
+- **ED1 — Scene editing**: documents with undo and byte-stable saving, outliner, inspector from the schema, gizmos, recovery after a crash, and a solid view without ray tracing for placing things.
 - **ED2 — Assets**: full view with floating tools, browser, import, background cooking, scene reload, thumbnails.
 - **ED3 — Play and diagnostics**: a generic game host, play controls, console, profiler, physics and navigation overlays. From here on the showcase game can use the editor.
 - **ED4 — Prefabs and groups**: instances with overrides.
@@ -564,6 +564,7 @@ A prototype samples every directional light and the sky once per frame, adds the
 - Random edit sequences, undone completely, restore the document bit for bit. Opening and saving any scene of the repository changes no byte.
 - The diorama played in the editor gives the state hashes of its recorded playthrough, and Stop leaves the document unchanged.
 - While an object is dragged, the image meets the limits of gate D-d ([rendering.md](./rendering.md) §6.3). A game without the editor costs no more GPU time than before.
+- An open editor whose scene has settled and that gets no input submits no GPU work. The solid view traces no ray and is absent from shipping builds (RFC 0006 §3.8).
 - Zero validation messages, sanitizers clean, and gate G-strip finds nothing of the editor in shipping builds.
 - The owner makes a level with it and accepts it (manual review gate).
 

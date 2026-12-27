@@ -250,7 +250,7 @@ struct ResolveParams {
     GBufferSlots gbuffer;
     SignalSlots signals;
     std::uint32_t motion; ///< Rg32Float, pixels: motion from the analytic surface (docs/rendering.md §7.1)
-    std::uint32_t reactive; ///< R8Unorm: initialized to zero before later reactive-mask producers.
+    std::uint32_t reactive; ///< R8Unorm: how fast moving waves turn the reflection of a pixel, 0 elsewhere; later passes raise it.
     std::uint32_t padding;
     DeviceAddress feedback; ///< Texture feedback (docs/geometry.md §6.3): one word per sampled slot, minimized; null while no image streams.
 };
@@ -635,10 +635,12 @@ struct DenoiseTemporalParams {
     std::uint32_t imageMotion; ///< SpecTraceParams::imageMotion (read).
     std::uint32_t diffuseAlbedo; ///< SignalSlots::diffuseAlbedo (read).
     std::uint32_t specularAlbedo; ///< SignalSlots::specularAlbedo (read).
+    std::uint32_t reactive; ///< ResolveParams::reactive: how fast moving waves turn the reflection of a pixel (read).
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<DenoiseTemporalParams>);
-static_assert(sizeof(DenoiseTemporalParams) == 144 && alignof(DenoiseTemporalParams) == 8);
+static_assert(sizeof(DenoiseTemporalParams) == 152 && alignof(DenoiseTemporalParams) == 8);
 static_assert(offsetof(DenoiseTemporalParams, frame) == 0);
 static_assert(offsetof(DenoiseTemporalParams, gbuffer) == 8);
 static_assert(offsetof(DenoiseTemporalParams, motion) == 32);
@@ -660,6 +662,8 @@ static_assert(offsetof(DenoiseTemporalParams, directOut) == 128);
 static_assert(offsetof(DenoiseTemporalParams, imageMotion) == 132);
 static_assert(offsetof(DenoiseTemporalParams, diffuseAlbedo) == 136);
 static_assert(offsetof(DenoiseTemporalParams, specularAlbedo) == 140);
+static_assert(offsetof(DenoiseTemporalParams, reactive) == 144);
+static_assert(offsetof(DenoiseTemporalParams, padding) == 148);
 static_assert(sizeof(DenoiseTemporalParams) <= kPushConstantSize);
 
 struct DenoiseDynamicParams {
@@ -902,12 +906,12 @@ struct TaauParams {
     std::uint32_t motion; ///< Internal unjittered motion, pixels (storage slot).
     std::uint32_t reactive; ///< Internal R8Unorm reactive mask (storage slot).
     std::uint32_t position; ///< G-buffer position (storage slot): w > 0 marks geometry; |xyz| is the depth for motion dilation.
+    std::uint32_t dynamic; ///< Internal R8Unorm dn_dynamic age of this frame (storage slot).
     std::uint32_t historyIn; ///< Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a.
     std::uint32_t historyOut; ///< Native Rgba16Float output history (storage slot).
     std::uint32_t output; ///< Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot).
     std::uint32_t historyValid; ///< 0 restarts every pixel (resetHistory or a new history).
     float maxHistory; ///< History length cap: max(16, phaseCount).
-    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<TaauParams>);
@@ -917,12 +921,12 @@ static_assert(offsetof(TaauParams, radiance) == 8);
 static_assert(offsetof(TaauParams, motion) == 12);
 static_assert(offsetof(TaauParams, reactive) == 16);
 static_assert(offsetof(TaauParams, position) == 20);
-static_assert(offsetof(TaauParams, historyIn) == 24);
-static_assert(offsetof(TaauParams, historyOut) == 28);
-static_assert(offsetof(TaauParams, output) == 32);
-static_assert(offsetof(TaauParams, historyValid) == 36);
-static_assert(offsetof(TaauParams, maxHistory) == 40);
-static_assert(offsetof(TaauParams, padding) == 44);
+static_assert(offsetof(TaauParams, dynamic) == 24);
+static_assert(offsetof(TaauParams, historyIn) == 28);
+static_assert(offsetof(TaauParams, historyOut) == 32);
+static_assert(offsetof(TaauParams, output) == 36);
+static_assert(offsetof(TaauParams, historyValid) == 40);
+static_assert(offsetof(TaauParams, maxHistory) == 44);
 static_assert(sizeof(TaauParams) <= kPushConstantSize);
 
 /// FSR 3.1 upscaler passes (docs/rendering.md §7.4; shaders/fsr3_upscale.slang). A pass sets only the slots it uses.
@@ -1595,7 +1599,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kDenoiseSignalsFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoiseSignalsInfo{.name = "DenoiseSignals", .size = 12, .alignment = 4, .fields = kDenoiseSignalsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 21> kDenoiseTemporalParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 23> kDenoiseTemporalParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
@@ -1617,8 +1621,10 @@ inline constexpr std::array<reflect::FieldInfo, 21> kDenoiseTemporalParamsFields
     {.name = "imageMotion", .kind = reflect::FieldKind::UInt32, .offset = 132, .size = 4, .count = 0},
     {.name = "diffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 136, .size = 4, .count = 0},
     {.name = "specularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 140, .size = 4, .count = 0},
+    {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 148, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 144, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
+inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 152, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseDynamicParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1745,12 +1751,12 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
     {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
-    {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
-    {.name = "output", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "historyValid", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "maxHistory", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "output", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "historyValid", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "maxHistory", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 48, .alignment = 8, .fields = kTaauParamsFields};
 

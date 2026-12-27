@@ -2,13 +2,19 @@
 # Headless Vulkan validation, image-quality, swapchain and end-to-end application GPU suites.
 
 kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
-    rhi/shaders/mesh_triangle.slang
     rhi/shaders/ray_query.slang
     rhi/shaders/ray_query_sphere.slang
     rhi/shaders/bindless_sample.slang
     rhi/shaders/buffer_checksum.slang
     rhi/shaders/volume_texture.slang
     rhi/shaders/indirect.slang)
+# Single-entry mesh and fragment stages for mesh pipelines (#231).
+foreach(_entry IN ITEMS meshMain fragmentMain)
+    kagami_add_slang_spirv(kagami_rhi_test_shaders_${_entry}
+        SOURCES rhi/shaders/mesh_triangle.slang rhi/shaders/indirect.slang
+        ENTRY ${_entry})
+    add_dependencies(kagami_rhi_test_shaders kagami_rhi_test_shaders_${_entry})
+endforeach()
 kagami_add_slang_spirv(kagami_rhi_coop_matrix_shaders SOURCES rhi/shaders/dn_probe.slang
     CAPABILITIES spvCooperativeMatrixKHR)
 
@@ -134,6 +140,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_analytic_lights_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_environment_test.cpp
+        renderer/renderer_waves_test.cpp
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
@@ -249,7 +256,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         runtime/asset_lifetime_gpu_test.cpp
         runtime/acoustics_gpu_test.cpp
         runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp runtime/camera_gpu_test.cpp runtime/mirror_gpu_test.cpp
-        runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)
+        runtime/flurry_gpu_test.cpp runtime/unloading_gpu_test.cpp ../apps/common/loading_screen.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
         kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)

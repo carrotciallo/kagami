@@ -352,6 +352,8 @@ struct DenoiseTemporalParams
     uint imageMotion;
     uint diffuseAlbedo;
     uint specularAlbedo;
+    uint reactive;
+    uint padding;
 };
 
 struct DenoiseDynamicParams
@@ -480,12 +482,12 @@ struct TaauParams
     uint motion;
     uint reactive;
     uint position;
+    uint dynamic;
     uint historyIn;
     uint historyOut;
     uint output;
     uint historyValid;
     float maxHistory;
-    uint padding;
 };
 
 struct Fsr3Params

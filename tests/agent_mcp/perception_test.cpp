@@ -68,6 +68,7 @@ TEST_CASE("luminance percentiles and the over-driven flag") {
     CHECK(normal.max == doctest::Approx(1e6).epsilon(1e-6));
     CHECK(normal.p99Relative == doctest::Approx(100.0 / (1.2 * 1024.0)).epsilon(1e-6));
     CHECK_FALSE(normal.overdriven);
+    CHECK(normal.bandFractions.back() == doctest::Approx(0.001));
 
     // Non-finite radiance and extreme EV100 must still produce finite telemetry (no nth_element
     // UB).
@@ -79,6 +80,7 @@ TEST_CASE("luminance percentiles and the over-driven flag") {
     CHECK(std::isfinite(sanitized.max));
     CHECK(std::isfinite(sanitized.p99Relative));
     CHECK(sanitized.nonFinite == 2);
+    CHECK(sanitized.bandFractions.back() == doctest::Approx(0.5));
     CHECK(std::isfinite(luminanceStats(grayPixels(bad), -20.0F).p99Relative));
 
     // Overflowed pixels count as the brightest, as false color paints them over-driven.
@@ -95,8 +97,12 @@ TEST_CASE("luminance percentiles and the over-driven flag") {
 TEST_CASE("false color bands follow exposure-relative luminance") {
     // EV100 = log2(1/1.2) makes the exposure exactly 1, so relative luminance equals nits.
     const auto ev = static_cast<float>(std::log2(1.0 / 1.2));
-    const auto rgba = falseColor(grayPixels({0.18F, 0.5F, 2.0F, 100.0F}), ev);
+    const auto pixels = grayPixels({0.18F, 0.5F, 2.0F, 100.0F});
+    const auto rgba = falseColor(pixels, ev);
     const auto bands = falseColorBands();
+    const auto stats = luminanceStats(pixels, ev);
+    const std::array expectedFractions{0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.0, 0.25};
+    CHECK(stats.bandFractions == expectedFractions);
     const auto colorOf = [&rgba](std::size_t pixel) {
         return std::array{rgba[pixel * 4], rgba[(pixel * 4) + 1], rgba[(pixel * 4) + 2]};
     };

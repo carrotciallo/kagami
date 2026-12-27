@@ -258,6 +258,7 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
     smoke.decal = runtime::Decal{.opacity = 0.25F};
     smoke.fogVolume =
         runtime::FogVolume{.shape = runtime::FogVolumeShape::Ellipsoid, .density = 0.4F};
+    smoke.flurry = runtime::Flurry{.count = 12};
     spawn(world, smoke);
     for (int i = 0; i < 3; ++i) {
         world.tick();
@@ -277,6 +278,7 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
     CHECK(decoded.opacityStart == 0.5F);
     CHECK(spawned.decal.value_or(runtime::Decal{}).opacity == 0.25F);
     CHECK(spawned.fogVolume.value_or(runtime::FogVolume{}).density == 0.4F);
+    CHECK(spawned.flurry.value_or(runtime::Flurry{}).count == 12);
     CHECK(spawned.fogVolume.value_or(runtime::FogVolume{}).shape ==
           runtime::FogVolumeShape::Ellipsoid);
     const std::vector<std::uint64_t> none;

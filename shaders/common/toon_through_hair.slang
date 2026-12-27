@@ -5,7 +5,6 @@
 // highlights, and the hair's light, motion and depth stay. So nothing has to be shaded, denoised
 // or reprojected a second time.
 
-import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/color.slang";
 import "common/geometry.slang";
@@ -33,7 +32,9 @@ bool blockedBehindHair(FrameConstants* frame, RayDesc ray)
 {
     // Opaque instances have to come up as candidates too, so that hair can be passed.
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)],
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas),
                          RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, kTlasMaskOpaque, ray);
     while (query.Proceed())
     {

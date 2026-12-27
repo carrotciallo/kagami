@@ -1,7 +1,7 @@
 # RFC 0006 — Kagami Editor
 
 Status: Proposed, 2026-12-26 · Design for Phase 12 ([roadmap.md](../roadmap.md)) · Decided by the owner: the
-engine's own UI (D1, §5) and the visual direction (D2, §6)
+engine's own UI (D1, §5), the visual direction (D2, §6), and drawing on demand with a solid view (§3.8)
 
 The owner asked on 2026-12-26 for a complete editor: the engine nears completion, and content is still made by
 writing JSON, running generators or calling MCP tools. This replaces the non-goal of Charter §3 that kept a
@@ -51,6 +51,8 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 | F8 | Materials exist only inside glTF files, procmesh recipes and overrides in metas | A material cannot be made, shared or assigned | ED5 |
 | F9 | Each game brings its own C++ program, about 2,100 lines in the diorama | A new project cannot be played before someone writes C++ | ED3 |
 | F10 | MCP serves only the client that started the program (stdio, [#476](https://github.com/carrotciallo/kagami/issues/476)) and cannot import assets ([#475](https://github.com/carrotciallo/kagami/issues/475)) | An agent cannot join a running editor | ED7 |
+| F11 | Every frame renders the whole scene, also when nothing changed. A frame without the 3D passes (`FrameTarget::scene3d`) shows black, and the next one resets the histories | The GPU works at full load while the user reads a panel | ED0c |
+| F12 | `DebugView` changes only the output pass; the rays of the lit image are traced in every view | No view is cheap enough to lay out a level on battery or beside another GPU job | ED1 |
 
 ## 3. Architecture
 
@@ -65,7 +67,7 @@ The editor is a program, so it lives in `apps/editor/` and needs no new engine l
 | `kagami_editor` | Window, panels, gizmos, viewport | the core, `kagami_widgets`, `renderer`, `render_2d`, `agent_mcp`, `kagami_exporter` |
 
 The rule that the engine never links the cooker stays: only the program does. Shipping builds leave the editor
-out, and gate G-strip checks for its symbols. What the engine lacks (F1–F3, F6–F10) is added in the module that
+out, and gate G-strip checks for its symbols. What the engine lacks (F1–F3, F6–F12) is added in the module that
 owns it, never worked around in the editor.
 
 ### 3.2 Two worlds
@@ -126,6 +128,38 @@ An MCP client attaches to the running editor through a local socket, with a perm
 (Charter §21.3). Its transactions become edits in the shared history, marked with its name, and can be undone like
 any other. While a user drags, agent edits wait for the end of the drag. An agent cannot save, unless allowed to.
 
+### 3.8 GPU load
+
+The owner decided on 2026-12-26 that the editor must not keep the GPU busy without need. Two measures, in this order:
+
+**Drawing on demand** (F11, ED0c). It costs no image quality, and the edit world stands still most of the time.
+
+- The scene is rendered after a change: an edit, the camera, the size of the viewport, a streamed or cooked asset,
+  a setting of the view. It goes on until the temporal histories have settled, then the viewport holds its last image.
+  The number of frames is measured in ED0c against the settled image; 128 is the value to start from.
+- While the image is held, a change of the GUI composites the panels and the overlays of §3.4 over it without any 3D pass.
+  Without a change of the GUI the editor submits nothing.
+- Holding is no reset: the next change continues from the histories and the exposure that are there (F1).
+- Previews of animations, particles, water and sound (§3.2) and the play world render continuously. Each preview can be
+  paused, and the tool bar shows that something keeps the viewport running.
+- A window without focus renders at 15 frames per second at most, a hidden one not at all. The play world can be exempt.
+
+**Solid view** (F12, ED1). One key changes between the lit and the solid view.
+
+- It uses the Visibility Buffer and the material resolve of the lit image. One compute pass then shades the base color with a
+  fixed light at the camera. It builds no acceleration structure and traces no ray, and radiance cache, denoiser and fog do
+  not run. TAAU smooths its edges as it does those of the lit image.
+- It is for placing things and laying out levels. Emitters show their color, transparent surfaces a fixed opacity, the
+  background is the neutral gray of §6, and the exposure of the scene has no effect. A second mode colors by entity.
+- Picking, outline, grid and gizmos are the same in both views, as they come from the same ids and depth.
+- It is no lighting and never stands in for it (Charter §10.1). Only the user selects it; neither dynamic resolution, a missing
+  capability nor a lack of memory does. The light meter, false color, thumbnails, captures of agents and comparisons always
+  use the lit image. The play world is always lit. Shipping builds do not contain it.
+- Going back to the lit view restarts the temporal histories.
+
+Between the two, the lit view keeps its existing means: a lower internal resolution, a lower GI rate and a frame budget for
+dynamic resolution, as settings of the viewport.
+
 ## 4. Stages
 
 Each stage ends in something usable. **After ED3 the editor is good enough to make levels**, and Prism Atelier can
@@ -135,8 +169,8 @@ start to use it; later stages replace remaining hand work.
 | :--- | :--- | :--- |
 | **ED0a — Trial of the look** | Outliner, inspector and menu from our own UI over Mirror-0 (§5.2) | The owner accepts look and feel. Chinese is composed in a field, panels keep paper white in HDR10, an idle panel records no new quads |
 | **ED0b — Components** | The library of §5.1 without the specialized part, gallery, clipboard and cursors (F3); F3 panel of Mirror-0 rebuilt, Dear ImGui removed (§5.3) | Every component passes its picture and input tests in every state. No `imgui` is left in sources, pins and notices, except in finished history |
-| **ED0c — Shell** | Scene rectangle, history kept on edits (F1, F2), file drop (F3), docked panels with saved layout, theme, fonts, commands and shortcuts, content scale | The diorama garden runs in a docked viewport in SDR and HDR10. While an object is dragged, the image meets the limits of gate D-d ([rendering.md §6.3](../rendering.md#63-denoiser-gates)). Idle cost of the GUI ≤ 1 ms GPU and ≤ 2 ms CPU at 4K |
-| **ED1 — Scene editing** | Documents and history (F4, F5), outliner with search, inspector generated from the schema, picking, multi-selection, move, rotate and scale gizmos with snapping, copy and paste, camera controls, recovery | Random edits, undone completely, give the first state bit for bit. Open and save changes no byte for every scene in the repository. A cabinet can be laid out from placed models |
+| **ED0c — Shell** | Scene rectangle, history kept on edits (F1, F2), file drop (F3), docked panels with saved layout, theme, fonts, commands and shortcuts, content scale, drawing on demand (F11) | The diorama garden runs in a docked viewport in SDR and HDR10. While an object is dragged, the image meets the limits of gate D-d ([rendering.md §6.3](../rendering.md#63-denoiser-gates)). Idle cost of the GUI ≤ 1 ms GPU and ≤ 2 ms CPU at 4K. A settled viewport is held (§3.8): without input no frame is submitted, and a hovered panel runs no 3D pass |
+| **ED1 — Scene editing** | Documents and history (F4, F5), outliner with search, inspector generated from the schema, picking, multi-selection, move, rotate and scale gizmos with snapping, copy and paste, camera controls, recovery, solid view (F12) | Random edits, undone completely, give the first state bit for bit. Open and save changes no byte for every scene in the repository. A cabinet can be laid out from placed models. The solid view records no ray and no acceleration structure build, and its GPU time on the diorama garden at 4K is recorded beside that of the lit view |
 | **ED2 — Assets** | Full view with floating tools (§6), browser, import, background cooking, scene reload (F7), thumbnails, import settings, procmesh editor, uses and missing references | A `.glb` dropped into the window stands in the scene without a restart. A broken file shows its error, and the last good version stays visible |
 | **ED3 — Play and diagnostics** | Generic host and `kagami_player` (F9), play controls, running the own program, console, script errors with links to an external editor, hot reload of scripts, profiler, overlays for colliders, contacts and navigation | The diorama plays from `.game.json` alone and gives the state hashes of `playthrough.json`. The document is unchanged after Stop |
 | **ED4 — Prefabs and groups** | Groups as part of the source, prefab instances with overrides that the cooker expands (F6), prefab editing, apply and revert | A changed prefab reaches every instance, and overrides stay. Cooked output of scenes without prefabs does not change |
@@ -248,6 +282,9 @@ The work view comes with ED0c and ED1, the full view with ED2, because its tray 
   each panel at content scale 1 and 2, in English and Chinese, go through the image and VLM gates of the roadmap.
 - **GPU**: the touched cases with synchronization validation and GPU-assisted validation, zero messages. The
   frame of a full-window scene without the editor must not get slower.
+- **GPU load** (§3.8): a held image equals the last rendered one, also after the GUI over it changed. Each kind of change wakes the
+  viewport, tested one by one, as a missed one leaves a stale image. The pass list shows what the solid view leaves out, and gate
+  G-strip that shipping builds do not have it.
 - **Use**: at the end of ED1, ED3 and ED7 the owner makes something real. What gets in the way becomes the first
   work of the next stage.
 

@@ -28,6 +28,7 @@ import "common/sampling.slang";
 import "common/trace.slang";
 
 static const uint kDiLightCandidates = 8;
+static const uint kDiSkyCandidates = 4; // Of the sky's own sample (di_reuse)
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
 static const float kDiBsdfCandidateMaxRoughness = 0.5;
 static const float kDiMaxConfidence = 20.0;
@@ -244,6 +245,32 @@ DiSample followEmitter(FrameConstants* frame, DiSample s)
     return s;
 }
 
+// The pdf with which the kDiSkyCandidates samples of a surface find the direction `d` of an environment
+// map, for MIS with the rays of spec_trace. 0 for the other skies, whose reflection in glossy lobes is
+// all spec_trace's: they have no small bright spots that its rays would find by chance alone (§4.3).
+float glossySkyPdf(FrameConstants* frame, float3 d)
+{
+    bool sampled =
+        (frame.flags & kFrameDirectLighting) != 0 && frame.environmentMap != 0 && frame.skyProbability > 0.0;
+    return sampled ? float(kDiSkyCandidates) * environmentMapPdf(frame, d) : 0.0;
+}
+
+// The lobes that reflect the light a sky sample brings from `d`, glossy ones with their MIS weight.
+BsdfLobes skyLobes(FrameConstants* frame, DiReceiver r, float3 d)
+{
+    BsdfLobes b = routeSpecular(r.lobes, kSkyGlossyRoughness, 2.0, true);
+    float skyPdf = glossySkyPdf(frame, d);
+    if (skyPdf <= 0.0)
+    {
+        return b;
+    }
+    BsdfLobes glossy = routeSpecular(r.lobes, kMirrorRoughness, kSkyGlossyRoughness, false);
+    b.baseSpecularOn +=
+        glossy.baseSpecularOn * powerHeuristic(skyPdf, baseReflectionPdf(r.lobes, r.material.normal, r.v, d));
+    b.coatOn += glossy.coatOn * powerHeuristic(skyPdf, coatReflectionPdf(r.lobes, r.v, d));
+    return b;
+}
+
 // Unshadowed reflected radiance of `s` at `r`, in the sample's measure, plus the shadow ray.
 struct DiEval
 {
@@ -338,8 +365,7 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
     {
         return e;
     }
-    // The sky's reflection in glossy lobes belongs to spec_trace (§4.3).
-    BsdfLobes lobes = s.light == kDiLightSky ? routeSpecular(r.lobes, kSkyGlossyRoughness, 2.0, true) : directLobes(r);
+    BsdfLobes lobes = s.light == kDiLightSky ? skyLobes(frame, r, e.direction) : directLobes(r);
     BsdfValue f = evaluateLobes(lobes, r.material.normal, r.v, e.direction);
     e.diffuse = f.diffuse * incident;
     e.specular = f.specular * incident;

@@ -221,10 +221,12 @@ private:
         const auto layers =
             static_cast<unsigned int>(std::max(reach_.max.y / voxels_.height, 1.0F));
         for (int i = 0; i < voxels_.side * voxels_.side; ++i) {
+            if (columns(*footprint)[static_cast<std::size_t>(i)] == nullptr) {
+                continue;
+            }
             const rcSpan* top = highestOf(*tops, i);
             const rcSpan* underside = columns(*undersides)[static_cast<std::size_t>(i)];
-            if (columns(*footprint)[static_cast<std::size_t>(i)] == nullptr ||
-                (top == nullptr && !toTop) ||
+            if ((top == nullptr && !toTop) ||
                 (top == nullptr && underside == nullptr && !(fromBottom && fills(vertices, i)))) {
                 continue;
             }

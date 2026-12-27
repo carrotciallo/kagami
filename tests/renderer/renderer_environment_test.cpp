@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace kagami::test {
@@ -229,6 +230,46 @@ TEST_CASE("metal sends the light of an environment map into its shade as in the 
         CHECK(reference > 1.3 * open); // The wall does send light to the floor.
         CHECK(std::abs((realtime / reference) - 1.0) <= 0.05);
     }
+}
+
+TEST_CASE("the small sun of an environment map shines on smooth lobes without fireflies") {
+    // Rays drawn from such a lobe meet the sun by chance alone, samples of the map every time.
+    constexpr platform::Extent kExtent{.width = 128, .height = 128};
+    const RendererFixture f;
+    const auto radiance = [](int x, int y) {
+        return (x == 320 || x == 321) && (y == 64 || y == 65) ? 8000.0F : 0.2F;
+    };
+    const renderer::EnvironmentDesc environment = upload(f, 0.0F, radiance);
+    const renderer::MeshId sphere = f.addMesh(makeSphere(64, 128));
+    const auto check = [&](std::string_view name, const renderer::MaterialDesc& material) {
+        const renderer::Placement at = placeAt({0.0, 0.0, -3.0}, {1.0F, 1.0F, 1.0F});
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = sphere, .material = f.addMaterial(material), .current = at, .previous = at}};
+        const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 0.0}, 0.7F);
+        renderer::FrameDesc frame{.camera = camera,
+                                  .previousCamera = camera,
+                                  .instances = instances,
+                                  .environment = environment,
+                                  .accumulation = Accumulation::Converge};
+        const renderer::FrameTarget target{.extent = kExtent,
+                                           .readbacks = Readback::Display | Readback::Radiance};
+        const renderer::FrameReadback reference = f.render(frame, target, 1024);
+        frame.accumulation = Accumulation::Temporal;
+        const renderer::FrameReadback realtime = f.render(frame, target, 64);
+        const double flip = meanFlip(displayBytes(reference), displayBytes(realtime), kExtent.width,
+                                     kExtent.height);
+        const double ratio = meanOf(realtime) / meanOf(reference);
+        MESSAGE(name << ": mean FLIP " << flip << ", mean radiance over the reference " << ratio);
+        CHECK(flip <= 0.025);
+        CHECK(std::abs(ratio - 1.0) <= 0.05);
+    };
+    check("metal",
+          {.baseColorFactor = {0.9F, 0.8F, 0.6F, 1.0F}, .metallic = 1.0F, .roughness = 0.15F});
+    check("coat", {.baseColorFactor = {0.4F, 0.1F, 0.1F, 1.0F},
+                   .metallic = 0.0F,
+                   .roughness = 0.6F,
+                   .clearcoat = 1.0F,
+                   .clearcoatRoughness = 0.15F});
 }
 
 TEST_CASE("an environment map with a small sun: the real-time path against the reference") {

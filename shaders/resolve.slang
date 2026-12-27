@@ -78,6 +78,14 @@ float2 analyticMotion(FrameConstants* frame, uint2 vis, uint2 pixel, Surface s)
     return prevPixel - (center + frame.jitter);
 }
 
+// How far, in pixels up to 1, moving waves have moved what a smooth surface reflects since the previous
+// frame (docs/rendering.md §9.7). A rough lobe averages the waves anyway, and needs its history.
+float turnedReflection(FrameConstants* frame, uint2 pixel, float3 position, MaterialSample m)
+{
+    float pixels = 2.0 * m.waveTurn * footprintDistance(frame, position) / pixelSizeAt(frame, float2(pixel), position);
+    return saturate(pixels) * (1.0 - smoothstep(kMirrorRoughness, 0.3, m.roughness));
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void resolveMain(uint3 id : SV_DispatchThreadID)
@@ -87,11 +95,11 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    gStorageTextures[gParams.reactive][id.xy] = float4(0.0);
     uint2 vis = gStorageTexturesUint[gParams.visibility][id.xy].xy;
     if (vis.x == kInvalidInstance)
     {
         gStorageTextures[gParams.motion][id.xy] = float4(0.0);
+        gStorageTextures[gParams.reactive][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.position][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(0.0);
@@ -105,6 +113,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     Surface s = visBufferSurface(frame, vis, id.xy);
     gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
     MaterialSample m = evaluateMaterial(frame, s, 0.0);
+    gStorageTextures[gParams.reactive][id.xy] = float4(turnedReflection(frame, id.xy, s.position, m), 0.0, 0.0, 0.0);
     writeTextureFeedback(frame, gParams.feedback, s, id.xy);
     float3 v = directionToViewer(frame, s.position);
     if (dot(m.normal, v) <= kBsdfMinCos)

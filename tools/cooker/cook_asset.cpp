@@ -28,6 +28,7 @@
 #include <kagami/runtime/world.hpp>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <optional>
 #include <set>
@@ -329,9 +330,11 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         keyed.u32(physics::colliderFormat());
     }
     keyed.u64(meta->size());
-    keyed.bytes(*meta);
-    keyed.u64(bytes->size());
-    keyed.bytes(*bytes);
+    const auto sourceSize = static_cast<std::uint64_t>(bytes->size());
+    const std::array parts{keyed.view(), std::span<const std::byte>(*meta),
+                           std::as_bytes(std::span(&sourceSize, 1)),
+                           std::span<const std::byte>(*bytes)};
+    const auto key = hash128(parts);
     std::string stem = metaPath.filename().string();
     stem.resize(std::min(stem.find('.'), stem.size()));
     return Source{.guid = *guid,
@@ -341,7 +344,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
                   .environment = roleName == "environment",
                   .bytes = std::move(*bytes),
                   .meta = std::move(*meta),
-                  .key = hash128(keyed.view())};
+                  .key = key};
 }
 
 Result<CookRecord> cookSource(const CookOptions& options, const Source& source, CookStats& stats) {

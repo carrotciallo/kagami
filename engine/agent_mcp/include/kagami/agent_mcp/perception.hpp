@@ -21,6 +21,10 @@ namespace kagami::agent_mcp {
 /// exposure's diffuse white (relative 1.0), ~7.5 stops above mid grey.
 inline constexpr double kOverdrivenRelative = 32.0;
 
+inline constexpr std::size_t kFalseColorBandCount = 8;
+
+[[nodiscard]] double exposureOf(float ev100) noexcept;
+
 struct LuminanceStats {
     double p50 = 0.0; ///< Scene luminance percentiles, cd/m² (linear Rec.2020 Y).
     double p95 = 0.0;
@@ -31,6 +35,7 @@ struct LuminanceStats {
     /// Pixels whose luminance is +Inf or NaN. They rank above every finite pixel, as false
     /// color shows them in the over-driven band.
     std::size_t nonFinite = 0;
+    std::array<double, kFalseColorBandCount> bandFractions{}; ///< In falseColorBands() order.
 };
 
 /// `radiance` holds RGBA float pixels in linear Rec.2020 nits.

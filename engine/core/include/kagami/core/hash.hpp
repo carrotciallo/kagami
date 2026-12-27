@@ -26,6 +26,10 @@ struct Hash128 {
 [[nodiscard]] Hash128 hash128(std::span<const std::byte> bytes, std::uint64_t seed = 0) noexcept;
 [[nodiscard]] Hash128 hash128(std::string_view text, std::uint64_t seed = 0) noexcept;
 
+/// Hashes the concatenation of the parts without allocating a contiguous buffer.
+[[nodiscard]] Hash128 hash128(std::span<const std::span<const std::byte>> parts,
+                              std::uint64_t seed = 0) noexcept;
+
 /// 32 lowercase hex digits, high word first.
 [[nodiscard]] std::string toHex(const Hash128& hash);
 

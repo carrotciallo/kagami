@@ -5,7 +5,6 @@
 // the same instance; light leaves x_i through a unit-albedo Lambert lobe, and the diffuse albedo
 // of x_o scales the result (the real-time pass demodulates by it).
 
-import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
@@ -122,7 +121,9 @@ bool sampleSubsurfaceExit(FrameConstants* frame, SubsurfaceFrame f, inout Random
     ray.TMin = 0.0;
     ray.TMax = 2.0 * height;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_FORCE_NON_OPAQUE,
+    // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
+    // slots (#231).
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_FORCE_NON_OPAQUE,
                          kTlasMaskSubsurface, ray);
     uint count = 0;
     uint primitive = 0;

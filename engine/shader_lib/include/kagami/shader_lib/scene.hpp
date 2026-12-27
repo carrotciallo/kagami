@@ -19,6 +19,8 @@ namespace kagami::gpu {
 
 /// Decals per frame: a flat list every material evaluation tests (docs/rendering.md §14).
 inline constexpr std::uint32_t kMaxDecals = 64U;
+/// The waves of materials repeat after as many meters and seconds (docs/rendering.md §9.7), so that both stay small enough for a float.
+inline constexpr float kWavePeriod = 1024.0F;
 /// Local fog volumes per frame: a flat list every fog segment tests (docs/rendering.md §4.5).
 inline constexpr std::uint32_t kMaxFogVolumes = 32U;
 /// FogVolumeRecord::shape.
@@ -402,10 +404,12 @@ struct MaterialExtension {
     std::uint32_t diffuseTransmissionTexture; ///< A: diffuse transmission.
     std::uint32_t diffuseTransmissionColorTexture; ///< RGB: diffuse transmission color.
     Float3 subsurfaceRadius; ///< Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering.
+    float waveSlope; ///< RMS slope of the waves that the simulation time moves over upward and downward faces; 0 disables them (docs/rendering.md §9.7).
+    float waveLength; ///< Meters, of the longest wave.
 };
 
 static_assert(kIsGpuPod<MaterialExtension>);
-static_assert(sizeof(MaterialExtension) == 172 && alignof(MaterialExtension) == 4);
+static_assert(sizeof(MaterialExtension) == 180 && alignof(MaterialExtension) == 4);
 static_assert(offsetof(MaterialExtension, specularColor) == 0);
 static_assert(offsetof(MaterialExtension, ior) == 12);
 static_assert(offsetof(MaterialExtension, attenuationColor) == 16);
@@ -439,6 +443,8 @@ static_assert(offsetof(MaterialExtension, diffuseTransmissionColor) == 140);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionTexture) == 152);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionColorTexture) == 156);
 static_assert(offsetof(MaterialExtension, subsurfaceRadius) == 160);
+static_assert(offsetof(MaterialExtension, waveSlope) == 172);
+static_assert(offsetof(MaterialExtension, waveLength) == 176);
 
 /// Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. Parameters
 /// of the shading models of docs/rendering.md §4.6; colors are linear Rec.709, texture slots of 0 are absent.
@@ -762,6 +768,8 @@ struct FrameConstants {
     DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     DeviceAddress decals; ///< DecalRecord[decalCount], applied in list order (later on top).
     DeviceAddress fogVolumes; ///< FogVolumeRecord[fogVolumeCount].
+    DeviceAddress tlas; ///< Top-level acceleration structure device address (traced directly instead of a bindless descriptor; Intel Windows driver 32.0.101.9261, issue #231).
+    DeviceAddress tlasTransmissive; ///< Transmissive TLAS device address: only the kTlasMaskTransmissive instances, for shadow-ray transmittance walks (docs/rendering.md §8.3; issue #231).
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits; with an environmentMap, the nits of the image's unit.
     float exposure; ///< 1 / (1.2 * 2^EV100).
     float exposureRatio; ///< exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (denoiser, translucent, fog) to this frame's exposure.
@@ -770,8 +778,6 @@ struct FrameConstants {
     std::uint32_t toonKey; ///< lights[] index of the light that shades kMaterialToon surfaces through their toon model instead of ReSTIR DI, or kNoToonKey.
     std::uint32_t decalCount; ///< At most kMaxDecals.
     std::uint32_t fogVolumeCount; ///< At most kMaxFogVolumes.
-    std::uint32_t tlas; ///< gAccelerationStructures slot.
-    std::uint32_t tlasTransmissive; ///< gAccelerationStructures slot: only the kTlasMaskTransmissive instances, for shadow-ray transmittance walks (docs/rendering.md §8.3).
     std::uint32_t frameIndex;
     std::uint32_t flags;
     std::uint32_t linearSampler;
@@ -816,10 +822,13 @@ struct FrameConstants {
     std::uint32_t environmentMap; ///< gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4).
     std::uint32_t environmentTable; ///< With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels.
     float environmentRotation; ///< With an environmentMap: its rotation about +Y, radians.
+    Float2 waveOrigin; ///< World x and z of the camera-relative origin, modulo kWavePeriod.
+    float waveTime; ///< Simulation time that moves the waves of materials, seconds modulo kWavePeriod.
+    float waveStep; ///< How far waveTime has moved on since the previous frame, seconds.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 688 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 712 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -838,60 +847,63 @@ static_assert(offsetof(FrameConstants, meshEmitters) == 352);
 static_assert(offsetof(FrameConstants, sky) == 360);
 static_assert(offsetof(FrameConstants, decals) == 368);
 static_assert(offsetof(FrameConstants, fogVolumes) == 376);
-static_assert(offsetof(FrameConstants, environment) == 384);
-static_assert(offsetof(FrameConstants, exposure) == 396);
-static_assert(offsetof(FrameConstants, exposureRatio) == 400);
-static_assert(offsetof(FrameConstants, extent) == 404);
-static_assert(offsetof(FrameConstants, lightCount) == 412);
-static_assert(offsetof(FrameConstants, toonKey) == 416);
-static_assert(offsetof(FrameConstants, decalCount) == 420);
-static_assert(offsetof(FrameConstants, fogVolumeCount) == 424);
-static_assert(offsetof(FrameConstants, tlas) == 428);
-static_assert(offsetof(FrameConstants, tlasTransmissive) == 432);
-static_assert(offsetof(FrameConstants, frameIndex) == 436);
-static_assert(offsetof(FrameConstants, flags) == 440);
-static_assert(offsetof(FrameConstants, linearSampler) == 444);
-static_assert(offsetof(FrameConstants, emitterCount) == 448);
-static_assert(offsetof(FrameConstants, directionalCount) == 452);
-static_assert(offsetof(FrameConstants, directionalProbability) == 456);
-static_assert(offsetof(FrameConstants, skyProbability) == 460);
-static_assert(offsetof(FrameConstants, finiteProbability) == 464);
-static_assert(offsetof(FrameConstants, prevOriginDelta) == 468);
-static_assert(offsetof(FrameConstants, radianceCache) == 480);
-static_assert(offsetof(FrameConstants, lightMix) == 488);
-static_assert(offsetof(FrameConstants, fogRequests) == 496);
-static_assert(offsetof(FrameConstants, cacheCellX) == 504);
-static_assert(offsetof(FrameConstants, cacheCellY) == 508);
-static_assert(offsetof(FrameConstants, cacheCellZ) == 512);
-static_assert(offsetof(FrameConstants, cacheRemainder) == 516);
-static_assert(offsetof(FrameConstants, jitter) == 528);
-static_assert(offsetof(FrameConstants, prevJitter) == 536);
-static_assert(offsetof(FrameConstants, nativeExtent) == 544);
-static_assert(offsetof(FrameConstants, prevInternalExtent) == 552);
-static_assert(offsetof(FrameConstants, fogAlbedo) == 560);
-static_assert(offsetof(FrameConstants, fogDensity) == 572);
-static_assert(offsetof(FrameConstants, fogHeightFalloff) == 576);
-static_assert(offsetof(FrameConstants, fogG) == 580);
-static_assert(offsetof(FrameConstants, cameraHeight) == 584);
-static_assert(offsetof(FrameConstants, fogScattering) == 588);
-static_assert(offsetof(FrameConstants, fogSource) == 592);
-static_assert(offsetof(FrameConstants, fogSampler) == 596);
-static_assert(offsetof(FrameConstants, fogSourceDirection) == 600);
-static_assert(offsetof(FrameConstants, fogSourceIndirect) == 604);
-static_assert(offsetof(FrameConstants, rayLightCount) == 608);
-static_assert(offsetof(FrameConstants, padding0) == 612);
-static_assert(offsetof(FrameConstants, rayLights) == 616);
-static_assert(offsetof(FrameConstants, eye) == 624);
-static_assert(offsetof(FrameConstants, orthographicDistance) == 640);
-static_assert(offsetof(FrameConstants, padding1) == 644);
-static_assert(offsetof(FrameConstants, mirrors) == 648);
-static_assert(offsetof(FrameConstants, mirrorLights) == 656);
-static_assert(offsetof(FrameConstants, mirrorCount) == 664);
-static_assert(offsetof(FrameConstants, mirrorLightCount) == 668);
-static_assert(offsetof(FrameConstants, formerMirrorLightCount) == 672);
-static_assert(offsetof(FrameConstants, environmentMap) == 676);
-static_assert(offsetof(FrameConstants, environmentTable) == 680);
-static_assert(offsetof(FrameConstants, environmentRotation) == 684);
+static_assert(offsetof(FrameConstants, tlas) == 384);
+static_assert(offsetof(FrameConstants, tlasTransmissive) == 392);
+static_assert(offsetof(FrameConstants, environment) == 400);
+static_assert(offsetof(FrameConstants, exposure) == 412);
+static_assert(offsetof(FrameConstants, exposureRatio) == 416);
+static_assert(offsetof(FrameConstants, extent) == 420);
+static_assert(offsetof(FrameConstants, lightCount) == 428);
+static_assert(offsetof(FrameConstants, toonKey) == 432);
+static_assert(offsetof(FrameConstants, decalCount) == 436);
+static_assert(offsetof(FrameConstants, fogVolumeCount) == 440);
+static_assert(offsetof(FrameConstants, frameIndex) == 444);
+static_assert(offsetof(FrameConstants, flags) == 448);
+static_assert(offsetof(FrameConstants, linearSampler) == 452);
+static_assert(offsetof(FrameConstants, emitterCount) == 456);
+static_assert(offsetof(FrameConstants, directionalCount) == 460);
+static_assert(offsetof(FrameConstants, directionalProbability) == 464);
+static_assert(offsetof(FrameConstants, skyProbability) == 468);
+static_assert(offsetof(FrameConstants, finiteProbability) == 472);
+static_assert(offsetof(FrameConstants, prevOriginDelta) == 476);
+static_assert(offsetof(FrameConstants, radianceCache) == 488);
+static_assert(offsetof(FrameConstants, lightMix) == 496);
+static_assert(offsetof(FrameConstants, fogRequests) == 504);
+static_assert(offsetof(FrameConstants, cacheCellX) == 512);
+static_assert(offsetof(FrameConstants, cacheCellY) == 516);
+static_assert(offsetof(FrameConstants, cacheCellZ) == 520);
+static_assert(offsetof(FrameConstants, cacheRemainder) == 524);
+static_assert(offsetof(FrameConstants, jitter) == 536);
+static_assert(offsetof(FrameConstants, prevJitter) == 544);
+static_assert(offsetof(FrameConstants, nativeExtent) == 552);
+static_assert(offsetof(FrameConstants, prevInternalExtent) == 560);
+static_assert(offsetof(FrameConstants, fogAlbedo) == 568);
+static_assert(offsetof(FrameConstants, fogDensity) == 580);
+static_assert(offsetof(FrameConstants, fogHeightFalloff) == 584);
+static_assert(offsetof(FrameConstants, fogG) == 588);
+static_assert(offsetof(FrameConstants, cameraHeight) == 592);
+static_assert(offsetof(FrameConstants, fogScattering) == 596);
+static_assert(offsetof(FrameConstants, fogSource) == 600);
+static_assert(offsetof(FrameConstants, fogSampler) == 604);
+static_assert(offsetof(FrameConstants, fogSourceDirection) == 608);
+static_assert(offsetof(FrameConstants, fogSourceIndirect) == 612);
+static_assert(offsetof(FrameConstants, rayLightCount) == 616);
+static_assert(offsetof(FrameConstants, padding0) == 620);
+static_assert(offsetof(FrameConstants, rayLights) == 624);
+static_assert(offsetof(FrameConstants, eye) == 632);
+static_assert(offsetof(FrameConstants, orthographicDistance) == 648);
+static_assert(offsetof(FrameConstants, padding1) == 652);
+static_assert(offsetof(FrameConstants, mirrors) == 656);
+static_assert(offsetof(FrameConstants, mirrorLights) == 664);
+static_assert(offsetof(FrameConstants, mirrorCount) == 672);
+static_assert(offsetof(FrameConstants, mirrorLightCount) == 676);
+static_assert(offsetof(FrameConstants, formerMirrorLightCount) == 680);
+static_assert(offsetof(FrameConstants, environmentMap) == 684);
+static_assert(offsetof(FrameConstants, environmentTable) == 688);
+static_assert(offsetof(FrameConstants, environmentRotation) == 692);
+static_assert(offsetof(FrameConstants, waveOrigin) == 696);
+static_assert(offsetof(FrameConstants, waveTime) == 704);
+static_assert(offsetof(FrameConstants, waveStep) == 708);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1037,7 +1049,7 @@ inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 68, .alignment = 4, .fields = kMaterialRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
+inline constexpr std::array<reflect::FieldInfo, 35> kMaterialExtensionFields{{
     {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
     {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -1071,8 +1083,10 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
     {.name = "diffuseTransmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
     {.name = "diffuseTransmissionColorTexture", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
     {.name = "subsurfaceRadius", .kind = reflect::FieldKind::Float3, .offset = 160, .size = 12, .count = 0},
+    {.name = "waveSlope", .kind = reflect::FieldKind::Float, .offset = 172, .size = 4, .count = 0},
+    {.name = "waveLength", .kind = reflect::FieldKind::Float, .offset = 176, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
+inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 180, .alignment = 4, .fields = kMaterialExtensionFields};
 
 inline constexpr std::array<reflect::FieldInfo, 30> kToonRecordFields{{
     {.name = "model", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -1230,7 +1244,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kFogRequestFields{{
 }};
 inline constexpr reflect::TypeInfo kFogRequestInfo{.name = "FogRequest", .size = 16, .alignment = 4, .fields = kFogRequestFields};
 
-inline constexpr std::array<reflect::FieldInfo, 72> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 75> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1249,62 +1263,65 @@ inline constexpr std::array<reflect::FieldInfo, 72> kFrameConstantsFields{{
     {.name = "sky", .kind = reflect::FieldKind::Address, .offset = 360, .size = 8, .count = 0},
     {.name = "decals", .kind = reflect::FieldKind::Address, .offset = 368, .size = 8, .count = 0},
     {.name = "fogVolumes", .kind = reflect::FieldKind::Address, .offset = 376, .size = 8, .count = 0},
-    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 384, .size = 12, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 396, .size = 4, .count = 0},
-    {.name = "exposureRatio", .kind = reflect::FieldKind::Float, .offset = 400, .size = 4, .count = 0},
-    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 404, .size = 8, .count = 0},
-    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 412, .size = 4, .count = 0},
-    {.name = "toonKey", .kind = reflect::FieldKind::UInt32, .offset = 416, .size = 4, .count = 0},
-    {.name = "decalCount", .kind = reflect::FieldKind::UInt32, .offset = 420, .size = 4, .count = 0},
-    {.name = "fogVolumeCount", .kind = reflect::FieldKind::UInt32, .offset = 424, .size = 4, .count = 0},
-    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 428, .size = 4, .count = 0},
-    {.name = "tlasTransmissive", .kind = reflect::FieldKind::UInt32, .offset = 432, .size = 4, .count = 0},
-    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 436, .size = 4, .count = 0},
-    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 440, .size = 4, .count = 0},
-    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 444, .size = 4, .count = 0},
-    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 448, .size = 4, .count = 0},
-    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 452, .size = 4, .count = 0},
-    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 456, .size = 4, .count = 0},
-    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 460, .size = 4, .count = 0},
-    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 464, .size = 4, .count = 0},
-    {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 468, .size = 12, .count = 0},
-    {.name = "radianceCache", .kind = reflect::FieldKind::Address, .offset = 480, .size = 8, .count = 0},
-    {.name = "lightMix", .kind = reflect::FieldKind::Address, .offset = 488, .size = 8, .count = 0},
-    {.name = "fogRequests", .kind = reflect::FieldKind::Address, .offset = 496, .size = 8, .count = 0},
-    {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 504, .size = 4, .count = 0},
-    {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 508, .size = 4, .count = 0},
-    {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 512, .size = 4, .count = 0},
-    {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 516, .size = 12, .count = 0},
-    {.name = "jitter", .kind = reflect::FieldKind::Float2, .offset = 528, .size = 8, .count = 0},
-    {.name = "prevJitter", .kind = reflect::FieldKind::Float2, .offset = 536, .size = 8, .count = 0},
-    {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 544, .size = 8, .count = 0},
-    {.name = "prevInternalExtent", .kind = reflect::FieldKind::UInt2, .offset = 552, .size = 8, .count = 0},
-    {.name = "fogAlbedo", .kind = reflect::FieldKind::Float3, .offset = 560, .size = 12, .count = 0},
-    {.name = "fogDensity", .kind = reflect::FieldKind::Float, .offset = 572, .size = 4, .count = 0},
-    {.name = "fogHeightFalloff", .kind = reflect::FieldKind::Float, .offset = 576, .size = 4, .count = 0},
-    {.name = "fogG", .kind = reflect::FieldKind::Float, .offset = 580, .size = 4, .count = 0},
-    {.name = "cameraHeight", .kind = reflect::FieldKind::Float, .offset = 584, .size = 4, .count = 0},
-    {.name = "fogScattering", .kind = reflect::FieldKind::UInt32, .offset = 588, .size = 4, .count = 0},
-    {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 592, .size = 4, .count = 0},
-    {.name = "fogSampler", .kind = reflect::FieldKind::UInt32, .offset = 596, .size = 4, .count = 0},
-    {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 600, .size = 4, .count = 0},
-    {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 604, .size = 4, .count = 0},
-    {.name = "rayLightCount", .kind = reflect::FieldKind::UInt32, .offset = 608, .size = 4, .count = 0},
-    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 612, .size = 4, .count = 0},
-    {.name = "rayLights", .kind = reflect::FieldKind::Address, .offset = 616, .size = 8, .count = 0},
-    {.name = "eye", .kind = reflect::FieldKind::Float4, .offset = 624, .size = 16, .count = 0},
-    {.name = "orthographicDistance", .kind = reflect::FieldKind::Float, .offset = 640, .size = 4, .count = 0},
-    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 644, .size = 4, .count = 0},
-    {.name = "mirrors", .kind = reflect::FieldKind::Address, .offset = 648, .size = 8, .count = 0},
-    {.name = "mirrorLights", .kind = reflect::FieldKind::Address, .offset = 656, .size = 8, .count = 0},
-    {.name = "mirrorCount", .kind = reflect::FieldKind::UInt32, .offset = 664, .size = 4, .count = 0},
-    {.name = "mirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 668, .size = 4, .count = 0},
-    {.name = "formerMirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 672, .size = 4, .count = 0},
-    {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 676, .size = 4, .count = 0},
-    {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 680, .size = 4, .count = 0},
-    {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 684, .size = 4, .count = 0},
+    {.name = "tlas", .kind = reflect::FieldKind::Address, .offset = 384, .size = 8, .count = 0},
+    {.name = "tlasTransmissive", .kind = reflect::FieldKind::Address, .offset = 392, .size = 8, .count = 0},
+    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 400, .size = 12, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 412, .size = 4, .count = 0},
+    {.name = "exposureRatio", .kind = reflect::FieldKind::Float, .offset = 416, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 420, .size = 8, .count = 0},
+    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 428, .size = 4, .count = 0},
+    {.name = "toonKey", .kind = reflect::FieldKind::UInt32, .offset = 432, .size = 4, .count = 0},
+    {.name = "decalCount", .kind = reflect::FieldKind::UInt32, .offset = 436, .size = 4, .count = 0},
+    {.name = "fogVolumeCount", .kind = reflect::FieldKind::UInt32, .offset = 440, .size = 4, .count = 0},
+    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 444, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 448, .size = 4, .count = 0},
+    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 452, .size = 4, .count = 0},
+    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 456, .size = 4, .count = 0},
+    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 460, .size = 4, .count = 0},
+    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 464, .size = 4, .count = 0},
+    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 468, .size = 4, .count = 0},
+    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 472, .size = 4, .count = 0},
+    {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 476, .size = 12, .count = 0},
+    {.name = "radianceCache", .kind = reflect::FieldKind::Address, .offset = 488, .size = 8, .count = 0},
+    {.name = "lightMix", .kind = reflect::FieldKind::Address, .offset = 496, .size = 8, .count = 0},
+    {.name = "fogRequests", .kind = reflect::FieldKind::Address, .offset = 504, .size = 8, .count = 0},
+    {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 512, .size = 4, .count = 0},
+    {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 516, .size = 4, .count = 0},
+    {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 520, .size = 4, .count = 0},
+    {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 524, .size = 12, .count = 0},
+    {.name = "jitter", .kind = reflect::FieldKind::Float2, .offset = 536, .size = 8, .count = 0},
+    {.name = "prevJitter", .kind = reflect::FieldKind::Float2, .offset = 544, .size = 8, .count = 0},
+    {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 552, .size = 8, .count = 0},
+    {.name = "prevInternalExtent", .kind = reflect::FieldKind::UInt2, .offset = 560, .size = 8, .count = 0},
+    {.name = "fogAlbedo", .kind = reflect::FieldKind::Float3, .offset = 568, .size = 12, .count = 0},
+    {.name = "fogDensity", .kind = reflect::FieldKind::Float, .offset = 580, .size = 4, .count = 0},
+    {.name = "fogHeightFalloff", .kind = reflect::FieldKind::Float, .offset = 584, .size = 4, .count = 0},
+    {.name = "fogG", .kind = reflect::FieldKind::Float, .offset = 588, .size = 4, .count = 0},
+    {.name = "cameraHeight", .kind = reflect::FieldKind::Float, .offset = 592, .size = 4, .count = 0},
+    {.name = "fogScattering", .kind = reflect::FieldKind::UInt32, .offset = 596, .size = 4, .count = 0},
+    {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 600, .size = 4, .count = 0},
+    {.name = "fogSampler", .kind = reflect::FieldKind::UInt32, .offset = 604, .size = 4, .count = 0},
+    {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 608, .size = 4, .count = 0},
+    {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 612, .size = 4, .count = 0},
+    {.name = "rayLightCount", .kind = reflect::FieldKind::UInt32, .offset = 616, .size = 4, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 620, .size = 4, .count = 0},
+    {.name = "rayLights", .kind = reflect::FieldKind::Address, .offset = 624, .size = 8, .count = 0},
+    {.name = "eye", .kind = reflect::FieldKind::Float4, .offset = 632, .size = 16, .count = 0},
+    {.name = "orthographicDistance", .kind = reflect::FieldKind::Float, .offset = 648, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 652, .size = 4, .count = 0},
+    {.name = "mirrors", .kind = reflect::FieldKind::Address, .offset = 656, .size = 8, .count = 0},
+    {.name = "mirrorLights", .kind = reflect::FieldKind::Address, .offset = 664, .size = 8, .count = 0},
+    {.name = "mirrorCount", .kind = reflect::FieldKind::UInt32, .offset = 672, .size = 4, .count = 0},
+    {.name = "mirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 676, .size = 4, .count = 0},
+    {.name = "formerMirrorLightCount", .kind = reflect::FieldKind::UInt32, .offset = 680, .size = 4, .count = 0},
+    {.name = "environmentMap", .kind = reflect::FieldKind::UInt32, .offset = 684, .size = 4, .count = 0},
+    {.name = "environmentTable", .kind = reflect::FieldKind::UInt32, .offset = 688, .size = 4, .count = 0},
+    {.name = "environmentRotation", .kind = reflect::FieldKind::Float, .offset = 692, .size = 4, .count = 0},
+    {.name = "waveOrigin", .kind = reflect::FieldKind::Float2, .offset = 696, .size = 8, .count = 0},
+    {.name = "waveTime", .kind = reflect::FieldKind::Float, .offset = 704, .size = 4, .count = 0},
+    {.name = "waveStep", .kind = reflect::FieldKind::Float, .offset = 708, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 688, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 712, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

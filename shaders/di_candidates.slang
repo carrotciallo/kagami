@@ -22,7 +22,7 @@ import "common/trace.slang";
 // Initial candidates at `r`, drawn from light tile `tile`. Tile entries are independent draws of the
 // light-sampling distribution, so a uniform pick among them is a light-sampling candidate. With
 // `test`, the winner takes its shadow ray (step 2) and is dropped when occluded. `moving`: an instance
-// that moved since the previous frame blocks it.
+// that moved since the previous frame blocks it, or anything blocks an emitter that did.
 DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, bool test, inout Random random,
                              out bool moving)
 {
@@ -64,6 +64,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
         DiEval e = evaluateSample(frame, reservoir.sample, r);
         if (all(receiverTransmittance(frame, r, e.direction, e.distance, moving) <= 0.0))
         {
+            moving = moving || dynamicEmitter(frame, reservoir.sample);
             reservoir = emptyReservoir();
         }
     }
