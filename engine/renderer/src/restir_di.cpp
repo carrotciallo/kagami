@@ -21,6 +21,8 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 void Renderer::Impl::declareDirectLighting() {
     // Instances are known by their index, which holds while none come or go.
     const bool blockersKnown = diHistoryValid && diHistoryInstances == instanceCount;
+    // Only temporal frames import the histories.
+    const bool averages = denoiserValid && ids.denoiserIn[kDnSlow + 2].isValid();
     const auto importHistory = [&](const HistoryBuffer& h, std::string_view name) {
         return graph.importBuffer(
             h.buffer,
@@ -55,7 +57,8 @@ void Renderer::Impl::declareDirectLighting() {
     }
     {
         auto pass = graph.addPass(
-            "di_candidates", rhi::QueueType::Graphics, [this, blockersKnown](rg::PassContext& c) {
+            "di_candidates", rhi::QueueType::Graphics,
+            [this, blockersKnown, averages](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.diCandidates);
                 c.commands().pushConstants(gpu::DiCandidatesParams{
                     .frame = frameAddress,
@@ -63,6 +66,8 @@ void Renderer::Impl::declareDirectLighting() {
                     .motion = storageSlot(c, ids.motion),
                     .dynamic = dynamicAgeValid ? storageSlot(c, ids.denoiserIn[kDnDynamic])
                                                : gpu::kNoDynamicAge,
+                    .directHistory = averages ? storageSlot(c, ids.denoiserIn[kDnSlow + 2])
+                                              : gpu::kNoDirectHistory,
                     .emission = storageSlot(c, ids.signals[4]),
                     .reuse = (diTemporal != 0 ? gpu::kDiReuseTemporal : 0) |
                              (diSpatial != 0 ? gpu::kDiReuseSpatial : 0) |
@@ -78,6 +83,9 @@ void Renderer::Impl::declareDirectLighting() {
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
         if (dynamicAgeValid) {
             pass.read(ids.denoiserIn[kDnDynamic], rg::Access::StorageRead, kCompute);
+        }
+        if (averages) {
+            pass.read(ids.denoiserIn[kDnSlow + 2], rg::Access::StorageRead, kCompute);
         }
         ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
         ids.diReservoirs = pass.write(ids.diReservoirs, rg::Access::StorageWrite, kCompute);

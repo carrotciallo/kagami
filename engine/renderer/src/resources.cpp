@@ -345,6 +345,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"instance_cull", "instanceCullMain", &pipelines.instanceCull},
         ComputeEntry{"hiz", "hizTilesMain", &pipelines.hizTiles},
         ComputeEntry{"hiz", "hizTopMain", &pipelines.hizTop},
+        ComputeEntry{"light_shafts", "shaftMapMain", &pipelines.shaftMap},
         ComputeEntry{"froxel_fog", "fogTilesMain", &pipelines.fogTiles},
         ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
         ComputeEntry{"froxel_fog", "fogCellsMain", &pipelines.fogCells},

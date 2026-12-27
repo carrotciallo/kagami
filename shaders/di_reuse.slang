@@ -353,7 +353,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         shadeSky(frame, id.xy, r, random);
         if (any(transmittance > 0.0))
         {
-            direct += shadeDirect(frame, id.xy, r, e, transmittance * reservoir.weight);
+            float weight = min(reservoir.weight, e.maxWeight);
+            direct += shadeDirect(frame, id.xy, r, e, transmittance * weight);
         }
         else
         {

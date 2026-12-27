@@ -137,14 +137,17 @@ Result<void> Renderer::Impl::prepareFog(const FrameDesc& frame, gpu::FrameConsta
     fog.active = (medium.density > 0.0F || !scratchFogVolumes.empty()) &&
                  frame.accumulation != Accumulation::Converge;
     fog.historyValid = fog.historyValid && !frame.resetHistory;
+    fog.shaftSuns = 0;
+    fog.shaftMirrors = 0;
     if (!fog.active) {
         return {};
     }
     if (!fog.scattering.isValid()) {
-        constexpr std::array<std::string_view, 7> kNames{
-            "fog_source_0",   "fog_source_1",   "fog_direction_0", "fog_direction_1",
-            "fog_indirect_0", "fog_indirect_1", "fog_scattering"};
-        auto volumes = allocateHistoryTextures<7>(*device, [&](std::size_t i) {
+        constexpr std::array<std::string_view, 9> kNames{
+            "fog_source_0",    "fog_source_1",   "fog_direction_0",
+            "fog_direction_1", "fog_indirect_0", "fog_indirect_1",
+            "fog_scattering",  "fog_soft_0",     "fog_soft_1"};
+        auto volumes = allocateHistoryTextures<9>(*device, [&](std::size_t i) {
             return rhi::TextureDesc{.width = fog.extent.width,
                                     .height = fog.extent.height,
                                     .depth = gpu::kFroxelDepth,
@@ -160,8 +163,15 @@ Result<void> Renderer::Impl::prepareFog(const FrameDesc& frame, gpu::FrameConsta
         fog.direction = {volumes->at(2).texture, volumes->at(3).texture};
         fog.indirect = {volumes->at(4).texture, volumes->at(5).texture};
         fog.scattering = volumes->at(6).texture;
+        fog.soft = {volumes->at(7).texture, volumes->at(8).texture};
     }
     constants.flags |= gpu::kFrameFroxelFog;
+    // Fog everywhere has no bounds that a map could cover.
+    if (medium.density <= 0.0F && frame.accumulation == Accumulation::Temporal) {
+        constants.flags |= gpu::kFrameLightShafts;
+        fog.shaftSuns = std::min(constants.directionalCount, gpu::kMaxShaftSuns);
+        fog.shaftMirrors = constants.mirrorLightCount;
+    }
     constants.fogScattering = device->sampledIndex(fog.scattering);
     constants.fogSource = device->sampledIndex(fog.source[1 - fog.parity]);
     constants.fogSourceDirection = device->sampledIndex(fog.direction[1 - fog.parity]);
@@ -183,7 +193,7 @@ void Renderer::Impl::setFogGrid(FogGrid grid) {
 void Renderer::Impl::destroyFog() const {
     for (const rhi::TextureHandle t :
          {fog.source[0], fog.source[1], fog.direction[0], fog.direction[1], fog.indirect[0],
-          fog.indirect[1], fog.scattering}) {
+          fog.indirect[1], fog.scattering, fog.soft[0], fog.soft[1]}) {
         device->destroyTexture(t);
     }
 }
@@ -207,6 +217,9 @@ void Renderer::Impl::importFog() {
         import(fog.indirect[fog.parity], fog.sourceWritten[fog.parity], "fog_history_indirect");
     ids.fogSourceIndirect =
         import(fog.indirect[out], fog.sourceWritten[out], "fog_source_indirect");
+    ids.fogHistorySoft =
+        import(fog.soft[fog.parity], fog.sourceWritten[fog.parity], "fog_history_soft");
+    ids.fogSourceSoft = import(fog.soft[out], fog.sourceWritten[out], "fog_source_soft");
     ids.fogScattering = import(fog.scattering, fog.scatteringWritten, "fog_scattering");
 }
 
@@ -240,6 +253,8 @@ void Renderer::Impl::declareFog() {
                                .historyDirection = 0,
                                .sourceIndirect = 0,
                                .historyIndirect = 0,
+                               .sourceSoft = 0,
+                               .historySoft = 0,
                                .cacheStaging = 0});
             c.commands().dispatch(fog.extent.width, fog.extent.height, 1);
         });
@@ -262,6 +277,8 @@ void Renderer::Impl::declareFog() {
                 .historyDirection = c.device().sampledIndex(c.texture(ids.fogHistoryDirection)),
                 .sourceIndirect = storageSlot(c, ids.fogSourceIndirect),
                 .historyIndirect = c.device().sampledIndex(c.texture(ids.fogHistoryIndirect)),
+                .sourceSoft = storageSlot(c, ids.fogSourceSoft),
+                .historySoft = c.device().sampledIndex(c.texture(ids.fogHistorySoft)),
                 .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging))};
             c.commands().bindPipeline(pipelines.fogInject);
             c.commands().pushConstants(params);
@@ -285,10 +302,12 @@ void Renderer::Impl::declareFog() {
         inject.read(ids.fogHistory, rg::Access::SampledRead, kCompute);
         inject.read(ids.fogHistoryDirection, rg::Access::SampledRead, kCompute);
         inject.read(ids.fogHistoryIndirect, rg::Access::SampledRead, kCompute);
+        inject.read(ids.fogHistorySoft, rg::Access::SampledRead, kCompute);
     }
     ids.fogSource = inject.write(ids.fogSource, rg::Access::StorageWrite, kCompute);
     ids.fogSourceDirection =
         inject.write(ids.fogSourceDirection, rg::Access::StorageWrite, kCompute);
+    ids.fogSourceSoft = inject.write(ids.fogSourceSoft, rg::Access::StorageWrite, kCompute);
     ids.fogSourceIndirect = inject.write(ids.fogSourceIndirect, rg::Access::StorageWrite, kCompute);
 
     auto integrate = graph.addPass(
@@ -296,7 +315,7 @@ void Renderer::Impl::declareFog() {
             c.commands().bindPipeline(pipelines.fogIntegrate);
             c.commands().pushConstants(
                 gpu::FogParams{.frame = frameAddress,
-                               .source = storageSlot(c, ids.fogSource),
+                               .source = storageSlot(c, ids.fogSourceSoft),
                                .history = 0,
                                .scattering = storageSlot(c, ids.fogScattering),
                                .historyValid = 0,
@@ -306,12 +325,51 @@ void Renderer::Impl::declareFog() {
                                .historyDirection = 0,
                                .sourceIndirect = 0,
                                .historyIndirect = 0,
+                               .sourceSoft = 0,
+                               .historySoft = 0,
                                .cacheStaging = 0});
             c.commands().dispatch(groupsX, groupsY, 1);
         });
     integrate.read(ids.scene, rg::Access::StorageRead, kCompute);
-    integrate.read(ids.fogSource, rg::Access::StorageRead, kCompute);
+    integrate.read(ids.fogSourceSoft, rg::Access::StorageRead, kCompute);
     ids.fogScattering = integrate.write(ids.fogScattering, rg::Access::StorageWrite, kCompute);
+}
+
+void Renderer::Impl::declareShaftMaps() {
+    ids.shafts = {};
+    if (fog.shaftSuns + fog.shaftMirrors == 0) {
+        return;
+    }
+    constexpr std::uint64_t kSunTexels = std::uint64_t{gpu::kShaftSunTexels} * gpu::kShaftSunTexels;
+    constexpr std::uint64_t kMirrorTexels =
+        std::uint64_t{gpu::kShaftMirrorTexels} * gpu::kShaftMirrorTexels;
+    ids.shafts = graph.createBuffer(rhi::BufferDesc{
+        .size = ((fog.shaftSuns * kSunTexels) + (fog.shaftMirrors * kMirrorTexels)) *
+                sizeof(gpu::ShaftTexel),
+        .usage = rhi::BufferUsage::Storage,
+        .category = rhi::MemoryCategory::TransientTargets,
+        .debugName = "shaft_maps"});
+    auto pass = graph.addPass("shaft_maps", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        gpu::ShaftMapParams params{.frame = frameAddress,
+                                   .texels = device->bufferAddress(c.buffer(ids.shafts)),
+                                   .firstMap = 0};
+        c.commands().bindPipeline(pipelines.shaftMap);
+        if (fog.shaftSuns > 0) {
+            c.commands().pushConstants(params);
+            c.commands().dispatch(gpu::kShaftSunTexels / 8, gpu::kShaftSunTexels / 8,
+                                  fog.shaftSuns);
+        }
+        if (fog.shaftMirrors > 0) {
+            params.firstMap = fog.shaftSuns;
+            c.commands().pushConstants(params);
+            c.commands().dispatch(gpu::kShaftMirrorTexels / 8, gpu::kShaftMirrorTexels / 8,
+                                  fog.shaftMirrors);
+        }
+    });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+    pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
+    ids.shafts = pass.write(ids.shafts, rg::Access::StorageWrite, kCompute);
 }
 
 void Renderer::Impl::readFog(rg::PassBuilder& pass) const {
@@ -332,10 +390,12 @@ void Renderer::Impl::finishFog() {
     graph.exportTexture(ids.fogSourceDirection, kSampled);
     graph.exportTexture(ids.fogSourceIndirect, kSampled);
     graph.exportTexture(ids.fogScattering, kSampled);
+    graph.exportTexture(ids.fogSourceSoft, kSampled);
     if (fog.sourceWritten[fog.parity]) {
         graph.exportTexture(ids.fogHistory, kSampled);
         graph.exportTexture(ids.fogHistoryDirection, kSampled);
         graph.exportTexture(ids.fogHistoryIndirect, kSampled);
+        graph.exportTexture(ids.fogHistorySoft, kSampled);
     }
 }
 
