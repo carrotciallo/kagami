@@ -151,7 +151,7 @@ void DataGallery::push(float milliseconds) {
 }
 
 void DataGallery::showAssets() {
-    auto order = std::views::iota(std::size_t{0}, assets_.size()) | std::ranges::to<std::vector>();
+    auto order = std::ranges::to<std::vector>(std::views::iota(std::size_t{0}, assets_.size()));
     if (const auto sort = table_.sort()) {
         const auto less = [&](std::size_t a, std::size_t b) {
             const Asset& x = assets_[a];
