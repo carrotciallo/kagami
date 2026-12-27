@@ -136,7 +136,7 @@ packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, 
 | | Development | Shipping |
 | :--- | :--- | :--- |
 | Data | `--assets`, `--shaders`, defaults in the build tree | `<executable>/data` only |
-| MCP server, captures, performance runs, ImGui, Tracy | available | not linked |
+| MCP server, captures, performance runs, debug panel, editor trial, Tracy | available | not linked |
 | Validation layers | `--validation` | never asked for |
 | GPU fault reports | native or fill-buffer pass breadcrumbs | native breadcrumbs only when supported; device fault info still collected |
 | Command line | all of the application, also `--selftest` | `--user-dir`, `--selftest [INPUT]`, `--windowed` |
@@ -223,9 +223,9 @@ kagami-diorama-0.1.0-linux-x86_64/
   each packaged asset to its source file, which `cookdb.bin` records, and from there to the entry. The HRTF, which is not in the
   manifest, takes the same way. `CREDITS.txt` has each entry once, with the copyright line of each font and one text of OFL-1.1. An
   asset without an entry stops the export.
-- **Program**: `KagamiCheckStrip.cmake` looks in the packaged program for ImGui, Tracy, the MCP server, the Slang compiler and the
-  paths of the source and build trees. For each of them a test shows that the check finds it in a program that has it: ImGui, the MCP
-  server and paths in the viewer, Tracy in the viewer of a `profile` build, Slang in the test program that links it.
+- **Program**: `KagamiCheckStrip.cmake` looks in the packaged program for the debug panel, the editor, Tracy, the MCP server, the Slang compiler and the
+  paths of the source and build trees. For each of them a test shows that the check finds it in a program that has it: the debug panel, the
+  editor, the MCP server and paths in the viewer, Tracy in the viewer of a `profile` build, Slang in the test program that links it.
 - **Files**: the exporter writes into an empty directory, and only what it read with the right hash. The dynamic libraries that a
   program names are on a list per platform in `KagamiGame.cmake`; `README.txt` says which the player needs.
 - Hosted CI builds the packages of both platforms with these checks, and on Linux exports twice and compares the archives.
@@ -238,7 +238,7 @@ kagami-diorama-0.1.0-linux-x86_64/
 | G-save | Save → new process → load gives equal `saveState()`; a file with the schema of an older version migrates; damaged files fall back to the previous one; writing that stops at any step leaves a readable slot. In both levels of the diorama |
 | G-pipelines | With the cache of the driver off, `VkPipelineCreationFeedback` reports a cache hit for every pipeline of the second start; a changed driver version, UUID, size or byte gives an empty cache and a good start |
 | G-package | The packaged program runs `--selftest` with the recorded minute through both levels, and opens its window on a headless compositor, in a mount namespace where the source and build trees are empty, the package is read-only and the home is empty; the state hash equals that of the development build |
-| G-strip | No ImGui, Tracy, MCP, Slang or build path in any packaged program |
+| G-strip | No debug panel, editor, Tracy, MCP, Slang or build path in any packaged program |
 | G-notices | Notices and credits match dependencies and packaged assets in both directions |
 | G-reproducible | Two exports from one build tree have equal archives |
 | G-windows | The package from MSVC, which the `msvc-ship` job of CI uploads, meets G-package under Proton. On 2026-12-25 the owner accepted this in place of a physical Windows machine, which stays unverified |

@@ -492,6 +492,19 @@ target_link_libraries(kagami_widgets_tests PRIVATE kagami_widgets doctest::docte
 kagami_configure_target(kagami_widgets_tests)
 add_test(NAME apps.widgets COMMAND kagami_widgets_tests)
 
+if(KAGAMI_DEBUG_OVERLAY)
+    add_executable(kagami_debug_panel_tests apps/debug_panel_test.cpp
+        ../apps/mirror0/debug_panel.cpp)
+    target_include_directories(kagami_debug_panel_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/apps/mirror0")
+    target_compile_definitions(kagami_debug_panel_tests PRIVATE
+        KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+    target_link_libraries(kagami_debug_panel_tests PRIVATE kagami_widgets kagami::renderer
+        doctest::doctest_with_main)
+    kagami_configure_target(kagami_debug_panel_tests)
+    add_test(NAME apps.debug_panel COMMAND kagami_debug_panel_tests)
+endif()
+
 add_executable(kagami_editor_trial_tests apps/editor_trial_test.cpp ../apps/editor/trial.cpp
     ../apps/editor/trial_panels.cpp)
 target_include_directories(kagami_editor_trial_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"

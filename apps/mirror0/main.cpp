@@ -67,6 +67,7 @@
 #endif
 #if KAGAMI_DEBUG_OVERLAY
 #include "debug_panel.hpp"
+#include "ui_overlay.hpp"
 #endif
 #include "fly_camera.hpp"
 #include "loading_screen.hpp"
@@ -129,7 +130,8 @@ struct Viewer {
     std::unique_ptr<app::Sound> sound;           ///< Of the window.
     std::unique_ptr<app::LoadingScreen> loading; ///< Of the window.
 #if KAGAMI_DEBUG_OVERLAY
-    std::unique_ptr<mirror0::DebugPanel> panel; ///< Of the window.
+    std::unique_ptr<app::UiOverlay> panelUi; ///< Of the window, as is the panel that it draws.
+    std::unique_ptr<mirror0::DebugPanel> panel;
 #endif
 };
 
@@ -240,20 +242,21 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 #ifdef KAGAMI_EDITOR_TRIAL
     if (options.editorTrial) {
         v.world.setPaused(true);
-        v.editorUi = std::make_unique<editor::Overlay>(*v.jobs);
-        if (auto ready = v.editorUi->init(v.world.registry(), *v.device, options.shaders); !ready) {
+        v.editorUi = std::make_unique<editor::Overlay>();
+        if (auto ready = v.editorUi->init(v.world.registry(), *v.jobs, *v.device, options.shaders);
+            !ready) {
             return ready;
         }
     }
 #endif
 #if KAGAMI_DEBUG_OVERLAY
     if (!options.editorTrial) {
-        auto panel = mirror0::DebugPanel::create(*v.device, options.shaders);
-        if (!panel) {
-            return std::unexpected(panel.error());
+        auto ui = app::UiOverlay::create(*v.jobs, *v.device, options.shaders, KAGAMI_TOOL_FONT);
+        if (!ui) {
+            return std::unexpected(ui.error());
         }
-        v.panel = std::move(*panel);
-        logInfo("mirror0: F3 shows the debug panel");
+        v.panelUi = std::move(*ui);
+        v.panel = std::make_unique<mirror0::DebugPanel>(v.panelUi->fonts(), v.panelUi->chain());
     }
 #endif
     logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
@@ -317,7 +320,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
             return false;
         }
 #if KAGAMI_DEBUG_OVERLAY
-        if (v.panel && v.panel->handle(event)) {
+        if (v.panel && v.panel->route(event.payload)) {
             continue;
         }
 #endif
@@ -331,18 +334,28 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
     return true;
 }
 
-#ifdef KAGAMI_EDITOR_TRIAL
-/// Shows the panels of the editor trial, whose exposure belongs to the view.
-void showEditor(Viewer& v, platform::Extent extent, renderer::FrameTarget& target,
-                renderer::FrameDesc& frame) {
-    if (!v.editorUi) {
-        return;
+/// Puts the panels of the developer over the frame, `seconds` after the last one.
+void showTools(Viewer& v, renderer::FrameTarget& target, renderer::FrameDesc& frame,
+               float seconds) {
+    [[maybe_unused]] const platform::ResizeEvent viewport{target.extent.width, target.extent.height,
+                                                          v.window->contentScale()};
+#if KAGAMI_DEBUG_OVERLAY
+    if (v.panel) {
+        if (v.panel->update(v.renderer->stats(), v.device->timestampPeriod(), viewport, seconds)) {
+            v.panelUi->draw(v.panel->tree());
+            target.overlay = v.panelUi->recorder();
+        }
+        v.panel->tree().sync(*v.window);
     }
-    target.overlay = v.editorUi->build({extent.width, extent.height, v.window->contentScale()});
-    frame.camera.ev100 += v.editorUi->trial->exposureOffset();
-    v.editorUi->trial->tree().sync(*v.window);
-}
 #endif
+#ifdef KAGAMI_EDITOR_TRIAL
+    if (v.editorUi) {
+        target.overlay = v.editorUi->build(viewport, seconds);
+        frame.camera.ev100 += v.editorUi->trial->exposureOffset(); // It belongs to the view.
+        v.editorUi->trial->tree().sync(*v.window);
+    }
+#endif
+}
 
 /// Renders and presents one window frame; false when the window asked to close.
 [[nodiscard]] Result<bool> windowFrame(Viewer& v, const agent_mcp::Session& session,
@@ -381,8 +394,7 @@ void showEditor(Viewer& v, platform::Extent extent, renderer::FrameTarget& targe
                                  .extent = info.extent,
                                  .encoding = info.encoding,
                                  .displayTransform = transform};
-    // The panel must be recorded once built, so a loading screen builds none. Neither does it build
-    // the old level, whose assets are gone.
+    // A loading screen does not build the old level, whose assets are gone.
     Result<renderer::FrameDesc> frame;
     if (const std::optional<float> progress = v.levels.progress()) {
         target.scene3d = false;
@@ -404,30 +416,12 @@ void showEditor(Viewer& v, platform::Extent extent, renderer::FrameTarget& targe
             // Keep the output at the new window size while reducing work between configure events.
             frame->upscaling = renderer::Taau{.renderScale = 0.5F};
         }
-#if KAGAMI_DEBUG_OVERLAY
-        if (v.panel) {
-            target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
-                                            {.width = info.extent.width,
-                                             .height = info.extent.height,
-                                             .scale = v.window->contentScale()},
-                                            platform::monotonicNanoseconds());
-        }
-#endif
-#ifdef KAGAMI_EDITOR_TRIAL
-        showEditor(v, info.extent, target, *frame);
-#endif
+        showTools(v, target, *frame, frame->deltaSeconds);
     }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
         v.device->abandonAcquiredImage(v.swapchain);
         return std::unexpected(rendered.error());
     }
-#if KAGAMI_DEBUG_OVERLAY
-    if (v.panel) {
-        if (const auto text = v.panel->takeTextInputState()) {
-            v.window->setTextInput(*text);
-        }
-    }
-#endif
     if (auto presented = v.device->present(v.swapchain); !presented) {
         return std::unexpected(presented.error());
     }

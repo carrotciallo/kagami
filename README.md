@@ -87,11 +87,11 @@ build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
 | `asan` | Linux | Clang Debug + ASan + UBSan |
 | `tsan` | Linux | Clang RelWithDebInfo + TSan |
 | `gcc-dev` | Linux | GCC Debug |
-| `release` | Linux | Clang Release (no Dear ImGui debug overlay) |
+| `release` | Linux | Clang Release (no debug panel) |
 | `profile` | Linux | Clang RelWithDebInfo + Tracy |
 | `mingw-cross` | Linux | MinGW-w64 cross-compile (CPU/Win32 tests run under Wine) |
 | `msvc-dev` | Windows | MSVC Debug |
-| `ship`, `msvc-ship` | Linux, Windows | Standalone player packages (`KAGAMI_SHIPPING=ON`, no tests/ImGui/Tracy/MCP/Slang) |
+| `ship`, `msvc-ship` | Linux, Windows | Standalone player packages (`KAGAMI_SHIPPING=ON`, no tests/debug panel/editor/Tracy/MCP/Slang) |
 
 </details>
 
@@ -215,7 +215,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 - **Geometry, Assets & I/O**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (`6b5799b`), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only), liburing `2.15` (Linux async I/O)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, ozz-animation `0.17.0`, Recast/Detour `1.6.0`, Luau `0.748`, SDL_GameControllerDB (`f95fbc0`)
 - **Audio**: Steam Audio `4.8.1` (DSP sources only), PFFFT (`e0bf595`), libopus `1.6.1`, dr_wav `0.14.6` (cooker only)
-- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay only; stripped in release/ship builds)
+- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core)
 - **Testing & Profiling**: doctest `v2.5.3`, Tracy `v0.15.0` (`profile` preset only)
 - **Adapted Algorithms**: ACES 2.0 Output Transform (`aces-core`), AgX sigmoid (Godot 4.4)
 - **Optional External Vendor SDKs** (never required to build or pass tests): pass `-DKAGAMI_NGX_ROOT=<path>` (Linux DLSS SR/RR), `-DKAGAMI_FSR_SDK_ROOT=<path>` (Windows FSR 4 / FSR-FG), or `-DKAGAMI_XESS_ROOT=<path>` (Windows XeSS SR) at configure time.

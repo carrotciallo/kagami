@@ -90,7 +90,7 @@ function(kagami_package_game program)
             --license "${PROJECT_SOURCE_DIR}/LICENSE" --notices "${_notices}"
             --asset-licenses "${PROJECT_SOURCE_DIR}/assets/licenses.json" --out "${_package}" ${_vendor}
         COMMAND "${CMAKE_COMMAND}" "-DKAGAMI_REQUIRED=${_package}/${_file}"
-            "-DKAGAMI_FORBIDDEN=imgui;tracy;mcp;slang;paths"
+            "-DKAGAMI_FORBIDDEN=debug_panel;editor;tracy;mcp;slang;paths"
             "-DKAGAMI_PATHS=${PROJECT_SOURCE_DIR};${PROJECT_BINARY_DIR}"
             "-DKAGAMI_LIBRARIES=${_libraries}" "-DKAGAMI_DUMP=${_dump}"
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckStrip.cmake"

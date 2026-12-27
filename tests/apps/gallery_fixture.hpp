@@ -43,6 +43,7 @@ struct PageFixture {
     /// True if the page changed by itself.
     virtual bool update(float seconds) = 0;
 
+    [[nodiscard]] ui::UiTree& shownTree() { return tree; }
     /// True if the components changed by themselves.
     bool frame(float seconds = 0.0F) {
         events = tree.takeEvents();
