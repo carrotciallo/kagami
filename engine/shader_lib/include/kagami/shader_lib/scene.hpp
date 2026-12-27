@@ -108,6 +108,8 @@ inline constexpr std::uint32_t kTlasMaskAlphaBlend = 1U << 2U;
 inline constexpr std::uint32_t kTlasMaskSubsurface = 1U << 3U;
 /// Instances whose material has kMaterialThroughHair, on top of kTlasMaskOpaque: toon hair in front of them shows them (docs/rendering.md §4.6).
 inline constexpr std::uint32_t kTlasMaskThroughHair = 1U << 4U;
+/// Instances without kInstanceMoving, on top of kTlasMaskOpaque: what they block now, they blocked in the previous frame too (docs/rendering.md §6.2).
+inline constexpr std::uint32_t kTlasMaskStill = 1U << 5U;
 /// Instance mask of primary-equivalent and reflection rays.
 inline constexpr std::uint32_t kRayMaskAll = 255U;
 /// BSDF LUT resolution along cos(theta_v) and perceptual roughness.
@@ -521,7 +523,7 @@ struct LightRecord {
     float intensity;
     Float3 color; ///< Linear Rec.2020, luminance (Y) 1.
     float cosOuter;
-    Float3 tangent; ///< Rect: half-extent vector along its first side; spot: unit local +X (IES phi = 0, gobo u).
+    Float3 tangent; ///< Rect: half-extent vector along its first side; spot: unit local +X (IES phi = 0, gobo u); directional: `direction` in the previous frame.
     float cosInner;
     Float3 bitangent; ///< Rect: half-extent vector along its second side; spot: unit local +Y (IES phi = 90 degrees, gobo -v).
     float radius; ///< Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4).

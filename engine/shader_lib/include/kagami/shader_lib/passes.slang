@@ -28,6 +28,7 @@ static const uint kDiTileCount = 128u;
 static const uint kDiTileSize = 1024u;
 static const uint kDiReuseTemporal = 1u;
 static const uint kDiReuseSpatial = 2u;
+static const uint kDiReuseBlockers = 4u;
 static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
 static const uint kEncodingSrgb = 0u;

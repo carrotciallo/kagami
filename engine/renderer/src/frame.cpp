@@ -347,10 +347,12 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         cacheStagedExposure = autoExposure.previousExposure;
     }
     diHistoryValid = !converge;
+    diHistoryInstances = instanceCount;
     diHistoryEmitters = emitterTable.key;
-    lightingChanged = frameLighting != historyLighting;
+    lightingStepped = frameLightingSteps;
     historyLighting = frameLighting;
     historyLightKeys.swap(frameLightKeys);
+    historyLights.swap(frameLights);
     lastAccumulation = accumulation;
     menuShown = false;
     ++giPhase;
@@ -378,6 +380,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     updateExposure(frame, slotIndex);
     updateAcoustics(slotIndex);
     if (frame.resetHistory) {
+        diHistoryInstances = 0;
         acoustics.reset();
     }
     if (auto r = beginCullStats(slots[slotIndex]); !r) {
@@ -430,6 +433,18 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     return {};
 }
 
+void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
+    frameLighting = lightingKey(frameLightKeys, environment);
+    const bool same = frameLighting == historyLighting;
+    dynamicLighting |= !same;
+    // The keys of the previous lights with this environment: whether that is the same.
+    const bool glides = lightingKey(historyLightKeys, environment) == historyLighting &&
+                        lightsGlide(historyLights, frameLights);
+    // Light that glides follows by the marks of what it reaches (dn_dynamic) and by the shorter
+    // memory of the cache (kCacheFadeKept). Starting over shook everything else in view.
+    frameLightingSteps = !same && !glides;
+}
+
 Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget& target,
                                        const OutputSetup& output, std::uint32_t slotIndex) {
     FrameSlot& slot = slots[slotIndex];
@@ -441,19 +456,17 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     }
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     const bool converge = frame.accumulation == Accumulation::Converge;
-    frameLighting = lightingKey(frameLightKeys, frame.environment);
-    const bool sameLighting = frameLighting == historyLighting;
-    dynamicLighting |= !sameLighting;
-    clearCache = clearCache || frame.resetHistory || !sameLighting;
-    const bool reuseLighting = diHistoryValid && !frame.resetHistory && sameLighting;
+    trackLighting(frame.environment);
+    clearCache = clearCache || frame.resetHistory || frameLightingSteps;
+    const bool reuseLighting =
+        diHistoryValid && !frame.resetHistory && frameLighting == historyLighting;
     // The shader flags are 32-bit integers.
     diSpatial = static_cast<std::uint32_t>(emitterTable.effectiveCount > kDiReuseEmitters);
     diTemporal = reuseLighting && emitterTable.key == diHistoryEmitters ? diSpatial : 0;
     giRate = frame.giRate;
     // Restart both filters on a discrete lighting step (D-b). Keeping TAAU's old output
     // reintroduces the lag even if the denoiser restarts. Preserve both for animated lights.
-    const bool lightingStep = !sameLighting && !lightingChanged;
-    const bool resetFilters = frame.resetHistory || lightingStep;
+    const bool resetFilters = frame.resetHistory || (frameLightingSteps && !lightingStepped);
 
     graph.reset();
     ids = {};

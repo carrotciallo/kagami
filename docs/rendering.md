@@ -412,15 +412,22 @@ Reservoirs hold samples of the finite emitters only: lamps and emissive triangle
 lights and the sky are sampled apart from them (step 6).
 
 1. **Initial candidates**:
-   - Streaming RIS over `M_light = 8` light candidates plus `M_bsdf = 1` BSDF candidate, with
-     balance-heuristic MIS weights.
+   - Streaming RIS over `M_light = 4` light candidates plus `M_bsdf = 1` BSDF candidate, with
+     balance-heuristic MIS weights. Each light candidate is itself resampled from 4 entries of the
+     light tile, by their light at the receiver without its BSDF (2026-12-27): half of a closed
+     emitter faces away, and few of 8 area samples of a lamp's mesh carried its light. All 16 entries
+     count in the MIS weights. While a mirror turned beside a lamp, the noise of the lamp's light from
+     one frame to the next was 0.33 SDR levels with 8 plain candidates, 0.16 with 16, 0.12 with 32,
+     and is 0.15 now. On an L4 `di_candidates` takes 1.54 → 1.78 ms at 2304×1296. 8 candidates of 2
+     entries each have the same noise and cost 0.1 ms more.
    - Pixels with roughness ≥ 0.5 take no BSDF candidate (§12 knob 3, applied in M2).
-   - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality.
+   - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality, and 8
+     until 2026-12-27.
    - Light candidates come from **presampled light tiles** (Wyman and Panteleev 2021).
      - `di_presample` draws 128 tiles × 1024 candidates per frame from the §4.1 alias table.
      - Emissive triangles (area-sampled) are complete samples. `lights[]` keep only
        their index, and the receiver samples within them as in §4.1.
-     - Each 8×8 workgroup draws its 8 candidates per pixel from one tile, so the emitter data it
+     - Each 8×8 workgroup draws its 16 entries per pixel from one tile, so the emitter data it
        touches stays in cache.
      - Per-pixel candidates measured 3.8 ms at A4 1080p.
      - A stored sample of a triangle carries its emitter's double-sidedness in the lowest bit of its
@@ -437,7 +444,7 @@ lights and the sky are sampled apart from them (step 6).
      ones would spread the power as evenly. The sun and the sky are not in the reservoirs and do not
      count, and neither do the triangles of one instance, so many separate lamps merged into one
      mesh count as one.
-   - Below that, the 8 candidates already find the lights that matter, and both steps are
+   - Below that, the candidates already find the lights that matter, and both steps are
      skipped: `di_reuse` only shades. SDR RMSE of 16×16 block means at 1080p, from before step 6,
      when the sun, the sky and the finite emitters had a winner each ("one winner": one for all):
 
@@ -1164,7 +1171,7 @@ only further bounces from the cache.
 **Update**:
 - Training segments carry the froxel fog: attenuation and the previous frame's direct and
   indirect in-scattering (§4.5, fog-lit surfaces and warm-up), or this frame's after a reset.
-- While instances move, and for 10 frames after, `cache_resolve` keeps 0.75 of each
+- While instances move or lights glide (§6.1), and for 10 frames after, `cache_resolve` keeps 0.75 of each
   cell's sample count per frame, randomly rounded (2026-12-23). A cell averages up to 32 samples
   and feeds other cells, so its light lagged behind a moving blocker by dozens of frames. Over a
   motion cycle of §6.2's moving view the error of the light went from 4.6 % to 2.6 % (RMS), and
@@ -1174,8 +1181,8 @@ only further bounces from the cache.
 - `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), or per
   4×4 tile for the first 8 frames after the cache was emptied, with up to 4 bounces; on a cache
   miss its last vertex continues with the same full-path miss continuation as `vertexIndirect`
-  instead of depositing a one-bounce-deep tail. A light that changes every frame empties the cache
-  every frame and gets no denser training.
+  instead of depositing a one-bounce-deep tail. A light that steps in every frame (§6.1)
+  empties the cache every frame and gets no denser training.
 - Each estimate is deposited at four levels, the vertex's own `L` to `L + 3` (2026-12-22; before,
   `L` and `L + 1`). A lookup takes the fine cell once it holds 16 samples. Until then it fills up
   with the samples of the next coarser cells. After a reset a cell holds about one sample, and
@@ -1525,15 +1532,24 @@ The TAAU gate compares a static, nonuniform emissive scene at half internal reso
 exposure-step directions; the history RGB is rescaled before clipping and blending.
 
 **History invalidation (M4)**: besides `resetHistory`, a change of any light's world-space
-parameters (a hash of the `LightDesc` fields) drops ReSTIR DI temporal reuse for that frame
-and clears the radiance cache. Without it, stale reservoirs and cache cells kept a removed
-light's contribution far beyond the D-b window. Animated lights therefore lose temporal reuse
-while they move; a finer-grained invalidation is a later refinement. `LightRecord::changed`
-marks the lights that differ from the previous frame's, so the pixels they light become dynamic
-(§6.2). Since M4b a discrete change (a frame whose lights differ from the previous frame's,
-after a frame where they did not) also restarts the denoiser histories, and since M6 (#58) the
-TAAU history too. A light that changes every frame keeps them. The 32-frame diffuse history
-otherwise held the old lighting for most of the D-b window; resetting only the denoiser left
+parameters (a hash of the `LightDesc` fields) drops ReSTIR DI temporal reuse for that frame.
+Animated lights therefore lose temporal reuse while they move. `LightRecord::changed` marks the
+lights that differ from the previous frame's, so the pixels they light become dynamic (§6.2).
+
+What else happens depends on how far the lights changed (2026-12-27):
+- **A step**: a light added, removed or switched, a new intensity or color, a new environment, or a
+  light that moved by more than 0.1 m or turned by more than 5° since the previous frame. It clears
+  the radiance cache, whose cells kept a removed light's contribution far beyond the D-b window.
+  Since M4b it also restarts the denoiser histories, and since M6 (#58) the TAAU history too, unless
+  the previous frame was a step as well: a light that steps in every frame keeps them.
+- **A glide**, any smaller movement: nothing starts over. The cache fades as for moving instances
+  (§5.1), and the marks of dynamic light shorten the histories where the light really changes.
+
+Before, a glide was treated as a step. In a room lit by a lamp and a moon that turned by 1.25° per
+frame, the light of the whole room shook when the moon set off: the noise from one frame to the next
+was 0.157 SDR levels where nothing changed, against 0.017 under a still moon. It is 0.023 now, and the
+lag behind the reference there fell from 0.25 to 0.22 (3840×2160 at scale 0.6). The restart is needed for a
+step: the 32-frame diffuse history otherwise held the old lighting for most of the D-b window; resetting only the denoiser left
 0.101 of the moved-light step at frame 8 with TAAU at 0.75, versus 0.043 resetting both. The
 `history_reset` target is still absent, and non-finite pixels are not yet counted in
 `non_finite_pixels`.
@@ -1656,6 +1672,11 @@ from cancelling two rounded values.
        emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
        that a moving instance blocks: with several lights the blocked winner is dropped there and
        another light wins, whose own ray says nothing (2026-12-23).
+       A pixel that a directional light does not reach is marked only if the light came there in the
+       previous frame (2026-12-27): when a mover blocks the light, or the light turned, one more ray
+       tests its previous direction (`LightRecord::tangent`) against the instances that stand still
+       (`kTlasMaskStill`). Before, a turning sun made all of its shade dynamic, and a mover the
+       shade of the wall behind it, which left the light of lamps there with 2 frames of history.
        A DI sample that sees its moving or changed emitter has a mark of its own (2026-12-26, #494): that
        light changes smoothly, and cutting its history to 2 frames showed grain around every lamp that
        moves. Blocked samples of such an emitter mark a moving shadow. `dn_dynamic` turns the marks of each 3×3
@@ -1664,11 +1685,22 @@ from cancelling two rounded values.
        also changes the light it reflects, so the other two signals follow both (2026-12-26, #442).
        With one age, any mover that GI rays found cut the history of direct light all around it, and the
        still penumbrae there showed the noise of two frames (D-d: RMS error in them 6.2 → 4.2 % of the
-       lit floor). Where fewer than a quarter of the marks of DI in the 3×3 pixels are of a moving shadow,
-       only the smooth light counts: a lamp that moves also shades the light of dimmer emitters. Its age is
-       15 and falls to 0 past 9. *Direct* light then keeps 3 frames and the usual clamp and filter: with 4
+       lit floor). Fewer than 3 marks of DI in the 3×3 pixels do not
+       count (2026-12-27): where a dim emitter moves, a few samples find it and cut the history of all
+       others. Where fewer than a quarter of the marks are of a moving shadow, only the smooth light
+       counts: a lamp that moves also shades the light of dimmer emitters. Its age is 15 and falls to 0 past 11. *Direct* light then keeps 3 frames and the usual clamp and filter: with 4
        frames 0.18 of the light from 16 frames earlier remained (D-b), with 3 it is 0.13 (0.08 before), and
        more frames did not lower the grain. Around a lamp that grows, the grain fell by about a third.
+       Light that a mover uncovers in one frame meets no mover any more (2026-12-27): `di_reuse` keeps the
+       instance that blocked the sample of a pixel (`DiSample::normal` of a dropped sample), and
+       `di_candidates` marks the pixel when that instance moves in the next frame. Where 3 of the 3×3 pixels
+       are marked and no shadow moves, the direct history and its antilag reference start over (age 9, for
+       that frame alone) and the indirect light counts as dynamic. Antilag did not notice such a step, as it
+       widens its own box and as young histories are spared: the light of a lamp in Prism Atelier whose
+       cover falls away came up over 100 frames, with black grain in the first 20. It is there in the first
+       frame now, and its noise from one frame to the next halves. With reuse (§4.2 step 3) blocked samples
+       are dropped earlier and mark nothing. The look at the previous blocker costs `di_candidates` 0.1 ms
+       on an L4 at 2304×1296.
        Where the age is above 0:
        - *Direct* light, with an age of at most 8, follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
@@ -1910,10 +1942,11 @@ reuse or the residual warm-up lag in indirect light.
 | Gate | Scene | Pass criteria *(calibrate)* |
 | :--- | :--- | :--- |
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
-| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains |
+| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving; a sun that turns above a roof | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains. Below the roof the change from frame to frame is ≤ 1.25 times that under a still sun |
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
 | **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
 | **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |
+| **D-d** Uncovered lamp | A lamp whose cover shrinks in one frame, after 40 frames in the dark, direct light only | Radiance in the 4th frame over the reference within 5 % (0.995; 0.15 before the restart) |
 | **D-d** Shade before a mirror | A floor in the shade of a mirror, seen flat, beside a sphere that turns on the spot | Mean radiance of frames 49 to 64 over the reference within 2.5 % (0.997; 0.951 with the clamp on specular light) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
@@ -1934,6 +1967,8 @@ reuse or the residual warm-up lag in indirect light.
   Emitters that keep moving at 1.5 m/s (2026-12-22): the error projected on the change over 16
   frames is 0.11 for a light, 0.14 for a lamp and 0.17 for 144 lamps. Before the renderer marked
   the pixels they light it was 1.41, 0.82 and 0.67: the light pool and the shadows trailed.
+  Below the roof (2026-12-27) a pixel changes by 0.38 % per frame under a turning sun and under a
+  still one.
 - **D-d** (2026-12-25, `renderer_motion_test.cpp`): 0.012 / 0.014 / 0.033 over three random sequences;
   the renderer before §4.2 step 6 has 0.022 / 0.031 / 0.103 and fails all three. What remains of the
   earlier shadows is the blur of the present edges: more than 4 px from them the error is below 1 %.

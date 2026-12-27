@@ -80,10 +80,12 @@ struct Renderer::Impl {
     /// The radiance cache restarts at the next frame that uses it: this one, or the first after
     /// Converge frames.
     bool clearCache = false;
-    /// The last rendered frame changed the lighting (see historyLighting). A change after a steady
-    /// frame (a light switched or moved once) also restarts the denoiser histories; an animated
-    /// light, which changes every frame, keeps them, or its pixels would never accumulate.
-    bool lightingChanged = false;
+    /// The lighting stepped (see historyLighting): it changed by more than lights that glide
+    /// (lightsGlide()). A step restarts the radiance cache, and after a frame without one also the
+    /// denoiser histories. A light that steps in every frame keeps those, or its pixels would never
+    /// accumulate. Of the last rendered frame, and of the one being rendered.
+    bool lightingStepped = false;
+    bool frameLightingSteps = false;
     Accumulation lastAccumulation = Accumulation::Temporal;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
@@ -201,6 +203,9 @@ struct Renderer::Impl {
     /// lightKey() of every light of the same two frames: which ones LightRecord::changed marks.
     std::vector<std::uint64_t> historyLightKeys;
     std::vector<std::uint64_t> frameLightKeys;
+    /// The lights of the same two frames, for where they were and how far they moved.
+    std::vector<LightDesc> historyLights;
+    std::vector<LightDesc> frameLights;
     /// Extents the graph blocks and every extent-dependent history below were allocated for.
     /// releaseExtentTargets() retires them together when a frame needs others.
     struct TargetExtents {
@@ -343,6 +348,8 @@ struct Renderer::Impl {
     gpu::AccumulateParams accumulateMode{};
     std::uint32_t diTemporal = 0; ///< DiCandidatesParams::temporal.
     std::uint32_t diSpatial = 0;  ///< DiReuseParams::spatial.
+    std::uint32_t diHistoryInstances =
+        0; ///< instanceCount when diHistory was written; 0 after a reset.
     /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.
     std::uint32_t giPhase = 0;
     /// FrameConstants::exposure of what gi_trace or fog_inject left in cacheStaging; 0: nothing.
@@ -731,6 +738,8 @@ private:
     /// Declares the readbacks, executes the graph and records the readback request.
     [[nodiscard]] Result<void> executeFrame(const FrameTarget& target, std::uint32_t slotIndex,
                                             const Vec3d& origin);
+    /// Sets frameLighting and frameLightingSteps from the lights that writeScene() collected.
+    void trackLighting(const EnvironmentDesc& environment);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
@@ -753,6 +762,9 @@ private:
 
 /// Hash of everything about a light that affects lighting, in world space.
 [[nodiscard]] std::uint64_t lightKey(const LightDesc& l);
+/// Whether `now` are the lights of `before`, each moved and turned by no more than something in
+/// motion does from one frame to the next.
+[[nodiscard]] bool lightsGlide(std::span<const LightDesc> before, std::span<const LightDesc> now);
 /// Hash of a frame's lightKey()s and its environment.
 [[nodiscard]] std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
                                         const EnvironmentDesc& environment);

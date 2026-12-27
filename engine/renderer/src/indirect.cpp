@@ -282,10 +282,10 @@ void Renderer::Impl::declareRadianceCache() {
     if (clearStaging) {
         declareCacheClear(clearTable);
     }
-    // A light that keeps changing clears the cache every frame: it gets no extra training, which
-    // would cost each of its frames.
+    // A light that steps in every frame clears the cache every frame: it gets no extra training,
+    // which would cost each of its frames.
     const std::uint32_t tile =
-        coldCacheFrames == 0 || (clearCache && lightingChanged) ? kTrainingTile : kColdTrainingTile;
+        coldCacheFrames == 0 || (clearCache && lightingStepped) ? kTrainingTile : kColdTrainingTile;
     coldCacheFrames -= std::min(coldCacheFrames, 1U);
     if (clearTable) {
         cacheFadeFrames = 0; // Nothing old to fade, whether a light changed or instances move.

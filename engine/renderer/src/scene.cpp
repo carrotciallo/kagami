@@ -117,12 +117,12 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
 /// Fills `lights`, directional lights first (light selection picks them by index,
 /// docs/rendering.md §4.1), and returns the sun's record before any atmospheric attenuation.
 /// A positive `viewRadius` (km) attenuates the sun by the atmosphere seen from there. `keys` and
-/// `previousKeys` are the lightKey()s of this and the previous frame's lights.
+/// `previousKeys` are the lightKey()s of `frame.lights` and of `previous`, last frame's.
 [[nodiscard]] Result<std::optional<gpu::LightRecord>>
 buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
             const HandlePool<ImageResource, ImageTag>& images, std::span<const std::uint64_t> keys,
-            std::span<const std::uint64_t> previousKeys, std::vector<gpu::LightRecord>& lights,
-            std::vector<std::uint32_t>& rayLights) {
+            std::span<const std::uint64_t> previousKeys, std::span<const LightDesc> previous,
+            std::vector<gpu::LightRecord>& lights, std::vector<std::uint32_t>& rayLights) {
     lights.clear();
     lights.reserve(frame.lights.size());
     std::optional<gpu::LightRecord> sun;
@@ -145,6 +145,10 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
         }
         const std::size_t i = lights.size();
         record.changed = i >= previousKeys.size() || keys[i] != previousKeys[i] ? 1U : 0U;
+        if (light.type == LightType::Directional) {
+            const LightDesc& before = i < previous.size() ? previous[i] : light;
+            record.tangent = toGpu(rotate(before.placement.rotation, {0, 0, -1}));
+        }
         lights.push_back(record);
     }
     std::ranges::stable_partition(lights, [](const gpu::LightRecord& l) {
@@ -172,7 +176,7 @@ struct InstanceRouting {
     std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
 };
 
-InstanceRouting routeInstance(std::uint32_t materialFlags) {
+InstanceRouting routeInstance(std::uint32_t materialFlags, bool moving) {
     const std::uint32_t alphaMode = materialFlags & gpu::kMaterialAlphaModeMask;
     const bool masked = alphaMode == gpu::kAlphaModeMask;
     const bool doubleSided = (materialFlags & gpu::kMaterialDoubleSided) != 0U;
@@ -188,6 +192,8 @@ InstanceRouting routeInstance(std::uint32_t materialFlags) {
     } else if ((materialFlags & gpu::kMaterialThroughHair) != 0U) {
         routing.tlasMask |= gpu::kTlasMaskThroughHair;
     }
+    const bool still = !moving && (routing.tlasMask & gpu::kTlasMaskOpaque) != 0U;
+    routing.tlasMask |= still ? gpu::kTlasMaskStill : 0U;
     if (masked) {
         routing.tlasFlags = rhi::kInstanceForceNoOpaque;
     }
@@ -412,7 +418,6 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
             return usable;
         }
         materialFlags |= material->record.flags;
-        const InstanceRouting routing = routeInstance(material->record.flags);
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
@@ -422,6 +427,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         }
         const bool moving = geometry->moving || !sameTransform(transform, previous);
         dynamicLighting |= moving;
+        const InstanceRouting routing = routeInstance(material->record.flags, moving);
         // Skinned meshes have LOD0 only and stay in the TLAS.
         const bool pinned = mesh->skin || rtPinned(desc, material->record, routing);
         const std::optional<std::uint32_t> blasLod = traceLod(
@@ -589,10 +595,12 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const bool atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
     const double viewRadius = atmosphereViewRadius(frame.camera);
     auto& lights = scratchLights;
+    frameLights.assign(frame.lights.begin(), frame.lights.end());
     frameLightKeys.clear();
     std::ranges::transform(frame.lights, std::back_inserter(frameLightKeys), lightKey);
-    const auto built = buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images,
-                                   frameLightKeys, historyLightKeys, lights, scratchRayLights);
+    const auto built =
+        buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images, frameLightKeys,
+                    historyLightKeys, historyLights, lights, scratchRayLights);
     if (!built) {
         return std::unexpected(built.error());
     }

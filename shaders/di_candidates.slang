@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// ReSTIR DI steps 1-3 (docs/rendering.md §4.2): streaming RIS over 8 light candidates from a
-// presampled light tile and one BSDF candidate with balance-heuristic MIS, one shadow ray on the
+// ReSTIR DI steps 1-3 (docs/rendering.md §4.2): streaming RIS over light candidates, each resampled from a
+// presampled light tile, and one BSDF candidate with balance-heuristic MIS, one shadow ray on the
 // winner when a reservoir is reused, then temporal reuse of the previous frame's reservoir with
 // confidence-weighted MIS. For finite emitters only; di_reuse samples the sun and the sky.
 
@@ -29,22 +29,47 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
     moving = false;
     DiStream stream = DiStream();
     bool bsdfWinner = false;
-    float lightCount = float(kDiLightCandidates);
+    const float lightCount = float(kDiLightCandidates * kDiCandidateDraws);
     float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
     for (uint i = 0; i < kDiLightCandidates; ++i)
     {
-        uint entry = min(uint(random.next() * float(kDiTileSize)), kDiTileSize - 1);
-        float lightPdf;
-        DiSample s = finishLightCandidate(frame, gParams.tiles[tile * kDiTileSize + entry], r.position,
-                                          random.next2(), lightPdf);
-        if (!(lightPdf > 0.0))
+        // Resampling within resampling (Talbot 2005): `chosen` stands for its draws with the weight
+        // sum / proxy, whatever the proxy is, as long as it is positive wherever the target is.
+        DiSample chosen = noSample();
+        IncidentLight light = {};
+        float chosenPdf = 0.0;
+        float chosenProxy = 0.0;
+        float sum = 0.0;
+        for (uint j = 0; j < kDiCandidateDraws; ++j)
+        {
+            uint entry = min(uint(random.next() * float(kDiTileSize)), kDiTileSize - 1);
+            float pdf;
+            DiSample s = finishLightCandidate(frame, gParams.tiles[tile * kDiTileSize + entry], r.position,
+                                              random.next2(), pdf);
+            if (!(pdf > 0.0))
+            {
+                continue;
+            }
+            IncidentLight l = incidentLight(frame, s, r.position);
+            float proxy = luminance(l.radiance) * max(dot(l.direction, r.material.normal), kDiProxyMinCosine);
+            float weight = proxy / pdf;
+            sum += weight;
+            if (random.next() * sum < weight)
+            {
+                chosen = s;
+                light = l;
+                chosenPdf = pdf;
+                chosenProxy = proxy;
+            }
+        }
+        if (!(chosenProxy > 0.0))
         {
             continue;
         }
-        DiEval e = evaluateSample(frame, s, r);
-        float target = luminance(e.value);
-        float mixture = lightCount * lightPdf + (bsdfCount > 0.0 ? bsdfSamplePdf(frame, s, r, e.direction) : 0.0);
-        stream.add(s, target / mixture, target, 0.0, random.next());
+        float target = luminance(evaluateIncident(frame, chosen, light, r).value);
+        float bsdfPdf = bsdfCount > 0.0 ? bsdfSamplePdf(frame, chosen, r, light.direction) : 0.0;
+        float mixture = lightCount + bsdfPdf / chosenPdf;
+        stream.add(chosen, target * sum / (chosenProxy * mixture), target, 0.0, random.next());
     }
     if (bsdfCount > 0.0)
     {
@@ -62,9 +87,10 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
     if (test && reservoir.weight > 0.0 && !bsdfWinner)
     {
         DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (all(receiverTransmittance(frame, r, e.direction, e.distance, moving) <= 0.0))
+        uint blocker;
+        if (all(receiverTransmittance(frame, r, e.direction, e.distance, blocker) <= 0.0))
         {
-            moving = moving || dynamicEmitter(frame, reservoir.sample);
+            moving = movingInstance(frame, blocker) || dynamicEmitter(frame, reservoir.sample);
             reservoir = emptyReservoir();
         }
     }
@@ -125,24 +151,33 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     uint tile = min(uint(tileRandom.next() * float(kDiTileCount)), kDiTileCount - 1);
     Random random = Random(id.xy, frame.frameIndex, kRandomDiCandidates);
     bool moving;
-    DiReservoir reservoir = initialReservoir(frame, r, tile, gParams.reuse != 0, random, moving);
+    DiReservoir reservoir = initialReservoir(frame, r, tile, (gParams.reuse & (kDiReuseTemporal | kDiReuseSpatial)) != 0, random, moving);
     if (moving)
     {
         markSignal(gParams.emission, id.xy, kSignalDynamicDirect);
     }
-    if ((gParams.reuse & kDiReuseTemporal) != 0)
+    if ((gParams.reuse & (kDiReuseTemporal | kDiReuseBlockers)) != 0)
     {
         float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
         if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
             uint2 p = uint2(previous);
+            DiHistory* history = &gParams.history[p.y * frame.prevInternalExtent.x + p.x];
+            if ((gParams.reuse & kDiReuseBlockers) != 0 && history.reservoir.sample.light == kDiLightNone &&
+                movingInstance(frame, history.reservoir.sample.normal))
+            {
+                markSignal(gParams.emission, id.xy, kSignalUncovered);
+            }
             // Where a moving instance passed within the last frames, a history that found its light
             // occluded would dilute the light uncovered now for kDiMaxConfidence frames: a dark
             // trail behind the shadow. The age comes from earlier frames and the 3x3 neighborhood,
             // not from this sample's own visibility, which would bias penumbrae bright.
             bool dynamic = gParams.dynamic != kNoDynamicAge && unpackAges(gStorageTextures[gParams.dynamic][p].x).x > 0;
-            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.prevInternalExtent.x + p.x],
-                                      dynamic ? kDiDynamicConfidence : kDiMaxConfidence, random);
+            if ((gParams.reuse & kDiReuseTemporal) != 0)
+            {
+                reservoir = temporalReuse(frame, reservoir, r, *history,
+                                          dynamic ? kDiDynamicConfidence : kDiMaxConfidence, random);
+            }
         }
     }
     gParams.reservoirs[index] = reservoir;

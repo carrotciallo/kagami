@@ -414,6 +414,70 @@ TEST_CASE("D-d: still penumbrae beside something that moves") {
     CHECK(rms <= 0.05);
 }
 
+TEST_CASE("D-d: a lamp that its cover uncovers lights the room at once") {
+    // A cover hides the lamp for 40 frames, then shrinks in one. The histories are full of the
+    // dark.
+    const RendererFixture f;
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MeshId sphere = f.addMesh(makeSphere(12, 24));
+    const renderer::MaterialId stone = f.addMaterial(
+        {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId glow = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {800.0F, 800.0F, 800.0F}});
+    constexpr std::uint32_t kCovered = 40;
+    const auto cover = [](std::uint32_t i) {
+        const float size = i < kCovered ? 0.4F : 0.02F;
+        return placeAt({-0.8, 1.2, -1.6}, {size, size, size});
+    };
+    std::array<renderer::InstanceDesc, 4> instances{};
+    const auto put = [&](std::size_t slot, renderer::MeshId mesh, renderer::MaterialId material,
+                         const renderer::Placement& now, const renderer::Placement& before) {
+        instances.at(slot) = {
+            .mesh = mesh, .material = material, .current = now, .previous = before};
+    };
+    const renderer::Placement floor = placeAt({0.0, -0.1, -1.5}, {6.0F, 0.2F, 5.0F});
+    const renderer::Placement wall = placeAt({0.0, 1.5, -3.6}, {6.0F, 3.0F, 0.2F});
+    const renderer::Placement lamp = placeAt({-0.8, 1.2, -1.6}, {0.15F, 0.15F, 0.15F});
+    renderer::CameraDesc camera = cameraAt({0.0, 1.4, 1.5});
+    camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.3F);
+    const auto at = [&](std::uint32_t i) {
+        put(0, box, stone, floor, floor);
+        put(1, box, stone, wall, wall);
+        put(2, sphere, glow, lamp, lamp);
+        put(3, box, stone, cover(i), cover(i == 0 ? 0 : i - 1));
+        return renderer::FrameDesc{.camera = camera,
+                                   .previousCamera = camera,
+                                   .instances = instances,
+                                   .indirectLighting = false};
+    };
+    const renderer::FrameTarget target{.extent = kGateExtent,
+                                       .readbacks = renderer::Readback::Radiance};
+    const std::vector<double> lit = radianceLuminance(
+        renderConverge(*f.device, *f.renderer, at(kCovered + 1), target, kGateReferenceFrames / 4));
+    constexpr std::uint32_t kAfter = 4;
+    std::vector<double> now;
+    runTemporal(
+        *f.device, *f.renderer, target, kCovered + kAfter, at,
+        [](std::uint32_t i) {
+            return i + 1 == kCovered + kAfter ? renderer::Readback::Radiance
+                                              : renderer::Readback::None;
+        },
+        [&](std::uint32_t, const renderer::FrameReadback& r) { now = radianceLuminance(r); });
+    // Without the lamp itself, which is far brighter.
+    double sum = 0.0;
+    double expected = 0.0;
+    for (std::size_t i = 0; i < lit.size(); ++i) {
+        if (lit[i] < 100.0) {
+            sum += now[i];
+            expected += lit[i];
+        }
+    }
+    const double ratio = sum / expected;
+    MESSAGE("D-d: light of an uncovered lamp after " << kAfter << " frames: " << ratio);
+    CHECK(ratio >= 0.95);
+    CHECK(ratio <= 1.05);
+}
+
 TEST_CASE("D-d: a shade in front of a mirror keeps its light beside something that moves") {
     // Seen flat, the floor shows much of its light through its gloss, with rays that find the sky
     // in the mirror now and then. The sphere turns on the spot: it changes no light, but marks the

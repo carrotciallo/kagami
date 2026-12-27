@@ -346,6 +346,22 @@ std::uint64_t lightKey(const LightDesc& l) {
     return key;
 }
 
+bool lightsGlide(std::span<const LightDesc> before, std::span<const LightDesc> now) {
+    constexpr float kMaxDistance = 0.1F; // Meters per frame.
+    constexpr float kMaxAngle = 5.0F * kPi / 180.0F;
+    // |q0 . q1| is the cosine of half the angle between two rotations.
+    const float minDot = std::cos(0.5F * kMaxAngle);
+    return std::ranges::equal(before, now, [&](const LightDesc& a, const LightDesc& b) {
+        LightDesc moved = a;
+        moved.placement = b.placement;
+        const Vec3 step = toCameraRelative(b.placement.position, a.placement.position);
+        const Quat& p = a.placement.rotation;
+        const Quat& q = b.placement.rotation;
+        const float turn = std::abs((p.x * q.x) + (p.y * q.y) + (p.z * q.z) + (p.w * q.w));
+        return lightKey(moved) == lightKey(b) && length(step) <= kMaxDistance && turn >= minDot;
+    });
+}
+
 std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
                           const EnvironmentDesc& environment) {
     std::uint64_t key = hash64(std::as_bytes(lightKeys));

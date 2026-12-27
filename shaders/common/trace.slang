@@ -110,12 +110,12 @@ bool movingInstance(FrameConstants* frame, uint instance)
 // (1 - F), times Beer-Lambert where the ray leaves its volume; alpha-blended surfaces cast no
 // shadows in Phase 7a. Frames without transmissive instances pay one any-hit query. Fog
 // (common/fog.slang) attenuates the whole segment in closed form, inside glass too.
-// `movingBlocker`: an opaque instance that moved since the previous frame blocks the segment.
+// `blocker`: the opaque instance that blocks the segment, or kInvalidInstance.
 // `blockerDistance`: to an opaque blocker, not always the nearest; negative without one.
 float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
-                            out bool movingBlocker, out float blockerDistance)
+                            out uint blocker, out float blockerDistance)
 {
-    movingBlocker = false;
+    blocker = kInvalidInstance;
     blockerDistance = -1.0;
     float3 transmittance = float3(1.0);
     float remaining = distance;
@@ -153,7 +153,7 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
         {
             if (hit)
             {
-                movingBlocker = movingInstance(frame, query.CommittedInstanceID());
+                blocker = query.CommittedInstanceID();
                 blockerDistance = query.CommittedRayT();
                 return float3(0.0);
             }
@@ -196,7 +196,7 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
 // segmentTransmittance over the whole way to a light, which leads over the mirrors of `mirrorLight` after
 // `distance` (common/mirror_lights.slang). `blockerDistance` is measured along the way.
 float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mirrorLight,
-                           out bool movingBlocker, out float blockerDistance)
+                           out uint blocker, out float blockerDistance)
 {
     float3 transmittance = float3(1.0);
     float before = 0.0;
@@ -204,7 +204,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
     [loop]
     while (true)
     {
-        transmittance *= segmentTransmittance(frame, origin, direction, distance, movingBlocker, blockerDistance);
+        transmittance *= segmentTransmittance(frame, origin, direction, distance, blocker, blockerDistance);
         blockerDistance += blockerDistance >= 0.0 ? before : 0.0;
         if (mirrors == 0 || all(transmittance <= 0.0))
         {
@@ -218,7 +218,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
 float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
                            uint mirrorLight = kNoMirrorLight)
 {
-    bool movingBlocker;
+    uint blocker;
     float blockerDistance;
-    return shadowTransmittance(frame, origin, direction, distance, mirrorLight, movingBlocker, blockerDistance);
+    return shadowTransmittance(frame, origin, direction, distance, mirrorLight, blocker, blockerDistance);
 }

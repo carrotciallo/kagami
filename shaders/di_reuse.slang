@@ -173,12 +173,25 @@ float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint 
         }
         e.distance *= 0.999;
     }
-    bool moving;
-    float blocker;
-    float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, mirrorLight, moving, blocker);
-    shadow = blocker >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blocker / pixelSize) : 0;
+    uint blocker;
+    float blockerDistance;
+    float3 transmittance =
+        receiverTransmittance(frame, r, e.direction, e.distance, mirrorLight, blocker, blockerDistance);
+    bool moving = movingInstance(frame, blocker);
+    shadow = blockerDistance >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blockerDistance / pixelSize) : 0;
     reached = any(transmittance > 0.0);
-    if (moving || light.changed != 0)
+    // A shadow that a mover or a turning light casts is dynamic where the light came before. What still
+    // instances hid then and now does not change, however much moves elsewhere: marking all of it shook
+    // walls that only a lamp lights. Behind mirrors, formerMirrorLights tells where the light came.
+    bool dynamic = reached ? light.changed != 0 : moving;
+    if (!reached && !mirrored && (moving || light.changed != 0))
+    {
+        light.direction = light.tangent;
+        float3 before = sampleLight(light, r.position, u).direction;
+        float3 origin = receiverOrigin(r, before);
+        dynamic = segmentClear(frame, origin, before, e.distance, kTlasMaskStill);
+    }
+    if (dynamic)
     {
         markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
     }
@@ -311,6 +324,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
     DiReservoir reservoir = emptyReservoir();
     DiEval e = {};
     float3 transmittance = float3(0.0);
+    uint blocker = kInvalidInstance;
     if (active)
     {
         reservoir = gParams.reservoirs[index];
@@ -321,12 +335,11 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         e = evaluateSample(frame, reservoir.sample, r);
         if (reservoir.weight > 0.0 && any(e.value > 0.0))
         {
-            bool moving;
-            transmittance = receiverTransmittance(frame, r, e.direction, e.distance, moving);
+            transmittance = receiverTransmittance(frame, r, e.direction, e.distance, blocker);
             // A moving emitter drags the edges of its shadows along. Where it is in sight its light changes
             // smoothly, and noisily: two frames of history (dn_temporal) would show the grain.
             bool follows = dynamicEmitter(frame, reservoir.sample);
-            bool edge = moving || (follows && all(transmittance <= 0.0));
+            bool edge = movingInstance(frame, blocker) || (follows && all(transmittance <= 0.0));
             if (edge || follows)
             {
                 markSignal(gParams.signals.emission, id.xy, edge ? kSignalDynamicDirect : kSignalMovingEmitter);
@@ -346,6 +359,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         {
             // Occluded here: keep the confidence but not the sample, as for an occluded initial winner.
             reservoir.sample = noSample();
+            reservoir.sample.normal = blocker; // For di_candidates of the next frame.
             reservoir.weight = 0.0;
         }
         if (any(direct > 0.0) || shadows != 0)

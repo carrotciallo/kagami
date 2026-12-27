@@ -19,6 +19,8 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 } // namespace
 
 void Renderer::Impl::declareDirectLighting() {
+    // Instances are known by their index, which holds while none come or go.
+    const bool blockersKnown = diHistoryValid && diHistoryInstances == instanceCount;
     const auto importHistory = [&](const HistoryBuffer& h, std::string_view name) {
         return graph.importBuffer(
             h.buffer,
@@ -52,8 +54,8 @@ void Renderer::Impl::declareDirectLighting() {
         ids.diTiles = pass.write(ids.diTiles, rg::Access::StorageWrite, kCompute);
     }
     {
-        auto pass =
-            graph.addPass("di_candidates", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        auto pass = graph.addPass(
+            "di_candidates", rhi::QueueType::Graphics, [this, blockersKnown](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.diCandidates);
                 c.commands().pushConstants(gpu::DiCandidatesParams{
                     .frame = frameAddress,
@@ -63,7 +65,8 @@ void Renderer::Impl::declareDirectLighting() {
                                                : gpu::kNoDynamicAge,
                     .emission = storageSlot(c, ids.signals[4]),
                     .reuse = (diTemporal != 0 ? gpu::kDiReuseTemporal : 0) |
-                             (diSpatial != 0 ? gpu::kDiReuseSpatial : 0),
+                             (diSpatial != 0 ? gpu::kDiReuseSpatial : 0) |
+                             (blockersKnown ? gpu::kDiReuseBlockers : 0),
                     .history = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
                     .tiles = device->bufferAddress(c.buffer(ids.diTiles))});

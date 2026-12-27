@@ -46,6 +46,9 @@ static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
 static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
+// Marks in the 3x3 pixels that make direct light dynamic. Where a dim emitter moves, few of the samples pick
+// it: with one mark enough, the glowing rim of a turning mirror kept the light of a still lamp grainy.
+static const uint kDirectMarks = 3;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -211,7 +214,7 @@ struct TemporalOut
 
 // `fastIn` is this signal's previous (antilag reference luminance, hit distance), for direct light
 // (reference's fast mean, slow mean); `momentsIn` its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
-// `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
+// `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3), and 0 drops it.
 // `dynamic`: the pixel's lighting changes through a moving instance (§6.2), so antilag follows its
 // 3×3 neighborhood at once instead of averaging through the slower, unbiased box; never set for
 // the diffuse signal, whose maxLength shrinks instead. Direct light follows this frame's
@@ -474,6 +477,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     uint2 ages = unpackAges(gStorageTextures[p.dynamic][id.xy].x);
     bool dynamicDirect = shadowsMove(ages.x);
     float directLength = dynamicDirect ? kDynamicDirectLength : ages.x > 0 ? kMovingEmitterLength : kDiffuseMaxLength;
+    // Length 0 also starts the antilag reference over, which otherwise pulls the new light back to the dark.
+    float directScale = ages.x == kUncoveredAge ? 0.0 : lengthScale;
     bool dynamic = any(ages > 0); // What changes the direct light also changes the light it reflects.
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
                                    dynamic ? kDynamicIndirectLength : kDiffuseMaxLength, lengthScale, false,
@@ -494,7 +499,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         }
     }
     TemporalOut t = temporalSignal(kDirect, directInput, p.slowIn.direct, directIn.xy, directIn.zw, diffuseTaps,
-                                   directLength, lengthScale, dynamicDirect, r, random);
+                                   directLength, directScale, dynamicDirect, r, random);
     // Only with jitter: the upscaler then averages the raw samples.
     if (any(frame.jitter != 0.0) && !directInput.restart)
     {
@@ -524,7 +529,8 @@ void dnGuideMain(uint3 id : SV_DispatchThreadID)
 }
 
 // dn_dynamic (§6.2): the ages of dynamic light (common/signals.slang), kDynamicFrames where a ray of this frame
-// met a moving instance or a changed emitter in the 3×3 neighborhood (GI rays find them sparsely), otherwise
+// met a moving instance or a changed emitter in the 3×3 neighborhood (GI rays find them sparsely, so one is
+// enough; shadow rays need kDirectMarks), otherwise
 // those of the reprojected pixel minus 1. A shadow ray and a GI ray mark their own light alone: beside
 // something that moves, still shadows keep their long history. Unblocked light from a moving emitter has ages
 // of its own (kSmoothFrames), under which it averages more frames.
@@ -542,6 +548,7 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
     bool indirect = false;
     uint edges = 0;
     uint smooth = 0;
+    uint uncovered = 0;
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
@@ -551,6 +558,7 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
             {
                 edges += signalMarked(p.emission, uint2(q), kSignalDynamicDirect) ? 1 : 0;
                 smooth += signalMarked(p.emission, uint2(q), kSignalMovingEmitter) ? 1 : 0;
+                uncovered += signalMarked(p.emission, uint2(q), kSignalUncovered) ? 1 : 0;
                 indirect = indirect || signalMarked(p.emission, uint2(q), kSignalDynamicIndirect);
             }
         }
@@ -560,15 +568,22 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
     if (p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent)))
     {
         ages = unpackAges(gStorageTextures[p.ageIn][uint2(previous)].x);
-        ages = select(ages == uint2(kDynamicFrames + 1, 0), uint2(0), max(ages, 1) - 1);
+        ages.x = ages.x == kUncoveredAge || ages.x == kUncoveredAge + 1 ? 0 : max(ages.x, 1) - 1;
+        ages.y = max(ages.y, 1) - 1;
     }
     // What moves also shades the light of other, dimmer emitters: a few such rays do not make an edge.
-    bool2 marked = bool2(edges > 0 && 3 * edges >= smooth, indirect);
+    bool2 marked = bool2(edges >= kDirectMarks && 3 * edges >= smooth, indirect);
     // A restarted filter holds no light from before the motion.
     ages = select(marked && p.reset == 0, uint2(kDynamicFrames), ages);
-    if (smooth > 0 && p.reset == 0 && !shadowsMove(ages.x))
+    if (smooth >= kDirectMarks && p.reset == 0 && !shadowsMove(ages.x))
     {
         ages.x = kSmoothFrames;
+    }
+    // The light is new here, and still from now on: its history starts over instead of growing out of the
+    // dark one, which took 100 frames. The light that it reflects follows over some frames.
+    if (uncovered >= kDirectMarks && p.reset == 0 && !shadowsMove(ages.x))
+    {
+        ages = uint2(kUncoveredAge, kDynamicFrames);
     }
     gStorageTextures[p.ageOut][id.xy] = float4(packAges(ages), 0.0, 0.0, 0.0);
 }

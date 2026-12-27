@@ -116,6 +116,12 @@
       "doc": "DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors."
     },
     {
+      "name": "kDiReuseBlockers",
+      "type": "uint32",
+      "value": 4,
+      "doc": "DiCandidatesParams::reuse: `history` holds the previous frame's blockers (DiSample::normal), of the same instances."
+    },
+    {
       "name": "kViewLit",
       "type": "uint32",
       "value": 0,
@@ -529,7 +535,7 @@
         {
           "name": "normal",
           "type": "uint32",
-          "doc": "Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back."
+          "doc": "Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back. kDiLightNone: the instance that blocked the sample, or kInvalidInstance."
         }
       ]
     },
@@ -646,7 +652,7 @@
         {
           "name": "reuse",
           "type": "uint32",
-          "doc": "kDiReuse* bits. Without any, di_reuse tests the visibility of the samples."
+          "doc": "kDiReuse* bits. Without temporal or spatial reuse, di_reuse tests the visibility of the samples."
         },
         {
           "name": "history",

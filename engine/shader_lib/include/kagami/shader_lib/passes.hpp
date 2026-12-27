@@ -62,6 +62,8 @@ inline constexpr std::uint32_t kDiTileSize = 1024U;
 inline constexpr std::uint32_t kDiReuseTemporal = 1U;
 /// DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors.
 inline constexpr std::uint32_t kDiReuseSpatial = 2U;
+/// DiCandidatesParams::reuse: `history` holds the previous frame's blockers (DiSample::normal), of the same instances.
+inline constexpr std::uint32_t kDiReuseBlockers = 4U;
 /// DrtParams::view
 inline constexpr std::uint32_t kViewLit = 0U;
 inline constexpr std::uint32_t kViewInstanceIds = 1U;
@@ -281,7 +283,7 @@ struct DiSample {
     std::uint32_t light; ///< lights[] index, lightCount plus the number of an emissive triangle (InstanceRecord::emitter + primitive), kDiLightSky, or kDiLightNone.
     Float3 point; ///< Finite emitters: camera-relative position on the emitter. Directional lights and the sky: unit direction towards the emitter.
     Float3 radiance; ///< Emissive triangles: emitted radiance (textured emission, so stored rather than re-evaluated).
-    std::uint32_t normal; ///< Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back.
+    std::uint32_t normal; ///< Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back. kDiLightNone: the instance that blocked the sample, or kInvalidInstance.
 };
 
 static_assert(kIsGpuPod<DiSample>);
@@ -347,7 +349,7 @@ struct DiCandidatesParams {
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t dynamic; ///< R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge.
     std::uint32_t emission; ///< SignalSlots::emission: marks pixels whose light a moving instance blocks (written).
-    std::uint32_t reuse; ///< kDiReuse* bits. Without any, di_reuse tests the visibility of the samples.
+    std::uint32_t reuse; ///< kDiReuse* bits. Without temporal or spatial reuse, di_reuse tests the visibility of the samples.
     DeviceAddress history; ///< DiHistory[extent.x * extent.y], previous frame (read).
     DeviceAddress reservoirs; ///< DiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written).
     DeviceAddress tiles; ///< DiTileSample[kDiTileCount * kDiTileSize], this frame's light tiles (read).

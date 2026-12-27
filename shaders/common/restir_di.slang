@@ -27,7 +27,12 @@ import "common/mirror_lights.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
-static const uint kDiLightCandidates = 8;
+static const uint kDiLightCandidates = 4;
+// Entries of the light tile that each light candidate is resampled from, by their light at the receiver
+// without its BSDF, as half of a closed emitter faces away.
+static const uint kDiCandidateDraws = 4;
+// Diffuse transmission and grazing highlights also take light from below the shading normal.
+static const float kDiProxyMinCosine = 0.05;
 static const uint kDiSkyCandidates = 4; // Of the sky's own sample (di_reuse)
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
 static const float kDiBsdfCandidateMaxRoughness = 0.5;
@@ -141,18 +146,18 @@ float3 receiverOrigin(DiReceiver r, float3 direction)
 // Transmittance (common/trace.slang) of the shadow ray from `r` that `direction` and `distance`, seen
 // from r.position, describe.
 float3 receiverTransmittance(FrameConstants* frame, DiReceiver r, float3 direction, float distance,
-                             uint mirrorLight, out bool movingBlocker, out float blockerDistance)
+                             uint mirrorLight, out uint blocker, out float blockerDistance)
 {
     float3 origin = receiverOrigin(r, direction);
     float4 ray = rayToEnd(origin, r.position, direction, distance);
-    return shadowTransmittance(frame, origin, ray.xyz, ray.w, mirrorLight, movingBlocker, blockerDistance);
+    return shadowTransmittance(frame, origin, ray.xyz, ray.w, mirrorLight, blocker, blockerDistance);
 }
 
 float3 receiverTransmittance(FrameConstants* frame, DiReceiver r, float3 direction, float distance,
-                             out bool movingBlocker)
+                             out uint blocker)
 {
     float blockerDistance;
-    return receiverTransmittance(frame, r, direction, distance, kNoMirrorLight, movingBlocker, blockerDistance);
+    return receiverTransmittance(frame, r, direction, distance, kNoMirrorLight, blocker, blockerDistance);
 }
 
 // The lobes DI shades at `r`: every lobe except mirror ones, whose reflections spec_trace traces (§4.3).
@@ -177,7 +182,7 @@ DiSample noSample()
     s.light = kDiLightNone;
     s.point = float3(0.0);
     s.radiance = float3(0.0);
-    s.normal = 0;
+    s.normal = kInvalidInstance; // The blocker of the sample that was dropped, if any.
     return s;
 }
 
@@ -281,96 +286,115 @@ struct DiEval
     float distance;
 };
 
-DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
+// The light that a sample brings to a position, unshadowed, in the sample's measure.
+struct IncidentLight
 {
-    DiEval e;
-    e.value = float3(0.0);
-    e.diffuse = float3(0.0);
-    e.specular = float3(0.0);
-    e.direction = float3(0.0, 0.0, 1.0);
-    e.distance = 0.0;
-    if (s.light == kDiLightNone || !r.valid)
+    float3 radiance; // Times the geometry term of the emitter's side.
+    float3 direction;
+    float distance;
+};
+
+IncidentLight incidentLight(FrameConstants* frame, DiSample s, float3 position)
+{
+    IncidentLight l;
+    l.radiance = float3(0.0);
+    l.direction = float3(0.0, 0.0, 1.0);
+    l.distance = 0.0;
+    if (s.light == kDiLightNone)
     {
-        return e;
+        return l;
     }
-    // The toon passes shade the key light on toon receivers (docs/rendering.md §4.6). Leaving it out
-    // of the target keeps reuse across the material's border unbiased.
-    if (r.toon && s.light == frame.toonKey)
-    {
-        return e;
-    }
-    float3 incident;
     if (s.light == kDiLightSky)
     {
-        e.direction = s.point;
-        e.distance = 1e30;
-        incident = environmentRadiance(frame, s.point);
+        l.direction = s.point;
+        l.distance = 1e30;
+        l.radiance = environmentRadiance(frame, s.point);
     }
     else if (s.light < frame.lightCount && frame.lights[s.light].type == kLightDirectional)
     {
         LightRecord light = frame.lights[s.light];
-        e.distance = 1e30;
+        l.distance = 1e30;
         if (light.radius <= 0.0)
         {
-            e.direction = -light.direction;
-            incident = light.color * light.intensity;
+            l.direction = -light.direction;
+            l.radiance = light.color * light.intensity;
         }
         else
         {
-            e.direction = s.point;
+            l.direction = s.point;
             float cosAngle = dot(s.point, -light.direction);
-            incident = 1.0 - cosAngle > diskCapHeight(light) ? float3(0.0) : diskRadiance(light, cosAngle);
+            l.radiance = 1.0 - cosAngle > diskCapHeight(light) ? float3(0.0) : diskRadiance(light, cosAngle);
         }
     }
     else
     {
-        float3 toLight = s.point - r.position;
+        float3 toLight = s.point - position;
         float d2 = dot(toLight, toLight);
         if (d2 <= 1e-12)
         {
-            return e;
+            return l;
         }
         float distance = sqrt(d2);
-        e.direction = toLight / distance;
-        e.distance = distance * 0.999; // Stop short of the emitter's own surface (its proxy).
+        l.direction = toLight / distance;
+        l.distance = distance * 0.999; // Stop short of the emitter's own surface (its proxy).
         if (s.light >= frame.lightCount)
         {
-            float cosLight = dot(unpackOctahedral(s.normal), -e.direction);
+            float cosLight = dot(unpackOctahedral(s.normal), -l.direction);
             cosLight = (s.normal & 1u) != 0 ? abs(cosLight) : cosLight;
-            incident = cosLight > 0.0 ? s.radiance * (cosLight / d2) : float3(0.0);
+            l.radiance = cosLight > 0.0 ? s.radiance * (cosLight / d2) : float3(0.0);
         }
         else
         {
             LightRecord light = frame.lights[s.light];
             if (light.type == kLightRect)
             {
-                float cosLight = dot(-e.direction, light.direction);
-                incident = cosLight > 0.0 ? light.color * light.intensity * (cosLight / d2) : float3(0.0);
+                float cosLight = dot(-l.direction, light.direction);
+                l.radiance = cosLight > 0.0 ? light.color * light.intensity * (cosLight / d2) : float3(0.0);
             }
             else if (light.radius <= 0.0)
             {
-                incident = light.color * spotEmission(light, -e.direction) * (light.intensity / d2);
+                l.radiance = light.color * spotEmission(light, -l.direction) * (light.intensity / d2);
             }
             else
             {
-                float3 outward = normalize(r.position - light.position);
-                float cosLight = dot(normalize(s.point - light.position), -e.direction);
+                float3 outward = normalize(position - light.position);
+                float cosLight = dot(normalize(s.point - light.position), -l.direction);
                 float3 emitted = light.color * spotEmission(light, outward) *
                                  (light.intensity / (kPi * light.radius * light.radius));
-                incident = cosLight > 0.0 ? emitted * (cosLight / d2) : float3(0.0);
+                l.radiance = cosLight > 0.0 ? emitted * (cosLight / d2) : float3(0.0);
             }
         }
     }
-    if ((dot(e.direction, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)) || all(incident <= 0.0))
+    return l;
+}
+
+// The reflected radiance of `s`, whose light at `r` is `incident`.
+DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight incident, DiReceiver r)
+{
+    DiEval e;
+    e.value = float3(0.0);
+    e.diffuse = float3(0.0);
+    e.specular = float3(0.0);
+    e.direction = incident.direction;
+    e.distance = incident.distance;
+    // The toon passes shade the key light on toon receivers (docs/rendering.md §4.6). Leaving it out
+    // of the target keeps reuse across the material's border unbiased.
+    if (!r.valid || (r.toon && s.light == frame.toonKey) || all(incident.radiance <= 0.0) ||
+        (dot(e.direction, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)))
     {
         return e;
     }
     BsdfLobes lobes = s.light == kDiLightSky ? skyLobes(frame, r, e.direction) : directLobes(r);
     BsdfValue f = evaluateLobes(lobes, r.material.normal, r.v, e.direction);
-    e.diffuse = f.diffuse * incident;
-    e.specular = f.specular * incident;
+    e.diffuse = f.diffuse * incident.radiance;
+    e.specular = f.specular * incident.radiance;
     e.value = e.diffuse + e.specular;
     return e;
+}
+
+DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
+{
+    return evaluateIncident(frame, s, incidentLight(frame, s, r.position), r);
 }
 
 // The target function p̂: luminance of the unshadowed contribution.
@@ -391,8 +415,8 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
     // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
     // occluders unscaled. Scaling by the transmittance here would shrink the receiver's domain below
     // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
-    bool moving;
-    float3 t = receiverTransmittance(frame, r, e.direction, e.distance, moving);
+    uint blocker;
+    float3 t = receiverTransmittance(frame, r, e.direction, e.distance, blocker);
     return any(t > 0.0) ? target : 0.0;
 }
 

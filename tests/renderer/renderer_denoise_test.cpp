@@ -604,6 +604,78 @@ TEST_CASE("D-b: lighting follows emitters that keep moving") {
     }
 }
 
+TEST_CASE("D-b: a turning sun leaves what it does not reach as quiet as a still one") {
+    RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MeshId sphere = f.addMesh(makeSphere(12, 24));
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId glow = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {800.0F, 800.0F, 800.0F}});
+    const Quat flat = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+    // Only a lamp lights the floor and the wall: a roof hides them from the sun wherever it turns
+    // to.
+    const auto still = [](renderer::MeshId mesh, renderer::MaterialId material,
+                          const renderer::Placement& p) {
+        return renderer::InstanceDesc{
+            .mesh = mesh, .material = material, .current = p, .previous = p};
+    };
+    const std::array instances{
+        still(quad, gray, placeAt({0.0, 0.0, -1.5}, {6.0F, 5.0F, 1.0F}, flat)),
+        still(quad, gray, placeAt({0.0, 1.5, -3.5}, {6.0F, 3.0F, 1.0F})),
+        still(box, gray, placeAt({0.0, 4.0, -1.5}, {16.0F, 0.2F, 16.0F})),
+        still(sphere, gray, placeAt({0.0, 0.5, -2.0}, {0.4F, 0.4F, 0.4F})),
+        still(sphere, glow, placeAt({-0.8, 1.8, -1.6}, {0.15F, 0.15F, 0.15F}))};
+    renderer::CameraDesc camera = cameraAt({0.0, 1.4, 1.5});
+    camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.3F);
+
+    constexpr std::uint32_t kFrames = 64;
+    constexpr std::uint32_t kSettled = 32;
+    // RMS change of a pixel from one frame to the next once the histories are full, relative to it.
+    const auto flicker = [&](float degreesPerFrame) {
+        std::array<renderer::LightDesc, 1> sun{};
+        std::vector<double> last;
+        double sum = 0.0;
+        std::size_t count = 0;
+        runTemporal(
+            *f.device, *f.renderer, {.extent = kGateExtent}, kFrames,
+            [&](std::uint32_t i) {
+                const float angle = degreesPerFrame * (static_cast<float>(i) - (0.5F * kFrames));
+                sun[0] = {.type = renderer::LightType::Directional,
+                          .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                                               quatFromAxisAngle({1.0F, 0.0F, 0.0F},
+                                                                 (angle - 90.0F) * kPi / 180.0F)),
+                          .intensity = 1000.0F,
+                          .angularRadius = 0.00465F};
+                return renderer::FrameDesc{.camera = camera,
+                                           .previousCamera = camera,
+                                           .instances = instances,
+                                           .lights = sun};
+            },
+            [](std::uint32_t i) {
+                return i >= kSettled ? renderer::Readback::Radiance : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) {
+                CHECK(nonFinite(r) == 0);
+                std::vector<double> now = radianceLuminance(r);
+                for (std::size_t i = 0; i < last.size(); ++i) {
+                    const double d = (now[i] - last[i]) / std::max({now[i], last[i], 1e-6});
+                    sum += d * d;
+                    ++count;
+                }
+                last = std::move(now);
+            });
+        return std::sqrt(sum / static_cast<double>(count));
+    };
+    const double quiet = flicker(0.0F);
+    const double turning = flicker(1.25F);
+    MESSAGE("D-b shade under a turning sun: change per frame " << turning << ", under a still one "
+                                                               << quiet);
+    REQUIRE(quiet > 0.0);
+    CHECK(turning <= 1.25 * quiet);
+}
+
 TEST_CASE("T: the upscalers against the native reference, static and in a dolly") {
     // docs/rendering.md §7.3: the D-a view at each render scale, static at frame 32 and per
     // sampled frame of a 60-frame dolly, against native Converge references.
