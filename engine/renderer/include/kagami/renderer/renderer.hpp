@@ -668,14 +668,38 @@ struct OverlayRecorder {
     void* context = nullptr;
 };
 
+/// What a frame does about the scene.
+enum class SceneMode : std::uint8_t {
+    Render,
+    /// And keeps the image for later ShowHeld frames.
+    RenderAndHold,
+    /// The image that the last RenderAndHold frame left, under a new overlay (docs/ui.md §2.5).
+    /// FrameDesc is ignored, no 3D pass runs, only Readback::Display is available, and the next 3D
+    /// frame goes on from the histories that are there.
+    ShowHeld,
+    /// A menu-only frame, the overlay on black (docs/ui.md §2.3). As ShowHeld, but the next 3D
+    /// frame resets its history.
+    None,
+};
+
+/// Pixels of a frame target.
+struct TargetRect {
+    std::uint32_t x = 0;
+    std::uint32_t y = 0;
+    platform::Extent extent;
+};
+
 /// Where a frame goes. Without a swapchain, an offscreen target of `extent` is used.
 struct FrameTarget {
     rhi::SwapchainHandle swapchain;
     rhi::TextureHandle swapchainImage; ///< From acquireNextImage().
     platform::Extent extent;
+    /// The part of the target that the scene fills, at its size and with its aspect ratio; around
+    /// it the overlay is on black. Null: all of it, which a swapchain with generated frames needs.
+    std::optional<TargetRect> viewport;
     rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
     Readback readbacks = Readback::None;
-    std::array<std::uint32_t, 2> pickPixel{0, 0};
+    std::array<std::uint32_t, 2> pickPixel{0, 0}; ///< In the viewport.
     bool testPattern = false; ///< Encode gray bands of 100/203/400/1000 nits instead (A10).
     /// Null: ACES at the encoding's default, Sdr for SDR and Hdr1000Rec2020 otherwise.
     std::optional<DisplayTransform> displayTransform;
@@ -683,9 +707,7 @@ struct FrameTarget {
     std::optional<OverlayRecorder> overlay;
     /// Luminance of UI white on HDR10 and scRGB, cd/m². SDR UI white is code value 255.
     float paperWhiteNits = 203.0F;
-    /// False: a menu-only frame, the overlay on black (docs/ui.md §2.3). FrameDesc is ignored, only
-    /// Readback::Display is available, and the next 3D frame resets its history.
-    bool scene3d = true;
+    SceneMode scene = SceneMode::Render;
 };
 
 struct PickHit {
@@ -725,8 +747,9 @@ struct DenoiserReadback {
 };
 
 struct FrameReadback {
-    std::uint32_t width = 0;
+    std::uint32_t width = 0; ///< Of the viewport, as all planes but `display`.
     std::uint32_t height = 0;
+    platform::Extent displayExtent; ///< FrameTarget::extent.
     rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
     std::vector<float> radiance;           ///< RGBA per pixel.
     std::vector<std::uint32_t> display;    ///< One packed word per pixel; RGBA16F (two) for scRGB.

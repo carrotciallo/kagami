@@ -34,6 +34,11 @@ namespace kagami::renderer {
     return camera.orthographicHeight > 0.0F ? 1.0F : camera.verticalFov;
 }
 
+/// Where the scene goes in the target.
+[[nodiscard]] inline TargetRect sceneRect(const FrameTarget& target) {
+    return target.viewport.value_or(TargetRect{.extent = target.extent});
+}
+
 /// Meters; 0 for a perspective view.
 [[nodiscard]] float orthographicDistance(const CameraDesc& camera);
 /// FrameConstants::eye.
@@ -337,11 +342,19 @@ struct Renderer::Impl {
     /// scale change never reallocates (§2.1). Equals frameExtent without dynamic resolution.
     platform::Extent allocExtent;
     std::array<std::uint32_t, 2> groups{}; ///< 8x8 compute workgroups covering frameExtent.
-    platform::Extent nativeExtent;         ///< Target extent; frameExtent without upscaling.
+    platform::Extent nativeExtent;         ///< Of the viewport; frameExtent without upscaling.
+    platform::Extent outputExtent;         ///< Of the frame target.
     std::array<std::uint32_t, 2> nativeGroups{};
     ReadbackRequest readback;
     Readback frameReadbacks = Readback::None; ///< The declared frame's FrameTarget::readbacks.
-    rhi::BufferHandle denoiserReadback;       ///< Shared by the frame slots (Readback::Denoiser).
+    /// The display-linear image for SceneMode::ShowHeld.
+    struct HeldScene {
+        rhi::TextureHandle texture;
+        platform::Extent extent;
+        bool written = false;
+    };
+    HeldScene held;
+    rhi::BufferHandle denoiserReadback; ///< Shared by the frame slots (Readback::Denoiser).
     std::uint64_t denoiserReadbackCapacity = 0;
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
@@ -575,8 +588,8 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> createReservoirHistory(platform::Extent extent);
     [[nodiscard]] Result<void> ensureRadianceCache();
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
-    /// FrameTarget::scene3d == false.
-    [[nodiscard]] Result<void> renderMenu(const FrameTarget& target);
+    /// SceneMode::ShowHeld and SceneMode::None.
+    [[nodiscard]] Result<void> renderOverlay(const FrameTarget& target);
     [[nodiscard]] Result<FrameReadback> takeReadback();
 
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
@@ -731,7 +744,13 @@ private:
     /// and AcesParams.
     [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameDesc& frame,
                                                     const FrameTarget& target);
-    void declareDrt(const FrameDesc& frame, const OutputSetup& output);
+    /// Stages 6 to 8.
+    [[nodiscard]] Result<void> declareOutput(const FrameDesc& frame, const FrameTarget& target,
+                                             const OutputSetup& output);
+    /// `held`, made anew when it has another extent than the scene.
+    [[nodiscard]] Result<rg::TextureId> importHeld();
+    [[nodiscard]] Result<void> declareDrt(const FrameDesc& frame, const FrameTarget& target,
+                                          const OutputSetup& output);
     /// Stages 7 and 8: the overlay, then the output encoding of `ids.hudless`, or of black when
     /// that is invalid.
     [[nodiscard]] Result<void> declareEncode(const FrameTarget& target);

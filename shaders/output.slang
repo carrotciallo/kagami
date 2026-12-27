@@ -127,7 +127,9 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     }
     else
     {
-        nits = gEncode.hudless != 0 ? gStorageTextures[gEncode.hudless][id.xy].rgb : float3(0.0);
+        uint2 pixel = id.xy - gEncode.sceneOrigin; // Wraps to a large number left of it and above.
+        bool inside = gEncode.hudless != 0 && all(pixel < gEncode.sceneExtent);
+        nits = inside ? gStorageTextures[gEncode.hudless][pixel].rgb : float3(0.0);
     }
     if (gEncode.ui != 0)
     {

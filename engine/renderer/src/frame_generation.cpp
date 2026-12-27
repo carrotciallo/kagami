@@ -54,13 +54,13 @@ void Renderer::Impl::declareFrameGeneration(const FrameDesc& frame, const FrameT
 }
 
 Result<rg::TextureId> Renderer::Impl::importPresentUi() {
-    if (presentUiExtent != nativeExtent) {
+    if (presentUiExtent != outputExtent) {
         device->destroyTexture(presentUi.texture);
         presentUi = {};
         presentUiExtent = {};
         auto texture = device->createTexture(
-            {.width = nativeExtent.width,
-             .height = nativeExtent.height,
+            {.width = outputExtent.width,
+             .height = outputExtent.height,
              .format = rhi::Format::Rgba16Float,
              .usage = rhi::TextureUsage::ColorAttachment | rhi::TextureUsage::Storage,
              .category = rhi::MemoryCategory::TransientTargets,
@@ -69,7 +69,7 @@ Result<rg::TextureId> Renderer::Impl::importPresentUi() {
             return std::unexpected(texture.error());
         }
         presentUi.texture = *texture;
-        presentUiExtent = nativeExtent;
+        presentUiExtent = outputExtent;
     }
     // Last read by the composition in present(), on the graphics queue as well.
     return graph.importTexture(

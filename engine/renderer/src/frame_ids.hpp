@@ -137,7 +137,8 @@ struct FrameIds {
 struct ReadbackRequest {
     bool valid = false;
     std::uint32_t slot = 0;
-    platform::Extent extent;
+    platform::Extent extent; ///< Of the viewport.
+    platform::Extent displayExtent;
     rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
     Readback flags = Readback::None;
     ReadbackLayout layout;

@@ -175,6 +175,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_streaming_test.cpp
         renderer/renderer_page_streaming_test.cpp
         renderer/renderer_ui_test.cpp
+        renderer/renderer_viewport_test.cpp
         renderer/renderer_text_test.cpp
         renderer/renderer_ui_tree_test.cpp
         renderer/renderer_ui_image_test.cpp

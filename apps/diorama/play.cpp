@@ -301,7 +301,7 @@ void idleMinimized(Game& game, std::uint64_t sinceLastFrame) {
                                  .displayTransform = transform};
     Result<void> rendered;
     if (game.progress) {
-        target.scene3d = false;
+        target.scene = renderer::SceneMode::None;
         target.overlay = game.loading->build(*game.progress, info.extent);
         rendered = game.renderer->renderFrame({}, target);
     } else {

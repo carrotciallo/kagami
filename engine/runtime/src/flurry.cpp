@@ -101,7 +101,8 @@ void placeFlurry(const Flurry& flurry, const Transform& box, double time, double
 
 Result<void> FrameBuilder::addFlurries(const World& world, double time, AssetLibrary& assets,
                                        renderer::Renderer& renderer) {
-    const double previousTime = revision_ == world.revision() ? particleTime_.value_or(time) : time;
+    const bool continues = continuous_ || revision_ == world.revision();
+    const double previousTime = continues ? particleTime_.value_or(time) : time;
     const Registry& registry = world.registry();
     std::vector<FlurryCopy> copies;
     for (const Entity entity : registry.entities()) {

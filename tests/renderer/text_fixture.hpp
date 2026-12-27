@@ -80,7 +80,7 @@ struct TextFixture : BundledFonts {
                              },
                          .context = batcher.get()},
                  .paperWhiteNits = 80.0F,
-                 .scene3d = false});
+                 .scene = renderer::SceneMode::None});
     }
 };
 
