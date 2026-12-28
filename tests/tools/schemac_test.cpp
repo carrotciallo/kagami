@@ -11,6 +11,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -149,6 +150,34 @@ TEST_CASE("malformed schemas are rejected with the offending name") {
     expectError(
         R"({"name": "A", "fields": [{"name": "x", "type": "float3", "default": [1, "2", 3]}]})",
         "x default");
+}
+
+TEST_CASE("hints for the editor go into the reflection, and broken ones are rejected") {
+    const auto withField = [](const std::string& field) {
+        return load(
+            R"({"name": "Lamp", "component": true, "fields": [
+            {"name": "kind", "type": "Kind"}, {"name": "x", )" +
+                field + "}]}",
+            R"("enums": [{"name": "Kind", "values": [{"name": "Point"}, {"name": "Spot"}]}], )");
+    };
+    const auto model = withField(
+        R"("type": "float", "use": "radians", "min": 0, "max": "pi", "when": {"kind": ["Spot"]})");
+    REQUIRE(model.has_value());
+    CHECK(schemac::emitCpp(model->schemas[0])
+              .contains(".hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = "
+                        "std::numbers::pi, .whenField = 0, .whenValues = 2}"));
+    for (const auto& [field, needle] :
+         {std::pair{R"("type": "float", "use": "angle")", "unknown use"},
+          {R"("type": "float", "min": "tau")", "x min"},
+          {R"("type": "float", "asset": "Model")", "names an asset"},
+          {R"("type": "float", "when": {"other": ["Spot"]})", "one enum field"},
+          {R"("type": "float", "when": {"kind": ["Rect"]})", "unknown value"},
+          {R"("type": "float", "when": {"kind": []})", "names no value"}}) {
+        const auto refused = withField(field);
+        REQUIRE_FALSE(refused.has_value());
+        INFO(refused.error().message);
+        CHECK(refused.error().message.contains(needle));
+    }
 }
 
 TEST_CASE("struct doc accepts either a string or an array of lines") {

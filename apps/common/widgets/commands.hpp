@@ -18,7 +18,8 @@
 
 namespace kagami::widgets {
 
-/// The keys as a menu names them, for example Ctrl+Shift+P. A letter, a digit or a function key.
+/// The keys as a menu names them, for example Ctrl+Shift+P. A letter, a digit, a function key or
+/// Delete.
 [[nodiscard]] std::string keyText(platform::KeyCode key, render_2d::UiModifiers held);
 
 /// Icons for the commands that are used all the time; a hint names each.
@@ -38,12 +39,14 @@ private:
     std::string prefix_; ///< Of the ids of its buttons.
 };
 
-/// All commands in one list that typing narrows down.
+/// All commands in one list that typing narrows down. It lists the first hundred that fit.
 class Palette {
 public:
     Palette(render_2d::UiTree& tree, std::string id, const std::vector<MenuItem>& items,
             std::string placeholder, std::string nothing);
 
+    /// Other commands from now on, as many as there are; close it before.
+    void setItems(const std::vector<MenuItem>& items);
     /// In the middle of a window that is `width` logical pixels wide.
     void open(float width);
     void setChecked(std::string_view item, bool checked);
@@ -53,16 +56,19 @@ public:
 
 private:
     struct Item {
-        std::string id;
-        std::string words; ///< In lower case.
-        render_2d::UiNodeId node;
+        MenuItem item;
+        std::string words;        ///< In lower case.
+        render_2d::UiNodeId node; ///< Invalid while it is not in the list.
         bool enabled = true;
+        bool checked = false;
         bool found = true;
     };
     void find(std::string_view text);
+    [[nodiscard]] render_2d::UiNodeId addRow(const Item& item);
     void select(std::optional<std::size_t> item);
     /// Selects the next command that can be chosen, `by` 1 or -1; the ends meet.
     void step(int by);
+    [[nodiscard]] Item& known(std::string_view item);
     [[nodiscard]] std::optional<std::string> choose(const Item& item);
 
     render_2d::UiTree* tree_;

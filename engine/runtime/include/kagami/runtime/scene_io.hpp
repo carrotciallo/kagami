@@ -13,6 +13,9 @@
 #include <kagami/runtime/ecs.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,14 +30,32 @@ namespace kagami::runtime {
 /// every field written, components in schema order.
 [[nodiscard]] std::string writeSceneJson(const Registry& registry);
 
+/// The ids of a source scene by entity and back.
+struct SceneIds {
+    std::map<std::uint64_t, Entity, std::less<>> entities;
+    std::map<std::uint64_t, std::uint64_t> ids; ///< By Entity::packed().
+
+    void add(std::uint64_t id, Entity entity) {
+        entities.insert_or_assign(id, entity);
+        ids.insert_or_assign(entity.packed(), id);
+    }
+    void remove(std::uint64_t id) {
+        if (const auto found = entities.find(id); found != entities.end()) {
+            ids.erase(found->second.packed());
+            entities.erase(found);
+        }
+    }
+};
 /// Overwrites the fields given in `json` (an object in scene-file form of the struct `type`) in
 /// `bytes`, which hold `type.size` bytes; other fields keep their value. Entity fields accept
-/// only 0. Fails on unknown fields or bad values, possibly after writing some of them.
+/// 0 and the ids of `ids`. Fails on unknown fields or bad values, possibly after writing some of
+/// them.
 [[nodiscard]] Result<void> readStructJson(const reflect::TypeInfo& type, std::string_view json,
-                                          std::span<std::byte> bytes);
-/// The struct `type` stored in `bytes` as a scene-file JSON object (entity fields as 0).
+                                          std::span<std::byte> bytes, const SceneIds& ids = {});
+/// The struct `type` stored in `bytes` as a scene-file JSON object (an entity without an id as 0).
 [[nodiscard]] std::string writeStructJson(const reflect::TypeInfo& type,
-                                          std::span<const std::byte> bytes);
+                                          std::span<const std::byte> bytes,
+                                          const SceneIds& ids = {});
 /// Path `name` of a camera-path file (docs/geometry.md §2): an object of named paths, each an
 /// array of Camera objects in scene-file form, or an array of such arrays, which are concatenated
 /// in order. Fields a camera leaves out keep their Camera defaults.

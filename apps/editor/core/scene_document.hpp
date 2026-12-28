@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// An open scene (RFC 0006 §3.3): its source text with a history of edits, and the edit world that
+// follows it. The text is the truth. An edit rewrites the fields that it changes, and undo puts the
+// former text back, so a scene without edits keeps every byte.
+
+#include "json_text.hpp"
+
+#include <kagami/core/error.hpp>
+#include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/world.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kagami::editor {
+
+struct EditInfo {
+    std::string name; ///< For the history.
+    /// Edits in a row with the same group, as those of one drag, are undone together. 0: alone.
+    std::uint64_t group = 0;
+};
+
+class SceneDocument {
+public:
+    /// Reads a source scene of any schema version. The first edit of an older one brings its text
+    /// up to date.
+    [[nodiscard]] static Result<SceneDocument> open(std::string text);
+
+    /// The scene for World::create(). The other functions take the world made of it.
+    [[nodiscard]] const runtime::Registry& scene() const { return scene_; }
+
+    /// Changes the world and, in the same way, the text. A component that is new to an entity
+    /// states the fields that differ from their defaults; else only those that differ from the
+    /// world are written. What names a removed entity names none then. Fails, and changes nothing,
+    /// when the world refuses it.
+    [[nodiscard]] Result<void> apply(runtime::World& world, const EditInfo& info,
+                                     const runtime::EditScene& edit);
+    /// Takes the last edit back, or makes it again; there is one.
+    [[nodiscard]] Result<void> undo(runtime::World& world);
+    [[nodiscard]] Result<void> redo(runtime::World& world);
+    [[nodiscard]] bool canUndo() const { return done_ != 0; }
+    [[nodiscard]] bool canRedo() const { return done_ != history_.size(); }
+    /// Of the edit that undo() or redo() would take.
+    [[nodiscard]] std::string_view undoName() const { return history_[done_ - 1].info.name; }
+    [[nodiscard]] std::string_view redoName() const { return history_[done_].info.name; }
+
+    /// What the file should hold now.
+    [[nodiscard]] std::string text() const;
+    /// Whether text() is another one than at the last save.
+    [[nodiscard]] bool modified() const { return saved_ != done_; }
+    void setSaved();
+
+    /// The entities of the world by the ids of the file.
+    [[nodiscard]] const runtime::SceneIds& ids() const { return ids_; }
+
+private:
+    /// A piece of the text and where it stands among its siblings.
+    struct Placed {
+        std::size_t index = 0;
+        JsonItem item;
+    };
+    /// Of an entity or, with the id 0, of the resources. None: not there.
+    struct Change {
+        std::uint64_t id = 0;
+        std::optional<Placed> before;
+        std::optional<Placed> after;
+    };
+    struct Edit {
+        EditInfo info;
+        std::vector<Change> changes; ///< In the order in which they were made.
+    };
+
+    SceneDocument(std::string original, std::string_view current, runtime::Registry scene);
+
+    [[nodiscard]] std::size_t indexOf(std::uint64_t id) const;
+    /// The text of the entity `id` with the components of `edits`, which concern it.
+    [[nodiscard]] Change changed(const runtime::Registry& world, std::uint64_t id,
+                                 std::span<const runtime::ComponentEdit> edits) const;
+    [[nodiscard]] Change created(std::uint64_t id, std::size_t index,
+                                 std::span<const runtime::ComponentEdit> edits) const;
+    [[nodiscard]] Change changedResources(const runtime::Registry& world,
+                                          std::span<const runtime::ResourceEdit> edits) const;
+    /// Puts one side of a change into the text in place of the other.
+    void replace(std::uint64_t id, const std::optional<Placed>& from,
+                 const std::optional<Placed>& to);
+    void take(std::span<const Change> changes);
+    void takeBack(std::span<const Change> changes);
+    /// Brings the world from one state of the changed pieces to the other.
+    [[nodiscard]] Result<void> follow(runtime::World& world, std::span<const Change> changes,
+                                      bool back);
+    void remember(const EditInfo& info, std::vector<Change> changes);
+
+    std::string original_; ///< As opened: the text without any edit.
+    std::string head_;     ///< Before and after the outermost object.
+    std::string tail_;
+    JsonList root_;                    ///< Without the text of the entities.
+    JsonList entities_;                ///< In the order of the file.
+    std::vector<std::uint64_t> order_; ///< The ids of entities_.
+    runtime::Registry scene_;
+    runtime::SceneIds ids_;
+    std::uint64_t nextId_ = 1; ///< Never one that this scene has had.
+    std::vector<Edit> history_;
+    std::size_t done_ = 0;                 ///< The edits of history_ that are in the text.
+    std::optional<std::size_t> saved_ = 0; ///< done_ at the last save; none if that state is gone.
+};
+
+} // namespace kagami::editor

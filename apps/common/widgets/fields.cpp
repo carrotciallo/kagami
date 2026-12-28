@@ -51,6 +51,9 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
                               .textStyle = {theme::kPrimary, theme::kNumberFont},
                               .font = tree.numberFont(),
                               .maxLines = 1});
+    if (!desc_.unit.empty()) {
+        kit.text(button_, desc_.id + "-unit", desc_.unit, theme::kSecondary);
+    }
     input_ = kit.add(
         cell, {.kind = UiKind::TextField,
                .id = desc_.id + "-input",
@@ -65,21 +68,38 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
     show();
 }
 
+int NumberField::decimals(double value) const {
+    if (value == 0.0 || (!desc_.adaptive && !desc_.narrow)) {
+        return desc_.adaptive ? 0 : desc_.decimals;
+    }
+    constexpr int kDigits = 4;
+    constexpr int kFinest = 9;
+    return std::clamp(kDigits - 1 - static_cast<int>(std::floor(std::log10(std::abs(value)))), 0,
+                      desc_.adaptive ? kFinest : desc_.decimals);
+}
+
 std::string NumberField::format() const {
+    const int places = decimals(value_);
     // Adding zero turns -0 into 0.
-    const double unit = std::pow(10.0, desc_.decimals);
-    return std::format("{:.{}f}", (std::round(value_ * unit) / unit) + 0.0, desc_.decimals);
+    const double unit = std::pow(10.0, places);
+    std::string text = std::format("{:.{}f}", (std::round(value_ * unit) / unit) + 0.0, places);
+    if (desc_.adaptive && text.contains('.')) {
+        text.erase(text.find_last_not_of('0') + 1);
+        text.erase(text.find_last_not_of('.') + 1);
+    }
+    return text;
 }
 
 void NumberField::show() {
-    tree_->setText(text_, format());
+    tree_->setText(text_, mixed_ && !dragged_ ? std::string(kMixed) : format());
     tree_->setTextColor(text_, dragged_ ? theme::kAccent : theme::kPrimary);
 }
 
-void NumberField::set(double value) {
+void NumberField::set(double value, bool mixed) {
     const std::string before = format();
     value_ = value;
-    if (format() != before) {
+    const bool was = std::exchange(mixed_, mixed);
+    if (format() != before || (was != mixed && !dragged_)) {
         cancel();
         dragged_.reset();
         show();
@@ -87,9 +107,11 @@ void NumberField::set(double value) {
 }
 
 bool NumberField::change(double value) {
-    const double unit = std::pow(10.0, desc_.decimals);
+    const double unit = std::pow(10.0, decimals(value));
     const double next = std::clamp(std::round(value * unit) / unit, desc_.least, desc_.most);
-    const bool changed = std::exchange(value_, next) != next;
+    // What is typed is the number for all.
+    const bool changed = (!dragged_ && std::exchange(mixed_, false)) || value_ != next;
+    value_ = next;
     show();
     return changed;
 }
@@ -98,7 +120,7 @@ void NumberField::edit() {
     typing_ = true;
     tree_->setShown(button_, false);
     tree_->setShown(input_, true);
-    tree_->setText(input_, format());
+    tree_->setText(input_, mixed_ ? "" : format());
     tree_->focus(input_);
     tree_->selectAll(input_);
 }
@@ -114,7 +136,7 @@ bool NumberField::cancel() {
 
 bool NumberField::finish() {
     const std::string text = tree_->describe(input_)->text;
-    if (!cancel() || text == format()) {
+    if (!cancel() || (!mixed_ && text == format())) {
         return false; // The shown digits must not round the value.
     }
     const auto typed = app::parseNumber<double>(text);
@@ -140,8 +162,8 @@ bool NumberField::handle(const ui::UiEvent& event) {
             std::get<float>(event.value) * (held.shift ? 0.1 : 1.0) * (held.control ? 10.0 : 1.0);
         const double from = dragged_.value_or(value_);
         // A relative drag starts from the smallest step, or it would never leave zero.
-        const double size =
-            desc_.relative ? std::max(std::abs(from), std::pow(10.0, -desc_.decimals)) : 1.0;
+        const double least = desc_.adaptive ? 0.01 : std::pow(10.0, -desc_.decimals);
+        const double size = desc_.relative ? std::max(std::abs(from), least) : 1.0;
         dragged_ = std::clamp(from + (pixels * desc_.step * size), desc_.least, desc_.most);
         return change(*dragged_);
     }
@@ -166,17 +188,27 @@ bool NumberField::handle(const ui::UiEvent& event) {
 }
 
 VectorField::VectorField(ui::UiTree& tree, UiNodeId parent, const NumberField::Desc& each,
-                         std::size_t count, bool axes) {
+                         std::size_t count, Labels labels) {
     constexpr std::array kAxes{
-        std::tuple{"-x", "X", theme::kAxisX}, std::tuple{"-y", "Y", theme::kAxisY},
-        std::tuple{"-z", "Z", theme::kAxisZ}, std::tuple{"-w", "W", theme::kSecondary}};
+        std::tuple{"-x", "X", "R", theme::kAxisX}, std::tuple{"-y", "Y", "G", theme::kAxisY},
+        std::tuple{"-z", "Z", "B", theme::kAxisZ}, std::tuple{"-w", "W", "", theme::kSecondary}};
     KAGAMI_ASSERT(count > 0 && count <= kAxes.size(), "a vector field has one to four numbers");
     for (std::size_t i = 0; i < count; ++i) {
         NumberField::Desc desc = each;
+        desc.narrow = count > 2;
         if (count > 1) {
-            const auto& [suffix, label, color] = kAxes[i];
+            const auto& [suffix, axis, part, color] = kAxes[i];
             desc.id += suffix;
-            desc.label = axes ? label : "";
+            switch (labels) {
+            case Labels::None:
+                break;
+            case Labels::Axes:
+                desc.label = axis;
+                break;
+            case Labels::Color:
+                desc.label = part;
+                break;
+            }
             desc.labelColor = color;
         }
         fields_.emplace_back(tree, parent, std::move(desc));
@@ -192,15 +224,19 @@ std::vector<double> VectorField::values() const {
     return values;
 }
 
-void VectorField::set(std::span<const double> values) {
+void VectorField::set(std::span<const double> values, std::uint32_t mixed) {
     KAGAMI_ASSERT(values.size() == fields_.size(), "a vector field needs all of its numbers");
     for (std::size_t i = 0; i < values.size(); ++i) {
-        fields_[i].set(values[i]);
+        fields_[i].set(values[i], ((mixed >> i) & 1U) != 0);
     }
 }
 
-bool VectorField::handle(const ui::UiEvent& event) {
-    return std::ranges::any_of(fields_, [&](NumberField& field) { return field.handle(event); });
+std::optional<std::size_t> VectorField::handle(const ui::UiEvent& event) {
+    const auto changed =
+        std::ranges::find_if(fields_, [&](NumberField& field) { return field.handle(event); });
+    return changed == fields_.end()
+               ? std::nullopt
+               : std::optional(static_cast<std::size_t>(changed - fields_.begin()));
 }
 
 bool VectorField::cancel() {

@@ -22,6 +22,7 @@ namespace {
 constexpr float kPaletteWidth = 480.0F;
 constexpr float kPaletteTop = 56.0F;
 constexpr std::size_t kPaletteRows = 12;
+constexpr std::size_t kPaletteMost = 100; ///< Rows in the list, in view or not.
 
 /// ASCII only; other scripts of the interface have no case.
 std::string lower(std::string_view text) {
@@ -44,6 +45,8 @@ std::string keyText(platform::KeyCode key, ui::UiModifiers held) {
         name = static_cast<char>('A' + from(KeyCode::A));
     } else if (key >= KeyCode::Digit0 && key <= KeyCode::Digit9) {
         name = static_cast<char>('0' + from(KeyCode::Digit0));
+    } else if (key == KeyCode::Delete) {
+        name = "Del";
     } else {
         KAGAMI_ASSERT(key >= KeyCode::F1 && key <= KeyCode::F12, "a shortcut has a key to name");
         name = std::format("F{}", from(KeyCode::F1) + 1);
@@ -122,19 +125,41 @@ Palette::Palette(ui::UiTree& tree, std::string id, const std::vector<MenuItem>& 
     list_ = kit.add(
         popup_,
         {.kind = ui::UiKind::Scroll, .id = id_ + "-list", .paint = {.thumb = theme::kThumb}});
-    for (const MenuItem& item : items) {
-        const std::string row = std::format("{}-{}", id_, item.id);
-        const auto node = kit.row(list_, row, theme::kMenuRow);
-        kit.icon(node, row + "-icon", item.icon, theme::kAccent);
-        kit.text(node, row + "-title", item.title);
-        kit.spacer(node, row + "-space");
-        if (!item.key.empty()) {
-            kit.text(node, row + "-key", item.key, theme::kSecondary);
-        }
-        items_.push_back(
-            {.id = item.id, .words = lower(item.title + " " + item.also), .node = node});
-    }
     nothing_ = kit.text(popup_, id_ + "-nothing", std::move(nothing), theme::kSecondary);
+    setItems(items);
+}
+
+void Palette::setItems(const std::vector<MenuItem>& items) {
+    selected_.reset();
+    for (const Item& item : items_) {
+        tree_->remove(item.node);
+    }
+    items_.clear();
+    items_.reserve(items.size());
+    for (const MenuItem& item : items) {
+        items_.push_back({.item = item, .words = lower(item.title + " " + item.also), .node = {}});
+    }
+}
+
+UiNodeId Palette::addRow(const Item& item) {
+    Kit kit(*tree_);
+    const std::string row = std::format("{}-{}", id_, item.item.id);
+    const auto node = kit.row(list_, row, theme::kMenuRow);
+    kit.icon(node, row + "-icon", item.checked ? icons::kCheck : item.item.icon, theme::kAccent);
+    kit.text(node, row + "-title", item.item.title);
+    kit.spacer(node, row + "-space");
+    if (!item.item.key.empty()) {
+        kit.text(node, row + "-key", item.item.key, theme::kSecondary);
+    }
+    tree_->setEnabled(node, item.enabled);
+    return node;
+}
+
+Palette::Item& Palette::known(std::string_view item) {
+    const auto found =
+        std::ranges::find(items_, item, [](const Item& i) { return std::string_view(i.item.id); });
+    KAGAMI_ASSERT(found != items_.end(), "no such command in the palette");
+    return *found;
 }
 
 void Palette::open(float width) {
@@ -151,31 +176,42 @@ void Palette::open(float width) {
 }
 
 void Palette::setChecked(std::string_view item, bool checked) {
+    Item& row = known(item);
+    row.checked = checked;
     tree_->setIcon(tree_->find(std::format("{}-{}-icon", id_, item)),
-                   checked ? icons::kCheck : ui::UiIcon{});
+                   checked ? icons::kCheck : row.item.icon);
 }
 
 void Palette::setEnabled(std::string_view item, bool enabled) {
-    const auto known = std::ranges::find(items_, item, &Item::id);
-    KAGAMI_ASSERT(known != items_.end(), "no such command in the palette");
-    known->enabled = enabled;
-    tree_->setEnabled(known->node, enabled);
+    Item& row = known(item);
+    row.enabled = enabled;
+    tree_->setEnabled(row.node, enabled);
 }
 
 void Palette::find(std::string_view text) {
-    const std::string wanted = lower(text);
-    std::size_t rows = 0;
-    for (Item& item : items_) {
-        item.found = std::ranges::all_of(wanted | std::views::split(' '), [&](const auto& word) {
-            return item.words.contains(std::string_view(word.begin(), word.end()));
-        });
-        tree_->setShown(item.node, item.found);
-        rows += item.found ? 1U : 0U;
-    }
-    const float height = theme::kMenuRow * static_cast<float>(std::min(rows, kPaletteRows));
-    tree_->setStyle(list_, {.minHeight = height, .maxHeight = height});
-    tree_->setShown(nothing_, rows == 0);
     select(std::nullopt);
+    const std::string wanted = lower(text);
+    std::vector<UiNodeId> rows;
+    for (Item& item : items_) {
+        item.found = rows.size() < kPaletteMost &&
+                     std::ranges::all_of(
+                         wanted | std::views::split(' '),
+                         [&](const auto& word) {
+                             return item.words.contains(std::string_view(word.begin(), word.end()));
+                         });
+        if (!item.found) {
+            tree_->remove(std::exchange(item.node, {}));
+            continue;
+        }
+        if (!item.node.isValid()) {
+            item.node = addRow(item);
+        }
+        rows.push_back(item.node);
+    }
+    tree_->setOrder(list_, rows);
+    const float height = theme::kMenuRow * static_cast<float>(std::min(rows.size(), kPaletteRows));
+    tree_->setStyle(list_, {.minHeight = height, .maxHeight = height});
+    tree_->setShown(nothing_, rows.empty());
     step(1);
 }
 
@@ -212,7 +248,7 @@ void Palette::step(int by) {
 
 std::optional<std::string> Palette::choose(const Item& item) {
     tree_->closePopup(popup_);
-    return item.id;
+    return item.item.id;
 }
 
 std::optional<std::string> Palette::handle(const ui::UiEvent& event) {
@@ -231,8 +267,11 @@ std::optional<std::string> Palette::handle(const ui::UiEvent& event) {
         }
         return std::nullopt;
     }
+    if (event.kind != ui::UiEventKind::Activate || !event.id.starts_with(id_)) {
+        return std::nullopt;
+    }
     const auto item = std::ranges::find(items_, tree_->find(event.id), &Item::node);
-    if (item == items_.end() || event.kind != ui::UiEventKind::Activate) {
+    if (item == items_.end() || !item->node.isValid()) {
         return std::nullopt;
     }
     return choose(*item);

@@ -509,11 +509,25 @@ The interface is Chinese when the locale is. Its components come from `apps/comm
   to filter, choose with the arrow keys, and run with Enter. Ctrl+1 and Ctrl+2 show and hide the outliner and the inspector,
   and Ctrl+F goes to the filter of the outliner.
 - **Dropped files** get an answer that they cannot be imported yet; ED2 brings the import.
-- **Outliner**: rows by kind, a filter by name.
-- **Inspector**: transform and light of the selection. Drag a number to the side, with Shift for a tenth and Ctrl for ten
-  times the speed, or click it to type; Enter takes the number, Escape does not. Edits go to the world as commands
-  and are lost at exit; the *Object* menu reverts them. `FrameBuilder::keepHistory()` marks them as
+- **Outliner**: rows by kind, a filter by name. Control and Shift select several rows. A right click opens the menu of the
+  selection. The first row, *Scene*, stands for the settings of the scene: camera, sky, fog, sound and the like.
+- **Entities**: *Create* puts an empty entity or a light 5 m in front of the view. Ctrl+D duplicates the selection, Ctrl+X, Ctrl+C and
+  Ctrl+V take it over the clipboard, also into another scene, and Delete removes it. The clipboard holds the text of a scene
+  file. Copies get names and `Persistent` keys of their own, and what refers to an entity that was copied too refers to
+  its copy. What names a removed entity names none afterwards.
+- **Inspector**: every component of the selection with all of its fields, made from the schema
+  ([data model §1](data_model.md#1-schema-and-generator)), with an arrow at what differs from its default. *+* adds a component, and the
+  cross in its header removes it. F2 renames. A field that names an asset or an entity opens a list to choose from. Drag a number to the side, with Shift for a tenth and Ctrl for ten
+  times the speed, or click it to type; Enter takes the number, Escape does not. With several
+  entities it shows what all of them have, and "—" where they differ: a typed value goes to all, and a drag moves each by
+  the same amount. Where fields bind each other, such as the two cones of a spot light, the others follow the one that
+  changes (`apps/editor/core/component_rules.cpp`); the rest the world refuses, and says why. `FrameBuilder::keepHistory()` marks edits as
   motion, so the image stays clean during a drag.
+- **Undo and save** (`apps/editor/core/`, [RFC 0006 §3.3](rfc/0006-editor.md#33-documents-and-history)): the editor opens the
+  source file that the scene was cooked from. Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y makes the edit again, and a drag counts as
+  one. Ctrl+S writes the file, in which only the edited fields differ; a dot beside the name says that there is something to
+  save. The editor asks before it closes without a save, and before it writes over what another program changed. Games see a saved
+  scene after the next cook.
 - **Scene**: it fills the center of the dock ([§2.5](#25-viewport-and-held-image)). Hold the right mouse button over it to look around, with
   W/A/S/D/Q/E to move and Shift to move faster; R returns to the scene camera.
 - **Exposure**, by its slider or the wheel over the scene, belongs to the view and does not change the scene.

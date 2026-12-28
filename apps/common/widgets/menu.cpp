@@ -210,11 +210,12 @@ std::string Select::option(std::size_t index) const {
     return std::format("{}-{}", id_, index);
 }
 
-void Select::set(std::size_t selected) {
+void Select::set(std::size_t selected, bool mixed) {
     selected_ = selected;
-    tree_->setText(tree_->find(id_ + "-value"), options_[selected]);
+    mixed_ = mixed;
+    tree_->setText(tree_->find(id_ + "-value"), mixed ? std::string(kMixed) : options_[selected]);
     for (std::size_t i = 0; i < options_.size(); ++i) {
-        menu_.setChecked(option(i), i == selected);
+        menu_.setChecked(option(i), i == selected && !mixed);
     }
 }
 
@@ -232,7 +233,7 @@ bool Select::handle(const ui::UiEvent& event) {
     while (option(index) != *chosen) {
         ++index;
     }
-    const bool changed = index != selected_;
+    const bool changed = index != selected_ || mixed_;
     set(index);
     return changed;
 }

@@ -179,6 +179,34 @@ void emitStruct(std::string& out, const Struct& type) {
     out += '\n';
 }
 
+/// The initializer of FieldInfo::hints; nothing without any.
+std::string hintsOf(const Hints& hints) {
+    std::string out;
+    const auto set = [&](std::string_view member, const std::string& value) {
+        out += std::format("{}.{} = {}", out.empty() ? "" : ", ", member, value);
+    };
+    if (!hints.use.empty()) {
+        set("use", "reflect::FieldUse::" + hints.use);
+    }
+    if (hints.least) {
+        set("least", *hints.least);
+    }
+    if (hints.most) {
+        set("most", *hints.most);
+    }
+    if (!hints.unit.empty()) {
+        set("unit", std::format("\"{}\"", hints.unit));
+    }
+    if (!hints.asset.empty()) {
+        set("asset", std::format("\"{}\"", hints.asset));
+    }
+    if (hints.whenValues != 0) {
+        set("whenField", std::to_string(hints.whenField));
+        set("whenValues", std::to_string(hints.whenValues));
+    }
+    return out.empty() ? out : ", .hints = {" + out + "}";
+}
+
 void emitReflection(std::string& out, const Schema& schema) {
     out += "namespace reflection {\n\n";
     for (const Enum& entry : schema.enums) {
@@ -207,7 +235,7 @@ void emitReflection(std::string& out, const Schema& schema) {
             if (field.enumType != nullptr) {
                 entry += std::format(", .enumInfo = &k{}Enum", field.enumType->name);
             }
-            out += entry + "},\n";
+            out += entry + hintsOf(field.hints) + "},\n";
         }
         out += "}};\n";
         out += std::format("inline constexpr reflect::TypeInfo k{0}Info{{.name = \"{0}\", .size = "

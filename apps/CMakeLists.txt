@@ -92,10 +92,20 @@ add_dependencies(kagami_diorama kagami_shaders)
 
 # The editor (RFC 0006). Games never ship it.
 if(NOT KAGAMI_SHIPPING)
-    add_executable(kagami_editor editor/main.cpp editor/shell.cpp
-        editor/shell_commands.cpp editor/shell_panels.cpp common/fly_camera.cpp common/ui_overlay.cpp)
+    # Without GUI and GPU, so that tests cover it everywhere (§3.1).
+    add_library(kagami_editor_core STATIC editor/core/component_rules.cpp
+        editor/core/entity_edits.cpp editor/core/json_text.cpp editor/core/scene_document.cpp editor/core/scene_file.cpp)
+    target_include_directories(kagami_editor_core PUBLIC editor/core)
+    target_link_libraries(kagami_editor_core PUBLIC kagami::runtime PRIVATE kagami::platform)
+    kagami_configure_target(kagami_editor_core)
+
+    add_executable(kagami_editor editor/main.cpp editor/actions.cpp
+        editor/field_values.cpp editor/inspector.cpp editor/labels.cpp editor/shell.cpp
+        editor/shell_commands.cpp editor/shell_inspector.cpp editor/shell_outliner.cpp
+        editor/shell_panels.cpp common/fly_camera.cpp common/ui_overlay.cpp)
     target_include_directories(kagami_editor PRIVATE common)
-    target_link_libraries(kagami_editor PRIVATE kagami_widgets kagami::runtime)
+    target_link_libraries(kagami_editor PRIVATE kagami_editor_core kagami_widgets kagami_cooker
+        kagami::runtime)
     target_compile_definitions(kagami_editor PRIVATE
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
         KAGAMI_EDITOR_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"

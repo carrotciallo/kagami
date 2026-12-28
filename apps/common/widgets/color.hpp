@@ -24,7 +24,8 @@ public:
                const Color& color);
 
     [[nodiscard]] const Color& color() const { return color_; }
-    void set(const Color& color);
+    /// `mixed`: it stands for several colors which differ, and shows none.
+    void set(const Color& color, bool mixed = false);
     /// True if the user changed it.
     [[nodiscard]] bool handle(const render_2d::UiEvent& event);
     /// Takes its nodes out of the tree, the picker too. Only its destruction may follow.
@@ -58,6 +59,7 @@ private:
     std::vector<NumberField> parts_;
     Color color_{};
     Hsv hsv_;
+    bool mixed_ = false;
 };
 
 } // namespace kagami::widgets

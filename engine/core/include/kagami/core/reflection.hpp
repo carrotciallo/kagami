@@ -6,6 +6,7 @@
 // scene JSON reader/writer and the shader_lib ABI test.
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string_view>
 
@@ -54,6 +55,32 @@ struct EnumInfo {
     std::span<const EnumValue> values;
 };
 
+/// What the number, text or GUID of a field stands for, where its kind does not say it.
+enum class FieldUse : std::uint8_t {
+    Value,
+    Radians,
+    Flag,        ///< 0 or 1.
+    Bits,        ///< A set of the numbers from 0 to FieldHints::most.
+    Color,       ///< Linear Rec.2020, each part from 0 to 1.
+    ColorRec709, ///< The same in linear Rec.709.
+    Radiance,    ///< Linear Rec.2020 without an upper limit.
+    State        ///< Written by the simulation, and not by an author.
+};
+
+/// How to show a field to an author and what it can be set to. The rules of the module that uses
+/// it still decide: they also look at the other fields.
+struct FieldHints {
+    FieldUse use = FieldUse::Value;
+    double least = std::numeric_limits<double>::lowest(); ///< Of each number.
+    double most = std::numeric_limits<double>::max();
+    std::string_view unit;  ///< As people write it. That of Radians follows the angle: "/s".
+    std::string_view asset; ///< Names of the asset types that it can name, with '|' between them.
+    /// Has an effect only while the enum field with the index `whenField` has one of the values
+    /// whose bits are in `whenValues`. 0: always.
+    std::uint32_t whenField = 0;
+    std::uint32_t whenValues = 0;
+};
+
 struct FieldInfo {
     std::string_view name;
     FieldKind kind = FieldKind::Float;
@@ -62,6 +89,7 @@ struct FieldInfo {
     std::uint32_t count = 0;            ///< Array length; 0 for a single value.
     const TypeInfo* type = nullptr;     ///< FieldKind::Struct.
     const EnumInfo* enumInfo = nullptr; ///< FieldKind::Enum.
+    FieldHints hints{};
 };
 
 struct TypeInfo {

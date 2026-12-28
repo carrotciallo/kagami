@@ -2,6 +2,7 @@
 #include "animate.hpp"
 #include "camera.hpp"
 #include "commands.hpp"
+#include "edit_scene.hpp"
 #include "level.hpp"
 #include "navigate.hpp"
 #include "physics_sync.hpp"
@@ -330,6 +331,17 @@ Result<CommandResult> World::spawn(const SpawnPrefab& command) {
         });
 }
 
+Result<CommandResult> World::edit(const EditScene& command) {
+    auto edited = editedRegistry(registry_, physics_.library, command);
+    if (!edited) {
+        return std::unexpected(edited.error());
+    }
+    return host_->loadAssets(scripts_, physics_.library, *edited).transform([&] {
+        applyEdit(registry_, physics_, messages_, std::move(*edited), command, tickIndex_);
+        return CommandResult{};
+    });
+}
+
 Result<CommandResult> World::load(const LoadLevel& command) {
     if (physics_.library == nullptr) {
         return makeError(ErrorCode::InvalidArgument,
@@ -416,6 +428,8 @@ Result<CommandResult> World::execute(const Command& command) {
                 return send(c);
             } else if constexpr (std::is_same_v<C, LoadLevel>) {
                 return load(c);
+            } else if constexpr (std::is_same_v<C, EditScene>) {
+                return edit(c);
             } else if constexpr (std::is_same_v<C, RestoreState>) {
                 return restoreState(registry_, physics_, messages_, c.state).transform([] {
                     return CommandResult{};

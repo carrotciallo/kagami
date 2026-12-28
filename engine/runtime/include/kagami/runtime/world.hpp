@@ -230,6 +230,33 @@ struct SavedState {
 struct RestoreState {
     SavedState state;
 };
+/// Loading and ticks set these, so no edit names them.
+[[nodiscard]] constexpr bool derivedComponent(std::uint32_t id) noexcept {
+    return id == kComponentId<PreviousTransform>;
+}
+[[nodiscard]] constexpr bool derivedResource(std::uint32_t id) noexcept {
+    return id == kResourceId<PreviousCamera> || id == kResourceId<CameraView> ||
+           id == kResourceId<Level>;
+}
+/// A component of an entity as the bytes of its struct; without any, it goes.
+struct ComponentEdit {
+    Entity entity;
+    std::uint32_t component = 0; ///< Schema id; not a derivedComponent().
+    std::vector<std::byte> value;
+};
+struct ResourceEdit {
+    std::uint32_t resource = 0; ///< Schema id; not a derivedResource().
+    std::vector<std::byte> value;
+};
+/// Changes any components, resources and entities at once, as an editor does: all of it, or
+/// nothing when the result breaks a rule. Entities that change start at rest, like in a scene that
+/// was just loaded.
+struct EditScene {
+    std::uint32_t created = 0; ///< New entities, empty at first: Registry::upcoming(0) and on.
+    std::vector<ComponentEdit> components;
+    std::vector<ResourceEdit> resources;
+    std::vector<Entity> removed;
+};
 /// Copyable heap box for large Command alternatives (SpawnEntity) so small entries such as
 /// SetActionState do not pay for SpawnEntity's footprint. Always holds a value.
 template <typename T>
@@ -261,12 +288,13 @@ private:
     std::unique_ptr<T> value_;
 };
 
-using Command = std::variant<Box<SpawnEntity>, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAnimationGraph,
-                             SetIkTarget, SetFootIk, SetVirtualCamera, SetCameraRig, SetSequence,
-                             SetNavBlocker, SetNavAgent, SetNavigation, SetAudioSource, SetAudioMix,
-                             SetMusic, SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
+using Command =
+    std::variant<Box<SpawnEntity>, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
+                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
+                 SetCharacter, SetAnimator, SetAnimationGraph, SetIkTarget, SetFootIk,
+                 SetVirtualCamera, SetCameraRig, SetSequence, SetNavBlocker, SetNavAgent,
+                 SetNavigation, SetAudioSource, SetAudioMix, SetMusic, SpawnPrefab, SendMessage,
+                 LoadLevel, RestoreState, EditScene>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -561,6 +589,7 @@ private:
     [[nodiscard]] Result<CommandResult> spawn(const SpawnPrefab& command);
     [[nodiscard]] Result<CommandResult> send(const SendMessage& command);
     [[nodiscard]] Result<CommandResult> load(const LoadLevel& command);
+    [[nodiscard]] Result<CommandResult> edit(const EditScene& command);
     /// What scripts read and change, for one tick or call.
     [[nodiscard]] ScriptWorld scriptWorld() noexcept;
 

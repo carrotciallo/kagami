@@ -39,6 +39,10 @@ bool sameEditor(const PropertyValue& a, const PropertyValue& b) {
     return option == nullptr || option->options == std::get<Option>(b).options;
 }
 
+std::string shownText(const PropertyValue& value, std::uint32_t mixed) {
+    return mixed != 0 ? std::string(kMixed) : std::get<std::string>(value);
+}
+
 } // namespace
 
 PropertyGrid::PropertyGrid(ui::UiTree& tree, UiNodeId parent, std::string id)
@@ -71,6 +75,8 @@ PropertyGrid::Section PropertyGrid::addSection(const std::string& id) {
                                                .transition = theme::kFade});
     kit.icon(header, name + "-icon", icons::kOpen);
     kit.text(header, name + "-title", "", theme::kPrimary);
+    kit.spacer(header, name + "-space");
+    kit.iconButton(header, name + "-remove", icons::kClose);
     section.body = kit.add(section.node, {.id = name + "-body",
                                           .style = {.padding = 8, .paddingX = 4, .gap = 5},
                                           .transition = theme::kFade});
@@ -81,18 +87,24 @@ PropertyGrid::Editor PropertyGrid::addEditor(UiNodeId parent, const std::string&
                                              const PropertyValue& value) {
     Kit kit(*tree_);
     return std::visit(
-        Match{[&](bool on) -> Editor { return Toggle{kit.toggle(parent, id, on)}; },
+        Match{[&](bool on) -> Editor {
+                  const auto node = kit.toggle(parent, id, on);
+                  return Toggle{.node = node,
+                                .mixed = kit.text(parent, id + "-mixed", std::string(kMixed),
+                                                  theme::kPrimary)};
+              },
               [&](const Numbers& numbers) -> Editor {
                   VectorField field(*tree_, parent,
                                     {.id = id,
                                      .label = {},
+                                     .unit = numbers.unit,
                                      .step = numbers.step,
                                      .decimals = numbers.decimals,
                                      .least = numbers.least,
                                      .most = numbers.most,
-                                     .relative = numbers.relative},
-                                    numbers.values.size(), numbers.axes);
-                  field.set(numbers.values);
+                                     .relative = numbers.relative,
+                                     .adaptive = numbers.adaptive},
+                                    numbers.values.size(), numbers.labels);
                   return field;
               },
               [&](const Option& option) -> Editor {
@@ -105,6 +117,31 @@ PropertyGrid::Editor PropertyGrid::addEditor(UiNodeId parent, const std::string&
                   const auto cell =
                       kit.add(parent, {.id = id + "-cell", .style = {.grow = 1}, .width = 1});
                   return Text{kit.field(cell, id, text)};
+              },
+              [&](const Reference&) -> Editor {
+                  const auto button = kit.add(parent, {.kind = ui::UiKind::Button,
+                                                       .id = id,
+                                                       .style = {.paddingX = 6,
+                                                                 .gap = 6,
+                                                                 .grow = 1,
+                                                                 .direction = UiDirection::Row,
+                                                                 .crossAlign = UiAlign::Center},
+                                                       .width = 1,
+                                                       .height = theme::kRow,
+                                                       .paint = {.fill = theme::kField,
+                                                                 .accent = theme::kAccent,
+                                                                 .radius = theme::kRadius,
+                                                                 .hover = theme::kRaised},
+                                                       .transition = theme::kFade});
+                  const auto icon = kit.icon(button, id + "-icon", {});
+                  const auto name = kit.add(button, {.kind = ui::UiKind::Text,
+                                                     .id = id + "-name",
+                                                     .style = {.grow = 1},
+                                                     .width = 1,
+                                                     .textStyle = {theme::kPrimary, theme::kFont},
+                                                     .maxLines = 1});
+                  kit.icon(button, id + "-open", icons::kSearch);
+                  return Link{.node = button, .icon = icon, .name = name};
               }},
         value);
 }
@@ -116,8 +153,12 @@ PropertyGrid::Line PropertyGrid::addLine(UiNodeId body, const Property& property
         body, {.id = id + "-row",
                .style = {.gap = 5, .direction = UiDirection::Row, .crossAlign = UiAlign::Center},
                .height = theme::kRow});
-    const auto label =
-        kit.text(node, id + "-label", property.label, theme::kSecondary, kLabelWidth);
+    const auto label = kit.add(node, {.kind = ui::UiKind::Text,
+                                      .id = id + "-label",
+                                      .width = kLabelWidth,
+                                      .text = property.label,
+                                      .textStyle = {theme::kSecondary, theme::kFont},
+                                      .maxLines = 1});
     const auto field = kit.add(node, {.id = id + "-field",
                                       .style = {.gap = 5,
                                                 .grow = 1,
@@ -140,12 +181,14 @@ PropertyGrid::Line PropertyGrid::addLine(UiNodeId body, const Property& property
                                        .iconSize = 13,
                                        .transition = theme::kFade,
                                        .shown = false});
-    return {.id = property.id,
-            .value = property.value,
-            .node = node,
-            .label = label,
-            .revert = revert,
-            .editor = std::move(editor)};
+    Line line{.id = property.id,
+              .value = property.value,
+              .node = node,
+              .label = label,
+              .revert = revert,
+              .editor = std::move(editor)};
+    showValue(line, property.value, property.mixed);
+    return line;
 }
 
 void PropertyGrid::removeLine(Line& line) {
@@ -158,20 +201,29 @@ void PropertyGrid::removeLine(Line& line) {
     tree_->remove(line.node);
 }
 
-void PropertyGrid::showValue(Line& line, const PropertyValue& value) {
+void PropertyGrid::showValue(Line& line, const PropertyValue& value, std::uint32_t mixed) {
     line.value = value;
-    std::visit(Match{[&](Toggle& toggle) {
-                         tree_->setValue(toggle.node, std::get<bool>(value) ? 1.0F : 0.0F);
-                     },
-                     [&](VectorField& field) { field.set(std::get<Numbers>(value).values); },
-                     [&](Select& select) { select.set(std::get<Option>(value).selected); },
-                     [&](ColorField& color) { color.set(std::get<Color>(value)); },
-                     [&](Text& text) {
-                         if (tree_->focused() != text.node) { // Else it is being typed.
-                             tree_->setText(text.node, std::get<std::string>(value));
-                         }
-                     }},
-               line.editor);
+    line.mixed = mixed;
+    std::visit(
+        Match{[&](Toggle& toggle) {
+                  tree_->setValue(toggle.node, std::get<bool>(value) ? 1.0F : 0.0F);
+                  tree_->setShown(toggle.mixed, mixed != 0);
+              },
+              [&](VectorField& field) { field.set(std::get<Numbers>(value).values, mixed); },
+              [&](Select& select) { select.set(std::get<Option>(value).selected, mixed != 0); },
+              [&](ColorField& color) { color.set(std::get<Color>(value), mixed != 0); },
+              [&](Text& text) {
+                  if (tree_->focused() != text.node) { // Else it is being typed.
+                      tree_->setText(text.node, shownText(value, mixed));
+                  }
+              },
+              [&](Link& link) {
+                  const auto& reference = std::get<Reference>(value);
+                  tree_->setText(link.name, mixed != 0 ? std::string(kMixed) : reference.name);
+                  tree_->setIcon(link.icon, reference.icon);
+                  tree_->setShown(link.icon, mixed == 0 && !reference.icon.empty());
+              }},
+        line.editor);
 }
 
 void PropertyGrid::fillSection(Section& section, const PropertySection& from) {
@@ -182,7 +234,7 @@ void PropertyGrid::fillSection(Section& section, const PropertySection& from) {
         if (old != section.lines.end() && sameEditor(old->value, property.value)) {
             lines.push_back(std::move(*old));
             section.lines.erase(old);
-            showValue(lines.back(), property.value);
+            showValue(lines.back(), property.value, property.mixed);
         } else {
             if (old != section.lines.end()) { // Its ids are needed again.
                 removeLine(*old);
@@ -202,7 +254,9 @@ void PropertyGrid::fillSection(Section& section, const PropertySection& from) {
     section.lines = std::move(lines);
     tree_->setOrder(section.body, order);
     const std::string name = nodeId(section.id);
-    const bool open = !closed_.contains(section.id);
+    const bool open = from.title.empty() || !closed_.contains(section.id);
+    tree_->setShown(tree_->find(name), !from.title.empty());
+    tree_->setShown(tree_->find(name + "-remove"), from.removable);
     tree_->setText(tree_->find(name + "-title"), from.title);
     tree_->setIcon(tree_->find(name + "-icon"), open ? icons::kOpen : icons::kClosed);
     tree_->setShown(section.body, open);
@@ -242,36 +296,45 @@ void PropertyGrid::show(const std::vector<PropertySection>& sections) {
     tree_->setOrder(list_, order);
 }
 
-std::optional<PropertyValue> PropertyGrid::edited(Line& line, const ui::UiEvent& event) {
-    return std::visit(Match{[&](Toggle& toggle) -> std::optional<PropertyValue> {
+std::optional<PropertyEdit> PropertyGrid::edited(Line& line, const ui::UiEvent& event) {
+    const auto to = [&](PropertyValue value) {
+        return std::optional(PropertyEdit{.id = line.id, .value = std::move(value)});
+    };
+    return std::visit(Match{[&](Toggle& toggle) -> std::optional<PropertyEdit> {
                                 if (event.kind != ui::UiEventKind::ValueChanged ||
                                     tree_->find(event.id) != toggle.node) {
                                     return std::nullopt;
                                 }
-                                return std::get<bool>(event.value);
+                                return to(std::get<bool>(event.value));
                             },
-                            [&](VectorField& field) -> std::optional<PropertyValue> {
-                                if (!field.handle(event)) {
+                            [&](VectorField& field) -> std::optional<PropertyEdit> {
+                                const auto part = field.handle(event);
+                                if (!part) {
                                     return std::nullopt;
                                 }
                                 Numbers numbers = std::get<Numbers>(line.value);
+                                const double before = numbers.values[*part];
                                 numbers.values = field.values();
-                                return numbers;
+                                const double moved = numbers.values[*part] - before;
+                                auto edit = to(std::move(numbers));
+                                edit->part = *part;
+                                if (event.kind == ui::UiEventKind::Drag) {
+                                    edit->moved = moved;
+                                }
+                                return edit;
                             },
-                            [&](Select& select) -> std::optional<PropertyValue> {
+                            [&](Select& select) -> std::optional<PropertyEdit> {
                                 if (!select.handle(event)) {
                                     return std::nullopt;
                                 }
                                 Option option = std::get<Option>(line.value);
                                 option.selected = select.selected();
-                                return option;
+                                return to(std::move(option));
                             },
-                            [&](ColorField& color) -> std::optional<PropertyValue> {
-                                return color.handle(event)
-                                           ? std::optional<PropertyValue>(color.color())
-                                           : std::nullopt;
+                            [&](ColorField& color) -> std::optional<PropertyEdit> {
+                                return color.handle(event) ? to(color.color()) : std::nullopt;
                             },
-                            [&](Text& text) -> std::optional<PropertyValue> {
+                            [&](Text& text) -> std::optional<PropertyEdit> {
                                 const bool left = event.kind == ui::UiEventKind::FocusChanged &&
                                                   !std::get<bool>(event.value);
                                 const bool done = left || event.kind == ui::UiEventKind::Submit;
@@ -279,11 +342,40 @@ std::optional<PropertyValue> PropertyGrid::edited(Line& line, const ui::UiEvent&
                                     return std::nullopt;
                                 }
                                 std::string typed = tree_->describe(text.node)->text;
-                                return typed == std::get<std::string>(line.value)
+                                return typed == shownText(line.value, line.mixed)
                                            ? std::nullopt
-                                           : std::optional<PropertyValue>(std::move(typed));
+                                           : to(std::move(typed));
+                            },
+                            [&](Link& link) -> std::optional<PropertyEdit> {
+                                return event.kind == ui::UiEventKind::Activate &&
+                                               tree_->find(event.id) == link.node
+                                           ? to(line.value)
+                                           : std::nullopt;
                             }},
                       line.editor);
+}
+
+std::optional<PropertyEdit> PropertyGrid::handleLine(Line& line, const ui::UiEvent& event) {
+    if (event.kind == ui::UiEventKind::Activate && tree_->find(event.id) == line.revert) {
+        return PropertyEdit{.id = line.id};
+    }
+    auto edit = edited(line, event);
+    if (edit && edit->value) {
+        line.value = *edit->value;
+        if (!edit->moved) { // It is one value for all now.
+            line.mixed &= std::holds_alternative<Numbers>(line.value) ? ~(1U << edit->part) : 0U;
+        }
+    }
+    return edit;
+}
+
+void PropertyGrid::fold(const Section& section) {
+    const bool open = closed_.erase(section.id) != 0;
+    if (!open) {
+        closed_.insert(section.id);
+    }
+    tree_->setShown(section.body, open);
+    tree_->setIcon(tree_->find(nodeId(section.id) + "-icon"), open ? icons::kOpen : icons::kClosed);
 }
 
 std::optional<PropertyEdit> PropertyGrid::handle(const ui::UiEvent& event) {
@@ -292,21 +384,15 @@ std::optional<PropertyEdit> PropertyGrid::handle(const ui::UiEvent& event) {
     }
     for (Section& section : sections_) {
         if (event.kind == ui::UiEventKind::Activate && event.id == nodeId(section.id)) {
-            const bool open = closed_.erase(section.id) != 0;
-            if (!open) {
-                closed_.insert(section.id);
-            }
-            tree_->setShown(section.body, open);
-            tree_->setIcon(tree_->find(event.id + "-icon"), open ? icons::kOpen : icons::kClosed);
+            fold(section);
             return std::nullopt;
         }
+        if (event.kind == ui::UiEventKind::Activate && event.id == nodeId(section.id) + "-remove") {
+            return PropertyEdit{.id = section.id};
+        }
         for (Line& line : section.lines) {
-            if (event.kind == ui::UiEventKind::Activate && tree_->find(event.id) == line.revert) {
-                return PropertyEdit{.id = line.id, .value = {}};
-            }
-            if (auto value = edited(line, event)) {
-                line.value = *value;
-                return PropertyEdit{.id = line.id, .value = std::move(value)};
+            if (auto edit = handleLine(line, event)) {
+                return edit;
             }
         }
     }
@@ -323,6 +409,39 @@ bool PropertyGrid::cancel() {
         }
     }
     return false;
+}
+
+bool PropertyGrid::edit(std::string_view id) {
+    for (const Section& section : sections_) {
+        for (const Line& line : section.lines) {
+            const auto* text = std::get_if<Text>(&line.editor);
+            if (line.id == id && text != nullptr) {
+                return tree_->focus(text->node) && tree_->selectAll(text->node);
+            }
+        }
+    }
+    return false;
+}
+
+void PropertyGrid::reveal(std::string_view section, float scale) {
+    const auto found = std::ranges::find(sections_, section, &Section::id);
+    if (found == sections_.end()) {
+        return;
+    }
+    const auto first = tree_->rect(sections_.front().node);
+    const auto wanted = tree_->rect(found->node);
+    if (first && wanted) {
+        tree_->setScroll(list_, (wanted->y - first->y) / scale);
+    }
+}
+
+float PropertyGrid::height() const {
+    if (sections_.empty()) {
+        return 0.0F;
+    }
+    const auto first = tree_->rect(sections_.front().node);
+    const auto last = tree_->rect(sections_.back().node);
+    return first && last ? last->y + last->height - first->y : 0.0F;
 }
 
 } // namespace kagami::widgets

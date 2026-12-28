@@ -39,6 +39,17 @@ struct Enum {
 
 struct Struct;
 
+/// reflect::FieldHints as C++ and by name.
+struct Hints {
+    std::string use; ///< Enumerator of reflect::FieldUse; empty for a plain value.
+    std::optional<std::string> least;
+    std::optional<std::string> most;
+    std::string unit;
+    std::string asset;
+    std::uint32_t whenField = 0; ///< Index in Struct::fields.
+    std::uint32_t whenValues = 0;
+};
+
 struct Field {
     std::string name;
     std::string type; ///< Schema type name (float3, address, an enum or struct name, ...).
@@ -54,6 +65,7 @@ struct Field {
     std::optional<std::string> defaultJson; ///< Same default as JSON text.
     const Struct* structType = nullptr;
     const Enum* enumType = nullptr;
+    Hints hints;
 };
 
 struct Struct {

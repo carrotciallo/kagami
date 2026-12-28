@@ -66,7 +66,7 @@ std::vector<PropertySection> sampleProperties() {
                        .decimals = 1,
                        .least = 0,
                        .most = 180,
-                       .axes = false};
+                       .labels = VectorField::Labels::None};
     const Numbers strength{
         .values = {1200.0}, .step = 0.005, .decimals = 0, .least = 0, .relative = true};
     return {{.id = "transform",

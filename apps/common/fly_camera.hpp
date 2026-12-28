@@ -28,6 +28,7 @@ public:
     void reset() { resetRequested_ = true; }
     /// Moves the view by the input since the last call. True if it is another one now.
     bool update(const runtime::Camera& scene, std::uint64_t nowNs);
+    [[nodiscard]] const renderer::CameraDesc& view() const { return view_; }
     /// Replaces the frame's camera and previous camera with the view and that of the last frame.
     void apply(renderer::FrameDesc& frame);
 

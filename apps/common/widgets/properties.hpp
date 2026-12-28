@@ -8,6 +8,7 @@
 #include <kagami/render_2d/ui.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
@@ -26,7 +27,9 @@ struct Numbers {
     double least = std::numeric_limits<double>::lowest();
     double most = std::numeric_limits<double>::max();
     bool relative = false;
-    bool axes = true; ///< More than one are along X, Y, Z and W, and say so.
+    bool adaptive = false;
+    std::string unit; ///< Of a single number; else it belongs into the label.
+    VectorField::Labels labels = VectorField::Labels::Axes; ///< Of more than one.
     friend bool operator==(const Numbers&, const Numbers&) = default;
 };
 struct Option {
@@ -34,7 +37,13 @@ struct Option {
     std::size_t selected = 0;
     friend bool operator==(const Option&, const Option&) = default;
 };
-using PropertyValue = std::variant<bool, Numbers, Option, Color, std::string>;
+/// The name of something else. A click asks the owner to let the user choose another one.
+struct Reference {
+    std::string name;
+    render_2d::UiIcon icon;
+    friend bool operator==(const Reference& a, const Reference& b) { return a.name == b.name; }
+};
+using PropertyValue = std::variant<bool, Numbers, Option, Color, std::string, Reference>;
 
 struct Property {
     std::string id; ///< Unique in the grid, among the sections too.
@@ -42,15 +51,24 @@ struct Property {
     PropertyValue value;
     bool changed = false; ///< Differs from its default, and shows a button that brings it back.
     bool enabled = true;
+    /// It stands for several objects that differ here. Bit i is that of number i, bit 0 that of any
+    /// other value. `value` is that of one of them.
+    std::uint32_t mixed = 0;
 };
 struct PropertySection {
     std::string id;
-    std::string title;
+    std::string title; ///< Empty: no header, always open.
     std::vector<Property> properties;
+    bool removable = false; ///< Shows a button for it.
 };
 struct PropertyEdit {
     std::string id;
-    std::optional<PropertyValue> value; ///< None: back to the default.
+    /// None: a property goes back to its default, and a section goes away. A Reference is the one
+    /// that the user wants to replace.
+    std::optional<PropertyValue> value;
+    std::size_t part = 0; ///< The one of the Numbers that changed.
+    /// The way that a drag took it. None for a number that was typed.
+    std::optional<double> moved;
 };
 
 /// Sections of labelled fields, which follow the properties of whatever is selected.
@@ -66,19 +84,32 @@ public:
     [[nodiscard]] std::optional<PropertyEdit> handle(const render_2d::UiEvent& event);
     /// Ends typing in a number without a change. False if nobody typed.
     bool cancel();
+    /// Gives the focus to a text property and selects its text, after a layout(). False without
+    /// one.
+    bool edit(std::string_view id);
+    /// Scrolls a section to the top, after a layout() with `scale`; that needs another one.
+    void reveal(std::string_view section, float scale);
+    /// Of all sections, in pixels, after a layout().
+    [[nodiscard]] float height() const;
 
 private:
-    /// The node of a toggle or a text field.
     struct Toggle {
         render_2d::UiNodeId node;
+        render_2d::UiNodeId mixed; ///< Says so, as a toggle has only two places.
     };
     struct Text {
         render_2d::UiNodeId node;
     };
-    using Editor = std::variant<Toggle, VectorField, Select, ColorField, Text>;
+    struct Link {
+        render_2d::UiNodeId node;
+        render_2d::UiNodeId icon;
+        render_2d::UiNodeId name;
+    };
+    using Editor = std::variant<Toggle, VectorField, Select, ColorField, Text, Link>;
     struct Line {
         std::string id;
         PropertyValue value; ///< Shown.
+        std::uint32_t mixed = 0;
         render_2d::UiNodeId node;
         render_2d::UiNodeId label;
         render_2d::UiNodeId revert;
@@ -97,9 +128,13 @@ private:
     [[nodiscard]] Editor addEditor(render_2d::UiNodeId parent, const std::string& id,
                                    const PropertyValue& value);
     void removeLine(Line& line);
-    void showValue(Line& line, const PropertyValue& value);
-    /// The value after an event of its editor changed it.
-    [[nodiscard]] std::optional<PropertyValue> edited(Line& line, const render_2d::UiEvent& event);
+    void showValue(Line& line, const PropertyValue& value, std::uint32_t mixed);
+    [[nodiscard]] std::optional<PropertyEdit> handleLine(Line& line,
+                                                         const render_2d::UiEvent& event);
+    /// Closes the section, or opens it.
+    void fold(const Section& section);
+    /// After an event of its editor changed the value.
+    [[nodiscard]] std::optional<PropertyEdit> edited(Line& line, const render_2d::UiEvent& event);
 
     render_2d::UiTree* tree_;
     std::string id_;

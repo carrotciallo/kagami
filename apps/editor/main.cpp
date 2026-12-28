@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // The editor (RFC 0006, docs/ui.md §6.7): panels docked around a cooked scene, which is drawn only
-// when something changes.
+// when something changes. Edits go to its source file.
 //
 //   kagami_editor [--assets DIR] [--scene NAME] [--hdr] [--validation off|core|sync|gpuav]
 //                 [--shaders DIR] [--user-dir DIR]
 //
 // --assets names a kagami_cook output (default: that of assets/diorama, made by the
-// kagami_diorama_assets target) and --scene a scene in it (default "garden"). A new cook changes
-// the models in the open scene. The editor keeps its files in the directories of the platform, or
-// below --user-dir.
+// kagami_diorama_assets target) and --scene a scene in it (default "garden"), whose source file
+// opens. A new cook changes the models in the open scene. The editor keeps its files in the
+// directories of the platform, or below --user-dir.
 #include "arguments.hpp"
-#include "fly_camera.hpp"
-#include "redraw.hpp"
-#include "shell.hpp"
-#include "ui_overlay.hpp"
+#include "cooker.hpp"
+#include "editor.hpp"
 
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/log.hpp>
@@ -29,6 +27,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -43,6 +42,7 @@
 namespace {
 
 using namespace kagami; // NOLINT(google-build-using-namespace): application entry point.
+using editor::Editor;
 
 constexpr auto kIdleWait = std::chrono::milliseconds(4);
 constexpr std::uint64_t kSecond = 1'000'000'000;
@@ -61,31 +61,6 @@ struct Options {
     std::string userDirectory;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     bool hdr = false;
-};
-
-struct Editor {
-    // The device builds its pipelines with the jobs, and its swapchain refers to the window.
-    std::unique_ptr<JobSystem> jobs;
-    std::unique_ptr<platform::Window> window;
-    std::unique_ptr<rhi::Device> device;
-    std::unique_ptr<renderer::Renderer> renderer;
-    runtime::AssetLibrary assets;
-    std::unique_ptr<runtime::SimulationLibrary> library; ///< `world` points to it.
-    runtime::World world;
-    runtime::FrameBuilder builder;
-    rhi::SwapchainHandle swapchain;
-    std::unique_ptr<app::UiOverlay> ui;
-    std::unique_ptr<editor::Shell> shell;
-    app::FlyCamera fly;
-    editor::Redraw redraw;
-    std::filesystem::path panelFile; ///< Empty if there is no place for it.
-    std::string savedPanels;
-    float exposure = 0.0F; ///< Of the last frame, as the shell has it.
-    std::uint64_t lastUpdate = 0;
-    std::uint64_t lastDrawn = 0;
-    std::optional<std::uint64_t> resized; ///< When the scene got its size, while it is coarse.
-    bool pipelinesReady = false;
-    bool focused = true;
 };
 
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
@@ -121,6 +96,19 @@ struct Editor {
     return options;
 }
 
+/// The file that the scene was cooked from.
+[[nodiscard]] Result<editor::SceneFile> openSource(const Options& options, const Guid& scene) {
+    const auto sources = cooker::sourceFiles(options.assets);
+    if (!sources) {
+        return std::unexpected(sources.error());
+    }
+    const auto source = sources->find(scene);
+    if (source == sources->end()) {
+        return makeError(ErrorCode::NotFound, "the source of the scene is not known: cook again");
+    }
+    return editor::SceneFile::open(source->second);
+}
+
 [[nodiscard]] Result<std::unique_ptr<Editor>> openScene(const Options& options) {
     auto jobs = JobSystem::create({});
     if (!jobs) {
@@ -149,10 +137,17 @@ struct Editor {
         return makeError(ErrorCode::NotFound,
                          "no \"" + options.scene + "\" scene in " + options.assets);
     }
-    auto scene = assets->loadScene(**renderer, entry->guid);
-    if (!scene) {
-        return std::unexpected(scene.error());
+    if (const auto loaded =
+            assets->preload(**renderer, entry->guid, std::numeric_limits<double>::infinity());
+        !loaded) {
+        return std::unexpected(loaded.error());
     }
+    auto file = openSource(options, entry->guid);
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+    runtime::Registry scene = file->document().scene();
+    scene.resource<runtime::Level>().scene = entry->guid; // As loadScene() does it.
     auto builder = runtime::FrameBuilder::create(**renderer);
     if (!builder) {
         return std::unexpected(builder.error());
@@ -162,7 +157,7 @@ struct Editor {
         return std::unexpected(opened.error());
     }
     auto library = std::make_unique<runtime::SimulationLibrary>(std::move(*opened));
-    auto world = runtime::World::create(std::move(*scene), nullptr, library.get());
+    auto world = runtime::World::create(std::move(scene), nullptr, library.get());
     if (!world) {
         return std::unexpected(world.error());
     }
@@ -172,8 +167,20 @@ struct Editor {
                                            .renderer = std::move(*renderer),
                                            .assets = std::move(*assets),
                                            .library = std::move(library),
+                                           .file = std::move(*file),
                                            .world = std::move(*world),
                                            .builder = std::move(*builder)});
+}
+
+/// Tells the inspector what fields can name.
+void showAssets(Editor& e) {
+    std::vector<editor::AssetName> assets;
+    for (const runtime::cooked::ManifestEntry& entry : e.assets.manifest().entries) {
+        assets.push_back({.guid = entry.guid,
+                          .type = entry.type,
+                          .name = std::string(runtime::Manifest::nameOf(entry))});
+    }
+    e.shell->setAssets(std::move(assets));
 }
 
 /// The panels as the last run left them; without a file, or with a broken one, where they start.
@@ -245,6 +252,7 @@ void savePanels(Editor& e) {
         e.world.registry(), options.scene, e.ui->fonts(), e.ui->chain(), e.ui->numbers(),
         platform::userLocale().starts_with("zh") ? editor::Language::Chinese
                                                  : editor::Language::English);
+    showAssets(e);
     restorePanels(e, options);
     // KagamiCheckStrip.cmake looks for the first line.
     logInfo("editor: F4 changes between the work view and the full view");
@@ -253,15 +261,14 @@ void savePanels(Editor& e) {
     return {};
 }
 
-/// False when the window asked to close.
-[[nodiscard]] Result<bool> routeEvents(Editor& e) {
+[[nodiscard]] Result<void> routeEvents(Editor& e) {
     std::vector<platform::WindowEvent> events;
     if (auto polled = e.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
     }
     for (const platform::WindowEvent& event : events) {
         if (std::holds_alternative<platform::CloseRequestedEvent>(event.payload)) {
-            return false;
+            editor::quit(e);
         }
         if (const auto* focus = std::get_if<platform::FocusEvent>(&event.payload)) {
             e.focused = focus->focused;
@@ -270,20 +277,7 @@ void savePanels(Editor& e) {
             e.fly.handle(event);
         }
     }
-    return true;
-}
-
-/// Gives the edits of the user to the world.
-void applyEdits(Editor& e) {
-    for (const runtime::Command& command : e.shell->takeCommands()) {
-        if (auto applied = e.world.apply(command); !applied) {
-            logWarn("editor: {}", applied.error().message);
-            e.shell->reload();
-            continue;
-        }
-        e.builder.keepHistory();
-        e.redraw.sceneChanged();
-    }
+    return {};
 }
 
 void hotReload(Editor& e) {
@@ -291,6 +285,7 @@ void hotReload(Editor& e) {
     if (!reloaded) {
         logWarn("hot reload: {}", reloaded.error().message);
     } else if (*reloaded != 0) {
+        showAssets(e);
         e.builder.invalidateHistory();
         e.redraw.sceneChanged();
     }
@@ -303,7 +298,6 @@ void hotReload(Editor& e) {
     constexpr float kLongest = 1.0F / 30.0F;
     const auto seconds =
         static_cast<float>(static_cast<double>(now - std::exchange(e.lastUpdate, now)) * 1e-9);
-    applyEdits(e);
     if (e.shell->layout({window.width, window.height, e.window->contentScale()},
                         std::min(seconds, kLongest))) {
         e.ui->draw(e.shell->tree());
@@ -420,10 +414,14 @@ void hotReload(Editor& e) {
     return {};
 }
 
-/// One turn of the loop; false when the window asked to close.
+/// One turn of the loop; false when the user has quit.
 [[nodiscard]] Result<bool> step(Editor& e) {
-    if (auto open = routeEvents(e); !open || !*open) {
-        return open;
+    if (auto routed = routeEvents(e); !routed) {
+        return std::unexpected(routed.error());
+    }
+    editor::applyActions(e);
+    if (e.quit) {
+        return false;
     }
     const std::uint64_t now = platform::monotonicNanoseconds();
     const platform::Extent window = e.window->framebufferExtent();

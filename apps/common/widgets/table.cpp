@@ -296,6 +296,23 @@ void Table::select(Key key) {
     current_ = anchor_ = reveal_ = key;
 }
 
+bool Table::has(Key key) const {
+    return std::ranges::contains(rows_, key, &Row::key);
+}
+
+void Table::mark(std::span<const Key> keys) {
+    selection_.clear();
+    current_.reset();
+    for (const Key key : keys) {
+        if (has(key)) {
+            selection_.insert(key);
+            current_ = key;
+        }
+    }
+    anchor_ = current_;
+    stale_ = true;
+}
+
 void Table::fold(Key key, bool closed) {
     if (closed) {
         closed_.insert(key);

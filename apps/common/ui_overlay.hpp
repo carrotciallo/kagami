@@ -35,7 +35,7 @@ private:
     explicit UiOverlay(JobSystem& jobs) : atlas_(fonts_, jobs) {}
 
     render_2d::FontLibrary fonts_;
-    std::array<render_2d::FontId, 1> chain_{};
+    std::array<render_2d::FontId, 2> chain_{};
     render_2d::FontId numbers_{};
     render_2d::GlyphAtlas atlas_;
     std::unique_ptr<render_2d::QuadBatcher> batch_;

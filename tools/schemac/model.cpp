@@ -188,6 +188,89 @@ Result<std::uint64_t> readUint64(const std::filesystem::path& file, yyjson_val c
     return yyjson_get_uint(value);
 }
 
+/// What an author can do with a field, apart from "when".
+Result<void> parseHints(Field& field, yyjson_val const* item, const std::filesystem::path& file) {
+    using namespace std::string_view_literals;
+    constexpr std::array kUses{std::pair{"radians"sv, "Radians"sv},
+                               std::pair{"flag"sv, "Flag"sv},
+                               std::pair{"bits"sv, "Bits"sv},
+                               std::pair{"color"sv, "Color"sv},
+                               std::pair{"color709"sv, "ColorRec709"sv},
+                               std::pair{"radiance"sv, "Radiance"sv},
+                               std::pair{"state"sv, "State"sv}};
+    if (const std::string_view use = str(item, "use"); !use.empty()) {
+        for (const auto& [name, value] : kUses) {
+            if (name == use) {
+                field.hints.use = value;
+            }
+        }
+        if (field.hints.use.empty()) {
+            return fail(file, std::format("{}: unknown use \"{}\"", field.name, use));
+        }
+    }
+    for (const auto& [key, limit] :
+         {std::pair{"min", &field.hints.least}, std::pair{"max", &field.hints.most}}) {
+        yyjson_val const* value = yyjson_obj_get(item, key);
+        if (yyjson_equals_str(value, "pi")) {
+            *limit = "std::numbers::pi";
+        } else if (value != nullptr) {
+            const auto parsed = readReal(file, value, field.name + " " + key);
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            *limit = number(*parsed, false);
+        }
+    }
+    field.hints.unit = str(item, "unit");
+    field.hints.asset = str(item, "asset");
+    if (!field.hints.asset.empty() && field.kind != FieldKind::Guid &&
+        field.kind != FieldKind::String64) {
+        return fail(file, field.name + ": only a guid or a string64 names an asset");
+    }
+    return {};
+}
+
+/// The "when" of the fields, which names other fields, also later ones: {"kind": ["Spot"]}.
+Result<void> resolveConditions(Struct& target, yyjson_val const* json,
+                               const std::filesystem::path& file) {
+    yyjson_val const* item = nullptr;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    yyjson_arr_foreach(yyjson_obj_get(json, "fields"), index, max, item) {
+        yyjson_val const* when = yyjson_obj_get(item, "when");
+        if (when == nullptr) {
+            continue;
+        }
+        const std::string where = target.name + "." + std::string(str(item, "name"));
+        yyjson_obj_iter members = yyjson_obj_iter_with(when);
+        yyjson_val* key = yyjson_obj_iter_next(&members);
+        const auto other = std::ranges::find(
+            target.fields, key == nullptr ? "" : yyjson_get_str(key), &Field::name);
+        if (yyjson_obj_size(when) != 1 || other == target.fields.end() ||
+            other->enumType == nullptr) {
+            return fail(file, where + ": when needs one enum field of the struct");
+        }
+        Hints& hints = std::ranges::find(target.fields, str(item, "name"), &Field::name)->hints;
+        hints.whenField = static_cast<std::uint32_t>(other - target.fields.begin());
+        yyjson_val const* name = nullptr;
+        std::size_t at = 0;
+        std::size_t count = 0;
+        yyjson_arr_foreach(yyjson_obj_iter_get_val(key), at, count, name) {
+            const auto& values = other->enumType->values;
+            const auto value = std::ranges::find(
+                values, yyjson_is_str(name) ? yyjson_get_str(name) : "", &EnumValue::name);
+            if (value == values.end() || value->value >= 32U) {
+                return fail(file, where + ": when names an unknown value");
+            }
+            hints.whenValues |= 1U << value->value;
+        }
+        if (hints.whenValues == 0) {
+            return fail(file, where + ": when names no value");
+        }
+    }
+    return {};
+}
+
 class Loader {
 public:
     explicit Loader(std::filesystem::path root) : root_(std::move(root)) {}
@@ -526,8 +609,8 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
     std::size_t index = 0;
     std::size_t max = 0;
     yyjson_arr_foreach(yyjson_obj_get(json, "fields"), index, max, item) {
-        if (auto key =
-                json::unknownKey(item, {"name", "type", "count", "pointee", "doc", "default"})) {
+        if (auto key = json::unknownKey(item, {"name", "type", "count", "pointee", "doc", "default",
+                                               "use", "min", "max", "unit", "asset", "when"})) {
             return fail(file, where + ": field: unknown key '" + *key + "'");
         }
         Field field{.name = std::string(str(item, "name")),
@@ -600,6 +683,9 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
                 return parsed;
             }
         }
+        if (auto parsed = parseHints(field, item, file); !parsed) {
+            return parsed;
+        }
         if (offset % field.alignment != 0) {
             if (auto padded = pad(field.alignment - (offset % field.alignment)); !padded) {
                 return padded;
@@ -613,6 +699,9 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
     }
     if (target.fields.empty()) {
         return fail(file, where + " has no fields");
+    }
+    if (auto resolved = resolveConditions(target, json, file); !resolved) {
+        return resolved;
     }
     // Round the tail to the struct alignment (and the declared stride) with explicit padding, so
     // C++ sizeof, the Slang scalar size and the array stride all agree.
