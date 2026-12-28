@@ -146,6 +146,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_denoise_test.cpp
         renderer/renderer_mirror_light_test.cpp
         renderer/renderer_motion_test.cpp
+        renderer/renderer_taau_test.cpp
         renderer/renderer_orthographic_test.cpp
         renderer/renderer_specular_test.cpp
         renderer/renderer_cache_test.cpp

@@ -273,5 +273,9 @@ void dnComposeMain(uint3 id : SV_DispatchThreadID)
                                 distance > 0.0 ? distance : kSkyDistance, averaged ? 2.0 * kShaftStep : kShaftStep,
                                 shaftOffset(p.frame, id.xy));
     }
-    gStorageTextures[p.radiance][id.xy] = float4(radiance, 1.0);
+    // For TAAU: 0 where `motion` may be that of a mirror's image (dn_temporal).
+    bool image = any(p.frame.jitter != 0.0) &&
+                 showsImage(p.signals.diffuseAlbedo, p.signals.specularAlbedo, id.xy,
+                            gStorageTextures[p.gbuffer.normal][id.xy].w);
+    gStorageTextures[p.radiance][id.xy] = float4(radiance, image ? 0.0 : 1.0);
 }

@@ -30,6 +30,7 @@ static const float kSigma = 0.4; // Native pixels.
 // One frame alone needs a wider reconstruction, or the pixels follow the nearest internal sample.
 static const float kSingleSigma = 0.42; // Internal pixels.
 static const float kPlaneBend = 0.25; // In pixels, how far three samples in a row may be off a line (onePlane).
+static const uint kUncoveredSamples = 7; // Of the 3x3 (uncovered).
 
 float3 toYCoCg(float3 c)
 {
@@ -110,6 +111,29 @@ bool onePlane(FrameConstants* frame, float depths[9], int2 pixel)
     return depths[4] > 0.0 && bend < kPlaneBend * size;
 }
 
+bool isNew(int2 pixel)
+{
+    float length = gStorageTextures[gParams.surfaceHistory][pixel].a;
+    return length > 0.0 && length <= 1.0;
+}
+
+// Whether the previous frame hid what lies around `pixel`: dn_temporal found the surface of most of the 3x3
+// samples nowhere in it. Not that of the middle one alone: at the outline of a still object the jitter shows
+// two surfaces in turn, and a bar two samples wide finds itself in the previous frame only at times.
+bool uncovered(int2 pixel, int2 last)
+{
+    if (!isNew(pixel))
+    {
+        return false; // Nearly everywhere.
+    }
+    uint count = 0;
+    for (int i = 0; i < 9; ++i)
+    {
+        count += isNew(clamp(pixel + int2(i % 3, i / 3) - 1, int2(0), last)) ? 1 : 0;
+    }
+    return count >= kUncoveredSamples;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void taauMain(uint3 id : SV_DispatchThreadID)
@@ -151,7 +175,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         for (int dx = -1; dx <= 1; ++dx)
         {
             int2 p = clamp(nearest + int2(dx, dy), int2(0), last);
-            float3 c = gStorageTextures[gParams.radiance][p].rgb * frame.exposure;
+            float4 radiance = gStorageTextures[gParams.radiance][p];
+            float3 c = radiance.rgb * frame.exposure;
             float weight = w[dx + 1].x * w[dy + 1].y;
             sum += c * weight;
             weights += weight;
@@ -165,9 +190,11 @@ void taauMain(uint3 id : SV_DispatchThreadID)
             highest = max(highest, y);
             float depth = gSampledTextures[gParams.depth].Load(int3(p, 0)).r;
             depths[(dy + 1) * 3 + dx + 1] = depth;
-            if (depth > closest)
+            // What a mirror shows moves its own way: its frame, farther away at one side, would take that motion.
+            float order = radiance.a > 0.0 ? depth + 1.0 : depth;
+            if (depth > 0.0 && order > closest)
             {
-                closest = depth;
+                closest = order;
                 closestPixel = p;
             }
         }
@@ -187,14 +214,14 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     }
     float2 previous = (q + motion) / internalSize * nativeSize;
 
+    int2 middle = clamp(nearest, int2(0), last);
     float historyLength = 0.0;
     float3 history = float3(0.0);
-    if (gParams.historyValid != 0 && all(previous >= 0.0) && all(previous < nativeSize))
+    if (gParams.historyValid != 0 && all(previous >= 0.0) && all(previous < nativeSize) && !uncovered(middle, last))
     {
         historyLength = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
         history = catmullRom(previous, nativeSize) * frame.exposureRatio;
     }
-    int2 middle = clamp(nearest, int2(0), last);
     float moved = 0.0;
     if (historyLength > 0.0)
     {

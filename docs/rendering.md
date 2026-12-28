@@ -2114,6 +2114,10 @@ How the jittered and unjittered matrices are used:
      of the image (§6.2), as `translucent_temporal` does behind refracting surfaces (2026-12-26). FSR,
      motion blur and frame generation read the same motion. When a vendor's upscaler denoises,
      `dn_temporal` does not run and the motion stays that of the mirror.
+   - The dilation prefers samples that do not show a mirror's image (`dn_compose` marks those that do with
+     0 in the alpha of the radiance; 2026-12-28). The side of a turning mirror's frame that is farther away
+     than its glass took the motion of the image: it lost its history, went down to 0.4 of its light and
+     left a trail one to two pixels wide. FSR 3.1 and the vendors' upscalers dilate on their own and still do.
 3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8,
    intersected with the range of the 3×3 samples. Beside a hard edge the variance box alone reaches past
    both sides and kept the overshoot of the Catmull-Rom history as a line of dark dots.
@@ -2139,8 +2143,12 @@ How the jittered and unjittered matrices are used:
      by their shape instead cost a quarter of what `moved` gains, as the raw samples of a moving edge
      (§6.2) hold single bright and dark pixels.
 5. **Resets**: `history_reset` resets the pixel; discrete lighting steps reset the history
-   with the denoiser (§6.1). *M5 status*: no depth-reprojection
-   disocclusion test yet; the variance clip rejects disoccluded history, within gate T.
+   with the denoiser (§6.1). So does a pixel around which `dn_temporal` found at least 7 of the
+   3×3 surfaces nowhere in the previous frame (2026-12-28, `uncovered`), at no cost in memory. The
+   variance clip lets the light of what moved away through where it lies between those of the background's
+   pixels: within 4 frames of a fast object, the error on a striped background was 0.24, now 0.16. Fewer
+   than 7 would restart still outlines and thin bars, which the jitter shows only at times, so a strip
+   narrower than about 3 internal pixels per frame is left to the clip. So is what glass uncovers.
 6. **Stage 6 inputs**: `taau` will also write `motion_native` (native pixels) and `depth_native`
    (the dilated, unjittered nearest depth). *M5 status*: deferred until their first stage-6
    consumer (`dof`, `motion_blur`) lands.

@@ -7,6 +7,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/geometry.slang";
 import "common/restir_di.slang";
 import "common/signals.slang";
@@ -110,6 +111,13 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         t.weight[i] = total > 0.0 ? t.weight[i] / total : 0.0;
     }
     return t;
+}
+
+// Whether `pixel` shows the image in a mirror more than the mirror itself, from its demodulation factors.
+bool showsImage(uint diffuseAlbedo, uint specularAlbedo, uint2 pixel, float roughness)
+{
+    return roughness < kMirrorRoughness && luminance(gStorageTextures[specularAlbedo][pixel].rgb) >
+                                               luminance(gStorageTextures[diffuseAlbedo][pixel].rgb);
 }
 
 // Whether a mirror showed at hit distance `there` what it shows at `hd` now.
