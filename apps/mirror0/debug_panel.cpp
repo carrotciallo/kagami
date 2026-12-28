@@ -35,8 +35,9 @@ std::string mebibytes(std::uint64_t bytes) {
 
 } // namespace
 
-DebugPanel::DebugPanel(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
-    : tree_(fonts, chain, kNodes), root_(Kit(tree_).add({}, {.id = "root"})),
+DebugPanel::DebugPanel(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain,
+                       ui::FontId numbers)
+    : tree_(fonts, chain, kNodes, numbers), root_(Kit(tree_).add({}, {.id = "root"})),
       dock_(tree_, root_, "debug", {{.id = std::string(kPanel), .title = "Mirror-0"}}, floating()),
       content_(addContent()), graph_(tree_, content_,
                                      {.id = "frame-times",

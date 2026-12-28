@@ -235,13 +235,14 @@ void savePanels(Editor& e) {
         e.device->swapchainInfo(e.swapchain).encoding != rhi::DisplayEncoding::Hdr10) {
         logWarn("HDR10 unavailable on this surface; presenting SDR");
     }
-    auto ui = app::UiOverlay::create(*e.jobs, *e.device, options.shaders, KAGAMI_TOOL_FONT);
+    auto ui = app::UiOverlay::create(*e.jobs, *e.device, options.shaders, KAGAMI_TOOL_FONT,
+                                     KAGAMI_NUMBER_FONT);
     if (!ui) {
         return std::unexpected(ui.error());
     }
     e.ui = std::move(*ui);
     e.shell = std::make_unique<editor::Shell>(
-        e.world.registry(), options.scene, e.ui->fonts(), e.ui->chain(),
+        e.world.registry(), options.scene, e.ui->fonts(), e.ui->chain(), e.ui->numbers(),
         platform::userLocale().starts_with("zh") ? editor::Language::Chinese
                                                  : editor::Language::English);
     restorePanels(e, options);
@@ -310,6 +311,9 @@ void hotReload(Editor& e) {
     }
     e.shell->tree().sync(*e.window);
 
+    if (e.shell->takeCameraReset()) {
+        e.fly.reset();
+    }
     const bool moved = e.fly.update(e.world.camera(), now);
     const float exposure = e.shell->exposureOffset();
     if (moved || std::exchange(e.exposure, exposure) != exposure) {

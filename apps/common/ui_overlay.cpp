@@ -3,22 +3,30 @@
 
 #include <kagami/platform/system.hpp>
 
+#include <cstddef>
 #include <utility>
+#include <vector>
 
 namespace kagami::app {
 
 Result<std::unique_ptr<UiOverlay>> UiOverlay::create(JobSystem& jobs, rhi::Device& device,
-                                                     std::string_view shaders, const char* font) {
+                                                     std::string_view shaders, const char* font,
+                                                     const char* numberFont) {
     std::unique_ptr<UiOverlay> out(new UiOverlay(jobs));
-    const auto bytes = platform::readFile(font);
-    if (!bytes) {
-        return std::unexpected(bytes.error());
+    const auto add = [&](const char* file) {
+        return platform::readFile(file).and_then(
+            [&](const std::vector<std::byte>& bytes) { return out->fonts_.addFont(bytes); });
+    };
+    const auto text = add(font);
+    if (!text) {
+        return std::unexpected(text.error());
     }
-    const auto id = out->fonts_.addFont(*bytes);
-    if (!id) {
-        return std::unexpected(id.error());
+    const auto numbers = add(numberFont);
+    if (!numbers) {
+        return std::unexpected(numbers.error());
     }
-    out->chain_ = {*id};
+    out->chain_ = {*text};
+    out->numbers_ = *numbers;
     auto batch = render_2d::QuadBatcher::create(device, shaders, &out->atlas_);
     if (!batch) {
         return std::unexpected(batch.error());

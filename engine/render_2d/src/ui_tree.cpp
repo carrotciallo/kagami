@@ -12,8 +12,11 @@ UiTree::Impl::Impl(const FontLibrary& fontLibrary, std::span<const FontId> chain
                    std::uint32_t capacity)
     : fonts(&fontLibrary), fallback(chain.begin(), chain.end()), nodes(capacity) {}
 
-UiTree::UiTree(const FontLibrary& fonts, std::span<const FontId> fallback, std::uint32_t capacity)
-    : impl_(std::make_unique<Impl>(fonts, fallback, capacity)) {}
+UiTree::UiTree(const FontLibrary& fonts, std::span<const FontId> fallback, std::uint32_t capacity,
+               std::optional<FontId> numbers)
+    : impl_(std::make_unique<Impl>(fonts, fallback, capacity)) {
+    impl_->numbers = numbers;
+}
 
 UiTree::~UiTree() = default;
 UiTree::UiTree(UiTree&&) noexcept = default;
@@ -237,6 +240,10 @@ bool UiTree::setPlots(UiNodeId id, std::vector<UiPlot> plots) {
     }
     node->desc.plots = std::move(plots);
     return true;
+}
+
+std::optional<FontId> UiTree::numberFont() const {
+    return impl_->numbers;
 }
 
 void UiTree::setFallback(std::span<const FontId> fallback) {

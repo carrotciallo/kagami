@@ -337,7 +337,7 @@ The TSF tests act as a text service on the window's thread. On Windows they cove
 positions and compositions; Wine's framework has neither views nor compositions, so there they cover
 inserted text and focus. No test types through an installed input method.
 
-### 5.4 Clipboard and pointer shapes
+### 5.4 Clipboard, dropped files and pointer shapes
 
 `Window::setClipboard()` puts UTF-8 text on the clipboard. `Window::requestPaste()` asks for its text, and a
 `PasteEvent` brings it with LF line ends; nothing comes if the clipboard holds no text. The answer is an event because
@@ -345,8 +345,11 @@ on Wayland another program has to send it.
 - **Wayland**: `wl_data_device` from the core protocol. Copies and pastes go through pipes, which `pollEvents()`
   serves without waiting: a transfer without a byte for 2 s ends, a paste over 16 MiB or not in UTF-8 is dropped.
   The window answers its own paste itself. The text leaves the clipboard when the program ends, unless the desktop
-  keeps it. Drops of files are not taken yet (ED0c).
+  keeps it.
 - **Win32**: `CF_UNICODETEXT`; the event is there at the next `pollEvents()`.
+
+Files dropped on the window come as one `FileDropEvent` with their absolute paths and the point of the drop. Nothing comes for
+other things. Wayland takes `text/uri-list` through the same pipes as a paste, and Win32 takes `WM_DROPFILES`.
 
 `Window::setCursor()` picks a shape of the system's theme, on Wayland through `wp_cursor_shape_v1`. Without that protocol the
 shape stays that of the compositor.
@@ -370,6 +373,8 @@ without a width or height takes that of its text or of its children in flow; `li
 need a size, `grow` or stretching. Children do not shrink below their size, so a long text in a row
 pushes its siblings out. Right-to-left locales align their text to the right, but rows are not
 mirrored.
+A `UiTree` can have a second font for numbers (`numberFont()`), which a node names as its `font`; the tools use a monospaced one,
+so that digits stay in their columns.
 Units are logical pixels times the window's content scale (`ResizeEvent::scale`). Snapping to
 whole pixels happens after scaling, so 1 px borders stay sharp.
 
@@ -418,6 +423,7 @@ the world, such as settings.
   keys, Page Up and Down, Home and End as `Key`, and Enter or Space as `Activate`; Tab passes its rows.
 - **Shortcuts**: `addShortcut()` names a key by its label, with exactly its modifiers; AltGr is none, since it types.
   A focused text field edits and types first, and open menus and dialogs hold shortcuts back.
+- **Text fields with `keys`** report Up, Down, Page Up and Page Down as `Key`, for a list below them that the text filters.
 - **Window**: once a frame `UiTree::sync()` hands the window the text input state (§5.1), copied text, the wish to paste
   and the shape of the pointer: a text cursor over text fields, an arrow over buttons that drag, in the direction in which they do. A paste
   whose field has lost the focus meanwhile is dropped.
@@ -498,6 +504,11 @@ The interface is Chinese when the locale is. Its components come from `apps/comm
   window, or over the scene, where it floats. A colored area shows the place first, and Escape gives up. The gaps between
   panels resize them. *View > Reset the panels* brings the first layout back. The layout is
   kept over a restart in `panels.txt`, in the configuration directory of `dev.kagami.editor` or below `--user-dir`.
+- **Commands**: one table (`apps/editor/shell_commands.cpp`) names every command with its icon and shortcut. The menus, the tool bar
+  and the command palette show it, so a command looks and acts the same everywhere. Ctrl+Shift+P opens the palette: type
+  to filter, choose with the arrow keys, and run with Enter. Ctrl+1 and Ctrl+2 show and hide the outliner and the inspector,
+  and Ctrl+F goes to the filter of the outliner.
+- **Dropped files** get an answer that they cannot be imported yet; ED2 brings the import.
 - **Outliner**: rows by kind, a filter by name.
 - **Inspector**: transform and light of the selection. Drag a number to the side, with Shift for a tenth and Ctrl for ten
   times the speed, or click it to type; Enter takes the number, Escape does not. Edits go to the world as commands

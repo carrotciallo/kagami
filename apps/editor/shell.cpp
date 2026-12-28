@@ -71,13 +71,14 @@ Quat fromDegrees(const Vec3d& degrees) {
 } // namespace
 
 Shell::Shell(const runtime::Registry& scene, std::string_view title, const ui::FontLibrary& fonts,
-             std::span<const ui::FontId> chain, Language language)
+             std::span<const ui::FontId> chain, ui::FontId numbers, Language language)
     : scene_(&scene), language_(language),
       tree_(fonts, chain,
-            (scene.size() * 3U) + 320U + widgets::Gallery::kNodes + widgets::DataGallery::kNodes +
-                widgets::DockGallery::kNodes) {
+            (scene.size() * 3U) + 512U + widgets::Gallery::kNodes + widgets::DataGallery::kNodes +
+                widgets::DockGallery::kNodes,
+            numbers) {
     tree_.setPointerFocusRing(false);
-    tree_.addShortcut(platform::KeyCode::F4, {}, "toggle-full");
+    addShortcuts();
     buildStage();
     buildExposure();
     buildOutliner();
@@ -348,61 +349,14 @@ void Shell::setExposure(float offset) {
     tree_.setText(tree_.find("ev"), std::format("{:+.2f} EV", offset));
 }
 
-void Shell::togglePage(Page page) {
-    page_ = page_ == page ? Page::None : page;
-    moved_ = true;
-}
-
-bool Shell::panelShown(std::string_view panel) const {
-    if (!full_) {
-        return dock_.layout().isOpen(panel);
-    }
-    return panel == "outliner" ? fullOutliner_ : fullInspector_;
-}
-
-void Shell::togglePanel(std::string_view panel) {
-    if (full_) {
-        bool& shown = panel == "outliner" ? fullOutliner_ : fullInspector_;
-        shown = !shown;
-    } else {
-        dock_.setOpen(panel, !panelShown(panel));
-    }
-    moved_ = true;
-}
-
 void Shell::activate(std::string_view id) {
+    if (command(id)) {
+        return;
+    }
     if (id == "view") {
         viewMenu_.openBelow(tree_.find(id));
     } else if (id == "object") {
         objectMenu_.openBelow(tree_.find(id));
-    } else if (id == "full" || id == "toggle-full") {
-        full_ = !full_;
-        moved_ = true;
-    } else if (id == "toggle-outliner") {
-        togglePanel("outliner");
-    } else if (id == "toggle") {
-        togglePanel("inspector");
-    } else if (id == "reset-panels") {
-        dock_.setLayout(defaultLayout());
-        moved_ = true;
-    } else if (id == "toggle-gallery") {
-        togglePage(Page::Components);
-    } else if (id == "toggle-data") {
-        togglePage(Page::Data);
-    } else if (id == "toggle-docking") {
-        togglePage(Page::Docking);
-    } else if (id == "reset") {
-        setExposure(0);
-        tree_.setValue(tree_.find("exposure"), 0.5F);
-    } else if (id == "revert" || id == "revert-all") {
-        std::erase_if(originals_, [&](const Edit& original) {
-            const bool chosen = id == "revert-all" || original.entity == current_.entity;
-            if (chosen) {
-                queue(original);
-            }
-            return chosen;
-        });
-        reload();
     } else if (id.starts_with("row-")) {
         const auto key = id.substr(4);
         const auto packed = app::parseNumber<std::uint64_t>(key);
@@ -428,7 +382,52 @@ bool Shell::overPanel() const {
            !dock_.overCenter();
 }
 
+void Shell::showDropped(const platform::FileDropEvent& drop) {
+    const std::u8string first = drop.paths.front().filename().u8string();
+    std::string name(first.begin(), first.end());
+    if (drop.paths.size() > 1) {
+        name += std::format(" +{}", drop.paths.size() - 1);
+    }
+    toasts_.show(name + say(": files cannot be imported yet", "：还不能导入文件"),
+                 widgets::Toasts::Tone::Warning);
+    dirty_ = true;
+}
+
+void Shell::handle(const ui::UiEvent& action) {
+    if (dock_.handle(action)) {
+        moved_ = true;
+        return;
+    }
+    for (std::size_t i = 0; i < fields_.size(); ++i) {
+        if (fields_[i].handle(action)) {
+            changed(static_cast<Field>(i));
+        }
+    }
+    gallery_->handle(action);
+    data_->handle(action);
+    docking_->handle(action);
+    auto chosen = viewMenu_.handle(action);
+    chosen = chosen ? chosen : objectMenu_.handle(action);
+    chosen = chosen ? chosen : palette_.handle(action);
+    chosen = chosen ? chosen : toolBar_->handle(action);
+    if (chosen) {
+        activate(*chosen);
+    } else if (action.kind == ui::UiEventKind::Activate) {
+        activate(action.id);
+    }
+    if (filter_->handle(action)) {
+        filterRows();
+        tree_.setScroll(tree_.find("rows"), 0);
+    } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "exposure") {
+        setExposure((std::get<float>(action.value) - 0.5F) * 2.0F * kStops);
+    }
+}
+
 bool Shell::route(const platform::WindowEventPayload& event) {
+    if (const auto* drop = std::get_if<platform::FileDropEvent>(&event)) {
+        showDropped(*drop);
+        return true;
+    }
     bool used = tree_.route(event);
     // Buttons and the wheel do not reach the camera through a panel; releases do, for a look that
     // started over the scene.
@@ -441,33 +440,9 @@ bool Shell::route(const platform::WindowEventPayload& event) {
         used = std::ranges::any_of(fields_, [](NumberField& field) { return field.cancel(); });
     }
     dirty_ = dirty_ || used || std::holds_alternative<platform::FocusEvent>(event);
-    for (const auto& action : tree_.takeEvents()) {
+    for (const ui::UiEvent& action : tree_.takeEvents()) {
         dirty_ = true;
-        if (dock_.handle(action)) {
-            moved_ = true;
-            continue;
-        }
-        for (std::size_t i = 0; i < fields_.size(); ++i) {
-            if (fields_[i].handle(action)) {
-                changed(static_cast<Field>(i));
-            }
-        }
-        gallery_->handle(action);
-        data_->handle(action);
-        docking_->handle(action);
-        auto chosen = viewMenu_.handle(action);
-        chosen = chosen ? chosen : objectMenu_.handle(action);
-        if (chosen) {
-            activate(*chosen);
-        } else if (action.kind == ui::UiEventKind::Activate) {
-            activate(action.id);
-        }
-        if (filter_->handle(action)) {
-            filterRows();
-            tree_.setScroll(tree_.find("rows"), 0);
-        } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "exposure") {
-            setExposure((std::get<float>(action.value) - 0.5F) * 2.0F * kStops);
-        }
+        handle(action);
     }
     return used;
 }
@@ -487,9 +462,14 @@ bool Shell::layout(platform::ResizeEvent viewport, float seconds) {
     dock_.setDocked(!full_);
     dirty_ = dock_.update(dockArea()) || dirty_;
     const bool moving = tree_.advance(seconds);
+    if (dirty_ || moved_) {
+        showCommands();
+    }
     if (std::exchange(moved_, false)) {
-        dirty_ = false;
         place();
+        // It was in no place before, so it could not take the focus.
+        dirty_ = std::exchange(findNext_, false) && tree_.focus(tree_.find("filter")) &&
+                 tree_.selectAll(tree_.find("filter"));
         return true;
     }
     if (std::exchange(dirty_, false)) {

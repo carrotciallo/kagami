@@ -77,6 +77,16 @@
             "text": "fonts/OFL.txt"
         },
         {
+            "title": "Noto Sans Mono",
+            "paths": ["fonts/NotoSansMono-Regular.ttf"],
+            "author": "The Noto Project Authors",
+            "source": "https://github.com/notofonts/notofonts.github.io (6970362)",
+            "license": "OFL-1.1",
+            "copyright": "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)",
+            "text": "fonts/OFL.txt",
+            "changes": "Subset with fontTools pyftsubset --layout-features='*' to Latin-1, common punctuation, arrows and signs of comparison"
+        },
+        {
             "title": "Noto Sans SC",
             "paths": ["fonts/NotoSansSC-Regular.otf"],
             "author": "Adobe",

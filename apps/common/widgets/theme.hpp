@@ -33,6 +33,7 @@ inline constexpr std::uint32_t kDanger = 0xE5736DFFU;
 inline constexpr std::uint32_t kOnDanger = 0x240B09FFU;
 inline constexpr std::uint32_t kGood = 0x86C566FFU;
 inline constexpr float kFont = 12.0F;
+inline constexpr float kNumberFont = 11.0F; ///< Its font is wider than that of the text.
 inline constexpr float kTitleFont = 14.0F;
 inline constexpr float kRow = 24.0F;
 inline constexpr float kMenuRow = 26.0F;

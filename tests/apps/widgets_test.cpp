@@ -9,7 +9,7 @@ namespace kagami::test {
 namespace {
 
 struct Fixture : GalleryFixture {
-    Fixture() : GalleryFixture(editorFont().fonts, editorFont().chain) {}
+    Fixture() : GalleryFixture(editorFont().fonts, editorFont().chain, editorFont().numbers) {}
 };
 
 } // namespace
@@ -151,6 +151,61 @@ TEST_CASE("widgets: a dialog answers once, with the first button for Escape") {
     f.frame();
     CHECK(f.node("toast-1-text").text == "Answered: gallery-keep");
     CHECK_FALSE(f.tree.find("toast-2").isValid());
+}
+
+TEST_CASE("widgets: a tool bar tells its commands") {
+    Fixture f;
+    CHECK(f.node("gallery-bar-outliner").paint.fill == w::theme::kSelected);
+    f.click("gallery-bar-revert"); // Disabled.
+    f.click("gallery-bar-camera");
+    CHECK(f.node("toast-0-text").text == "Command: camera");
+    f.over("gallery-normal");
+    f.frame(0.0F);
+    f.over("gallery-bar-camera");
+    f.frame(0.0F);
+    f.frame(0.6F);
+    CHECK(f.node("hint-key").text == "Ctrl+Alt+Shift+F4");
+}
+
+TEST_CASE("widgets: a palette finds commands by their words and takes the keys") {
+    Fixture f;
+    const auto fill = [&](std::string_view id) { return f.node(id).paint.fill; };
+    f.click("gallery-open-palette");
+    REQUIRE(f.shown("gallery-palette"));
+    CHECK(f.tree.focused() == f.tree.find("gallery-palette-input"));
+    CHECK(fill("gallery-palette-outliner") == w::theme::kSelected);
+    const auto place = f.rect("gallery-palette");
+    CHECK(place.x == 160.0F);
+    CHECK(place.width == 480.0F);
+    f.press(p::KeyCode::Up); // Past the disabled one at the end.
+    CHECK(fill("gallery-palette-outliner") == 0U);
+    CHECK(fill("gallery-palette-camera") == w::theme::kSelected);
+    f.press(p::KeyCode::Down);
+    CHECK(fill("gallery-palette-outliner") == w::theme::kSelected);
+    f.type("查 INSP");
+    CHECK_FALSE(f.shown("gallery-palette-outliner"));
+    CHECK(f.shown("gallery-palette-inspector"));
+    f.press(p::KeyCode::Enter);
+    f.frame();
+    CHECK_FALSE(f.shown("gallery-palette"));
+    CHECK(f.node("toast-0-text").text == "Command: inspector");
+
+    f.click("gallery-open-palette");
+    CHECK(f.node("gallery-palette-input").text.empty());
+    CHECK(f.shown("gallery-palette-outliner"));
+    f.type("view"); // Not in its title.
+    CHECK(f.shown("gallery-palette-camera"));
+    f.type("s");
+    CHECK(f.shown("gallery-palette-nothing"));
+    f.press(p::KeyCode::Enter); // Nothing to choose.
+    CHECK(f.shown("gallery-palette"));
+    f.press(p::KeyCode::Escape);
+    f.frame();
+    CHECK_FALSE(f.shown("gallery-palette"));
+    CHECK_FALSE(f.tree.find("toast-1").isValid());
+    f.click("gallery-open-palette");
+    f.click("gallery-palette-camera");
+    CHECK(f.node("toast-1-text").text == "Command: camera");
 }
 
 TEST_CASE("widgets: toasts let the pointer through and go by themselves") {

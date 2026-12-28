@@ -55,6 +55,10 @@ constexpr std::array kSpotParts{line(6, 2.5F, 10, 2.5F),     line(6, 2.5F, 3.5F,
 constexpr std::array kRectParts{frame(2, 3, 12, 6.5F, 1), line(8, 12, 8, 14), line(4.5F, 12, 4, 14),
                                 line(11.5F, 12, 12, 14)};
 constexpr std::array kEntityParts{frame(3.5F, 3.5F, 9, 9, 4.5F)};
+constexpr std::array kCameraParts{frame(1.5F, 4.5F, 9, 7, 1.5F), line(10.5F, 7, 14, 5),
+                                  line(14, 5, 14, 11), line(14, 11, 10.5F, 9)};
+constexpr std::array kPanelLeftParts{frame(2, 3, 12, 10, 1.5F), line(6, 3.5F, 6, 12.5F)};
+constexpr std::array kPanelRightParts{frame(2, 3, 12, 10, 1.5F), line(10, 3.5F, 10, 12.5F)};
 } // namespace
 
 const UiIcon kSearch = kSearchParts;
@@ -72,5 +76,8 @@ const UiIcon kSun = kSunParts;
 const UiIcon kSpot = kSpotParts;
 const UiIcon kRect = kRectParts;
 const UiIcon kEntity = kEntityParts;
+const UiIcon kCamera = kCameraParts;
+const UiIcon kPanelLeft = kPanelLeftParts;
+const UiIcon kPanelRight = kPanelRightParts;
 
 } // namespace kagami::widgets::icons

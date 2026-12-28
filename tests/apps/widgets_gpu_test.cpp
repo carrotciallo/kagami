@@ -33,6 +33,10 @@ TEST_CASE("widgets: the gallery looks as its goldens") {
         page.over("gallery-lose");
         page.button(true);
     });
+    pictures.check<GalleryFixture>("palette", 2, [](GalleryFixture& page) {
+        page.click("gallery-open-palette");
+        page.press(platform::KeyCode::Down);
+    });
     pictures.check<GalleryFixture>("focus", 1, [](GalleryFixture& page) {
         page.click("gallery-hint");
         page.type("Lantern 灯笼");

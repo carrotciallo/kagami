@@ -18,6 +18,7 @@ struct MenuItem {
     std::string key;        ///< The shortcut to show; UiTree::addShortcut() makes it work.
     bool separated = false; ///< By a line from the item above.
     std::string within;     ///< Id of an earlier item, whose menu holds this one.
+    std::string also;       ///< More words that find it in a Palette.
 };
 
 /// A menu of a button, or of the right button of the pointer.

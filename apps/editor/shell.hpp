@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "commands.hpp"
 #include "dock.hpp"
 #include "fields.hpp"
 #include "floating.hpp"
@@ -22,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kagami::editor {
@@ -40,7 +42,7 @@ public:
     /// `title` names the scene.
     Shell(const runtime::Registry& scene, std::string_view title,
           const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain,
-          Language language = Language::English);
+          render_2d::FontId numbers, Language language = Language::English);
     bool route(const platform::WindowEventPayload& event);
     /// `seconds` have passed since the last call. True when the cached draw list needs repainting.
     bool layout(platform::ResizeEvent viewport, float seconds = 0.0F);
@@ -49,6 +51,8 @@ public:
     /// Shows the values of the scene again, after it refused a command.
     void reload();
     [[nodiscard]] float exposureOffset() const { return offset_; }
+    /// Whether the user has asked for the view of the scene camera since the last call.
+    [[nodiscard]] bool takeCameraReset() { return std::exchange(cameraReset_, false); }
     /// The pixels of the window that the panels leave to the scene, after layout(). Floating panels
     /// cover some of them. Empty when there is no room.
     [[nodiscard]] renderer::TargetRect sceneRect() const;
@@ -103,8 +107,12 @@ private:
     void buildOutliner();
     void buildInspector();
     void buildExposure();
-    [[nodiscard]] std::vector<widgets::MenuItem> viewItems() const;
-    [[nodiscard]] std::vector<widgets::MenuItem> objectItems() const;
+    /// Where a command shows, besides its key.
+    enum class Place : std::uint8_t { ViewMenu, ObjectMenu, ToolBar, Palette };
+    [[nodiscard]] std::vector<widgets::MenuItem> commands(Place place) const;
+    void addShortcuts();
+    /// Marks the commands that are on, and dims those that would do nothing.
+    void showCommands();
     void addRow(render_2d::UiNodeId parent, runtime::Entity entity);
     render_2d::UiNodeId addSection(render_2d::UiNodeId parent, const std::string& id,
                                    std::string title);
@@ -125,7 +133,12 @@ private:
     /// In the view that shows now; each has its own panels.
     [[nodiscard]] bool panelShown(std::string_view panel) const;
     void togglePanel(std::string_view panel);
+    void handle(const render_2d::UiEvent& action);
+    /// A command, or another button of the panels.
     void activate(std::string_view id);
+    [[nodiscard]] bool command(std::string_view id);
+    void revert(bool all);
+    void showDropped(const platform::FileDropEvent& drop);
     /// Below the bar in the work view, all of the window in the full view.
     [[nodiscard]] render_2d::UiRect dockArea() const;
     void place();
@@ -145,8 +158,12 @@ private:
     /// The place of the scene, below the pages that cover it.
     render_2d::UiNodeId view_ = Kit(tree_).add(stage_, {.id = "scene", .style = {.grow = 1}});
     widgets::Toasts toasts_{tree_};
-    widgets::Menu viewMenu_{tree_, "view-menu", viewItems()};
-    widgets::Menu objectMenu_{tree_, "object-menu", objectItems()};
+    widgets::Menu viewMenu_{tree_, "view-menu", commands(Place::ViewMenu)};
+    widgets::Menu objectMenu_{tree_, "object-menu", commands(Place::ObjectMenu)};
+    widgets::Palette palette_{tree_, "palette", commands(Place::Palette),
+                              say("Find a command", "查找命令"),
+                              say("No such command", "没有匹配的命令")};
+    std::unique_ptr<widgets::ToolBar> toolBar_;
     std::unique_ptr<widgets::SearchField> filter_;
     std::unique_ptr<widgets::Gallery> gallery_;
     std::unique_ptr<widgets::DataGallery> data_;
@@ -159,6 +176,8 @@ private:
     Edit current_;
     platform::ResizeEvent viewport_{};
     float offset_ = 0;
+    bool cameraReset_ = false;
+    bool findNext_ = false;     ///< The filter takes the focus once it is in its place.
     bool fullOutliner_ = false; ///< Shown in the full view.
     bool fullInspector_ = true;
     Page page_ = Page::None;

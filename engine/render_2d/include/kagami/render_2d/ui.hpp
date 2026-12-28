@@ -129,7 +129,8 @@ struct UiNodeDesc {
     UiDrag drag = UiDrag::None; ///< Of a button.
     bool area = false;          ///< Of a button: a press and its drag report UiEventKind::Point.
     /// Of a list or scroll node: it has the focus in place of the buttons and toggles in it, and
-    /// reports UiEventKind::Key.
+    /// reports UiEventKind::Key. Of a text field: it reports the keys that do not edit one line,
+    /// Up, Down, PageUp and PageDown, for a list that follows the text.
     bool keys = false;
     bool contextMenu = false; ///< The right button reports UiEventKind::ContextMenu.
     bool enabled = true;      ///< Otherwise it is dim, with all it holds, and takes no input.
@@ -202,8 +203,10 @@ struct UiListRow {
 
 class UiTree {
 public:
-    /// The font library outlives the tree. The font chain is copied.
-    UiTree(const FontLibrary& fonts, std::span<const FontId> fallback, std::uint32_t capacity);
+    /// The font library outlives the tree. The font chain is copied. `numbers` is a font with
+    /// digits of one width for the nodes that ask for numberFont().
+    UiTree(const FontLibrary& fonts, std::span<const FontId> fallback, std::uint32_t capacity,
+           std::optional<FontId> numbers = {});
     ~UiTree();
     UiTree(const UiTree&) = delete;
     UiTree& operator=(const UiTree&) = delete;
@@ -228,6 +231,7 @@ public:
     bool setPlots(UiNodeId id, std::vector<UiPlot> plots);
     /// Puts the children of a node into this order. False unless `children` are exactly those.
     bool setOrder(UiNodeId id, std::span<const UiNodeId> children);
+    [[nodiscard]] std::optional<FontId> numberFont() const;
     /// Lays every text out again with another font chain, which is copied.
     void setFallback(std::span<const FontId> fallback);
     bool setValue(UiNodeId id, float value);

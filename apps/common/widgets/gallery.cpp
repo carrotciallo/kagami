@@ -15,6 +15,23 @@ using ui::UiAlign;
 using ui::UiDirection;
 using ui::UiNodeId;
 
+namespace {
+std::vector<MenuItem> sampleCommands() {
+    return {{.id = "outliner",
+             .title = "Outliner 大纲",
+             .icon = icons::kPanelLeft,
+             .key = keyText(platform::KeyCode::Digit1, {.control = true})},
+            {.id = "inspector", .title = "Inspector 检查器", .icon = icons::kPanelRight},
+            {.id = "camera",
+             .title = "Scene camera",
+             .icon = icons::kCamera,
+             .key = keyText(platform::KeyCode::F4, {.control = true, .shift = true, .alt = true}),
+             .separated = true,
+             .also = "view"},
+            {.id = "revert", .title = "Revert (disabled)", .icon = icons::kRevert}};
+}
+} // namespace
+
 Gallery::Gallery(ui::UiTree& tree, UiNodeId parent, Hints& hints, Toasts& toasts)
     : tree_(&tree), toasts_(&toasts),
       page_(Kit(tree).add(parent, {.kind = ui::UiKind::Scroll,
@@ -39,7 +56,12 @@ Gallery::Gallery(ui::UiTree& tree, UiNodeId parent, Hints& hints, Toasts& toasts
               "The scene has 3 changes that are not in a file yet. 关闭后这些修改会丢失。",
               {{.id = "gallery-keep", .title = "Cancel"},
                {.id = "gallery-lose", .title = "Discard", .look = ButtonLook::Danger},
-               {.id = "gallery-save", .title = "Save", .look = ButtonLook::Primary}}) {
+               {.id = "gallery-save", .title = "Save", .look = ButtonLook::Primary}}),
+      palette_(tree, "gallery-palette", sampleCommands(), "Find a command 查找命令",
+               "No such command") {
+    palette_.setChecked("outliner", true);
+    palette_.setChecked("inspector", false);
+    palette_.setEnabled("revert", false);
     menu_.setEnabled("gallery-paste", false);
     menu_.setChecked("gallery-snap", true);
     addButtons(hints);
@@ -75,6 +97,9 @@ void Gallery::addButtons(Hints& hints) {
     const auto search = kit.iconButton(small, "gallery-find", icons::kSearch);
     hints.add(search, "Find (disabled)");
     tree_->setEnabled(search, false);
+    tools_ = std::make_unique<ToolBar>(*tree_, small, "gallery-bar", hints, sampleCommands());
+    tools_->setChecked("outliner", true);
+    tools_->setEnabled("revert", false);
 }
 
 void Gallery::addChoices() {
@@ -141,6 +166,7 @@ void Gallery::addFloating() {
     const auto row = addRow("gallery-floating", "Floating");
     kit.button(row, "gallery-open-menu", "Menu", ButtonLook::Normal, icons::kOpen);
     kit.button(row, "gallery-open-dialog", "Dialog");
+    kit.button(row, "gallery-open-palette", "Commands");
     kit.button(row, "gallery-toast-good", "Saved");
     kit.button(row, "gallery-toast-bad", "Failed");
     const auto lists = addRow("gallery-lists", "Scroll bar");
@@ -172,6 +198,11 @@ void Gallery::handle(const ui::UiEvent& event) {
     if (const auto item = menu_.handle(event)) {
         toasts_->show(std::format("Chosen: {}", *item), Toasts::Tone::Info);
     }
+    auto command = palette_.handle(event);
+    command = command ? command : tools_->handle(event);
+    if (command) {
+        toasts_->show(std::format("Command: {}", *command), Toasts::Tone::Info);
+    }
     if (const auto answer = dialog_.handle(event)) {
         toasts_->show(std::format("Answered: {}", *answer), Toasts::Tone::Info);
     }
@@ -185,6 +216,9 @@ void Gallery::handle(const ui::UiEvent& event) {
         menu_.openBelow(tree_->find(event.id));
     } else if (event.id == "gallery-open-dialog") {
         dialog_.open();
+    } else if (event.id == "gallery-open-palette") {
+        constexpr float kWidth = 800.0F; // Of the page in the pictures.
+        palette_.open(kWidth);
     } else if (event.id == "gallery-toast-good") {
         toasts_->show("Saved garden.scene.json 已保存", Toasts::Tone::Good);
     } else if (event.id == "gallery-toast-bad") {

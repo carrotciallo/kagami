@@ -68,6 +68,17 @@ UiNodeId Kit::text(UiNodeId parent, std::string id, std::string text, std::uint3
                         .maxLines = 1});
 }
 
+UiNodeId Kit::number(UiNodeId parent, std::string id, std::string text, std::uint32_t color,
+                     float width) {
+    return add(parent, {.kind = UiKind::Text,
+                        .id = std::move(id),
+                        .width = width,
+                        .text = std::move(text),
+                        .textStyle = {color, theme::kNumberFont},
+                        .font = tree_->numberFont(),
+                        .maxLines = 1});
+}
+
 UiNodeId Kit::icon(UiNodeId parent, std::string id, ui::UiIcon icon, std::uint32_t color) {
     return add(parent, {.id = std::move(id),
                         .width = ui::kUiIconGrid,

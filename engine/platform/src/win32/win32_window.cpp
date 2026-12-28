@@ -17,6 +17,8 @@
 #include <kagami/platform/system.hpp>
 
 #include <windowsx.h>
+// After the header that defines the types it uses.
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -139,6 +141,7 @@ public:
             return makeError(ErrorCode::Platform, "CreateWindowExW failed");
         }
         ImmAssociateContextEx(window->hwnd_, nullptr, 0);
+        DragAcceptFiles(window->hwnd_, TRUE);
         ShowWindow(window->hwnd_, SW_SHOW);
         window->updateClientSize();
         window->updateDisplayColor();
@@ -308,8 +311,31 @@ private:
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
 
+    void takeFiles(HDROP drop) {
+        constexpr UINT kCount = 0xFFFFFFFFU;
+        FileDropEvent event;
+        const UINT count = DragQueryFileW(drop, kCount, nullptr, 0);
+        for (UINT i = 0; i < count; ++i) {
+            std::wstring path(DragQueryFileW(drop, i, nullptr, 0), L'\0');
+            DragQueryFileW(drop, i, path.data(), static_cast<UINT>(path.size() + 1));
+            event.paths.emplace_back(std::move(path));
+        }
+        POINT at{};
+        DragQueryPoint(drop, &at);
+        DragFinish(drop);
+        event.x = at.x;
+        event.y = at.y;
+        if (!event.paths.empty()) {
+            push(std::move(event));
+        }
+    }
+
     std::optional<LRESULT> handle(UINT message, WPARAM wParam, LPARAM lParam) {
         switch (message) {
+        case WM_DROPFILES:
+            // WM_DROPFILES carries its handle in wParam.
+            takeFiles(reinterpret_cast<HDROP>(wParam));
+            return 0;
         case WM_CLOSE:
             push(CloseRequestedEvent{});
             return 0;

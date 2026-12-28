@@ -4,7 +4,7 @@
 if(NOT KAGAMI_SHIPPING)
     # The components of the editor and of the debug panels (RFC 0006 §5.1). No game links them.
     add_library(kagami_widgets STATIC common/widgets/choice.cpp common/widgets/color.cpp
-        common/widgets/dock.cpp common/widgets/dock_drag.cpp common/widgets/dock_layout.cpp
+        common/widgets/commands.cpp common/widgets/dock.cpp common/widgets/dock_drag.cpp common/widgets/dock_layout.cpp
         common/widgets/dock_text.cpp common/widgets/fields.cpp common/widgets/floating.cpp
         common/widgets/gallery.cpp common/widgets/gallery_data.cpp common/widgets/gallery_dock.cpp
         common/widgets/graph.cpp common/widgets/icons.cpp
@@ -29,7 +29,8 @@ if(KAGAMI_DEBUG_OVERLAY)
     target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp common/ui_overlay.cpp)
     target_link_libraries(kagami_mirror0 PRIVATE kagami_widgets)
     target_compile_definitions(kagami_mirror0 PRIVATE
-        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
+        KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
 endif()
 kagami_configure_target(kagami_mirror0)
 add_dependencies(kagami_mirror0 kagami_shaders)
@@ -91,14 +92,15 @@ add_dependencies(kagami_diorama kagami_shaders)
 
 # The editor (RFC 0006). Games never ship it.
 if(NOT KAGAMI_SHIPPING)
-    add_executable(kagami_editor editor/main.cpp editor/shell.cpp editor/shell_panels.cpp
-        common/fly_camera.cpp common/ui_overlay.cpp)
+    add_executable(kagami_editor editor/main.cpp editor/shell.cpp
+        editor/shell_commands.cpp editor/shell_panels.cpp common/fly_camera.cpp common/ui_overlay.cpp)
     target_include_directories(kagami_editor PRIVATE common)
     target_link_libraries(kagami_editor PRIVATE kagami_widgets kagami::runtime)
     target_compile_definitions(kagami_editor PRIVATE
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
         KAGAMI_EDITOR_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
-        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
+        KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
     kagami_configure_target(kagami_editor)
     add_dependencies(kagami_editor kagami_shaders)
     if(TARGET kagami_diorama_assets)

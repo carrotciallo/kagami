@@ -21,5 +21,8 @@ extern const UiIcon kSun;
 extern const UiIcon kSpot;
 extern const UiIcon kRect;
 extern const UiIcon kEntity;
+extern const UiIcon kCamera;
+extern const UiIcon kPanelLeft;
+extern const UiIcon kPanelRight;
 
 } // namespace kagami::widgets::icons
