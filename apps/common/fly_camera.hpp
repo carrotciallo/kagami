@@ -10,9 +10,9 @@
 #include <optional>
 #include <utility>
 
-namespace kagami::mirror0 {
+namespace kagami::app {
 
-/// Viewer-only free-fly camera for the windowed demo. It overrides the rendered view without
+/// Free-fly camera of a window. It overrides the rendered view without
 /// touching the scene camera, so the state hash, journal and MCP perception stay unaffected.
 /// It re-syncs to the scene camera whenever that changes (e.g. `view_set_camera`).
 ///
@@ -24,8 +24,10 @@ public:
     enum class Held : std::uint8_t { Forward, Back, Left, Right, Down, Up, Fast, Look, Count };
 
     void handle(const platform::WindowEvent& event);
-    /// Replaces the frame's camera and previous camera with the viewer view.
-    void apply(const runtime::Camera& scene, renderer::FrameDesc& frame, std::uint64_t nowNs);
+    /// Moves the view by the input since the last call. True if it is another one now.
+    bool update(const runtime::Camera& scene, std::uint64_t nowNs);
+    /// Replaces the frame's camera and previous camera with the view and that of the last frame.
+    void apply(renderer::FrameDesc& frame);
 
 private:
     void resetTo(const runtime::Camera& scene);
@@ -44,4 +46,4 @@ private:
     std::uint64_t lastNs_ = 0;
 };
 
-} // namespace kagami::mirror0
+} // namespace kagami::app

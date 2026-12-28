@@ -14,7 +14,7 @@ cmake_minimum_required(VERSION 3.30)
 if(NOT KAGAMI_FORBIDDEN)
     set(KAGAMI_FORBIDDEN debug_panel)
 endif()
-# What both log as they start (apps/mirror0/debug_panel.cpp, apps/editor/overlay.cpp).
+# What both log as they start (apps/mirror0/debug_panel.cpp, apps/editor/main.cpp).
 set(_name_debug_panel "the debug panel")
 set(_regex_debug_panel "F3 shows the debug panel")
 set(_name_editor "the editor")

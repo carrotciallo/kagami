@@ -485,25 +485,31 @@ application does so yet; the tests do.
 - **`sim_step`** applies pending UI input before each tick and refreshes the bindings afterwards, since
   its host runs no input clock. The first failure of a UI script or binding comes back as `ui_error`.
 
-### 6.7 Editor trial (Phase 12, ED0a)
+### 6.7 Editor (Phase 12, ED0c)
 
-Run `kagami_mirror0 --editor-trial` in a non-shipping build. The trial in `apps/editor/` shares the
-window, input events and linear-light overlay path with Mirror-0. It pauses simulation and replaces
-the F3 panel. Offscreen rendering, MCP and sequence playback are unavailable during the trial.
+Run `kagami_editor [--assets DIR] [--scene NAME]`; without arguments it opens the `garden` scene of
+the diorama, which the target `kagami_diorama_assets` cooks. The program lives in `apps/editor/` and
+is not built for shipping. Its world is paused and never ticks, and a new cook changes the models in the open scene.
 The interface is Chinese when the locale is. Its components come from `apps/common/widgets/` (RFC 0006 §5.1), and
 *View > Component gallery*, *View > Data components* and *View > Docking* show them all.
 
 - **Work view and full view**: F4 changes between docked panels and floating ones over the whole scene.
 - **Docking**: in the work view a panel moves by its tab: into another group, beside a group or the scene, to an edge of the
   window, or over the scene, where it floats. A colored area shows the place first, and Escape gives up. The gaps between
-  panels resize them. *View > Reset the panels* brings the first layout back. The layout is not kept over a restart yet
-  (ED0c); `DockLayout::save()` and `parse()` turn it into text and back.
+  panels resize them. *View > Reset the panels* brings the first layout back. The layout is
+  kept over a restart in `panels.txt`, in the configuration directory of `dev.kagami.editor` or below `--user-dir`.
 - **Outliner**: rows by kind, a filter by name.
 - **Inspector**: transform and light of the selection. Drag a number to the side, with Shift for a tenth and Ctrl for ten
   times the speed, or click it to type; Enter takes the number, Escape does not. Edits go to the world as commands
   and are lost at exit; the *Object* menu reverts them. `FrameBuilder::keepHistory()` marks them as
   motion, so the image stays clean during a drag.
-- **Exposure** affects only the preview camera.
+- **Scene**: it fills the center of the dock ([§2.5](#25-viewport-and-held-image)). Hold the right mouse button over it to look around, with
+  W/A/S/D/Q/E to move and Shift to move faster; R returns to the scene camera.
+- **Exposure**, by its slider or the wheel over the scene, belongs to the view and does not change the scene.
+- **Drawing on demand** (`apps/editor/redraw.hpp`, RFC 0006 §3.8): after a change the scene renders 128 more frames and its
+  image is held. While it is held, a change of the panels draws only them, and without a change no frame is submitted. The panels show
+  while the pipelines of the scene build. The scene is coarse while its size changes. Without the focus the window draws at most 15
+  frames a second.
 
 To check IME, compose Chinese in the filter, check the preedit and candidate position, then commit and clear it. For
 the HDR check, add `--hdr`, confirm HDR10 output and compare UI white with paper white. See
@@ -520,7 +526,7 @@ In a window of Mirror-0, F3 shows frame times, GPU passes, memory and the reside
 - **Input**: presses, the wheel and typed text over the panel do not reach the viewer; releases always do, so nothing stays held.
 - The CMake option `KAGAMI_DEBUG_OVERLAY` defaults to ON unless `CMAKE_BUILD_TYPE` is `Release`. With it OFF, the panel is not
   compiled.
-- `app::UiOverlay` (`apps/common/`) draws the panel and the editor trial over the frame.
+- `app::UiOverlay` (`apps/common/`) draws the panel, and the panels of the editor, over the frame.
 
 ## 8. Gates
 
