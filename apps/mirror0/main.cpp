@@ -397,7 +397,7 @@ void showTools(Viewer& v, renderer::FrameTarget& target, renderer::FrameDesc& fr
     // A loading screen does not build the old level, whose assets are gone.
     Result<renderer::FrameDesc> frame;
     if (const std::optional<float> progress = v.levels.progress()) {
-        target.scene3d = false;
+        target.scene = renderer::SceneMode::None;
         target.overlay = v.loading->build(*progress, info.extent);
     } else {
 #ifdef KAGAMI_EDITOR_TRIAL

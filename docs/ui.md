@@ -53,7 +53,8 @@ struct FrameTarget {
     ...
     std::optional<OverlayRecorder> overlay;   // null: no UI, the composite is skipped
     float paperWhiteNits = 203.0F;
-    bool scene3d = true;                      // false: menu-only frame (§2.3)
+    std::optional<TargetRect> viewport;       // the part that the scene fills; null: all (§2.5)
+    SceneMode scene = SceneMode::Render;      // None: menu-only frame (§2.3)
 };
 ```
 
@@ -95,7 +96,7 @@ within 1.3 % for black and white text (G-text). Only coverage changes; colors st
 
 ### 2.3 Menu-only frames
 
-With `scene3d = false`, the renderer declares no stage 2–6 passes, and `encodeMain` composites the
+With `SceneMode::None`, the renderer declares no stage 2–6 passes, and `encodeMain` composites the
 UI over black. Only the encode pipeline has to be built, so a loading screen can show while the 3D
 pipelines still compile. Title and loading screens use this. Pure-2D gameplay (engine v2) follows the
 same path, which keeps Invariant 3 open. The renderer treats the first 3D frame after menu-only
@@ -107,6 +108,19 @@ temporal history is reprojected.
 UI never enters `HUDless` (Invariant 2). For a swapchain with generated frames, `encodeMain` writes
 `HUDless` alone, and `composeMain` puts the UI over the generated and the rendered frame in `present()`
 ([rendering.md](./rendering.md) §7.10).
+
+### 2.5 Viewport and held image
+
+A tool shows the scene in a part of its window (RFC 0006 §3.4). The scene renders at the size of `FrameTarget::viewport`, with its
+aspect ratio, and `encodeMain` puts it there. The overlay covers the whole target, and around the viewport it is on black.
+`pickPixel` and all readbacks but `Display` count in the viewport.
+
+`SceneMode::RenderAndHold` writes `HUDless` into a texture that stays, 8 bytes per pixel of the viewport. `SceneMode::ShowHeld`
+composites the overlay over that image without any 3D pass, so a panel changes while the scene stands still. This is no reset: the
+next 3D frame goes on from the histories, the exposure and the jitter that are there. A frame that reallocates the targets of another
+size drops the image. The caller decides when the scene has to be rendered again; the renderer does not look for changes.
+
+Neither works on a swapchain with generated frames, which need the whole image of each frame.
 
 ## 3. Quad Batcher (`render_2d`)
 

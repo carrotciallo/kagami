@@ -81,10 +81,14 @@ TEST_CASE("the copies of a Flurry throw shadows and move while the simulation ru
 
     // How many pixels moved in a frame, after a frame of the same view.
     look({.position = {0.0, 2.5, 3.0}});
-    const auto moved = [&] {
+    const auto moved = [&](bool edited) {
         renderer::FrameReadback view;
         for (int i = 0; i < 2; ++i) {
             world.tick();
+            if (edited) {
+                look({.position = {0.0, 2.5, 3.0}});
+                builder.keepHistory();
+            }
             unwrap(f.device->beginFrame(), "beginFrame");
             unwrap(f.renderer->renderFrame(
                        value(builder.build(world, assets, *f.renderer), "build"),
@@ -98,7 +102,8 @@ TEST_CASE("the copies of a Flurry throw shadows and move while the simulation ru
         }
         return count;
     };
-    CHECK(moved() > 200);
+    CHECK(moved(false) > 200);
+    CHECK(moved(true) > 200); // As while an editor drags something else.
     unwrap(f.device->waitIdle(), "waitIdle");
 }
 
