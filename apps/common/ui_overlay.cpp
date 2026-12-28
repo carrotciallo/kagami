@@ -25,7 +25,7 @@ Result<std::unique_ptr<UiOverlay>> UiOverlay::create(JobSystem& jobs, rhi::Devic
     if (!numbers) {
         return std::unexpected(numbers.error());
     }
-    out->chain_ = {*text};
+    out->chain_ = {*text, *numbers}; // The second has signs like ³ that the first lacks.
     out->numbers_ = *numbers;
     auto batch = render_2d::QuadBatcher::create(device, shaders, &out->atlas_);
     if (!batch) {

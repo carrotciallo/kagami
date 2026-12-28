@@ -16,7 +16,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 26;        // 26: Flurry; 25: FogVolume
+constexpr std::uint32_t kSessionVersion = 27;        // 27: EditScene; 26: Flurry
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -67,6 +67,45 @@ void read(BinaryReader& in, SavedEntity& saved) {
     saved.key = in.u32();
     read(in, saved.transform);
     read(in, saved.state);
+}
+
+/// A value of the type that `types` has at `id`, by its generated serializer.
+void writeValue(BinaryWriter& out, std::span<const reflect::TypeOps> types, std::uint32_t id,
+                const std::vector<std::byte>& value) {
+    out.u32(id);
+    out.u8(value.empty() ? 0U : 1U);
+    if (!value.empty()) {
+        types[id].write(out, value.data());
+    }
+}
+void readValue(BinaryReader& in, std::span<const reflect::TypeOps> types, std::uint32_t& id,
+               std::vector<std::byte>& value) {
+    id = in.u32();
+    const std::uint8_t present = in.u8();
+    if (id >= types.size() || present > 1U) {
+        in.fail();
+        return;
+    }
+    if (present == 1U) {
+        // Schema structs are trivially copyable and need at most the alignment of operator new.
+        value.resize(types[id].info->size);
+        types[id].construct(value.data());
+        types[id].read(in, value.data());
+    }
+}
+void write(BinaryWriter& out, const ComponentEdit& edit) {
+    write(out, edit.entity);
+    writeValue(out, kComponents, edit.component, edit.value);
+}
+void read(BinaryReader& in, ComponentEdit& edit) {
+    read(in, edit.entity);
+    readValue(in, kComponents, edit.component, edit.value);
+}
+void write(BinaryWriter& out, const ResourceEdit& edit) {
+    writeValue(out, kResources, edit.resource, edit.value);
+}
+void read(BinaryReader& in, ResourceEdit& edit) {
+    readValue(in, kResources, edit.resource, edit.value);
 }
 
 /// A `u32` count, then the elements.
@@ -316,6 +355,12 @@ template <>
 struct CommandCodec<RestoreState> {
     static void visit(const auto& ar, auto& c) {
         ar.each(c.state.level, c.state.entities, c.state.removed);
+    }
+};
+template <>
+struct CommandCodec<EditScene> {
+    static void visit(const auto& ar, auto& c) {
+        ar.each(c.created, c.components, c.resources, c.removed);
     }
 };
 

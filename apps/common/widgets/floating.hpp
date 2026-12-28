@@ -48,11 +48,13 @@ public:
         std::string title;
         ButtonLook look = ButtonLook::Normal;
     };
-    /// The first button gives up, as Escape does. The last one has the focus at first.
+    /// The first button gives up, as Escape does. The last one has the focus at first, unless it
+    /// loses work; then the first one has it.
     Dialog(render_2d::UiTree& tree, std::string id, std::string title, std::string text,
            std::vector<Button> buttons);
 
     void open();
+    [[nodiscard]] bool isOpen() const { return open_; }
     /// The id of the button that answered.
     [[nodiscard]] std::optional<std::string> handle(const render_2d::UiEvent& event);
 

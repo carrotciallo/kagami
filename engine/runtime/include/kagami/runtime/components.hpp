@@ -1791,9 +1791,9 @@ inline constexpr std::array<reflect::FieldInfo, 1> kNameFields{{
 inline constexpr reflect::TypeInfo kNameInfo{.name = "Name", .size = 64, .alignment = 1, .fields = kNameFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kTransformFields{{
-    {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0, .hints = {.unit = "m"}},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
-    {.name = "scale", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0},
+    {.name = "scale", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0, .hints = {.least = 0.001}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kTransformInfo{.name = "Transform", .size = 56, .alignment = 8, .fields = kTransformFields};
@@ -1806,7 +1806,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPreviousTransformFields{{
 inline constexpr reflect::TypeInfo kPreviousTransformInfo{.name = "PreviousTransform", .size = 64, .alignment = 8, .fields = kPreviousTransformFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kModelFields{{
-    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "Model"}},
     {.name = "camera", .kind = reflect::FieldKind::Enum, .offset = 16, .size = 4, .count = 0, .enumInfo = &kCameraVisibilityEnum},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
 }};
@@ -1814,74 +1814,74 @@ inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 24, .alig
 
 inline constexpr std::array<reflect::FieldInfo, 13> kLightFields{{
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kLightKindEnum},
-    {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
-    {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
-    {.name = "innerCone", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "outerCone", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
-    {.name = "size", .kind = reflect::FieldKind::Float2, .offset = 28, .size = 8, .count = 0},
-    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
-    {.name = "angularRadius", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "camera", .kind = reflect::FieldKind::Enum, .offset = 44, .size = 4, .count = 0, .enumInfo = &kCameraVisibilityEnum},
-    {.name = "ies", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0},
-    {.name = "gobo", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
-    {.name = "response", .kind = reflect::FieldKind::Enum, .offset = 80, .size = 4, .count = 0, .enumInfo = &kLightResponseEnum},
+    {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.0}},
+    {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Color}},
+    {.name = "innerCone", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = std::numbers::pi, .whenField = 0, .whenValues = 2}},
+    {.name = "outerCone", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = std::numbers::pi, .whenField = 0, .whenValues = 2}},
+    {.name = "size", .kind = reflect::FieldKind::Float2, .offset = 28, .size = 8, .count = 0, .hints = {.least = 0.001, .unit = "m", .whenField = 0, .whenValues = 4}},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "m", .whenField = 0, .whenValues = 2}},
+    {.name = "angularRadius", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = 1.57, .whenField = 0, .whenValues = 9}},
+    {.name = "camera", .kind = reflect::FieldKind::Enum, .offset = 44, .size = 4, .count = 0, .enumInfo = &kCameraVisibilityEnum, .hints = {.whenField = 0, .whenValues = 4}},
+    {.name = "ies", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0, .hints = {.asset = "LightProfile", .whenField = 0, .whenValues = 2}},
+    {.name = "gobo", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0, .hints = {.asset = "Texture", .whenField = 0, .whenValues = 2}},
+    {.name = "response", .kind = reflect::FieldKind::Enum, .offset = 80, .size = 4, .count = 0, .enumInfo = &kLightResponseEnum, .hints = {.whenField = 0, .whenValues = 11}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 84, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 88, .alignment = 8, .fields = kLightFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
-    {.name = "axis", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
-    {.name = "radiansPerSecond", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "axis", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0, .hints = {.least = -1.0, .most = 1.0}},
+    {.name = "radiansPerSecond", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .unit = "/s"}},
 }};
 inline constexpr reflect::TypeInfo kSpinInfo{.name = "Spin", .size = 16, .alignment = 4, .fields = kSpinFields};
 
 inline constexpr std::array<reflect::FieldInfo, 23> kRigidBodyFields{{
     {.name = "motion", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kMotionTypeEnum},
     {.name = "shape", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kShapeKindEnum},
-    {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
-    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
-    {.name = "friction", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
-    {.name = "restitution", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
-    {.name = "offset", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0},
+    {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0, .hints = {.least = 0.001, .most = 10000.0, .unit = "m", .whenField = 1, .whenValues = 1}},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0, .hints = {.least = 0.001, .most = 10000.0, .unit = "m", .whenField = 1, .whenValues = 6}},
+    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0, .hints = {.least = 0.001, .most = 10000.0, .unit = "m", .whenField = 1, .whenValues = 4}},
+    {.name = "friction", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0}},
+    {.name = "restitution", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0, .hints = {.least = 0.01, .most = 1e+05, .unit = "kg/m³", .whenField = 0, .whenValues = 4}},
+    {.name = "offset", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0, .hints = {.least = -10000.0, .most = 10000.0, .unit = "m"}},
     {.name = "offsetRotation", .kind = reflect::FieldKind::Quat, .offset = 52, .size = 16, .count = 0},
-    {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
-    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 14.0}},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 14.0}},
     {.name = "role", .kind = reflect::FieldKind::Enum, .offset = 76, .size = 4, .count = 0, .enumInfo = &kBodyRoleEnum},
-    {.name = "sweep", .kind = reflect::FieldKind::Enum, .offset = 80, .size = 4, .count = 0, .enumInfo = &kSweepModeEnum},
-    {.name = "linearDamping", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
-    {.name = "angularDamping", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
-    {.name = "gravityFactor", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
-    {.name = "lockedAxes", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
+    {.name = "sweep", .kind = reflect::FieldKind::Enum, .offset = 80, .size = 4, .count = 0, .enumInfo = &kSweepModeEnum, .hints = {.whenField = 0, .whenValues = 4}},
+    {.name = "linearDamping", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "1/s", .whenField = 0, .whenValues = 4}},
+    {.name = "angularDamping", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "1/s", .whenField = 0, .whenValues = 4}},
+    {.name = "gravityFactor", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0, .hints = {.least = -1000.0, .most = 1000.0, .whenField = 0, .whenValues = 4}},
+    {.name = "lockedAxes", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 5.0, .whenField = 0, .whenValues = 4}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 100, .size = 4, .count = 0},
-    {.name = "material", .kind = reflect::FieldKind::Guid, .offset = 104, .size = 16, .count = 0},
-    {.name = "collider", .kind = reflect::FieldKind::Guid, .offset = 120, .size = 16, .count = 0},
-    {.name = "shapeScale", .kind = reflect::FieldKind::Float3, .offset = 136, .size = 12, .count = 0},
-    {.name = "reportContacts", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
+    {.name = "material", .kind = reflect::FieldKind::Guid, .offset = 104, .size = 16, .count = 0, .hints = {.asset = "PhysicsMaterial"}},
+    {.name = "collider", .kind = reflect::FieldKind::Guid, .offset = 120, .size = 16, .count = 0, .hints = {.asset = "Collider"}},
+    {.name = "shapeScale", .kind = reflect::FieldKind::Float3, .offset = 136, .size = 12, .count = 0, .hints = {.least = 0.001, .most = 1000.0, .whenField = 1, .whenValues = 8}},
+    {.name = "reportContacts", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
 }};
 inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 152, .alignment = 8, .fields = kRigidBodyFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kCharacterFields{{
-    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
-    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
-    {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
-    {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
-    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
-    {.name = "reportContacts", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0, .hints = {.least = 0.001, .most = 10000.0, .unit = "m"}},
+    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.001, .most = 10000.0, .unit = "m"}},
+    {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.01, .most = 1.57}},
+    {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 14.0}},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 14.0}},
+    {.name = "reportContacts", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
 }};
 inline constexpr reflect::TypeInfo kCharacterInfo{.name = "Character", .size = 24, .alignment = 4, .fields = kCharacterFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kCharacterInputFields{{
-    {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
-    {.name = "jumpSpeed", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0, .hints = {.least = -1000.0, .most = 1000.0, .unit = "m/s"}},
+    {.name = "jumpSpeed", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "m/s"}},
     {.name = "facing", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
-    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 10000.0, .unit = "m"}},
 }};
 inline constexpr reflect::TypeInfo kCharacterInputInfo{.name = "CharacterInput", .size = 32, .alignment = 4, .fields = kCharacterInputFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kScriptFields{{
-    {.name = "name", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
+    {.name = "name", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0, .hints = {.asset = "Script"}},
 }};
 inline constexpr reflect::TypeInfo kScriptInfo{.name = "Script", .size = 64, .alignment = 1, .fields = kScriptFields};
 
@@ -1891,120 +1891,120 @@ inline constexpr std::array<reflect::FieldInfo, 1> kScriptStateFields{{
 inline constexpr reflect::TypeInfo kScriptStateInfo{.name = "ScriptState", .size = 64, .alignment = 8, .fields = kScriptStateFields};
 
 inline constexpr std::array<reflect::FieldInfo, 13> kParticleEmitterFields{{
-    {.name = "rate", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
-    {.name = "lifetime", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
-    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
-    {.name = "coneAngle", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
-    {.name = "acceleration", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
-    {.name = "sizeStart", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
-    {.name = "sizeEnd", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "colorStart", .kind = reflect::FieldKind::Float3, .offset = 36, .size = 12, .count = 0},
-    {.name = "colorEnd", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
-    {.name = "opacityStart", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
-    {.name = "opacityEnd", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
-    {.name = "emission", .kind = reflect::FieldKind::Float3, .offset = 68, .size = 12, .count = 0},
-    {.name = "texture", .kind = reflect::FieldKind::Guid, .offset = 80, .size = 16, .count = 0},
+    {.name = "rate", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 4096.0, .unit = "1/s"}},
+    {.name = "lifetime", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.001, .most = 4096.0, .unit = "s"}},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "m/s"}},
+    {.name = "coneAngle", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = std::numbers::pi}},
+    {.name = "acceleration", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0, .hints = {.unit = "m/s²"}},
+    {.name = "sizeStart", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0, .hints = {.least = 0.001, .unit = "m"}},
+    {.name = "sizeEnd", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.001, .unit = "m"}},
+    {.name = "colorStart", .kind = reflect::FieldKind::Float3, .offset = 36, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Color}},
+    {.name = "colorEnd", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Color}},
+    {.name = "opacityStart", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "opacityEnd", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "emission", .kind = reflect::FieldKind::Float3, .offset = 68, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Radiance, .least = 0.0, .unit = "nits"}},
+    {.name = "texture", .kind = reflect::FieldKind::Guid, .offset = 80, .size = 16, .count = 0, .hints = {.asset = "Texture"}},
 }};
 inline constexpr reflect::TypeInfo kParticleEmitterInfo{.name = "ParticleEmitter", .size = 96, .alignment = 8, .fields = kParticleEmitterFields};
 
 inline constexpr std::array<reflect::FieldInfo, 9> kFlurryFields{{
-    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
-    {.name = "count", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
-    {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 20, .size = 12, .count = 0},
-    {.name = "sway", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "swayPeriod", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
-    {.name = "spin", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "scaleMin", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
-    {.name = "scaleMax", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "Model"}},
+    {.name = "count", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1024.0}},
+    {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 20, .size = 12, .count = 0, .hints = {.unit = "m/s"}},
+    {.name = "sway", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "m"}},
+    {.name = "swayPeriod", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0, .hints = {.least = 0.01, .unit = "s"}},
+    {.name = "spin", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .unit = "/s"}},
+    {.name = "scaleMin", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0, .hints = {.least = 0.001}},
+    {.name = "scaleMax", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0, .hints = {.least = 0.001}},
     {.name = "seed", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kFlurryInfo{.name = "Flurry", .size = 56, .alignment = 8, .fields = kFlurryFields};
 
 inline constexpr std::array<reflect::FieldInfo, 8> kDecalFields{{
-    {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
-    {.name = "opacity", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
-    {.name = "roughness", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
-    {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "angleFade", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::ColorRec709}},
+    {.name = "opacity", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "roughness", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "angleFade", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = 1.57}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
-    {.name = "texture", .kind = reflect::FieldKind::Guid, .offset = 32, .size = 16, .count = 0},
-    {.name = "normalTexture", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0},
+    {.name = "texture", .kind = reflect::FieldKind::Guid, .offset = 32, .size = 16, .count = 0, .hints = {.asset = "Texture"}},
+    {.name = "normalTexture", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0, .hints = {.asset = "Texture"}},
 }};
 inline constexpr reflect::TypeInfo kDecalInfo{.name = "Decal", .size = 64, .alignment = 8, .fields = kDecalFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kMirrorFields{{
-    {.name = "center", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
-    {.name = "halfU", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
-    {.name = "halfV", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0},
+    {.name = "center", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0, .hints = {.unit = "m"}},
+    {.name = "halfU", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0, .hints = {.unit = "m"}},
+    {.name = "halfV", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0, .hints = {.unit = "m"}},
 }};
 inline constexpr reflect::TypeInfo kMirrorInfo{.name = "Mirror", .size = 36, .alignment = 4, .fields = kMirrorFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kFogVolumeFields{{
     {.name = "shape", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kFogVolumeShapeEnum},
-    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
-    {.name = "heightFalloff", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
-    {.name = "albedo", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
-    {.name = "g", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "1/m"}},
+    {.name = "heightFalloff", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "1/m"}},
+    {.name = "albedo", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Color}},
+    {.name = "g", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0, .hints = {.least = -0.99, .most = 0.99}},
 }};
 inline constexpr reflect::TypeInfo kFogVolumeInfo{.name = "FogVolume", .size = 28, .alignment = 4, .fields = kFogVolumeFields};
 
 inline constexpr std::array<reflect::FieldInfo, 18> kJointFields{{
     {.name = "a", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
     {.name = "b", .kind = reflect::FieldKind::Entity, .offset = 8, .size = 8, .count = 0},
-    {.name = "anchorA", .kind = reflect::FieldKind::Double3, .offset = 16, .size = 24, .count = 0},
-    {.name = "anchorB", .kind = reflect::FieldKind::Double3, .offset = 40, .size = 24, .count = 0},
-    {.name = "axisA", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
-    {.name = "normalA", .kind = reflect::FieldKind::Float3, .offset = 76, .size = 12, .count = 0},
-    {.name = "axisB", .kind = reflect::FieldKind::Float3, .offset = 88, .size = 12, .count = 0},
-    {.name = "normalB", .kind = reflect::FieldKind::Float3, .offset = 100, .size = 12, .count = 0},
+    {.name = "anchorA", .kind = reflect::FieldKind::Double3, .offset = 16, .size = 24, .count = 0, .hints = {.least = -10000.0, .most = 10000.0, .unit = "m"}},
+    {.name = "anchorB", .kind = reflect::FieldKind::Double3, .offset = 40, .size = 24, .count = 0, .hints = {.unit = "m"}},
+    {.name = "axisA", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0, .hints = {.whenField = 8, .whenValues = 6}},
+    {.name = "normalA", .kind = reflect::FieldKind::Float3, .offset = 76, .size = 12, .count = 0, .hints = {.whenField = 8, .whenValues = 6}},
+    {.name = "axisB", .kind = reflect::FieldKind::Float3, .offset = 88, .size = 12, .count = 0, .hints = {.whenField = 8, .whenValues = 6}},
+    {.name = "normalB", .kind = reflect::FieldKind::Float3, .offset = 100, .size = 12, .count = 0, .hints = {.whenField = 8, .whenValues = 6}},
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 112, .size = 4, .count = 0, .enumInfo = &kJointKindEnum},
-    {.name = "limitMin", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
-    {.name = "limitMax", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0},
-    {.name = "motor", .kind = reflect::FieldKind::Enum, .offset = 124, .size = 4, .count = 0, .enumInfo = &kJointMotorEnum},
-    {.name = "motorTarget", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0},
-    {.name = "motorLimit", .kind = reflect::FieldKind::Float, .offset = 132, .size = 4, .count = 0},
-    {.name = "frequency", .kind = reflect::FieldKind::Float, .offset = 136, .size = 4, .count = 0},
-    {.name = "damping", .kind = reflect::FieldKind::Float, .offset = 140, .size = 4, .count = 0},
-    {.name = "collideConnected", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
+    {.name = "limitMin", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0, .hints = {.whenField = 8, .whenValues = 14}},
+    {.name = "limitMax", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0, .hints = {.whenField = 8, .whenValues = 14}},
+    {.name = "motor", .kind = reflect::FieldKind::Enum, .offset = 124, .size = 4, .count = 0, .enumInfo = &kJointMotorEnum, .hints = {.whenField = 8, .whenValues = 6}},
+    {.name = "motorTarget", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0, .hints = {.whenField = 11, .whenValues = 6}},
+    {.name = "motorLimit", .kind = reflect::FieldKind::Float, .offset = 132, .size = 4, .count = 0, .hints = {.least = 0.0, .whenField = 11, .whenValues = 6}},
+    {.name = "frequency", .kind = reflect::FieldKind::Float, .offset = 136, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "Hz"}},
+    {.name = "damping", .kind = reflect::FieldKind::Float, .offset = 140, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0}},
+    {.name = "collideConnected", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 148, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kJointInfo{.name = "Joint", .size = 152, .alignment = 8, .fields = kJointFields};
 
 inline constexpr std::array<reflect::FieldInfo, 7> kAnimatorFields{{
     {.name = "clip", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
-    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 64, .size = 8, .count = 0},
-    {.name = "previousTime", .kind = reflect::FieldKind::Double, .offset = 72, .size = 8, .count = 0},
-    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0},
+    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 64, .size = 8, .count = 0, .hints = {.least = -1e+09, .most = 1e+09, .unit = "s"}},
+    {.name = "previousTime", .kind = reflect::FieldKind::Double, .offset = 72, .size = 8, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0, .hints = {.least = -100.0, .most = 100.0}},
     {.name = "playback", .kind = reflect::FieldKind::Enum, .offset = 84, .size = 4, .count = 0, .enumInfo = &kPlaybackEnum},
-    {.name = "rootMotion", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
+    {.name = "rootMotion", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 92, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kAnimatorInfo{.name = "Animator", .size = 96, .alignment = 8, .fields = kAnimatorFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kAnimationGraphFields{{
-    {.name = "graph", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "graph", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "MotionGraph"}},
     {.name = "parameters", .kind = reflect::FieldKind::Float, .offset = 16, .size = 32, .count = 8},
-    {.name = "rootMotion", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "layers", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
-    {.name = "states", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 16, .count = 4},
-    {.name = "phases", .kind = reflect::FieldKind::Double, .offset = 72, .size = 32, .count = 4},
-    {.name = "previousPhases", .kind = reflect::FieldKind::Double, .offset = 104, .size = 32, .count = 4},
-    {.name = "places", .kind = reflect::FieldKind::Float, .offset = 136, .size = 16, .count = 4},
-    {.name = "previousPlaces", .kind = reflect::FieldKind::Float, .offset = 152, .size = 16, .count = 4},
-    {.name = "weights", .kind = reflect::FieldKind::Float, .offset = 168, .size = 16, .count = 4},
-    {.name = "previousWeights", .kind = reflect::FieldKind::Float, .offset = 184, .size = 16, .count = 4},
-    {.name = "fades", .kind = reflect::FieldKind::Float, .offset = 200, .size = 16, .count = 4},
+    {.name = "rootMotion", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
+    {.name = "layers", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "states", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 16, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "phases", .kind = reflect::FieldKind::Double, .offset = 72, .size = 32, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "previousPhases", .kind = reflect::FieldKind::Double, .offset = 104, .size = 32, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "places", .kind = reflect::FieldKind::Float, .offset = 136, .size = 16, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "previousPlaces", .kind = reflect::FieldKind::Float, .offset = 152, .size = 16, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "weights", .kind = reflect::FieldKind::Float, .offset = 168, .size = 16, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "previousWeights", .kind = reflect::FieldKind::Float, .offset = 184, .size = 16, .count = 4, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "fades", .kind = reflect::FieldKind::Float, .offset = 200, .size = 16, .count = 4, .hints = {.use = reflect::FieldUse::State}},
 }};
 inline constexpr reflect::TypeInfo kAnimationGraphInfo{.name = "AnimationGraph", .size = 216, .alignment = 8, .fields = kAnimationGraphFields};
 
 inline constexpr std::array<reflect::FieldInfo, 10> kAudioSourceFields{{
-    {.name = "sound", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
-    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0},
-    {.name = "gain", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
-    {.name = "pitch", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
-    {.name = "minDistance", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "sound", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "Sound|SoundCue"}},
+    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0, .hints = {.least = 0.0, .most = 1e+09, .unit = "s"}},
+    {.name = "gain", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 16.0}},
+    {.name = "pitch", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0, .hints = {.least = 0.25, .most = 4.0}},
+    {.name = "minDistance", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.01, .most = 10000.0, .unit = "m"}},
+    {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
+    {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
     {.name = "playback", .kind = reflect::FieldKind::Enum, .offset = 44, .size = 4, .count = 0, .enumInfo = &kPlaybackEnum},
     {.name = "bus", .kind = reflect::FieldKind::Enum, .offset = 48, .size = 4, .count = 0, .enumInfo = &kAudioBusEnum},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
@@ -2012,118 +2012,118 @@ inline constexpr std::array<reflect::FieldInfo, 10> kAudioSourceFields{{
 inline constexpr reflect::TypeInfo kAudioSourceInfo{.name = "AudioSource", .size = 56, .alignment = 8, .fields = kAudioSourceFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kPersistentFields{{
-    {.name = "key", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "key", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0, .hints = {.least = 1.0}},
 }};
 inline constexpr reflect::TypeInfo kPersistentInfo{.name = "Persistent", .size = 4, .alignment = 4, .fields = kPersistentFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kIkTargetFields{{
     {.name = "model", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
     {.name = "chain", .kind = reflect::FieldKind::String64, .offset = 8, .size = 64, .count = 0},
-    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 72, .size = 4, .count = 0},
+    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 72, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
 }};
 inline constexpr reflect::TypeInfo kIkTargetInfo{.name = "IkTarget", .size = 76, .alignment = 4, .fields = kIkTargetFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kFootIkFields{{
-    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
-    {.name = "reach", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
+    {.name = "reach", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.01, .most = 10.0, .unit = "m"}},
 }};
 inline constexpr reflect::TypeInfo kFootIkInfo{.name = "FootIk", .size = 8, .alignment = 4, .fields = kFootIkFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kVirtualCameraFields{{
     {.name = "priority", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
-    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
-    {.name = "blendSeconds", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
-    {.name = "verticalFov", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
-    {.name = "ev100", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
-    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "fNumber", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
-    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
-    {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 40, .size = 8, .count = 0},
-    {.name = "orthographicHeight", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
+    {.name = "blendSeconds", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 60.0, .unit = "s"}},
+    {.name = "verticalFov", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.02, .most = 3.1}},
+    {.name = "ev100", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0, .hints = {.least = -30.0, .most = 30.0}},
+    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0, .hints = {.least = 0.001, .unit = "m"}},
+    {.name = "fNumber", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0, .hints = {.least = 0.0}},
+    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0, .hints = {.least = 0.01, .unit = "m"}},
+    {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = 6.283}},
+    {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 16.0}},
+    {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 40, .size = 8, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = -1.57, .most = 1.57}},
+    {.name = "orthographicHeight", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "m"}},
 }};
 inline constexpr reflect::TypeInfo kVirtualCameraInfo{.name = "VirtualCamera", .size = 52, .alignment = 4, .fields = kVirtualCameraFields};
 
 inline constexpr std::array<reflect::FieldInfo, 18> kCameraRigFields{{
     {.name = "target", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 8, .size = 4, .count = 0, .enumInfo = &kCameraRigKindEnum},
-    {.name = "offset", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
-    {.name = "lookOffset", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0},
-    {.name = "yaw", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
-    {.name = "pitch", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "distance", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
-    {.name = "boundsMin", .kind = reflect::FieldKind::Double3, .offset = 48, .size = 24, .count = 0},
-    {.name = "boundsMax", .kind = reflect::FieldKind::Double3, .offset = 72, .size = 24, .count = 0},
-    {.name = "positionHalfLife", .kind = reflect::FieldKind::Float, .offset = 96, .size = 4, .count = 0},
-    {.name = "rotationHalfLife", .kind = reflect::FieldKind::Float, .offset = 100, .size = 4, .count = 0},
-    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 104, .size = 4, .count = 0},
-    {.name = "collisionHalfLife", .kind = reflect::FieldKind::Float, .offset = 108, .size = 4, .count = 0},
-    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 112, .size = 4, .count = 0},
-    {.name = "share", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
-    {.name = "eye", .kind = reflect::FieldKind::Double3, .offset = 120, .size = 24, .count = 0},
-    {.name = "settled", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
-    {.name = "teleports", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
+    {.name = "offset", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0, .hints = {.unit = "m", .whenField = 1, .whenValues = 1}},
+    {.name = "lookOffset", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0, .hints = {.unit = "m"}},
+    {.name = "yaw", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .whenField = 1, .whenValues = 6}},
+    {.name = "pitch", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = -1.5, .most = 1.5, .whenField = 1, .whenValues = 6}},
+    {.name = "distance", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1e+06, .unit = "m", .whenField = 1, .whenValues = 6}},
+    {.name = "boundsMin", .kind = reflect::FieldKind::Double3, .offset = 48, .size = 24, .count = 0, .hints = {.unit = "m", .whenField = 1, .whenValues = 4}},
+    {.name = "boundsMax", .kind = reflect::FieldKind::Double3, .offset = 72, .size = 24, .count = 0, .hints = {.unit = "m", .whenField = 1, .whenValues = 4}},
+    {.name = "positionHalfLife", .kind = reflect::FieldKind::Float, .offset = 96, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 60.0, .unit = "s"}},
+    {.name = "rotationHalfLife", .kind = reflect::FieldKind::Float, .offset = 100, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 60.0, .unit = "s"}},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 104, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 10.0, .unit = "m"}},
+    {.name = "collisionHalfLife", .kind = reflect::FieldKind::Float, .offset = 108, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 60.0, .unit = "s"}},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 112, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 14.0}},
+    {.name = "share", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "eye", .kind = reflect::FieldKind::Double3, .offset = 120, .size = 24, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "settled", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "teleports", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::State}},
 }};
 inline constexpr reflect::TypeInfo kCameraRigInfo{.name = "CameraRig", .size = 152, .alignment = 8, .fields = kCameraRigFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kNavBlockerFields{{
-    {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
-    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0, .hints = {.least = 0.001, .most = 10000.0, .unit = "m"}},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
 }};
 inline constexpr reflect::TypeInfo kNavBlockerInfo{.name = "NavBlocker", .size = 16, .alignment = 4, .fields = kNavBlockerFields};
 
 inline constexpr std::array<reflect::FieldInfo, 9> kNavAgentFields{{
-    {.name = "goal", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
-    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
-    {.name = "stopDistance", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "status", .kind = reflect::FieldKind::Enum, .offset = 36, .size = 4, .count = 0, .enumInfo = &kNavStatusEnum},
-    {.name = "corner", .kind = reflect::FieldKind::Double3, .offset = 40, .size = 24, .count = 0},
-    {.name = "planned", .kind = reflect::FieldKind::Double3, .offset = 64, .size = 24, .count = 0},
-    {.name = "last", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
-    {.name = "replan", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0},
+    {.name = "goal", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0, .hints = {.unit = "m"}},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "m/s"}},
+    {.name = "stopDistance", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 10000.0, .unit = "m"}},
+    {.name = "status", .kind = reflect::FieldKind::Enum, .offset = 36, .size = 4, .count = 0, .enumInfo = &kNavStatusEnum, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "corner", .kind = reflect::FieldKind::Double3, .offset = 40, .size = 24, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "planned", .kind = reflect::FieldKind::Double3, .offset = 64, .size = 24, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "last", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "replan", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::State}},
 }};
 inline constexpr reflect::TypeInfo kNavAgentInfo{.name = "NavAgent", .size = 96, .alignment = 8, .fields = kNavAgentFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kSequenceFields{{
-    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
-    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0},
-    {.name = "reached", .kind = reflect::FieldKind::Double, .offset = 24, .size = 8, .count = 0},
-    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "Sequence"}},
+    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0, .hints = {.least = 0.0, .unit = "s"}},
+    {.name = "reached", .kind = reflect::FieldKind::Double, .offset = 24, .size = 8, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 100.0}},
+    {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
 }};
 inline constexpr reflect::TypeInfo kSequenceInfo{.name = "Sequence", .size = 40, .alignment = 8, .fields = kSequenceFields};
 
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
-    {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0, .hints = {.unit = "m"}},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
-    {.name = "verticalFov", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "ev100", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
-    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
-    {.name = "fNumber", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
-    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
-    {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
-    {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
-    {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 68, .size = 8, .count = 0},
-    {.name = "orthographicHeight", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
+    {.name = "verticalFov", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.02, .most = 3.1}},
+    {.name = "ev100", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0, .hints = {.least = -30.0, .most = 30.0}},
+    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0, .hints = {.least = 0.001, .unit = "m"}},
+    {.name = "fNumber", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0, .hints = {.least = 0.0}},
+    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0, .hints = {.least = 0.01, .unit = "m"}},
+    {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.0, .most = 6.283}},
+    {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 16.0}},
+    {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 68, .size = 8, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = -1.57, .most = 1.57}},
+    {.name = "orthographicHeight", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1000.0, .unit = "m"}},
 }};
 inline constexpr reflect::TypeInfo kCameraInfo{.name = "Camera", .size = 80, .alignment = 8, .fields = kCameraFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kEnvironmentFields{{
-    {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Radiance, .least = 0.0, .unit = "nits", .whenField = 1, .whenValues = 1}},
     {.name = "mode", .kind = reflect::FieldKind::Enum, .offset = 12, .size = 4, .count = 0, .enumInfo = &kEnvironmentModeEnum},
-    {.name = "map", .kind = reflect::FieldKind::Guid, .offset = 16, .size = 16, .count = 0},
-    {.name = "strength", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
-    {.name = "rotation", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "map", .kind = reflect::FieldKind::Guid, .offset = 16, .size = 16, .count = 0, .hints = {.asset = "Environment"}},
+    {.name = "strength", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0, .hints = {.least = 0.001, .whenField = 1, .whenValues = 4}},
+    {.name = "rotation", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .whenField = 1, .whenValues = 4}},
 }};
 inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 40, .alignment = 8, .fields = kEnvironmentFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
-    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
-    {.name = "heightFalloff", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
-    {.name = "albedo", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
-    {.name = "g", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "1/m"}},
+    {.name = "heightFalloff", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "1/m"}},
+    {.name = "albedo", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0, .hints = {.use = reflect::FieldUse::Color}},
+    {.name = "g", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0, .hints = {.least = -0.99, .most = 0.99}},
 }};
 inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
 
@@ -2146,34 +2146,34 @@ inline constexpr std::array<reflect::FieldInfo, 9> kCameraViewFields{{
 inline constexpr reflect::TypeInfo kCameraViewInfo{.name = "CameraView", .size = 120, .alignment = 8, .fields = kCameraViewFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kAudioMixFields{{
-    {.name = "music", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
-    {.name = "ambience", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
-    {.name = "effects", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
-    {.name = "voice", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
-    {.name = "ui", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
-    {.name = "duck", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "music", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 4.0}},
+    {.name = "ambience", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 4.0}},
+    {.name = "effects", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 4.0}},
+    {.name = "voice", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 4.0}},
+    {.name = "ui", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 4.0}},
+    {.name = "duck", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0, .hints = {.least = 0.0, .most = 1.0}},
 }};
 inline constexpr reflect::TypeInfo kAudioMixInfo{.name = "AudioMix", .size = 24, .alignment = 4, .fields = kAudioMixFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kMusicFields{{
-    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "Music"}},
     {.name = "state", .kind = reflect::FieldKind::String64, .offset = 16, .size = 64, .count = 0},
-    {.name = "previousState", .kind = reflect::FieldKind::String64, .offset = 80, .size = 64, .count = 0},
-    {.name = "startTick", .kind = reflect::FieldKind::UInt64, .offset = 144, .size = 8, .count = 0},
-    {.name = "changeTick", .kind = reflect::FieldKind::UInt64, .offset = 152, .size = 8, .count = 0},
+    {.name = "previousState", .kind = reflect::FieldKind::String64, .offset = 80, .size = 64, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "startTick", .kind = reflect::FieldKind::UInt64, .offset = 144, .size = 8, .count = 0, .hints = {.use = reflect::FieldUse::State}},
+    {.name = "changeTick", .kind = reflect::FieldKind::UInt64, .offset = 152, .size = 8, .count = 0, .hints = {.use = reflect::FieldUse::State}},
 }};
 inline constexpr reflect::TypeInfo kMusicInfo{.name = "Music", .size = 160, .alignment = 8, .fields = kMusicFields};
 
 inline constexpr std::array<reflect::FieldInfo, 10> kNavigationFields{{
-    {.name = "boundsMin", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
-    {.name = "boundsMax", .kind = reflect::FieldKind::Double3, .offset = 24, .size = 24, .count = 0},
-    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "agentRadius", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
-    {.name = "agentHeight", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
-    {.name = "maxClimb", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
-    {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
-    {.name = "cellSize", .kind = reflect::FieldKind::Float, .offset = 68, .size = 4, .count = 0},
-    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "boundsMin", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0, .hints = {.unit = "m"}},
+    {.name = "boundsMax", .kind = reflect::FieldKind::Double3, .offset = 24, .size = 24, .count = 0, .hints = {.unit = "m"}},
+    {.name = "active", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Flag}},
+    {.name = "agentRadius", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0, .hints = {.least = 0.01, .unit = "m"}},
+    {.name = "agentHeight", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0, .hints = {.least = 0.02, .unit = "m"}},
+    {.name = "maxClimb", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0, .hints = {.least = 0.0, .unit = "m"}},
+    {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Radians, .least = 0.01, .most = 1.57}},
+    {.name = "cellSize", .kind = reflect::FieldKind::Float, .offset = 68, .size = 4, .count = 0, .hints = {.least = 0.01, .most = 10.0, .unit = "m"}},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0, .hints = {.use = reflect::FieldUse::Bits, .most = 14.0}},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kNavigationInfo{.name = "Navigation", .size = 80, .alignment = 8, .fields = kNavigationFields};

@@ -12,8 +12,8 @@ namespace kagami::test {
 
 struct EditorFont {
     render_2d::FontLibrary fonts;
-    std::array<render_2d::FontId, 1> chain{load(KAGAMI_EDITOR_FONT)};
-    render_2d::FontId numbers = load(KAGAMI_NUMBER_FONT);
+    std::array<render_2d::FontId, 2> chain{load(KAGAMI_EDITOR_FONT), load(KAGAMI_NUMBER_FONT)};
+    render_2d::FontId numbers = chain[1];
 
     render_2d::FontId load(const char* file) {
         const auto bytes = platform::readFile(file);

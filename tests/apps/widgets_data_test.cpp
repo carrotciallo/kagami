@@ -191,6 +191,69 @@ TEST_CASE("property grids keep the nodes, the drag and the typed text of what st
     CHECK_FALSE(f.exists("grid-color-picker"));
 }
 
+TEST_CASE("property grids mark what differs, and say how a number changed") {
+    Fixture f;
+    const auto root = w::Kit(f.tree).add(f.root, {.id = "own", .height = 400});
+    w::PropertyGrid grid(f.tree, root, "grid");
+    w::PropertySection section{.id = "a", .title = "A", .removable = true};
+    section.properties = {
+        {.id = "place", .label = "P", .value = w::Numbers{.values = {1, 2, 3}}, .mixed = 2},
+        {.id = "on", .label = "On", .value = true, .mixed = 1},
+        {.id = "kind",
+         .label = "Kind",
+         .value = w::Option{.options = {"One", "Two"}, .selected = 1},
+         .mixed = 1},
+        {.id = "color", .label = "Color", .value = w::Color{1, 0, 0}, .mixed = 1},
+        {.id = "asset", .label = "Asset", .value = w::Reference{.name = "vase", .icon = {}}},
+        {.id = "power",
+         .label = "Power",
+         .value = w::Numbers{.values = {12345.678}, .adaptive = true, .unit = "lm"}}};
+    grid.show({section});
+    f.frame();
+    CHECK(f.node("grid-place-x-value").text == "1.000");
+    CHECK(f.node("grid-place-y-value").text == w::kMixed);
+    CHECK(f.node("grid-kind-value").text == w::kMixed);
+    CHECK(f.node("grid-color-value").text == w::kMixed);
+    CHECK(f.node("grid-power-value").text == "12346");
+
+    std::vector<w::PropertyEdit> edits;
+    const auto take = [&] {
+        for (const auto& event : f.events) {
+            if (auto edit = grid.handle(event)) {
+                edits.push_back(std::move(*edit));
+            }
+        }
+    };
+    const auto click = [&](std::string_view id) {
+        edits.clear();
+        f.over(id);
+        f.button(true);
+        take();
+        f.button(false);
+        take();
+        REQUIRE(edits.size() == 1);
+        return edits.front();
+    };
+    const auto place = f.rect("grid-place-y");
+    f.over("grid-place-y");
+    f.button(true);
+    take();
+    f.tree.route(p::MouseMoveEvent{place.x + (place.width / 2.0) + 50.0, place.y + 2.0});
+    f.frame();
+    take();
+    f.button(false);
+    take();
+    REQUIRE(edits.size() == 1);
+    CHECK(edits[0].part == 1);
+    CHECK(edits[0].moved.value_or(0.0) == doctest::Approx(0.5));
+
+    CHECK(click("grid-asset").id == "asset");
+    const auto removed = click("grid-a-remove");
+    CHECK(removed.id == "a");
+    CHECK_FALSE(removed.value);
+    CHECK(f.shown("grid-asset")); // The owner takes it away.
+}
+
 TEST_CASE("color fields pick by saturation, value and hue, and by a hex number") {
     Fixture f;
     CHECK(f.node("data-grid-color-value").text == "#FFCE84");

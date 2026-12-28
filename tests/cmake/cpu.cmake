@@ -331,7 +331,7 @@ endif()
 
 # --- runtime -------------------------------------------------------------------------------------
 
-add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/flurry_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
+add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/edit_scene_test.cpp runtime/flurry_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
     runtime/character_test.cpp runtime/collision_test.cpp runtime/framework_test.cpp
     runtime/joint_test.cpp runtime/level_test.cpp runtime/motion_test.cpp runtime/camera_test.cpp runtime/sequence_test.cpp
@@ -517,14 +517,26 @@ if(KAGAMI_DEBUG_OVERLAY)
     add_test(NAME apps.debug_panel COMMAND kagami_debug_panel_tests)
 endif()
 
+add_executable(kagami_editor_core_tests apps/entity_edits_test.cpp
+    apps/scene_document_test.cpp apps/scene_file_test.cpp)
+target_compile_definitions(kagami_editor_core_tests PRIVATE
+    KAGAMI_ASSET_DIR="${PROJECT_SOURCE_DIR}/assets")
+target_link_libraries(kagami_editor_core_tests PRIVATE kagami_editor_core kagami::platform
+    doctest::doctest_with_main)
+kagami_configure_target(kagami_editor_core_tests)
+add_test(NAME apps.editor.core COMMAND kagami_editor_core_tests)
+
 add_executable(kagami_editor_shell_tests apps/editor_shell_test.cpp apps/editor_redraw_test.cpp
-    ../apps/editor/shell.cpp ../apps/editor/shell_commands.cpp ../apps/editor/shell_panels.cpp)
+    apps/inspector_test.cpp
+    ../apps/editor/field_values.cpp ../apps/editor/inspector.cpp ../apps/editor/labels.cpp
+    ../apps/editor/shell.cpp ../apps/editor/shell_commands.cpp
+    ../apps/editor/shell_inspector.cpp ../apps/editor/shell_outliner.cpp ../apps/editor/shell_panels.cpp)
 target_include_directories(kagami_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
     "${PROJECT_SOURCE_DIR}/apps/common")
 target_compile_definitions(kagami_editor_shell_tests PRIVATE
     KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
     KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
-target_link_libraries(kagami_editor_shell_tests PRIVATE kagami_widgets kagami::runtime
-    doctest::doctest_with_main)
+target_link_libraries(kagami_editor_shell_tests PRIVATE kagami_editor_core kagami_widgets
+    kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_editor_shell_tests)
 add_test(NAME apps.editor.shell COMMAND kagami_editor_shell_tests)

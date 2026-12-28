@@ -5,6 +5,12 @@
 
 #include <doctest/doctest.h>
 
+#include <format>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace kagami::test {
 namespace {
 
@@ -206,6 +212,42 @@ TEST_CASE("widgets: a palette finds commands by their words and takes the keys")
     f.click("gallery-open-palette");
     f.click("gallery-palette-camera");
     CHECK(f.node("toast-1-text").text == "Command: camera");
+}
+
+TEST_CASE("widgets: a palette takes other items, and shows only the first of very many") {
+    struct Page : PageFixture {
+        Page() : PageFixture(editorFont().fonts, editorFont().chain, editorFont().numbers, 1024) {}
+        void handle(const ui::UiEvent& /*event*/) override {}
+        bool update(float /*seconds*/) override { return false; }
+    };
+    Page f;
+    w::Palette palette(f.tree, "own", {{.id = "old", .title = "Old"}}, "Find", "Nothing");
+    std::vector<w::MenuItem> items;
+    items.reserve(1000);
+    for (int i = 0; i < 1000; ++i) {
+        items.push_back({.id = std::format("{}", i), .title = std::format("Asset {}", i)});
+    }
+    palette.setItems(items);
+    palette.open(800);
+    f.frame();
+    CHECK_FALSE(f.tree.find("own-old").isValid());
+    CHECK(f.tree.find("own-0").isValid());
+    CHECK_FALSE(f.tree.find("own-500").isValid());
+    f.tree.route(p::TextInputEvent{p::Commit{"asset 500"}});
+    const auto drive = [&] {
+        std::optional<std::string> chosen;
+        for (const auto& event : f.tree.takeEvents()) {
+            if (auto choice = palette.handle(event)) {
+                chosen = std::move(choice);
+            }
+        }
+        f.frame();
+        return chosen;
+    };
+    CHECK_FALSE(drive());
+    CHECK(f.shown("own-500"));
+    f.tree.route(p::KeyEvent{.key = p::KeyCode::Enter, .pressed = true});
+    CHECK(drive() == "500");
 }
 
 TEST_CASE("widgets: toasts let the pointer through and go by themselves") {

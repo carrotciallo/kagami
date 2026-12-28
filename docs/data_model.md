@@ -24,6 +24,17 @@ tool. Regenerate with `cmake --build build/dev --target kagami_schema`.
 optional pointee: Slang `T*`, C++ `DeviceAddress`); `guid`; `entity`; `string64` (CPU only); enum
 and struct names; fixed arrays (`"count"`).
 
+**Hints for the editor.** Optional keys of a field say how the inspector shows it. They go into
+`reflect::FieldHints` and change neither the layout nor what a world accepts.
+
+| Key | Meaning |
+| :--- | :--- |
+| `"use"` | `radians` (shown in degrees), `flag` (0 or 1), `bits` (a set such as "0-3, 7"), `color` (linear Rec.2020), `color709`, `radiance` (RGB without an upper limit), `state` (of the simulation; not shown) |
+| `"min"`, `"max"` | The range of each number; `"pi"` is a value too. For `bits`, the highest bit |
+| `"unit"` | Shown beside the number |
+| `"asset"` | On a `guid` or `string64`: the types of assets it can name, `"Sound\|SoundCue"` |
+| `"when"` | `{"kind": ["Spot"]}`: the field matters only with these values of an enum of the struct |
+
 **Layout (RFC 0001 §4.4).** Offsets follow Vulkan scalar layout: every member is aligned to its
 scalar alignment, and a struct's alignment is the largest member alignment. The generator emits
 every gap as an explicit `paddingN` field: interior gaps, a tail gap up to the struct's alignment,
@@ -339,7 +350,9 @@ bodies and characters write their `Transform` back. `Spin` rotates only the `Tra
 is rejected on static and dynamic bodies and on characters, at spawn, scene load and
 `SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character, `SpawnPrefab` those of a prefab. `RemoveEntity` removes it. `LoadLevel` does both for a whole scene, and
-`RestoreState` teleports and removes ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)). `SetTransform` teleports it
+`RestoreState` teleports and removes ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)). `EditScene`, for editors,
+sets any components, resources and entities at once, checks the result like a loaded scene, and recreates the bodies whose
+`RigidBody` or `Character` changed; what changed starts at rest. `SetTransform` teleports a body
 with zero velocity. `SetRigidBody` recreates the body under the lowest free id, keeping position
 and velocities, and updates the joints that name it. `SetJoint` replaces a joint. `SetCharacter`
 replaces the capsule where it stands, keeping velocity and crouch. `SetCharacterInput` sets the

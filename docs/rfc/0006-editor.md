@@ -44,8 +44,8 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 | F1 | Every applied command raises `World::revision()`, and `FrameBuilder` resets all temporal history on any change of it (`engine/runtime/src/frame_builder.cpp`) | Dragging an object shows a noisy image until the button is released, and particles restart | ED0c (done: `FrameBuilder::keepHistory()`) |
 | F2 | A frame fills its whole target (`FrameTarget::extent`) | The scene cannot be drawn into a part of the window | ED0c (done: `FrameTarget::viewport`) |
 | F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b (done: clipboard and cursors), ED0c (done: `FileDropEvent`) |
-| F4 | `World` has rollback to one snapshot, no undo | A snapshot per edit would copy the registry and the physics state each time | ED1 |
-| F5 | `writeSceneJson()` renumbers ids and writes every field | A small edit rewrites the file; diffs and merges become useless | ED1 |
+| F4 | `World` has rollback to one snapshot, no undo | A snapshot per edit would copy the registry and the physics state each time | ED1 (done: `editor::SceneDocument`, `runtime::EditScene`) |
+| F5 | `writeSceneJson()` renumbers ids and writes every field | A small edit rewrites the file; diffs and merges become useless | ED1 (done: `editor::SceneDocument`) |
 | F6 | `SpawnPrefab` creates plain entities, and entities have neither parent nor group | A changed prefab does not reach the scenes that use it; large scenes are a flat list | ED4 |
 | F7 | Scenes are not hot-reloaded ([data_model.md §5](../data_model.md#5-runtime-assets-and-hot-reload)) | An outside change to an open scene needs a restart | ED2 |
 | F8 | Materials exist only inside glTF files, procmesh recipes and overrides in metas | A material cannot be made, shared or assigned | ED5 |
@@ -81,13 +81,15 @@ owns it, never worked around in the editor.
 
 - A **scene document** holds the entities under permanent ids, in the order of the file, together with the fields
   the file states. Saving writes only these and the edited ones, in the same order. A file that is opened and
-  saved without an edit stays the same byte for byte.
-- An **edit** is a set of changes `{entity, component or resource, before, after}`. Creating and removing are
-  changes from or to nothing. Undo applies `before`, redo applies `after`. The cost follows the size of the edit
+  saved without an edit stays the same byte for byte. The document keeps the text itself, with its spacing and its way
+  to write numbers, and an edit rewrites the fields that it changes.
+- An **edit** is a set of changes: the text of an entity, or of the resources, before and after. Creating and removing
+  are changes from or to nothing. Undo puts `before` back, redo `after`. The history grows with the size of the edit
   and not of the scene (F4).
 - A drag, a slider movement or a tool call of an agent is one edit with a name, an author and a time.
-- The **edit world follows the document**. Each change becomes the matching `World` command. When a command
-  refuses it, the edit fails as a whole and the reason is shown at the field.
+- The **edit world follows the document**. What differs between the two texts becomes one `EditScene` command, which
+  changes all of it or nothing. It copies the registry but no physics state: 1.9 ms with 10,000 entities on the
+  development machine. When the world refuses it, the edit fails as a whole and the reason is shown.
 - A **journal beside the project** (in the state directory of the user, never in the source tree) records the
   edits since the last save. After a crash the editor offers to restore them.
 

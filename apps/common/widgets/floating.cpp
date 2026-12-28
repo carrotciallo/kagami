@@ -104,7 +104,8 @@ void Dialog::open() {
     // The panel fades in, and the ground does not: it would leave a strip of the window bare.
     tree_->setShown(panel_, false);
     tree_->setShown(panel_, true);
-    tree_->focus(tree_->find(buttons_.back().id));
+    const bool loses = buttons_.back().look == ButtonLook::Danger;
+    tree_->focus(tree_->find((loses ? buttons_.front() : buttons_.back()).id));
 }
 
 std::optional<std::string> Dialog::handle(const ui::UiEvent& event) {
@@ -112,6 +113,9 @@ std::optional<std::string> Dialog::handle(const ui::UiEvent& event) {
         return std::nullopt;
     }
     if (event.id == id_ && event.kind == ui::UiEventKind::Closed) {
+        if (tree_->visible(popup_)) {
+            return std::nullopt; // It is open again: the event is of the last time.
+        }
         open_ = false;
         return buttons_.front().id;
     }

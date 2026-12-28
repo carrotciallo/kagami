@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -63,6 +64,9 @@ public:
     void setRows(std::vector<Row> rows);
     /// Selects one row, unfolds what it is within and scrolls to it.
     void select(Key key);
+    /// Selects these rows, where they are; the last one is the current one. Others may be gone.
+    void mark(std::span<const Key> keys);
+    [[nodiscard]] bool has(Key key) const;
     [[nodiscard]] const std::unordered_set<Key>& selection() const { return selection_; }
     /// The row that was selected last and that the keys start from.
     [[nodiscard]] std::optional<Key> current() const { return current_; }

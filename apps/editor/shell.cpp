@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "shell.hpp"
 
-#include "parse_number.hpp"
-
-#include <kagami/core/assert.hpp>
-#include <kagami/core/guid.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <numbers>
 #include <utility>
 
 namespace kagami::editor {
@@ -17,64 +11,18 @@ namespace {
 namespace ui = render_2d;
 using ui::UiNodeId;
 
-constexpr double kDegrees = 180.0 / std::numbers::pi;
+/// Of the panels, with an outliner that fills a window of 4K at scale 1 and an inspector of an
+/// entity with everything.
+constexpr std::uint32_t kNodes = 8192;
 constexpr float kStops = 4.0F; ///< The slider goes this far to both sides.
 
-std::string rowId(runtime::Entity entity) {
-    return std::format("row-{}", entity.packed());
-}
-
-std::string label(const runtime::Registry& scene, runtime::Entity entity) {
-    const auto name = runtime::nameOf(scene, entity);
-    return name.empty() ? std::format("Entity {}", entity.index()) : std::string(name);
-}
-
-ui::UiIcon iconOf(const runtime::Registry& scene, runtime::Entity entity) {
-    if (const auto* light = scene.get<runtime::Light>(entity)) {
-        switch (light->kind) {
-        case runtime::LightKind::Directional:
-        case runtime::LightKind::Sun:
-            return icons::kSun;
-        case runtime::LightKind::Spot:
-            return icons::kSpot;
-        case runtime::LightKind::Rect:
-            return icons::kRect;
-        }
-    }
-    return scene.get<runtime::Model>(entity) != nullptr ? icons::kModel : icons::kEntity;
-}
-
-/// Degrees about X, Y and Z of a rotation that turns about Z first, then X, then Y.
-Vec3d toDegrees(const Quat& q) {
-    const double x = q.x;
-    const double y = q.y;
-    const double z = q.z;
-    const double w = q.w;
-    const double sine = std::clamp(2.0 * ((w * x) - (y * z)), -1.0, 1.0);
-    Vec3d out{std::asin(sine), 0.0, 0.0};
-    if (std::abs(sine) > 0.99999) { // Looking straight up or down, Y and Z turn about one axis.
-        out.y = std::atan2(-2.0 * ((x * z) - (w * y)), 1.0 - (2.0 * ((y * y) + (z * z))));
-    } else {
-        out.y = std::atan2(2.0 * ((x * z) + (w * y)), 1.0 - (2.0 * ((x * x) + (y * y))));
-        out.z = std::atan2(2.0 * ((x * y) + (w * z)), 1.0 - (2.0 * ((x * x) + (z * z))));
-    }
-    return {out.x * kDegrees, out.y * kDegrees, out.z * kDegrees};
-}
-
-Quat fromDegrees(const Vec3d& degrees) {
-    const auto turn = [](const Vec3& axis, double angle) {
-        return quatFromAxisAngle(axis, static_cast<float>(angle / kDegrees));
-    };
-    return normalize(turn({0, 1, 0}, degrees.y) * turn({1, 0, 0}, degrees.x) *
-                     turn({0, 0, 1}, degrees.z));
-}
 } // namespace
 
 Shell::Shell(const runtime::Registry& scene, std::string_view title, const ui::FontLibrary& fonts,
              std::span<const ui::FontId> chain, ui::FontId numbers, Language language)
     : scene_(&scene), language_(language),
       tree_(fonts, chain,
-            (scene.size() * 3U) + 512U + widgets::Gallery::kNodes + widgets::DataGallery::kNodes +
+            kNodes + widgets::Gallery::kNodes + widgets::DataGallery::kNodes +
                 widgets::DockGallery::kNodes,
             numbers) {
     tree_.setPointerFocusRing(false);
@@ -84,201 +32,25 @@ Shell::Shell(const runtime::Registry& scene, std::string_view title, const ui::F
     buildOutliner();
     buildInspector();
     buildBar(title);
-    KAGAMI_ASSERT(fields_.size() == std::to_underlying(Field::Height) + 1U,
-                  "the number fields must follow Field");
-    filterRows();
     if (scene.size() != 0) {
-        select(*scene.entities().begin());
+        selection_ = {*scene.entities().begin()};
     }
+    reload();
 }
 
 std::string Shell::say(std::string_view english, std::string_view chinese) const {
     return std::string(language_ == Language::Chinese ? chinese : english);
 }
 
-void Shell::addRow(UiNodeId parent, runtime::Entity entity) {
-    Kit kit(tree_);
-    const auto id = rowId(entity);
-    const auto row = kit.row(parent, id);
-    kit.icon(
-        kit.add(row, {.id = id + "-indent",
-                      .style = {.direction = ui::UiDirection::Row, .mainAlign = ui::UiAlign::End},
-                      .width = 32,
-                      .height = ui::kUiIconGrid}),
-        id + "-icon", iconOf(*scene_, entity));
-    kit.text(row, id + "-name", label(*scene_, entity));
-}
-
-void Shell::mark(runtime::Entity entity, bool selected) {
-    const auto id = rowId(entity);
-    tree_.setPaint(tree_.find(id), {.fill = selected ? theme::kSelected : 0U,
-                                    .accent = theme::kAccent,
-                                    .radius = 0.0F,
-                                    .hover = selected ? theme::kSelected : theme::kRaised});
-    tree_.setTextColor(tree_.find(id + "-name"), selected ? theme::kSelectedText : theme::kText);
-    tree_.setTextColor(tree_.find(id + "-icon"), selected ? theme::kAccent : theme::kSecondary);
-}
-
-void Shell::select(runtime::Entity entity) {
-    if (current_.entity.isValid()) {
-        mark(current_.entity, false);
-    }
-    mark(entity, true);
-    current_ = {.entity = entity};
-    if (const auto* transform = scene_->get<runtime::Transform>(entity)) {
-        current_.transform = *transform;
-    }
-    if (const auto* light = scene_->get<runtime::Light>(entity)) {
-        current_.light = *light;
-    }
-    // Edits that the world has not taken yet.
-    for (const Edit& edit : pending_) {
-        if (edit.entity == entity) {
-            current_.transform = edit.transform ? edit.transform : current_.transform;
-            current_.light = edit.light ? edit.light : current_.light;
-        }
-    }
-    tree_.setText(tree_.find("selection"), label(*scene_, entity));
-    tree_.setText(tree_.find("kind"), std::format("id {}", entity.index()));
-    tree_.setIcon(tree_.find("selection-icon"), iconOf(*scene_, entity));
-    const auto* model = scene_->get<runtime::Model>(entity);
-    tree_.setText(tree_.find("asset"), model != nullptr ? toString(model->asset) : "");
-    tree_.setShown(tree_.find("transform-section"), current_.transform.has_value());
-    tree_.setShown(tree_.find("light-section"), current_.light.has_value());
-    tree_.setShown(tree_.find("model-section"), model != nullptr);
-    if (current_.light) {
-        const auto kind = current_.light->kind;
-        const bool spot = kind == runtime::LightKind::Spot;
-        const bool rect = kind == runtime::LightKind::Rect;
-        std::string_view unit = spot ? "cd" : "lx";
-        if (rect) {
-            unit = "nits";
-        }
-        tree_.setText(tree_.find("intensity-row-label"),
-                      std::format("{} {}", say("Strength", "强度"), unit));
-        tree_.setShown(tree_.find("cone-row"), spot);
-        tree_.setShown(tree_.find("size-row"), rect);
-    }
-    showFields();
-    moved_ = true;
-}
-
-void Shell::showFields() {
-    const auto set = [&](Field field, double value) {
-        fields_[std::to_underlying(field)].set(value);
-    };
-    if (const auto& transform = current_.transform) {
-        const Vec3d turned = toDegrees(transform->rotation);
-        set(Field::PositionX, transform->position.x);
-        set(Field::PositionY, transform->position.y);
-        set(Field::PositionZ, transform->position.z);
-        set(Field::RotationX, turned.x);
-        set(Field::RotationY, turned.y);
-        set(Field::RotationZ, turned.z);
-        set(Field::ScaleX, transform->scale.x);
-        set(Field::ScaleY, transform->scale.y);
-        set(Field::ScaleZ, transform->scale.z);
-    }
-    if (const auto& light = current_.light) {
-        set(Field::Intensity, light->intensity);
-        set(Field::Red, light->color.x);
-        set(Field::Green, light->color.y);
-        set(Field::Blue, light->color.z);
-        set(Field::InnerCone, light->innerCone * kDegrees);
-        set(Field::OuterCone, light->outerCone * kDegrees);
-        set(Field::Width, light->size.x);
-        set(Field::Height, light->size.y);
-    }
-}
-
-void Shell::changed(Field field) {
-    const auto value = [&](Field of) { return fields_[std::to_underlying(of)].value(); };
-    const double now = value(field);
-    const auto narrow = static_cast<float>(now);
-    if (std::ranges::find(originals_, current_.entity, &Edit::entity) == originals_.end()) {
-        originals_.push_back(current_);
-    }
-    // Only the field that changed, since the others show rounded numbers.
-    runtime::Transform transform = current_.transform.value_or(runtime::Transform{});
-    runtime::Light light = current_.light.value_or(runtime::Light{});
-    switch (field) {
-    case Field::PositionX:
-        transform.position.x = now;
-        break;
-    case Field::PositionY:
-        transform.position.y = now;
-        break;
-    case Field::PositionZ:
-        transform.position.z = now;
-        break;
-    case Field::RotationX:
-    case Field::RotationY:
-    case Field::RotationZ:
-        transform.rotation = fromDegrees(
-            {value(Field::RotationX), value(Field::RotationY), value(Field::RotationZ)});
-        break;
-    case Field::ScaleX:
-        transform.scale.x = narrow;
-        break;
-    case Field::ScaleY:
-        transform.scale.y = narrow;
-        break;
-    case Field::ScaleZ:
-        transform.scale.z = narrow;
-        break;
-    case Field::Intensity:
-        light.intensity = narrow;
-        break;
-    case Field::Red:
-        light.color.x = narrow;
-        break;
-    case Field::Green:
-        light.color.y = narrow;
-        break;
-    case Field::Blue:
-        light.color.z = narrow;
-        break;
-    case Field::InnerCone: // The other angle makes way.
-        light.innerCone = static_cast<float>(now / kDegrees);
-        if (light.innerCone > light.outerCone) {
-            light.outerCone = light.innerCone;
-            fields_[std::to_underlying(Field::OuterCone)].set(now);
-        }
-        break;
-    case Field::OuterCone:
-        light.outerCone = static_cast<float>(now / kDegrees);
-        if (light.outerCone < light.innerCone) {
-            light.innerCone = light.outerCone;
-            fields_[std::to_underlying(Field::InnerCone)].set(now);
-        }
-        break;
-    case Field::Width:
-        light.size.x = narrow;
-        break;
-    case Field::Height:
-        light.size.y = narrow;
-        break;
-    }
-    Edit edit{.entity = current_.entity};
-    if (field < Field::Intensity) {
-        current_.transform = edit.transform = transform;
-    } else {
-        current_.light = edit.light = light;
-    }
-    queue(edit);
-}
-
-void Shell::queue(const Edit& edit) {
-    const auto it = std::ranges::find(pending_, edit.entity, &Edit::entity);
-    Edit& waiting = it != pending_.end() ? *it : pending_.emplace_back(Edit{.entity = edit.entity});
-    waiting.transform = edit.transform ? edit.transform : waiting.transform;
-    waiting.light = edit.light ? edit.light : waiting.light;
-}
-
 void Shell::reload() {
-    if (current_.entity.isValid()) {
-        select(current_.entity);
-    }
+    std::erase_if(selection_, [&](runtime::Entity entity) { return !scene_->alive(entity); });
+    tree_.setText(tree_.find("mode"),
+                  std::format("{}   {}", say("Paused", "已暂停"),
+                              language_ == Language::Chinese
+                                  ? std::format("{} 个实体", scene_->size())
+                                  : std::format("{} entities", scene_->size())));
+    showRows();
+    showSelection();
 }
 
 renderer::TargetRect Shell::sceneRect() const {
@@ -312,36 +84,55 @@ Result<void> Shell::setPanels(std::string_view text) {
     return {};
 }
 
-std::vector<runtime::Command> Shell::takeCommands() {
-    std::vector<runtime::Command> commands;
-    for (const Edit& edit : std::exchange(pending_, {})) {
-        if (edit.transform) {
-            commands.emplace_back(runtime::SetTransform{edit.entity, *edit.transform});
-        }
-        if (edit.light) {
-            commands.emplace_back(runtime::SetLight{edit.entity, *edit.light});
-        }
-    }
-    return commands;
+std::vector<Action> Shell::takeActions() {
+    inspector_.forget(); // The world takes them now.
+    return std::exchange(actions_, {});
 }
 
-void Shell::filterRows() {
-    bool any = false;
-    for (const Group& group : groups_) {
-        bool found = false;
-        for (const auto entity : group.entities) {
-            const bool match = label(*scene_, entity).contains(filter_->text());
-            // A search looks into closed groups too.
-            tree_.setShown(tree_.find(rowId(entity)),
-                           match && (group.open || !filter_->text().empty()));
-            found = found || match;
-        }
-        tree_.setShown(tree_.find(group.id), found);
-        tree_.setIcon(tree_.find(group.id + "-icon"),
-                      group.open || !filter_->text().empty() ? icons::kOpen : icons::kClosed);
-        any = any || found;
+void Shell::show(const DocumentState& state) {
+    if (std::exchange(document_, state) != state) {
+        // A dot, as other programs mark a file that is not saved.
+        tree_.setPaint(tree_.find("modified"),
+                       {.fill = state.modified ? theme::kAccent : 0U, .radius = 3.0F});
+        dirty_ = true;
     }
-    tree_.setShown(tree_.find("empty"), !any);
+}
+
+void Shell::tell(std::string text, widgets::Toasts::Tone tone) {
+    toasts_.show(std::move(text), tone);
+    dirty_ = true;
+}
+
+void Shell::askOverwrite(const Save& save) {
+    save_ = save;
+    overwriteDialog_.open();
+    dirty_ = true;
+}
+
+void Shell::askQuit() {
+    if (quitDialog_.isOpen() || overwriteDialog_.isOpen()) {
+        return; // One question at a time.
+    }
+    quitDialog_.open();
+    dirty_ = true;
+}
+
+bool Shell::answer(const ui::UiEvent& event) {
+    if (const auto chosen = quitDialog_.handle(event)) {
+        if (*chosen == "quit-save") {
+            actions_.emplace_back(Save{.quit = true});
+        } else if (*chosen == "quit-discard") {
+            actions_.emplace_back(Quit{.discard = true});
+        }
+        return true;
+    }
+    if (const auto chosen = overwriteDialog_.handle(event)) {
+        if (*chosen == "overwrite-save") {
+            actions_.emplace_back(Save{.overwrite = true, .quit = save_.quit});
+        }
+        return true;
+    }
+    return false;
 }
 
 void Shell::setExposure(float offset) {
@@ -350,29 +141,18 @@ void Shell::setExposure(float offset) {
 }
 
 void Shell::activate(std::string_view id) {
-    if (command(id)) {
+    constexpr std::string_view kContext = "context-"; // Two menus cannot share the ids.
+    if (command(id.starts_with(kContext) ? id.substr(kContext.size()) : id)) {
         return;
     }
-    if (id == "view") {
+    if (id == "file") {
+        fileMenu_.openBelow(tree_.find(id));
+    } else if (id == "edit") {
+        editMenu_.openBelow(tree_.find(id));
+    } else if (id == "create") {
+        createMenu_.openBelow(tree_.find(id));
+    } else if (id == "view") {
         viewMenu_.openBelow(tree_.find(id));
-    } else if (id == "object") {
-        objectMenu_.openBelow(tree_.find(id));
-    } else if (id.starts_with("row-")) {
-        const auto key = id.substr(4);
-        const auto packed = app::parseNumber<std::uint64_t>(key);
-        KAGAMI_ASSERT(packed.has_value(), "invalid editor row id");
-        select(runtime::entityFromPacked(*packed));
-    } else if (const auto group = std::ranges::find(groups_, id, &Group::id);
-               group != groups_.end()) {
-        group->open = !group->open;
-        filterRows();
-    } else if (const auto section = std::ranges::find(sections_, id, &Section::id);
-               section != sections_.end()) {
-        section->open = !section->open;
-        tree_.setShown(tree_.find(section->id + "-body"), section->open);
-        tree_.setIcon(tree_.find(section->id + "-icon"),
-                      section->open ? icons::kOpen : icons::kClosed);
-        moved_ = true;
     }
 }
 
@@ -388,9 +168,8 @@ void Shell::showDropped(const platform::FileDropEvent& drop) {
     if (drop.paths.size() > 1) {
         name += std::format(" +{}", drop.paths.size() - 1);
     }
-    toasts_.show(name + say(": files cannot be imported yet", "：还不能导入文件"),
-                 widgets::Toasts::Tone::Warning);
-    dirty_ = true;
+    tell(name + say(": files cannot be imported yet", "：还不能导入文件"),
+         widgets::Toasts::Tone::Warning);
 }
 
 void Shell::handle(const ui::UiEvent& action) {
@@ -398,16 +177,24 @@ void Shell::handle(const ui::UiEvent& action) {
         moved_ = true;
         return;
     }
-    for (std::size_t i = 0; i < fields_.size(); ++i) {
-        if (fields_[i].handle(action)) {
-            changed(static_cast<Field>(i));
-        }
+    if (answer(action)) {
+        return;
+    }
+    if (handlePickers(action)) {
+        return;
+    }
+    handleInspector(action);
+    if (const auto change = rows_->handle(action)) {
+        handleRows(*change);
     }
     gallery_->handle(action);
     data_->handle(action);
     docking_->handle(action);
-    auto chosen = viewMenu_.handle(action);
-    chosen = chosen ? chosen : objectMenu_.handle(action);
+    auto chosen = fileMenu_.handle(action);
+    chosen = chosen ? chosen : editMenu_.handle(action);
+    chosen = chosen ? chosen : createMenu_.handle(action);
+    chosen = chosen ? chosen : contextMenu_.handle(action);
+    chosen = chosen ? chosen : viewMenu_.handle(action);
     chosen = chosen ? chosen : palette_.handle(action);
     chosen = chosen ? chosen : toolBar_->handle(action);
     if (chosen) {
@@ -416,8 +203,7 @@ void Shell::handle(const ui::UiEvent& action) {
         activate(action.id);
     }
     if (filter_->handle(action)) {
-        filterRows();
-        tree_.setScroll(tree_.find("rows"), 0);
+        showRows();
     } else if (action.kind == ui::UiEventKind::ValueChanged && action.id == "exposure") {
         setExposure((std::get<float>(action.value) - 0.5F) * 2.0F * kStops);
     }
@@ -429,6 +215,10 @@ bool Shell::route(const platform::WindowEventPayload& event) {
         return true;
     }
     bool used = tree_.route(event);
+    if (const auto* paste = std::get_if<platform::PasteEvent>(&event); paste != nullptr && !used) {
+        actions_.emplace_back(PasteText{paste->utf8}); // No text field has asked for it.
+        used = true;
+    }
     // Buttons and the wheel do not reach the camera through a panel; releases do, for a look that
     // started over the scene.
     const auto* button = std::get_if<platform::MouseButtonEvent>(&event);
@@ -437,7 +227,7 @@ bool Shell::route(const platform::WindowEventPayload& event) {
                     overPanel());
     const auto* key = std::get_if<platform::KeyEvent>(&event);
     if (!used && key != nullptr && key->pressed && key->key == platform::KeyCode::Escape) {
-        used = std::ranges::any_of(fields_, [](NumberField& field) { return field.cancel(); });
+        used = grid_->cancel();
     }
     dirty_ = dirty_ || used || std::holds_alternative<platform::FocusEvent>(event);
     for (const ui::UiEvent& action : tree_.takeEvents()) {
@@ -455,9 +245,12 @@ bool Shell::layout(platform::ResizeEvent viewport, float seconds) {
     }
     dirty_ = toasts_.update(seconds) || dirty_;
     dirty_ = hints_.update(seconds) || dirty_;
-    dirty_ = viewMenu_.update(seconds) || dirty_;
+    for (widgets::Menu* menu : {&fileMenu_, &editMenu_, &createMenu_, &viewMenu_}) {
+        dirty_ = menu->update(seconds) || dirty_;
+    }
     dirty_ = gallery_->update(seconds) || dirty_;
     dirty_ = data_->update() || dirty_;
+    dirty_ = rows_->update() || dirty_;
     dirty_ = docking_->update(viewport.scale) || dirty_;
     dock_.setDocked(!full_);
     dirty_ = dock_.update(dockArea()) || dirty_;
@@ -467,9 +260,14 @@ bool Shell::layout(platform::ResizeEvent viewport, float seconds) {
     }
     if (std::exchange(moved_, false)) {
         place();
+        if (!revealNext_.empty()) {
+            grid_->reveal(std::exchange(revealNext_, {}), static_cast<float>(viewport.scale));
+            tree_.layout(viewport);
+        }
         // It was in no place before, so it could not take the focus.
         dirty_ = std::exchange(findNext_, false) && tree_.focus(tree_.find("filter")) &&
                  tree_.selectAll(tree_.find("filter"));
+        dirty_ = (std::exchange(renameNext_, false) && grid_->edit("Name.value")) || dirty_;
         return true;
     }
     if (std::exchange(dirty_, false)) {

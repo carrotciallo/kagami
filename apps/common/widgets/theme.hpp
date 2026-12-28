@@ -4,6 +4,12 @@
 #include <kagami/render_2d/ui.hpp>
 
 #include <cstdint>
+#include <string_view>
+
+namespace kagami::widgets {
+/// What a field shows that stands for several values which differ.
+inline constexpr std::string_view kMixed = "—";
+} // namespace kagami::widgets
 
 /// The tokens of RFC 0006 §6. Every component takes its values from here.
 namespace kagami::widgets::theme {

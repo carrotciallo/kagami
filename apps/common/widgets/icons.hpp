@@ -11,11 +11,14 @@ extern const UiIcon kOpen; ///< Chevron down.
 extern const UiIcon kUp;
 extern const UiIcon kClosed; ///< Chevron right.
 extern const UiIcon kCheck;
+extern const UiIcon kAdd;
 extern const UiIcon kClose;
 extern const UiIcon kInfo;
 extern const UiIcon kWarning;
 extern const UiIcon kExpand;
-extern const UiIcon kRevert;
+extern const UiIcon kRevert; ///< Also undo.
+extern const UiIcon kRedo;
+extern const UiIcon kSave;
 extern const UiIcon kModel;
 extern const UiIcon kSun;
 extern const UiIcon kSpot;

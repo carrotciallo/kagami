@@ -70,7 +70,8 @@ public:
            const std::vector<std::string>& options, std::size_t selected);
 
     [[nodiscard]] std::size_t selected() const { return selected_; }
-    void set(std::size_t selected);
+    /// `mixed`: it stands for several choices which differ, and shows none.
+    void set(std::size_t selected, bool mixed = false);
     /// True if the user changed it.
     [[nodiscard]] bool handle(const render_2d::UiEvent& event);
     /// Takes its nodes out of the tree, the options too. Only its destruction may follow.
@@ -83,6 +84,7 @@ private:
     std::string id_;
     std::vector<std::string> options_;
     std::size_t selected_ = 0;
+    bool mixed_ = false;
     Menu menu_;
 };
 

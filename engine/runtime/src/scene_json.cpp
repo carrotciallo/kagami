@@ -432,14 +432,13 @@ Result<Registry> parseSceneJson(std::string_view json) {
 }
 
 Result<void> readStructJson(const reflect::TypeInfo& type, std::string_view json,
-                            std::span<std::byte> bytes) {
+                            std::span<std::byte> bytes, const SceneIds& ids) {
     KAGAMI_ASSERT(bytes.size() == type.size, "struct storage size mismatch");
     const auto doc = json::read(json);
     if (!doc) {
         return std::unexpected(doc.error());
     }
-    // No scene ids: an entity field accepts only 0 (no entity).
-    return readStruct(type, yyjson_doc_get_root(doc->get()), bytes, IdMap{},
+    return readStruct(type, yyjson_doc_get_root(doc->get()), bytes, ids.entities,
                       std::string(type.name));
 }
 

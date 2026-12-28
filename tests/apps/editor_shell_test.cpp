@@ -1,74 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "editor_font.hpp"
 #include "shell.hpp"
+#include "shell_fixture.hpp"
 
 #include <doctest/doctest.h>
 
+#include <cstring>
 #include <format>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace {
 namespace p = kagami::platform;
 namespace rt = kagami::runtime;
 
-constexpr p::ResizeEvent kViewport{1280, 720, 1.25};
-
-struct Fixture {
-    rt::Registry scene;
-    rt::Entity box = scene.create();
-    rt::Entity lamp = scene.create();
-    kagami::editor::Shell shell{filled(), "garden", kagami::test::editorFont().fonts,
-                                kagami::test::editorFont().chain,
-                                kagami::test::editorFont().numbers};
-
-    const rt::Registry& filled() {
-        scene.set(box, rt::Name{"Box"});
-        scene.set(box, rt::Transform{.position = {1.23456, 0, 0}});
-        scene.set(lamp, rt::Name{"灯"});
-        scene.set(lamp, rt::Transform{.position = {3.5, 0, 0}});
-        scene.set(lamp, rt::Light{.kind = rt::LightKind::Spot, .intensity = 100.0F});
-        return scene;
-    }
-    [[nodiscard]] bool layout() { return shell.layout(kViewport, 1.0F); }
-    void settle() {
-        for (int i = 0; layout(); ++i) {
-            REQUIRE(i < 10);
-        }
-    }
-    /// The place of a node that must be there.
-    kagami::render_2d::UiRect rect(std::string_view name) {
-        const auto placed = shell.tree().rect(shell.tree().find(name));
-        REQUIRE_MESSAGE(placed.has_value(), std::string(name));
-        return placed.value_or(kagami::render_2d::UiRect{});
-    }
-    void press(std::string_view name) {
-        const auto place = rect(name);
-        shell.route(
-            p::MouseMoveEvent{place.x + (place.width * 0.5), place.y + (place.height * 0.5)});
-        REQUIRE(shell.route(p::MouseButtonEvent{p::MouseButton::Left, true}));
-    }
-    void release() {
-        REQUIRE(shell.route(p::MouseButtonEvent{p::MouseButton::Left, false}));
-        settle();
-    }
-    void click(std::string_view name) {
-        press(name);
-        release();
-    }
-    bool key(p::KeyCode code) { return shell.route(p::KeyEvent{.key = code, .pressed = true}); }
-    void type(const char* text) { REQUIRE(shell.route(p::TextInputEvent{p::Commit{text}})); }
-    [[nodiscard]] std::string text(std::string_view name) {
-        return shell.tree().describe(shell.tree().find(name))->text;
-    }
-    [[nodiscard]] bool shown(std::string_view name) {
-        return shell.tree().visible(shell.tree().find(name));
-    }
-    [[nodiscard]] static std::string row(rt::Entity entity) {
-        return std::format("row-{}", entity.packed());
-    }
-};
+using kagami::test::kViewport;
+using Fixture = kagami::test::ShellFixture;
 
 TEST_CASE("ED0a: an idle panel needs no new picture") {
     Fixture f;
@@ -93,83 +43,72 @@ TEST_CASE("ED0a: the outliner filters by composed text and shows the selection")
     CHECK(f.shown(Fixture::row(f.box)));
     f.type("灯");
     f.settle();
-    CHECK_FALSE(f.shown(Fixture::row(f.box)));
+    CHECK_FALSE(f.shell.tree().find(Fixture::row(f.box)).isValid());
     f.click(Fixture::row(f.lamp));
     CHECK(f.text("selection") == "灯");
-    CHECK(f.text("x-value") == "3.500");
-    CHECK(f.shown("intensity"));
-    f.click("group-light");
+    CHECK(f.text("field-Transform.position-x-value") == "3.500");
+    CHECK(f.shown("field-Light.intensity"));
+    f.click("filter");
+    f.click("filter-clear");
+    f.click("row-1-fold");
+    CHECK_FALSE(f.shell.tree().find(Fixture::row(f.lamp)).isValid());
+    f.click("filter");
+    f.type("灯");
+    f.settle();
     CHECK(f.shown(Fixture::row(f.lamp))); // A search looks into closed groups.
 }
 
 TEST_CASE("ED0a: number fields drag, take typed values and give up on Escape") {
     Fixture f;
     f.settle();
-    CHECK(f.shell.takeCommands().empty());
-    const auto position = [&] {
-        const auto commands = f.shell.takeCommands();
-        REQUIRE(commands.size() == 1);
-        const auto& set = std::get<rt::SetTransform>(commands[0]);
-        CHECK(set.entity == f.box);
-        return set.transform.position;
-    };
-    f.press("y");
-    const auto rect = f.rect("y");
+    CHECK(f.shell.takeActions().empty());
+    f.press("field-Transform.position-y");
+    const auto rect = f.rect("field-Transform.position-y");
     f.shell.route(p::MouseMoveEvent{rect.x + (rect.width * 0.5) + 25, rect.y + 2.0});
     f.shell.route(p::MouseMoveEvent{rect.x + (rect.width * 0.5) + 50, rect.y + 2.0});
-    auto moved = position(); // One command for both steps.
+    const auto moved = f.edited().position; // One edit for both steps.
     CHECK(moved.y == doctest::Approx(0.4));
     CHECK(moved.x == 1.23456); // Not the rounded number of its field.
     f.release();
-    CHECK(f.shell.takeCommands().empty());
+    CHECK(f.shell.takeActions().empty());
 
-    f.click("x");
+    f.click("field-Transform.position-x");
     REQUIRE(f.key(p::KeyCode::Enter));
     f.settle();
-    CHECK(f.shell.takeCommands().empty()); // Nothing was typed.
-    f.click("x");
+    CHECK(f.shell.takeActions().empty()); // Nothing was typed.
+    f.click("field-Transform.position-x");
     f.type("-2.5"); // Over the selected number.
     CHECK(f.key(p::KeyCode::Enter));
-    CHECK(position().x == -2.5);
+    CHECK(f.edited().position.x == -2.5);
     f.settle();
     for (const auto& [text, end] :
          {std::pair{"7", p::KeyCode::Escape}, {"abc", p::KeyCode::Enter}}) {
-        f.click("x");
+        f.click("field-Transform.position-x");
         f.type(text);
         CHECK(f.key(end));
         f.settle();
-        CHECK(f.text("x-value") == "-2.500");
-        CHECK(f.shell.takeCommands().empty());
+        CHECK(f.text("field-Transform.position-x-value") == "-2.500");
+        CHECK(f.shell.takeActions().empty());
     }
-
-    f.click(Fixture::row(f.lamp));
-    CHECK_FALSE(f.shell.tree().enabled(f.shell.tree().find("tool-revert"))); // It has no edit.
-    f.click(Fixture::row(f.box));
-    f.click("object");
-    f.click("revert");
-    moved = position();
-    CHECK(moved.x == 1.23456);
-    CHECK(moved.y == 0.0);
-    CHECK(f.text("x-value") == "1.235");
 }
 
 TEST_CASE("ED0a: a rotation keeps its other angles") {
     Fixture f;
     f.settle();
-    for (const auto& [name, angle] : {std::pair{"ry", "30"}, {"rx", "-20"}, {"rz", "75"}}) {
+    for (const auto& [name, angle] : {std::pair{"field-Transform.rotation-y", "30"},
+                                      {"field-Transform.rotation-x", "-20"},
+                                      {"field-Transform.rotation-z", "75"}}) {
         f.click(name);
         f.type(angle);
         CHECK(f.key(p::KeyCode::Enter));
         f.settle();
+        f.edited();
     }
-    const auto commands = f.shell.takeCommands();
-    REQUIRE(commands.size() == 1);
-    f.scene.set(f.box, std::get<rt::SetTransform>(commands[0]).transform);
     f.click(Fixture::row(f.lamp));
     f.click(Fixture::row(f.box)); // Read back from the quaternion.
-    CHECK(f.text("rx-value") == "-20.0");
-    CHECK(f.text("ry-value") == "30.0");
-    CHECK(f.text("rz-value") == "75.0");
+    CHECK(f.text("field-Transform.rotation-x-value") == "-20.0");
+    CHECK(f.text("field-Transform.rotation-y-value") == "30.0");
+    CHECK(f.text("field-Transform.rotation-z-value") == "75.0");
 }
 
 TEST_CASE("ED0a: menus close on a click beside them, and the full view hides the outliner") {
@@ -190,7 +129,7 @@ TEST_CASE("ED0a: menus close on a click beside them, and the full view hides the
     f.settle();
     CHECK_FALSE(f.shown("outliner"));
     const auto panel = f.rect("inspector");
-    const auto last = f.rect("sz");
+    const auto last = f.rect("field-Transform.scale-z");
     CHECK(last.y + last.height < panel.y + panel.height);
     CHECK(panel.height < 400); // As high as its rows.
     REQUIRE(f.key(p::KeyCode::F4));
@@ -343,6 +282,173 @@ TEST_CASE("ED0c: the key for the filter opens the outliner, in both views") {
     f.settle();
     CHECK_FALSE(f.shown("outliner"));
     find();
+}
+
+TEST_CASE("ED1: each drag has a group of its own, and typed numbers have none") {
+    Fixture f;
+    f.settle();
+    const auto group = [&] {
+        const auto actions = f.shell.takeActions();
+        REQUIRE(actions.size() == 1);
+        const auto& info = std::get<kagami::editor::SceneEdit>(actions[0]).info;
+        CHECK(info.name == "Position (Box)");
+        return info.group;
+    };
+    const auto rect = f.rect("field-Transform.position-y");
+    const auto drag = [&](double pixels) {
+        f.shell.route(p::MouseMoveEvent{rect.x + (rect.width * 0.5) + pixels, rect.y + 2.0});
+    };
+    f.press("field-Transform.position-y");
+    drag(20);
+    const auto first = group();
+    CHECK(first != 0);
+    drag(40);
+    CHECK(group() == first);
+    f.release();
+    f.press("field-Transform.position-y");
+    drag(20);
+    CHECK(group() != first);
+    f.release();
+    f.click("field-Transform.position-y");
+    f.type("3");
+    REQUIRE(f.key(p::KeyCode::Enter));
+    // Before the world has it, a new selection of the same entity knows it.
+    f.settle();
+    f.click(Fixture::row(f.box));
+    CHECK(f.text("field-Transform.position-y-value") == "3.000");
+    CHECK(group() == 0);
+}
+
+TEST_CASE("ED1: the outliner selects several entities, and follows the scene") {
+    namespace ed = kagami::editor;
+    Fixture f;
+    f.settle();
+    const auto action = [&] {
+        const auto actions = f.shell.takeActions();
+        REQUIRE(actions.size() == 1);
+        return std::get<ed::EntityAction>(actions[0]);
+    };
+    f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = true});
+    f.click(Fixture::row(f.lamp));
+    REQUIRE(f.key(p::KeyCode::D));
+    f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = false});
+    CHECK(f.text("selection") == "灯 +1"); // The one that was clicked last.
+    const auto duplicate = action();
+    CHECK(duplicate.kind == ed::EntityAction::Kind::Duplicate);
+    CHECK(duplicate.entities == std::vector{f.box, f.lamp});
+    REQUIRE(f.key(p::KeyCode::Delete));
+    CHECK(action().kind == ed::EntityAction::Kind::Remove);
+
+    const rt::Entity added = f.scene.create();
+    f.scene.set(added, rt::Name{"New"});
+    f.scene.destroy(f.lamp);
+    f.shell.reload();
+    f.settle();
+    CHECK(f.text("selection") == "Box");
+    CHECK(f.shown(Fixture::row(added)));
+    CHECK_FALSE(f.shell.tree().find("row-1").isValid()); // No light is left.
+    f.shell.select({added});
+    f.settle();
+    CHECK(f.text("selection") == "New");
+    CHECK_FALSE(f.shown("field-Transform-section"));
+
+    const auto place = f.rect(Fixture::row(f.box));
+    f.shell.route(p::MouseMoveEvent{place.x + 60.0, place.y + 5.0});
+    REQUIRE(f.shell.route(p::MouseButtonEvent{p::MouseButton::Right, true}));
+    f.shell.route(p::MouseButtonEvent{p::MouseButton::Right, false});
+    f.settle();
+    CHECK(f.text("selection") == "Box"); // The menu is about the row below it.
+    f.click("context-copy");
+    CHECK(action().entities == std::vector{f.box});
+
+    f.scene.destroy(f.box);
+    f.scene.destroy(added);
+    f.shell.reload();
+    f.settle();
+    CHECK(f.text("selection") == "Scene");
+    CHECK_FALSE(f.shell.tree().enabled(f.shell.tree().find("delete")));
+    CHECK(f.key(p::KeyCode::Delete));
+    CHECK(f.shell.takeActions().empty());
+
+    CHECK(f.shell.route(p::PasteEvent{"text"}));
+    const auto pasted = f.shell.takeActions();
+    REQUIRE(pasted.size() == 1);
+    CHECK(std::get<ed::PasteText>(pasted[0]).text == "text");
+    f.click("create");
+    f.click("create-rect");
+    const auto created = f.shell.takeActions();
+    REQUIRE(created.size() == 1);
+    CHECK(std::get<ed::Create>(created[0]).kind == ed::NewEntity::Rect);
+}
+
+TEST_CASE("ED1: undo, redo and save are there when they do something") {
+    namespace ed = kagami::editor;
+    Fixture f;
+    f.settle();
+    const auto only = [&]<typename T>(std::type_identity<T>) {
+        const auto actions = f.shell.takeActions();
+        REQUIRE(actions.size() == 1);
+        REQUIRE(std::holds_alternative<T>(actions[0]));
+        return std::get<T>(actions[0]);
+    };
+    const auto press = [&](p::KeyCode code) {
+        f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = true});
+        f.key(code);
+        f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = false});
+        f.settle();
+    };
+    for (const auto code : {p::KeyCode::Z, p::KeyCode::Y, p::KeyCode::S}) {
+        press(code);
+    }
+    CHECK(f.shell.takeActions().empty());
+    const auto menu = f.rect("file");
+    f.shell.show({.canUndo = true, .canRedo = true, .modified = true});
+    f.settle();
+    CHECK(f.rect("file") == menu); // The mark of the change moves nothing.
+    press(p::KeyCode::Z);
+    (void)only(std::type_identity<ed::Undo>{});
+    press(p::KeyCode::Y);
+    (void)only(std::type_identity<ed::Redo>{});
+    f.click("edit");
+    f.click("undo");
+    (void)only(std::type_identity<ed::Undo>{});
+    f.click("tool-save");
+    CHECK_FALSE(only(std::type_identity<ed::Save>{}).overwrite);
+    press(p::KeyCode::Q);
+    CHECK_FALSE(only(std::type_identity<ed::Quit>{}).discard);
+
+    f.shell.askQuit();
+    f.settle();
+    f.click("quit-stay");
+    CHECK(f.shell.takeActions().empty());
+    f.shell.askQuit(); // Before the tree has told that the dialog closed.
+    f.settle();
+    REQUIRE(f.key(p::KeyCode::Escape));
+    f.settle();
+    CHECK_FALSE(f.shown("quit-dialog"));
+    f.shell.askQuit();
+    f.settle();
+    f.click("quit-discard");
+    CHECK(only(std::type_identity<ed::Quit>{}).discard);
+    f.shell.askQuit();
+    f.settle();
+    f.click("quit-save");
+    const auto save = only(std::type_identity<ed::Save>{});
+    CHECK(save.quit);
+    f.shell.askOverwrite(save); // The file is another one: the question keeps what comes after.
+    f.settle();
+    f.shell.askQuit();
+    f.settle();
+    CHECK_FALSE(f.shown("quit-dialog")); // One question at a time.
+    REQUIRE(f.key(p::KeyCode::Enter));   // Which loses nothing by itself.
+    CHECK(f.shell.takeActions().empty());
+    f.settle();
+    f.shell.askOverwrite(save);
+    f.settle();
+    f.click("overwrite-save");
+    const auto over = only(std::type_identity<ed::Save>{});
+    CHECK(over.overwrite);
+    CHECK(over.quit);
 }
 
 TEST_CASE("ED0c: dropped files get an answer") {

@@ -154,11 +154,12 @@ void ColorField::addPicker() {
     }
 }
 
-void ColorField::set(const Color& color) {
+void ColorField::set(const Color& color, bool mixed) {
     // A color that went through floats is still the picked one.
     const bool same = std::ranges::equal(color, color_,
                                          [](double a, double b) { return std::abs(a - b) < 1e-6; });
-    if (!same) {
+    if (!same || std::exchange(mixed_, mixed) != mixed) {
+        mixed_ = mixed;
         color_ = color;
         follow();
         show();
@@ -200,9 +201,9 @@ void ColorField::setHsv(const Hsv& hsv) {
 void ColorField::show() {
     const std::uint32_t paint = toPaint(color_);
     const std::string hex = toHex(color_);
-    tree_->setPaint(swatch_, {.fill = paint, .radius = 2.0F});
+    tree_->setPaint(swatch_, {.fill = mixed_ ? 0U : paint, .radius = 2.0F});
     tree_->setPaint(now_, {.fill = paint});
-    tree_->setText(text_, hex);
+    tree_->setText(text_, mixed_ ? std::string(kMixed) : hex);
     if (tree_->focused() != hex_) {
         tree_->setText(hex_, hex);
         Kit(*tree_).setInvalid(hex_, false);
@@ -236,6 +237,7 @@ bool ColorField::handle(const ui::UiEvent& event) {
     for (std::size_t i = 0; i < parts_.size(); ++i) {
         if (parts_[i].handle(event)) {
             color_[i] = parts_[i].value();
+            mixed_ = false;
             follow();
             show();
             return true;
@@ -255,10 +257,13 @@ bool ColorField::handle(const ui::UiEvent& event) {
             next.value = 1.0 - at.y;
         } else if (event.id == id_ + "-hue") {
             next.hue = std::min(static_cast<double>(at.x), 0.9999); // 1 is the red of 0 again.
+        } else {
+            return false; // Of another field, whose id starts as this one.
         }
         const Color old = color_;
+        const bool was = std::exchange(mixed_, false);
         setHsv(next);
-        return color_ != old; // False for the parts of another field, whose id starts as this one.
+        return was || color_ != old;
     }
     if (event.id == id_ + "-hex") {
         const auto typed = fromHex(tree_->describe(hex_)->text);
@@ -266,8 +271,10 @@ bool ColorField::handle(const ui::UiEvent& event) {
         if (event.kind == UiEventKind::FocusChanged && !std::get<bool>(event.value)) {
             show();
         }
-        if (event.kind == UiEventKind::ValueChanged && typed && toHex(*typed) != toHex(color_)) {
+        if (event.kind == UiEventKind::ValueChanged && typed &&
+            (mixed_ || toHex(*typed) != toHex(color_))) {
             color_ = *typed;
+            mixed_ = false;
             follow();
             show();
             return true;
