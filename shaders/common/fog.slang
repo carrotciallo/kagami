@@ -235,13 +235,24 @@ float fogFlightQuantile(FrameConstants* frame, float3 origin, float3 direction, 
     float depth = -log(1.0 - at * (1.0 - transmittance));
     float slope = frame.fogHeightFalloff * direction.y;
     float last = 0.0; // Where the segment leaves its last volume.
+    float alone = 0.0; // The flight in the last volume found, as if it held the only medium.
+    uint media = frame.fogDensity > 0.0 ? 1 : 0;
     for (uint i = 0; i < frame.fogVolumeCount; ++i)
     {
+        FogVolumeRecord v = frame.fogVolumes[i];
         float2 span;
-        if (fogVolumeSpan(frame.fogVolumes[i], origin, direction, distance, span))
+        if (fogVolumeSpan(v, origin, direction, distance, span))
         {
             last = max(last, span.y);
+            alone = min(span.x + exponentialFlight(fogVolumeExtinction(v, origin.y + direction.y * span.x),
+                                                   v.heightFalloff * direction.y, depth),
+                        span.y);
+            ++media;
         }
+    }
+    if (media == 1 && last > 0.0)
+    {
+        return alone; // The search below would take most of the time of the rays through a room's own fog.
     }
     float before = last > 0.0 ? fogOpticalDepth(frame, origin, direction, last) : 0.0;
     if (before <= depth)
