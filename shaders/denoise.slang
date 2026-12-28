@@ -443,6 +443,23 @@ float4 loadTile(int2 tile)
     return gStorageTextures[p.changeIn][uint2(tile)] * float4(r, r, 1.0, r * r);
 }
 
+// The guide of dn_atrous. Its radius limits (§6.2) are the diffuse hit distance projected at the view depth and, for
+// the specular signal, the lobe's footprint hd · tan(half-angle) at the virtual depth. The GGX lobe half-angle is
+// taken as atan(α).
+uint2 filterGuide(FrameConstants* frame, uint2 pixel, DnSurface s, float diffuseHit, float specularHit)
+{
+    float depth = footprintDistance(frame, s.position);
+    float2 center = float2(pixel) + 0.5;
+    FilterGuide g;
+    g.valid = true;
+    g.distance = dot(s.position - cameraRayOrigin(frame, center), cameraRay(frame, center));
+    g.normal = s.normal;
+    g.roughness = s.roughness;
+    g.diffuseRadius = projectedPixels(frame, diffuseHit, depth);
+    g.specularRadius = projectedPixels(frame, specularHit * s.roughness * s.roughness, depth + specularHit);
+    return packFilterGuide(g);
+}
+
 // The pixel's share of its tile: the sample minus the history's light, that light and its length, and 1; 0
 // without a history.
 float4 temporalPixel(uint3 id)
@@ -466,6 +483,7 @@ float4 temporalPixel(uint3 id)
         gStorageTextures[p.slowOut.direct][id.xy] = float4(0.0);
         gStorageTextures[p.directOut][id.xy] = float4(0.0);
         gStorageTextures[p.filtered.direct][id.xy] = float4(0.0);
+        gStorageTexturesUint[p.filterGuide][id.xy] = uint4(0);
         return float4(0.0);
     }
     float depth = footprintDistance(frame, current.position);
@@ -574,6 +592,7 @@ float4 temporalPixel(uint3 id)
     gStorageTextures[p.momentsOut][id.xy] = float4(d.moments, s.moments);
     gStorageTextures[p.filtered.diffuse][id.xy] = d.filtered;
     gStorageTextures[p.filtered.specular][id.xy] = s.filtered;
+    gStorageTexturesUint[p.filterGuide][id.xy] = uint4(filterGuide(frame, id.xy, current, d.fast.y, s.fast.y), 0, 0);
     return change;
 }
 

@@ -12,6 +12,7 @@ import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/restir_di.slang";
+import "common/sampling.slang";
 import "common/trace.slang";
 
 // A uniformly distributed point on the selected emissive triangle, with its area pdf (selection
@@ -46,7 +47,7 @@ DiSample presampleTriangle(FrameConstants* frame, SelectedEmitter picked, float2
 }
 
 // One light-sampling candidate for a tile: a finite emitter plus, for triangles, the whole
-// sample; lights[] keep only their index and are sampled at the receiver (§4.1 strategies).
+// sample; lights[] keep only their index and its probability, and are sampled at the receiver (§4.1 strategies).
 DiTileSample presampleLight(FrameConstants* frame, float3 u)
 {
     DiTileSample t;
@@ -63,36 +64,49 @@ DiTileSample presampleLight(FrameConstants* frame, float3 u)
         return t;
     }
     t.sample.light = picked.id;
+    t.pdf = frame.emitters[picked.id].pdf;
     return t;
 }
 
-// Finishes a tile candidate at `x`: `pdf` is the light-sampling pdf in the sample's measure.
+// Finishes a tile candidate at `x`: `pdf` is the light-sampling pdf in the sample's measure, as
+// lightSamplePdf. A light may turn out to shine elsewhere: evaluating the sample finds that.
 DiSample finishLightCandidate(FrameConstants* frame, DiTileSample t, float3 x, float2 u, out float pdf)
 {
     pdf = t.pdf;
-    if (t.sample.light == kDiLightNone || t.sample.light >= frame.lightCount)
+    DiSample s = t.sample;
+    if (s.light == kDiLightNone || s.light >= frame.lightCount)
     {
-        return t.sample;
+        return s;
     }
-    pdf = 0.0;
-    LightRecord light = frame.lights[t.sample.light];
-    LightSample ls = sampleLight(light, x, u);
-    if (!ls.valid)
+    LightRecord light = frame.lights[s.light];
+    if (light.type == kLightRect)
     {
-        return noSample();
+        float2 r = u * 2.0 - 1.0;
+        s.point = light.position + light.tangent * r.x + light.bitangent * r.y;
+        pdf /= rectArea(light);
+        return s;
     }
-    DiSample s = noSample();
-    s.light = t.sample.light;
-    if (light.type == kLightSpot && light.radius <= 0.0)
+    s.point = light.position;
+    if (light.radius <= 0.0)
     {
-        s.point = light.position;
+        return s; // Punctual: discrete.
     }
-    else
+    // Uniform direction in the cone that the sphere subtends.
+    float3 toLight = light.position - x;
+    float d2 = dot(toLight, toLight);
+    float radius2 = light.radius * light.radius;
+    if (d2 <= max(radius2, 1e-12))
     {
-        // sampleLight stops rect samples short of the proxy; spheres return the exact distance.
-        s.point = x + ls.direction * (light.type == kLightRect ? ls.distance / 0.999 : ls.distance);
+        pdf = 0.0;
+        return s;
     }
-    pdf = lightSamplePdf(frame, s, x);
+    float distance = sqrt(d2);
+    float cap = sphereCapHeight(light.radius, distance);
+    float cosTheta = 1.0 - u.x * cap;
+    float along = distance * cosTheta;
+    float near = max(along - sqrt(max(radius2 - (d2 - along * along), 0.0)), 0.0);
+    s.point = x + coneDirection(toLight / distance, cosTheta, 2.0 * kPi * u.y) * near;
+    pdf = toSampleMeasure(frame, s, x, pdf / (2.0 * kPi * cap));
     return s;
 }
 

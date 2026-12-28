@@ -309,6 +309,8 @@ record change, and the cooker then re-cooks everything.
   Independent media make this exact where volumes overlap, without tracking steps. Gates: the
   transmittance through a turned box and an ellipsoid with height falloff, and single scattering in
   two overlapping media, against quadrature (`renderer_fog_volumes_test.cpp`).
+  The real-time path takes one quantile of the mixture's free flight instead (`fogFlightQuantile`):
+  in closed form where a segment meets a single medium, by a 16-step bisection where several overlap.
 - **Excluded**: the radiance cache, the denoiser, TAAU and particles. Particles are cosmetic and
   have no reference (§9.3).
 
@@ -425,13 +427,19 @@ lights and the sky are sampled apart from them (step 6).
    - Where the denoiser holds fewer than 8 frames of direct light, a pixel takes 16 light candidates, each
      from a tile of its own (2026-12-27): a lamp that lit up was grainy for a second. In its first frame the
      noise of 8-pixel blocks fell from 2.35 to 0.74 SDR levels. One tile for the workgroup would give its
-     pixels the same noise, which the filter cannot remove.
+     pixels the same noise, which the filter cannot remove. Four of five samples 2 px around must be that
+     young (2026-12-28): with jitter the outlines of still objects always are, and cost every workgroup that
+     they cross the 16 candidates.
    - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality, and 8
      until 2026-12-27.
    - Light candidates come from **presampled light tiles** (Wyman and Panteleev 2021).
      - `di_presample` draws 128 tiles × 1024 candidates per frame from the §4.1 alias table.
      - Emissive triangles (area-sampled) are complete samples. `lights[]` keep only
-       their index, and the receiver samples within them as in §4.1.
+       their index and selection pdf, and the receiver samples within them as in §4.1.
+     - A candidate stands for 4 neighboring entries of its tile, which are as independent as any others, and
+       is drawn by a proxy that leaves the BSDF out (`lightProxy`). The full incident light is evaluated for
+       the chosen entry alone (2026-12-28: `di_candidates` 1.20 → 0.91 ms at 2304×1296, of which 0.73 ms
+       remain without any light candidate; R-DI mean error 0.0103 → 0.0110).
      - Each 8×8 workgroup draws its 16 entries per pixel from one tile, so the emitter data it
        touches stays in cache.
      - Per-pixel candidates measured 3.8 ms at A4 1080p.
@@ -1467,6 +1475,11 @@ ray count. `gi_upsample`, `di_candidates` and `di_reuse` keep 8×8: 8×4 cost bo
 shortening that segment could miss a thin blocker, and forcing opaque hits would bypass cutout
 tests.
 
+Rejected on 2026-12-28 (2304×1296 internal, still room with local fog): moving the rare paths that
+`continueIndirect` extends out of `gi_trace` into the queue of `gi_trace_glass`. It took 0.20 ms from
+`gi_trace`, but the queued rays, traced again, cost 0.08–0.15 ms, and would cost more where more paths go on. The
+closed-form fog flight (§4.1) took `gi_trace` from 1.32 to 0.97 ms in the same room.
+
 ### 5.3 Specular indirect and reflections
 
 - **`spec_trace`** runs on pixels with `roughness < 0.3` (M3 knob 1; the 0.6 of the original plan
@@ -1811,6 +1824,12 @@ from cancelling two rounded values.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16; 32 and 64 too after a reset), each a **3×3** kernel (9 taps).
+   - Memory traffic sets its cost, not the taps: with one tap instead of 8 a pass took 0.400 ms instead of
+     0.415 (2304×1296), as neighbors share the cache. Reading each group's texels once into groupshared
+     memory was slower (0.447). So the G-buffer and the hit distances, 32 of the 80 bytes that a pass moved per
+     pixel, come packed in 8 (`FilterGuide`, written by `dn_temporal`): normal, distance to 0.02 %, roughness
+     and both radius limits. The five passes went from 1.77 to 1.14 ms, for 0.03 ms more in `dn_temporal`; block
+     means of the image moved by at most 0.12 % (1st and 99th percentile; 2026-12-28).
    - Steps 2 and 4 were 5-tap crosses until 2026-12-22. A bright outlier came out as a cross of its
      own, and many of them as a grid over the walls. The 3×3 kernels cost the A4 frame
      0.1 ms; block errors stay the same.

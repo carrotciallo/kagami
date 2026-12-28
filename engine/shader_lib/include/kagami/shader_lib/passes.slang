@@ -346,9 +346,11 @@ struct DenoiseTemporalParams
     DenoiseSignals slowOut;
     uint fastIn;
     uint fastOut;
+    uint filterGuide;
     uint momentsIn;
     uint momentsOut;
     DenoiseSignals filtered;
+    uint padding0;
     DiHistory* surfaces;
     uint dynamic;
     uint directIn;
@@ -359,7 +361,7 @@ struct DenoiseTemporalParams
     uint diffuseAlbedo;
     uint specularAlbedo;
     uint reactive;
-    uint padding;
+    uint padding1;
 };
 
 struct DenoiseDynamicParams
@@ -376,8 +378,7 @@ struct DenoiseDynamicParams
 struct DenoiseAtrousParams
 {
     FrameConstants* frame;
-    GBufferSlots gbuffer;
-    uint fast;
+    uint guide;
     DenoiseSignals source;
     DenoiseSignals target;
     uint step;

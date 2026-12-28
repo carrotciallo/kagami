@@ -149,7 +149,7 @@ void Renderer::Impl::readGuides(rg::PassBuilder& pass) const {
     }
 }
 
-void Renderer::Impl::declareAtrous() {
+void Renderer::Impl::declareAtrous(rg::TextureId guide) {
     const std::size_t steps =
         framesSinceReset < kDenoiserWarmFrames ? kAtrousSteps.size() : kSteadySteps;
     const float warm = std::min(static_cast<float>(kDenoiserWarmFrames - framesSinceReset) /
@@ -165,7 +165,7 @@ void Renderer::Impl::declareAtrous() {
                                       : std::numeric_limits<float>::max();
         auto pass = graph.addPass(
             wide ? "dn_atrous_wide" : "dn_atrous", rhi::QueueType::Graphics,
-            [this, source, step, wide, strength, smoothNoise](rg::PassContext& c) {
+            [this, guide, source, step, wide, strength, smoothNoise](rg::PassContext& c) {
                 c.commands().bindPipeline(wide ? pipelines.dnAtrousWide : pipelines.dnAtrous);
                 const auto bind = [&](const Signals& set) {
                     return wide ? gpu::DenoiseSignals{.diffuse = storageSlot(c, set[0]),
@@ -174,8 +174,7 @@ void Renderer::Impl::declareAtrous() {
                 };
                 c.commands().pushConstants(
                     gpu::DenoiseAtrousParams{.frame = frameAddress,
-                                             .gbuffer = gbufferSlots(c),
-                                             .fast = storageSlot(c, ids.denoiserOut[kDnFast]),
+                                             .guide = storageSlot(c, guide),
                                              .source = bind(ids.dnScratch.at(source)),
                                              .target = bind(ids.dnScratch.at(1 - source)),
                                              .step = step,
@@ -184,8 +183,8 @@ void Renderer::Impl::declareAtrous() {
                                              .emission = storageSlot(c, ids.signals[4])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
-        readGuides(pass);
-        pass.read(ids.denoiserOut[kDnFast], rg::Access::StorageRead, kCompute);
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(guide, rg::Access::StorageRead, kCompute);
         if (wide) {
             pass.read(ids.signals[4], rg::Access::StorageRead, kCompute);
         }
@@ -270,10 +269,12 @@ void Renderer::Impl::declareFilters(bool reset) {
     ids.dnScratch = {
         createSignals("dn_atrous_a_diffuse", "dn_atrous_a_specular", "dn_atrous_a_direct"),
         createSignals("dn_atrous_b_diffuse", "dn_atrous_b_specular", "dn_atrous_b_direct")};
+    rg::TextureId guide =
+        createTarget(rhi::Format::Rg32Uint, rhi::TextureUsage::Storage, "dn_filter_guide");
     const std::uint32_t resetFlag = reset ? 1U : 0U;
     {
         auto pass = graph.addPass(
-            "dn_temporal", rhi::QueueType::Graphics, [this, resetFlag](rg::PassContext& c) {
+            "dn_temporal", rhi::QueueType::Graphics, [this, resetFlag, guide](rg::PassContext& c) {
                 const auto& in = ids.denoiserIn;
                 const auto& out = ids.denoiserOut;
                 c.commands().bindPipeline(pipelines.dnTemporal);
@@ -289,6 +290,7 @@ void Renderer::Impl::declareFilters(bool reset) {
                     .slowOut = signalSet(c, slowOf(out)),
                     .fastIn = storageSlot(c, in[kDnFast]),
                     .fastOut = storageSlot(c, out[kDnFast]),
+                    .filterGuide = storageSlot(c, guide),
                     .momentsIn = storageSlot(c, in[kDnMoments]),
                     .momentsOut = storageSlot(c, out[kDnMoments]),
                     .filtered = signalSet(c, ids.dnScratch[0]),
@@ -313,11 +315,12 @@ void Renderer::Impl::declareFilters(bool reset) {
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
         write(pass, std::span(next).first(kDnDynamic));
         write(pass, ids.dnScratch[0]);
+        guide = pass.write(guide, rg::Access::StorageWrite, kCompute);
     }
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareDenoiserReadback();
     }
-    declareAtrous();
+    declareAtrous(guide);
     constexpr std::size_t kFiltered = kSteadySteps % 2;
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareFilteredReadback(kFiltered);

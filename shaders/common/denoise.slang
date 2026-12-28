@@ -41,6 +41,43 @@ DnSurface currentGeometry(GBufferSlots gbuffer, uint2 pixel)
     return s;
 }
 
+// What dn_atrous knows of a pixel besides its signals, in 8 bytes: its five passes read little but memory, and the
+// G-buffer and the hit distances were 32 bytes of it.
+struct FilterGuide
+{
+    bool valid;
+    float distance; // From cameraRayOrigin along the camera ray, to 0.02 %.
+    float3 normal;
+    float roughness;
+    float diffuseRadius;  // Pixels, rounded down to a power of 2 from 1 to 128.
+    float specularRadius; // Pixels, from 1 to 89, to 8 %.
+};
+
+static const float kGuideDistances = 65534.0 / 30.0; // Per octave, from 2^-10 to 2^20.
+static const float kGuideRadii = 31.0 / 6.5;         // Per octave of specularRadius.
+
+uint2 packFilterGuide(FilterGuide g)
+{
+    uint distance = uint(round(clamp((log2(g.distance) + 10.0) * kGuideDistances, 0.0, 65534.0))) + 1;
+    uint diffuse = uint(clamp(log2(g.diffuseRadius), 0.0, 7.0));
+    uint specular = uint(round(clamp(log2(g.specularRadius) * kGuideRadii, 0.0, 31.0)));
+    uint roughness = uint(round(saturate(g.roughness) * 255.0));
+    return uint2(packOctahedral(g.normal), distance | (roughness << 16) | (diffuse << 24) | (specular << 27));
+}
+
+// 0 stands for a pixel without a surface.
+FilterGuide unpackFilterGuide(uint2 packed)
+{
+    FilterGuide g;
+    g.valid = packed.y != 0;
+    g.distance = exp2(float((packed.y & 0xFFFF) - 1) / kGuideDistances - 10.0);
+    g.normal = unpackOctahedral(packed.x);
+    g.roughness = float((packed.y >> 16) & 0xFF) / 255.0;
+    g.diffuseRadius = float(1u << ((packed.y >> 24) & 7));
+    g.specularRadius = exp2(float(packed.y >> 27) / kGuideRadii);
+    return g;
+}
+
 DnSurface currentSurface(GBufferSlots gbuffer, uint visibility, uint2 pixel)
 {
     DnSurface s = currentGeometry(gbuffer, pixel);

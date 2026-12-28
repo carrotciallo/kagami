@@ -552,7 +552,7 @@
         {
           "name": "pdf",
           "type": "float",
-          "doc": "Emissive triangles and the sky: light-sampling pdf in the sample's measure, selection included. lights[]: unused."
+          "doc": "Emissive triangles and the sky: light-sampling pdf in the sample's measure, selection included. lights[]: the selection pdf."
         }
       ]
     },
@@ -1191,7 +1191,12 @@
         {
           "name": "fastOut",
           "type": "uint32",
-          "doc": "This frame's fast history (written); its hit distances guide dn_atrous."
+          "doc": "This frame's fast history (written)."
+        },
+        {
+          "name": "filterGuide",
+          "type": "uint32",
+          "doc": "Rg32Uint: the surface and filter radii of dn_atrous, FilterGuide in common/denoise.slang (written)."
         },
         {
           "name": "momentsIn",
@@ -1308,13 +1313,9 @@
           "doc": "FrameConstants"
         },
         {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
-          "name": "fast",
+          "name": "guide",
           "type": "uint32",
-          "doc": "DenoiseTemporalParams::fastOut: hit distances (read)."
+          "doc": "DenoiseTemporalParams::filterGuide (read)."
         },
         {
           "name": "source",
