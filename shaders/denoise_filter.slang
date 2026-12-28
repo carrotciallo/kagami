@@ -31,20 +31,6 @@ static const float kDiffuseNormalPower = 64.0;
 static const float kWideMinRoughness = 0.3;
 static const float kCenterWeight = 0.25; // B3 3×3 kernel center
 
-// Per-pixel radius limit in pixels (§6.2): the hit distance projected at the view depth for
-// diffuse; for specular, the lobe's footprint hd · tan(half-angle) at the virtual depth. The GGX
-// lobe half-angle is taken as atan(α).
-float filterRadius(DnSurface s, float hd, bool specular)
-{
-    float depth = footprintDistance(gAtrous.frame, s.position);
-    if (!specular)
-    {
-        return projectedPixels(gAtrous.frame, hd, depth);
-    }
-    float alpha = s.roughness * s.roughness;
-    return projectedPixels(gAtrous.frame, hd * alpha, depth + hd);
-}
-
 float normalWeight(float3 n, float3 m, float roughness, bool specular)
 {
     if (!specular)
@@ -72,7 +58,7 @@ struct AtrousSignal
 
 // Whether and how strongly `a` filters at this step follows from its signal's radius: the diffuse
 // signal stops at it, the specular one fades out towards it, and direct light takes every step.
-AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, int step, bool specular)
+AtrousSignal atrousBegin(FilterGuide center, uint source, float radius, uint2 pixel, int step, bool specular)
 {
     AtrousSignal a;
     a.center = gStorageTextures[source][pixel];
@@ -81,7 +67,6 @@ AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, i
     a.weights = kCenterWeight;
     a.kept = kCenterWeight;
     // §6.1 bypass: mirrors skip spatial filtering.
-    float radius = max(filterRadius(center, hd, specular), 1.0);
     a.support = specular ? saturate(2.0 * radius / float(step) - 1.0) : 1.0;
     a.active = specular ? center.roughness >= kMirrorRoughness && a.support > 0.0 : float(step) <= radius;
     return a;
@@ -113,7 +98,7 @@ void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, f
 // How far a pixel's specular light takes part in the wide steps. Smooth surfaces keep the shape of
 // what they reflect, except of mirrors where noise hides it: a glossy floor that sees the lamps
 // through a mirror ball finds one so rarely that the narrow steps leave dots.
-float wideShare(DenoiseAtrousParams p, DnSurface s, uint2 pixel, float4 value)
+float wideShare(DenoiseAtrousParams p, FilterGuide s, uint2 pixel, float4 value)
 {
     if (s.roughness >= kWideMinRoughness)
     {
@@ -142,6 +127,12 @@ static const int2 kTapOffsets[8] = { int2(-1, -1), int2(0, -1), int2(1, -1), int
                                      int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1) };
 static const float kTapWeights[8] = { 0.0625, 0.125, 0.0625, 0.125, 0.125, 0.0625, 0.125, 0.0625 };
 
+float3 guidePosition(FrameConstants* frame, FilterGuide g, uint2 pixel)
+{
+    float2 center = float2(pixel) + 0.5;
+    return cameraRayOrigin(frame, center) + cameraRay(frame, center) * g.distance;
+}
+
 // Filters `pixel` at step `p.step`. With `kWide` (steps from 8 on, which would smear shadow edges and
 // glossy reflections of small emitters) that is the diffuse signal and, as far as wideShare lets it,
 // the specular one; all three otherwise.
@@ -152,16 +143,15 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
     {
         return;
     }
-    DnSurface center = currentGeometry(p.gbuffer, pixel);
+    FilterGuide center = unpackFilterGuide(gStorageTexturesUint[p.guide][pixel].xy);
     int step = int(p.step);
-    float4 fast = gStorageTextures[p.fast][pixel];
-    AtrousSignal d = atrousBegin(center, p.source.diffuse, fast.y, pixel, step, false);
+    AtrousSignal d = atrousBegin(center, p.source.diffuse, center.diffuseRadius, pixel, step, false);
     d.active = d.active && center.valid;
     AtrousSignal s = {};
     AtrousSignal e = {};
     if (!kWide || center.roughness >= kMirrorRoughness)
     {
-        s = atrousBegin(center, p.source.specular, fast.w, pixel, step, true);
+        s = atrousBegin(center, p.source.specular, center.specularRadius, pixel, step, true);
         if (kWide)
         {
             s.support = wideShare(p, center, pixel, s.center);
@@ -171,12 +161,13 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
     }
     if (!kWide)
     {
-        e = atrousBegin(center, p.source.direct, kMaxHitDistance, pixel, step, false);
+        e = atrousBegin(center, p.source.direct, float(step), pixel, step, false);
         e.active = center.valid;
     }
     if (kWide ? d.active || s.active : center.valid)
     {
-        float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(frame, center.position));
+        float3 position = guidePosition(frame, center, pixel);
+        float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(frame, position));
         for (int i = 0; i < 8; ++i)
         {
             int2 qi = int2(pixel) + kTapOffsets[i] * step;
@@ -185,8 +176,8 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
                 continue;
             }
             uint2 q = uint2(qi);
-            DnSurface t = currentGeometry(p.gbuffer, q);
-            float plane = abs(dot(center.normal, t.position - center.position));
+            FilterGuide t = unpackFilterGuide(gStorageTexturesUint[p.guide][q].xy);
+            float plane = abs(dot(center.normal, guidePosition(frame, t, q) - position));
             float w = t.valid ? kTapWeights[i] * exp(-plane * invPlaneLimit) : 0.0;
             if (w <= 0.0)
             {

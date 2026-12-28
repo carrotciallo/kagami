@@ -669,7 +669,7 @@ private:
     void declareInstanceGuide();
     void declareFilters(bool reset);
     void declareCompose(const std::array<rg::TextureId, 3>& filtered);
-    void declareAtrous();
+    void declareAtrous(rg::TextureId guide);
     void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     [[nodiscard]] Result<void> ensureUpscalerHistory();
