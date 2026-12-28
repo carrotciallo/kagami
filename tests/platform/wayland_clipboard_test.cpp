@@ -351,8 +351,8 @@ TEST_CASE("Wayland takes dropped files and refuses other data") {
     const auto files = [&] { // One without paths if there is none.
         FileDropEvent drop;
         for (WindowEvent& event : f.events()) {
-            if (auto* files = std::get_if<FileDropEvent>(&event.payload)) {
-                drop = std::move(*files);
+            if (auto* payload = std::get_if<FileDropEvent>(&event.payload)) {
+                drop = std::move(*payload);
             }
         }
         return drop;

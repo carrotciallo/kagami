@@ -348,7 +348,7 @@ TEST_CASE("ED0c: the key for the filter opens the outliner, in both views") {
 TEST_CASE("ED0c: dropped files get an answer") {
     Fixture f;
     f.settle();
-    REQUIRE(f.shell.route(p::FileDropEvent{.paths = {"/a/灯.glb", "/a/b"}, .x = 5, .y = 5}));
+    REQUIRE(f.shell.route(p::FileDropEvent{.paths = {u8"/a/灯.glb", "/a/b"}, .x = 5, .y = 5}));
     f.settle();
     CHECK(f.text("toast-0-text") == "灯.glb +1: files cannot be imported yet");
 }
