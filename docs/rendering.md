@@ -1477,7 +1477,7 @@ tests.
 
 Rejected on 2026-12-28 (2304×1296 internal, still room with local fog): moving the rare paths that
 `continueIndirect` extends out of `gi_trace` into the queue of `gi_trace_glass`. It took 0.20 ms from
-`gi_trace`, but the queued rays, traced again, cost 0.08–0.15 ms, and more where more paths go on. The
+`gi_trace`, but the queued rays, traced again, cost 0.08–0.15 ms, and would cost more where more paths go on. The
 closed-form fog flight (§4.1) took `gi_trace` from 1.32 to 0.97 ms in the same room.
 
 ### 5.3 Specular indirect and reflections
