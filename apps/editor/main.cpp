@@ -26,10 +26,10 @@
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -90,19 +90,17 @@ struct Editor {
 
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
     Options options;
-    const std::array<std::pair<std::string_view, std::string*>, 4> texts{
-        {{"--assets", &options.assets},
-         {"--scene", &options.scene},
-         {"--shaders", &options.shaders},
-         {"--user-dir", &options.userDirectory}}};
+    const std::map<std::string_view, std::string*> texts{{"--assets", &options.assets},
+                                                         {"--scene", &options.scene},
+                                                         {"--shaders", &options.shaders},
+                                                         {"--user-dir", &options.userDirectory}};
     for (std::size_t i = 1; i < args.size(); ++i) {
         const std::string_view name = args[i];
         if (name == "--hdr") {
             options.hdr = true;
             continue;
         }
-        const auto* const text =
-            std::ranges::find(texts, name, &std::pair<std::string_view, std::string*>::first);
+        const auto text = texts.find(name);
         const bool known = text != texts.end() || name == "--validation";
         if (!known || i + 1 == args.size()) {
             return makeError(ErrorCode::InvalidArgument,
