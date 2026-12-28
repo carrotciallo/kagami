@@ -57,14 +57,20 @@ uint packOctahedral(float3 n)
     return q.x | (q.y << 16);
 }
 
-float3 unpackOctahedral(uint packed)
+// The direction of a packed normal, of length 0.57 to 1.
+float3 octahedralAxis(uint packed)
 {
     int2 q = int2(int(packed << 16) >> 16, int(packed) >> 16);
     float2 p = float2(q) / 32767.0;
     float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
     float t = saturate(-n.z);
     n.xy += select(n.xy >= 0.0, float2(-t), float2(t));
-    return normalize(n);
+    return n;
+}
+
+float3 unpackOctahedral(uint packed)
+{
+    return normalize(octahedralAxis(packed));
 }
 
 // --- Receivers ---
