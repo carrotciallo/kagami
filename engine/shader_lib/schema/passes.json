@@ -1732,6 +1732,7 @@
         {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
         {"name": "depth", "type": "uint32", "doc": "Internal reversed depth with the nearest glass, whose motion `motion` holds too (sampled slot); 0 is the sky."},
         {"name": "dynamic", "type": "uint32", "doc": "Internal R8Unorm dn_dynamic age of this frame (storage slot)."},
+        {"name": "surfaceHistory", "type": "uint32", "doc": "Internal diffuse history of dn_temporal (storage slot): a is its length, 1 where the previous frame did not show the surface, 0 in the sky."},
         {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a."},
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
         {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},

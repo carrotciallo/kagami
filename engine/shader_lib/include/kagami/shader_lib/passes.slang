@@ -495,11 +495,13 @@ struct TaauParams
     uint reactive;
     uint depth;
     uint dynamic;
+    uint surfaceHistory;
     uint historyIn;
     uint historyOut;
     uint output;
     uint historyValid;
     float maxHistory;
+    uint padding;
 };
 
 struct Fsr3Params

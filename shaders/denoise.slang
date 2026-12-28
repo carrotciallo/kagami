@@ -352,14 +352,6 @@ float4 fetchMoments(uint texture, DnTaps t)
     return sum;
 }
 
-// Whether a pixel shows the image in a mirror more than the mirror itself.
-bool showsImage(DenoiseTemporalParams p, uint2 pixel, DnSurface current)
-{
-    return current.roughness < kMirrorRoughness &&
-           luminance(gStorageTextures[p.specularAlbedo][pixel].rgb) >
-               luminance(gStorageTextures[p.diffuseAlbedo][pixel].rgb);
-}
-
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
 // occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
 // direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
@@ -516,7 +508,7 @@ float4 temporalPixel(uint3 id)
         {
             specularMaxLength = min(specularMaxLength, max(0.5 / turned, 1.0));
         }
-        if (showsImage(p, id.xy, current) && all(specularPixel >= 0.0) && distance(specularPixel, surfacePixel) > 0.01)
+        if (showsImage(p.diffuseAlbedo, p.specularAlbedo, id.xy, current.roughness) && all(specularPixel >= 0.0) && distance(specularPixel, surfacePixel) > 0.01)
         {
             // TAAU and the passes after it follow the image too (§7.2).
             float2 there = specularPixel / float2(frame.prevInternalExtent) * float2(frame.extent);
