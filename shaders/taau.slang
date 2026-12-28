@@ -222,7 +222,6 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         historyLength = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
         history = catmullRom(previous, nativeSize) * frame.exposureRatio;
     }
-    int2 middle = clamp(nearest, int2(0), last);
     float moved = 0.0;
     if (historyLength > 0.0)
     {
