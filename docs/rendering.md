@@ -2439,9 +2439,9 @@ super resolution, accept its license, and configure a Windows target with
 before the device is created. On the RX 7900 XT that is `VK_EXT_mutable_descriptor_type`, 8-bit
 integers and integer dot products.
 
-**Linux.** The Windows build runs it under Wine. Checked with Wine 11.23 on an RX 7900 XT with RADV
-26.3.3, the only configuration tested so far: neither Windows nor an Intel GPU, for which the library
-has other kernels, has been.
+**Platforms.** Checked with Wine 11.23 on an RX 7900 XT (RADV 26.3.3) and natively on Windows 11 Pro
+(`10.0.26300`) on an Intel Arc B580 (driver `32.0.101.9261`, XeSS SDK 3.0.2, `libxess.dll`
+`2.0.2.68`).
 
 **Conventions**:
 - `jitter` is negated as for DLSS. With the other sign, the static FLIP of gate T at scale 0.5 rises
@@ -2451,13 +2451,20 @@ has other kernels, has been.
 - The quality setting is always Balanced. It bounds the input extent from below, here at half the
   output, and does not change the image.
 
-**Tests.** As in §7.7, with plain Wine and `KAGAMI_REQUIRE_XESS=1`. Synchronization validation reports
-nothing. GPU-assisted validation reports one race on shared memory inside Intel's shaders.
+**Tests.** As in §7.7, with `KAGAMI_REQUIRE_XESS=1` (plain Wine on Linux; native on Windows). On both
+the RX 7900 XT and the Arc B580, synchronization validation reports nothing, and all three upscaler
+checks pass (`upscalers keep the light*`, `every renderer pass runs*`, gate T). GPU-assisted
+validation on the RX 7900 XT reports one race on shared memory inside Intel's shaders (not run on the
+B580, where the renderer cases time out under GPU-AV, #231). On the B580, gate T measures static /
+dolly p95 FLIP of 0.0212 / 0.0413 (scale 1.0), 0.0273 / 0.0514 (0.75), 0.0298 / 0.0560 (0.67) and
+0.0393 / 0.0652 (0.5).
 
 **Choice.** On static views gate T puts it closest to the reference of all upscalers that keep the
 engine denoiser; in motion it is level with FSR 4. On the A4 scene, 1080p → 1440p on the RX 7900 XT,
-the three passes take 1.29 ms, 1.05 ms of it XeSS, against 1.78 ms for FSR 4 and 0.27 ms for `taau`.
-The driver reports 111 MiB more in total than with TAAU.
+the three passes take 1.29 ms, 1.05 ms of it XeSS, against 1.78 ms for FSR 4 and 0.27 ms for `taau`,
+and the driver reports 111 MiB more in total than with TAAU. On the Arc B580, the three passes take
+1.52 ms (0.21 ms inputs, 1.15 ms XeSS, 0.16 ms output), against 1.74 ms for FSR 3.1 and 0.62 ms for
+`taau`, and the driver reports 140.5 MiB more in total than with TAAU.
 
 ### 7.9 Input latency (`rhi::Device::waitForInput()`)
 
