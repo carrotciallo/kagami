@@ -86,6 +86,12 @@ TEST_CASE("Bloom conserves the mean scene radiance within 1 % and spreads a brig
     CHECK(green(plain, 240 + 32, 135) == 0.0F);
     CHECK(green(bloomed, 240 + 32, 135) > 0.0F);
     CHECK(green(bloomed, 240, 135) < green(plain, 240, 135));
+
+    // Without a radiance readback drt adds the bloom itself, to the same display image.
+    const auto displayed = [&](Readback readbacks) {
+        return f.render(frame, {.extent = kBloomExtent, .readbacks = readbacks}).display;
+    };
+    CHECK(displayed(Readback::Display) == displayed(Readback::Display | Readback::Radiance));
 }
 
 TEST_CASE("Flare ghosts keep the scene radiance within 1 % and mirror an off-axis emitter") {

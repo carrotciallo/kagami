@@ -4,6 +4,7 @@
 // format).
 
 import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/passes.slang";
 
 float4 loadClamped(uint slot, int2 p, uint2 extent)
 {
@@ -19,4 +20,11 @@ float4 bilinearClamped(uint slot, float2 q, uint2 extent)
     float4 a = lerp(loadClamped(slot, base, extent), loadClamped(slot, base + int2(1, 0), extent), f.x);
     float4 b = lerp(loadClamped(slot, base + int2(0, 1), extent), loadClamped(slot, base + int2(1, 1), extent), f.x);
     return lerp(a, b, f.y);
+}
+
+// Bloom over the native `pixel`: `sum`, the half-resolution sum of the levels, over their number.
+float3 withBloom(float3 scene, uint2 pixel, uint sum, uint2 sumExtent, float intensity)
+{
+    float3 bloom = bilinearClamped(sum, (float2(pixel) + 0.5) * 0.5, sumExtent).rgb / float(kBloomLevels);
+    return lerp(scene, bloom, intensity);
 }

@@ -308,9 +308,10 @@ struct Renderer::Impl {
     std::uint32_t cullItemCount = 0;
     /// The VisBuffer draws' cull items, first in scratchCullItems; phase 2 tests only these.
     std::uint32_t visCullItems = 0;
-    std::uint32_t drawSlotCount = 0; ///< visDraws plus one per translucent draw.
-    std::uint32_t taskCapacity = 0;  ///< TaskItems the frame's cull items can append.
-    float lodScale = 0.0F;           ///< VisBufferParams::lodScale of the VisBuffer draws.
+    std::uint32_t drawSlotCount = 0;    ///< visDraws plus one per translucent draw.
+    std::uint32_t taskCapacity = 0;     ///< TaskItems the frame's cull items can append.
+    float lodScale = 0.0F;              ///< VisBufferParams::lodScale of the VisBuffer draws.
+    std::uint32_t view = gpu::kViewLit; ///< DrtParams::view. Here it fills a padding hole.
     /// Phase 2's draw slots follow the drawSlotCount phase-1 ones, its task items the
     /// taskCapacity phase-1 ones.
     OcclusionState occlusion;
@@ -368,7 +369,6 @@ struct Renderer::Impl {
     /// FrameConstants::exposure of what gi_trace or fog_inject left in cacheStaging; 0: nothing.
     float cacheStagedExposure = 0.0F;
     std::uint32_t coldCacheFrames = 0; ///< Frames of dense cache training left after a clear.
-    std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
     gpu::DofParams dof{};               ///< Slots filled per pass.
     gpu::MotionBlurParams motionBlur{}; ///< Slots filled per pass.

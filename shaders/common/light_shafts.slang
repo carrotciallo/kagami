@@ -12,7 +12,7 @@ import "common/geometry.slang";
 import "common/lights.slang";
 import "common/mirror_lights.slang";
 
-// Steps along the view ray: their length in meters, and the most per light.
+// Steps along the view ray: their length in meters where no history averages them, and the most per light.
 static const float kShaftStep = 0.15;
 static const uint kShaftMaxSteps = 64;
 
@@ -150,9 +150,10 @@ float shaftOffset(FrameConstants* frame, uint2 pixel)
 }
 
 // The light (nits) that the fog between `origin` and `distance` meters along `direction` scatters towards the
-// origin from the directional lights and their mirror images. `offset` in [0, 1) shifts the steps.
+// origin from the directional lights and their mirror images, in steps of at most `length` meters up to
+// kShaftMaxSteps. `offset` in [0, 1) shifts the steps.
 float3 lightShafts(FrameConstants* frame, ShaftTexel* texels, float3 origin, float3 direction, float distance,
-                   float offset)
+                   float length, float offset)
 {
     float2 fog = float2(1e30, 0.0);
     for (uint i = 0; i < frame.fogVolumeCount; ++i)
@@ -193,7 +194,7 @@ float3 lightShafts(FrameConstants* frame, ShaftTexel* texels, float3 origin, flo
                                                               : mirroredLight(frame, frame.mirrorLights[map.mirrorLight]);
         float3 value = sampleLight(light, origin, float2(0.5, 0.0)).value;
         float cosTheta = dot(direction, -map.direction);
-        uint steps = clamp(uint(ceil((span.y - span.x) / kShaftStep)), 4u, kShaftMaxSteps);
+        uint steps = clamp(uint(ceil((span.y - span.x) / length)), 4u, kShaftMaxSteps);
         float step = (span.y - span.x) / float(steps);
         float3 scattered = float3(0.0);
         [loop]
@@ -207,14 +208,9 @@ float3 lightShafts(FrameConstants* frame, ShaftTexel* texels, float3 origin, flo
                 continue;
             }
             float3 p = origin + direction * t;
-            FogMedium medium = fogMediumAt(frame, p, 0.0);
-            if (medium.extinction <= 0.0)
-            {
-                continue;
-            }
-            float through = fogTransmittance(frame, origin, direction, t) *
-                            fogTransmittance(frame, p, -map.direction, max(depth, 0.0));
-            scattered += visible * fogScattering(frame, medium, p, 0.0, cosTheta) * (medium.extinction * through);
+            float through = exp(-fogOpticalDepth(frame, origin, direction, t) -
+                                fogOpticalDepth(frame, p, -map.direction, max(depth, 0.0)));
+            scattered += visible * fogScatteringCoefficient(frame, p, 0.0, cosTheta) * through;
         }
         sum += scattered * value * step;
     }

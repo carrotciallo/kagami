@@ -782,7 +782,9 @@ sky pixels already include it.
   - `shaft_maps` traces a grid of rays along each light: 1024² across the volumes for the light itself, 256²
     across the last mirror for an image. A texel holds how much light passes the plane of the map, how far it
     goes, and the first glass on the way with its tint.
-  - `dn_compose` integrates along the view ray of each pixel, in steps of 0.15 m and at most 64 per light. No
+  - `dn_compose` integrates along the view ray of each pixel, in steps of 0.3 m and at most 64 per light. The
+    steps are 0.15 m where TAAU may drop its history (`dn_dynamic` marks) and without an upscaler: their noise
+    showed as grain on moving light. No
     ray and no random number of a froxel is left in a shaft.
   - `fog_inject` keeps a second source volume without that light (`fog_soft`), which `fog_integrate` reads.
     The first one still serves GI, glossy reflections and multiple scattering. The soft light takes the wide
@@ -1707,6 +1709,8 @@ from cancelling two rounded values.
        sample of a heavy-tailed signal sits below its mean most frames; one uncapped outlier lifted the reference of its eight
        neighbors and the clamp pulled their histories up into a cross (night +1.5 levels).
        Dropping the brightest pixel instead biased the reference low.
+     - In a mirror a neighbor also needs a hit distance within 10 % of the center's (2026-12-28). The side of a
+       turning pane reflected a bright wall, and the clamp drew it as lines along the edge of the front.
      - The history's luminance is clamped into `reference ± 2 · sqrt(max(v_prev, v_sample) / 6 +
        v_spatial / 9)` with weight `smoothstep(2, 12, length)`, and the rgb follows by the luminance ratio. The length falls towards 3, never
        below, by `1 / (1 + excursion · length / 12)`, `excursion` the relative distance moved.
@@ -2104,6 +2108,8 @@ How the jittered and unjittered matrices are used:
    (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
+   - The depth is that of the depth buffer, which holds the nearest glass, as `motion` does (2026-12-28).
+     The G-buffer position holds what is behind the glass: the outline of glass was not dilated.
    - Where a mirror's specular albedo exceeds its diffuse one, `dn_temporal` replaces `motion` with that
      of the image (§6.2), as `translucent_temporal` does behind refracting surfaces (2026-12-26). FSR,
      motion blur and frame generation read the same motion. When a vendor's upscaler denoises,
@@ -3217,7 +3223,7 @@ default except exposure, and every effect is quality-gated.
 | Effect | Design |
 | :--- | :--- |
 | Auto-exposure | `CameraDesc::exposure = ExposureMode::Auto` (`Manual`, the default, keeps `ev100` and adds no pass). `exposure_histogram` (`exposure.slang`, after post-processing, before `drt`) meters a sparse sample of the native radiance: each 4×4 block contributes one pixel, at an offset that cycles through all 16 over 16 frames (reading every RGBA32F pixel made the pass bandwidth-bound on integrated GPUs, #79). It bins that pixel's Rec.2020 luminance as EV100 = log2(L · 100 / K), with the reflected-light meter constant K = 12.5 (ISO 2720), into 128 bins over [−8, +20] EV. Pixels are weighted `lerp(1, 0.25, r²/2)` by their NDC distance r from the center (corners count a quarter). The counts are 1/16 fixed point, accumulated in groupshared memory per 16×16 thread group (a 64×64 pixel area), then copied to the frame slot's host-readable buffer. When the slot comes around (`kFramesInFlight` frames later), the CPU (`exposure.cpp`) takes the mean EV of the bin centers between 50 % and 98 % of the cumulative weight, and adapts toward it over `FrameDesc::deltaSeconds` with time constants 0.3 s (brightening, EV falling) and 1.0 s (darkening). After `resetHistory` it ignores in-flight histograms and snaps to the first new one; until then the frame keeps the previous EV, or `ev100` before the first histogram. `GpuStats::ev100` reports the frame's EV. About 0.018 ms at 1080p, against 0.040 ms when every pixel was read (RX 7900 XT, uniform view: worst-case bin contention) |
-| Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
+| Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. `drt` does that itself where no other pass reads the result (manual exposure, no radiance readback; 2026-12-28): `bloom_composite` took 0.37 ms at 4K, `drt` none more. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and at most 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | `FrameDesc::glare` (0 off; 0.02–0.1 reads as a lens starburst). Each blade edge diffracts perpendicular to itself, so `bladeCount` N gives N spike lines when N is odd and N / 2 when even; a round iris (0 blades) has none. Each line is a Kawase-style chain of three `glare_streak` passes over bloom level 1 (quarter resolution): 7 taps along the line, spacing 1, 4 and 16 texels, weights `0.86^distance`, normalized per pass, so the chain reaches 252 native pixels either side and tapers out before it ends. The last pass adds the line, divided by the line count, into a starburst target, and `glare_composite` sets `lerp(scene, starburst, intensity)`, which conserves energy like bloom (spikes running off screen lose theirs). Runs before `bloom_up`; about 0.2 ms at 1440p for 3 lines (RX 7900 XT) |
 | Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost, and so is light from the outer 10 % of each axis, which fades out smoothly: otherwise the shrinking ghosts (|s| < 1) show the frame as a hard-edged rectangle. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Vignette | `FrameDesc::vignette` (0 off): the scene radiance times `cos^(4·vignette)` of the angle between the pixel's ray and the view axis, so 1 is the natural `cos⁴` falloff of the field of view; applied in `drt` before the tone scale |

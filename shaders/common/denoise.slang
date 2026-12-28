@@ -112,6 +112,12 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
     return t;
 }
 
+// Whether a mirror showed at hit distance `there` what it shows at `hd` now.
+bool sameImage(float hd, float there)
+{
+    return abs(hd - there) <= kDnVirtualHitTolerance * hd;
+}
+
 float4 fetchTaps(uint texture, DnTaps t)
 {
     float4 sum = float4(0.0);
@@ -230,7 +236,7 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
     }
     if (mirror)
     {
-        return abs(hd - hdThere) > kDnVirtualHitTolerance * hd ? rejected : virtualPixel;
+        return sameImage(hd, hdThere) ? virtualPixel : rejected;
     }
     float previousFraction = reflectionFraction(hdThere, depth);
     float confidence = 1.0 - smoothstep(0.04, 0.20, abs(previousFraction - reflectionFraction(hd, depth)));

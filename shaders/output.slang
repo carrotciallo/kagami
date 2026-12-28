@@ -16,6 +16,7 @@ import "kagami/shader_lib/scene.slang";
 import "common/aces.slang";
 import "common/agx.slang";
 import "common/color.slang";
+import "common/post.slang";
 import "common/random.slang";
 import "kagami/shader_lib/passes.slang";
 
@@ -61,7 +62,12 @@ void drtMain(uint3 id : SV_DispatchThreadID)
     }
     else
     {
-        float3 scene = gStorageTextures[gDrt.radiance][id.xy].rgb * frame.exposure;
+        float3 scene = gStorageTextures[gDrt.radiance][id.xy].rgb;
+        if (gDrt.bloomIntensity > 0.0)
+        {
+            scene = withBloom(scene, id.xy, gDrt.bloom, gDrt.bloomExtent, gDrt.bloomIntensity);
+        }
+        scene *= frame.exposure;
         if (gDrt.vignette > 0.0)
         {
             // cos^4 of the angle off the view axis, raised to the strength (§11).

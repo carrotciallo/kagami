@@ -196,7 +196,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
             radiance = radiance * transmittance +
                        softFogAlong(frame, gParams.fogSourceSoft, origin, direction, distance, transmittance, 0.5,
                                     kMirrorFogTaps) +
-                       lightShafts(frame, gParams.shafts, origin, direction, distance, shaftOffset(frame, id.xy));
+                       lightShafts(frame, gParams.shafts, origin, direction, distance, kShaftStep, shaftOffset(frame, id.xy));
         }
         else
         {

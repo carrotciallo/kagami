@@ -336,6 +336,7 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 3>& filtered
                 .signals = signalSlots(c),
                 .filtered = signalSet(c, filtered),
                 .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0,
+                .dynamic = storageSlot(c, ids.denoiserOut[kDnDynamic]),
                 .radiance = storageSlot(c, ids.radiance)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
@@ -343,7 +344,8 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 3>& filtered
         pass.read(ids.shafts, rg::Access::StorageRead, kCompute);
     }
     readGuides(pass);
-    for (const rg::TextureId t : {ids.signals[2], ids.signals[3], ids.signals[4]}) {
+    for (const rg::TextureId t :
+         {ids.signals[2], ids.signals[3], ids.signals[4], ids.denoiserOut[kDnDynamic]}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
     read(pass, filtered);
