@@ -58,7 +58,7 @@ follow Charter §13.
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI; before `cache_update` in the first frame after a reset (§4.5) |
-| 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `dn_compose` |
+| 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `spec_trace` and `dn_compose` |
 | 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2 (×4 for 64 frames after a reset), `dn_compose` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
@@ -785,9 +785,13 @@ sky pixels already include it.
   - `dn_compose` integrates along the view ray of each pixel, in steps of 0.15 m and at most 64 per light. No
     ray and no random number of a froxel is left in a shaft.
   - `fog_inject` keeps a second source volume without that light (`fog_soft`), which `fog_integrate` reads.
-    The first one still serves GI, reflections and multiple scattering, so shafts seen in a mirror come from
-    the froxels. The soft light takes the wide filter of young froxels at every age, and
-    `applyFroxelFog` reads the result with a cubic B-spline, as linear filtering shows the grid.
+    The first one still serves GI, glossy reflections and multiple scattering. The soft light takes the wide
+    filter of young froxels at every age, and `applyFroxelFog` reads the result with a cubic B-spline, as
+    linear filtering shows the grid.
+  - Mirror pixels (2026-12-28) read the soft volume and add the shafts from the maps too, along the reflected
+    ray in `spec_trace`. Read from the first volume, the shafts were blobs that crawled over the glass, and too
+    dark. Showcase game, 1080p at scale 0.6, glass against 1500 Converge frames: night room 5.03 → 5.30 nits
+    (reference 5.37), room with three mirrors 7.54 → 8.31 (8.32).
   - While nothing in the scene moves (`kFrameDynamicLighting` is clear), the soft light blends at 0.02 instead
     of 0.05.
   - A froxel draws 8 samples of the lamps and the sky and traces one, in proportion to their light at its
@@ -1663,7 +1667,9 @@ from cancelling two rounded values.
        blurred its own image over six frames (#317). Wider lobes take no such motion. Stripes that
        slide past a mirror by a fifth of their width per frame keep 1.00 of their contrast instead of
        0.82, and 0.95 instead of 0.71 under TAAU (§7.2). It costs nothing measurable on an NVIDIA L4.
-     - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
+     - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6, or 128 while
+       neither the camera nor anything in the scene moves (2026-12-28; with the maps of §4.5 the glass of a
+       still mirror flickers by 0.3 to 0.5 % instead of 0.9 to 1.6 %);
        otherwise `clamp(0.5 · radius / travel, 4, 64)`, the frames in which the virtual point
        drifts half a footprint against the surface. `travel` is its motion in pixels and `radius`
        the lobe footprint `fraction · r²` projected to pixels, with
@@ -2619,6 +2625,7 @@ reference ≤ 0.05.
 | 1 | `Transmissive` | Transmissive instances |
 | 2 | `AlphaBlend` | Alpha-blended instances |
 | 3 | `Subsurface` | Subsurface instances (also `Opaque`); only SSS probes use it alone |
+| 6 | `Camera` | Every instance but those with `InstanceDesc::cameraHidden` |
 
 Which bits each ray uses:
 - **Shadow rays**: `Opaque | Transmissive`. Transmissive occluders attenuate (§9.5). Alpha-blended
@@ -2629,7 +2636,9 @@ Which bits each ray uses:
   buffer; instance IDs stay the scene's. A query that hits nothing still visits every instance node
   along the ray, and the mask is tested only at those nodes; the W22 pilot has 3474 instances, 84
   of them transmissive (§9.5).
-- **Primary-equivalent and reflection rays**: all bits.
+- **Camera rays** (`reference_pt`, `pick`): `Camera`. A hidden instance (`Model` with `camera = Hidden`) is not
+  in the VisBuffer or the translucent pass either; it blocks light and shows in reflections and indirect light.
+- **Other primary-equivalent rays and reflection rays**: all bits.
 
 Ray hits return the raw front-face flag. `geometry.slang` flips the normal only for double-sided
 opaque surfaces; refraction uses the flag to tell entering from exiting.

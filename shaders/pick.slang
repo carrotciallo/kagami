@@ -26,7 +26,7 @@ void pickMain()
     ray.TMax = 1e30;
     PickResult result = (PickResult)0;
     TraceHit hit;
-    if (traceClosest(frame, ray, kRayMaskAll, 0.0, hit))
+    if (traceClosest(frame, ray, kTlasMaskCamera, 0.0, hit))
     {
         result.hit = 1;
         result.instance = hit.instance;

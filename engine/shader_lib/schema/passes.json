@@ -992,6 +992,17 @@
           "name": "imageMotion",
           "type": "uint32",
           "doc": "Rgba16Float, meters: previous minus current position of the image a mirror pixel shows; 0 elsewhere (written)."
+        },
+        {
+          "name": "fogSourceSoft",
+          "type": "uint32",
+          "doc": "With kFrameLightShafts: gSampledTextures3D index of the froxels' source without the light in the shaft maps."
+        },
+        {
+          "name": "shafts",
+          "type": "address",
+          "pointee": "ShaftTexel",
+          "doc": "With kFrameLightShafts: the shaft maps."
         }
       ]
     },

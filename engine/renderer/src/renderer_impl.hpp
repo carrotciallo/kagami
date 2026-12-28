@@ -403,6 +403,8 @@ struct Renderer::Impl {
     /// frameAddress.
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
+    /// Empties what gatherInstances() fills.
+    void clearInstances();
     /// Fills scratchInstances, scratchCullItems (bucket by bucket, with visDraws) and
     /// scratchTlasInstances from the frame's instances, and counts lastTriangles.
     [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin,

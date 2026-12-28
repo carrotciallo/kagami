@@ -55,6 +55,7 @@ static const uint kTlasMaskAlphaBlend = 1u << 2;
 static const uint kTlasMaskSubsurface = 1u << 3;
 static const uint kTlasMaskThroughHair = 1u << 4;
 static const uint kTlasMaskStill = 1u << 5;
+static const uint kTlasMaskCamera = 1u << 6;
 static const uint kRayMaskAll = 255u;
 static const uint kBsdfLutSize = 32u;
 static const uint kBsdfLutIorCount = 16u;

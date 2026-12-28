@@ -19,6 +19,7 @@ import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
+import "common/light_shafts.slang";
 import "common/lights.slang";
 import "common/path.slang";
 import "common/radiance_cache.slang";
@@ -186,9 +187,23 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
             // The mirror shows the hit's displacement reflected (§6.2).
             imageMotion = mirror && !coat ? reflect(x.displacement, lobeNormal) : float3(0.0);
         }
-        float3 value = weight * fogAlong(frame, origin, direction, found ? length(x.position - origin) : kSkyDistance,
-                                         radiance,
-                                         mirror ? 0.5 : random.next(), mirror ? kMirrorFogTaps : 1);
+        float distance = found ? length(x.position - origin) : kSkyDistance;
+        if (mirror && (frame.flags & kFrameLightShafts) != 0)
+        {
+            // Mirrors skip spatial filtering, so the shafts come from their maps, as in dn_compose: read from the
+            // froxels, they were blobs that crawled over the glass.
+            float transmittance = fogTransmittance(frame, origin, direction, distance);
+            radiance = radiance * transmittance +
+                       softFogAlong(frame, gParams.fogSourceSoft, origin, direction, distance, transmittance, 0.5,
+                                    kMirrorFogTaps) +
+                       lightShafts(frame, gParams.shafts, origin, direction, distance, shaftOffset(frame, id.xy));
+        }
+        else
+        {
+            radiance = fogAlong(frame, origin, direction, distance, radiance, mirror ? 0.5 : random.next(),
+                                mirror ? kMirrorFogTaps : 1);
+        }
+        float3 value = weight * radiance;
         sum += all(isfinite(value)) ? value : float3(0.0);
         count += 1.0;
     }

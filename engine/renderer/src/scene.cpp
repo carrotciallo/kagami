@@ -176,6 +176,11 @@ struct InstanceRouting {
     std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
 };
 
+/// The TLAS mask bit of what the camera sees.
+std::uint32_t cameraMask(const InstanceDesc& desc) {
+    return desc.cameraHidden ? 0U : gpu::kTlasMaskCamera;
+}
+
 InstanceRouting routeInstance(std::uint32_t materialFlags, bool moving) {
     const std::uint32_t alphaMode = materialFlags & gpu::kMaterialAlphaModeMask;
     const bool masked = alphaMode == gpu::kAlphaModeMask;
@@ -376,25 +381,28 @@ Result<void> Renderer::Impl::reserveTlas(FrameSlot& slot, std::uint32_t count) c
     return {};
 }
 
-Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin,
-                                             std::uint32_t slotIndex) {
-    auto& instances = scratchInstances;
-    auto& items = scratchCullItems;
-    auto& bucketItems = scratchBucketItems;
-    auto& tlasInstances = scratchTlasInstances;
-    auto& transmissiveTlas = scratchTransmissiveTlasInstances;
-    instances.clear();
-    items.clear();
-    for (auto& bucket : bucketItems) {
+void Renderer::Impl::clearInstances() {
+    scratchInstances.clear();
+    scratchCullItems.clear();
+    for (auto& bucket : scratchBucketItems) {
         bucket.clear();
     }
     for (auto& chunks : scratchBucketChunks) {
         chunks.clear();
     }
-    tlasInstances.clear();
-    transmissiveTlas.clear();
+    scratchTlasInstances.clear();
+    scratchTransmissiveTlasInstances.clear();
     translucentDraws.clear();
     beginPoses();
+}
+
+Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin,
+                                             std::uint32_t slotIndex) {
+    auto& instances = scratchInstances;
+    auto& bucketItems = scratchBucketItems;
+    auto& tlasInstances = scratchTlasInstances;
+    auto& transmissiveTlas = scratchTransmissiveTlasInstances;
+    clearInstances();
     dynamicLighting = false;
     std::uint32_t materialFlags = 0;
     instances.reserve(frame.instances.size());
@@ -441,7 +449,9 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .flags = instanceFlags(desc, moving),
                                                 .blasLod = blasLod.value_or(0),
                                                 .historyId = historyId});
-        if (forward && routing.translucent) {
+        if (desc.cameraHidden) {
+            // In the TLAS only.
+        } else if (forward && routing.translucent) {
             translucentDraws.push_back(
                 {.instance = index,
                  .meshletCount = mesh->meshletCount,
@@ -461,7 +471,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                 mesh->skin ? geometry->posedBlas : mesh->blas.at(*blasLod).handle;
             (routing.tlasMask == gpu::kTlasMaskTransmissive ? transmissiveTlas : tlasInstances)
                 .push_back(rhi::makeInstance(transform, device->accelerationStructureAddress(blas),
-                                             index, routing.tlasMask, routing.tlasFlags));
+                                             index, routing.tlasMask | cameraMask(desc),
+                                             routing.tlasFlags));
         }
         lastTriangles += mesh->triangleCount;
     }

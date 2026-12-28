@@ -367,19 +367,29 @@ void Renderer::Impl::declareIndirectLighting() {
     } else {
         declareGiSparse();
     }
+    declareShaftMaps();
     {
-        auto pass =
-            graph.addPass("spec_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        const bool shafts = fog.shaftSuns + fog.shaftMirrors > 0;
+        const std::uint32_t soft =
+            shafts ? device->sampledIndex(fog.soft[1 - fog.parity]) : gpu::kNoFogVolume;
+        auto pass = graph.addPass(
+            "spec_trace", rhi::QueueType::Graphics, [this, shafts, soft](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.specTrace);
-                c.commands().pushConstants(
-                    gpu::SpecTraceParams{.frame = frameAddress,
-                                         .gbuffer = gbufferSlots(c),
-                                         .signals = signalSlots(c),
-                                         .imageMotion = storageSlot(c, ids.imageMotion)});
+                c.commands().pushConstants(gpu::SpecTraceParams{
+                    .frame = frameAddress,
+                    .gbuffer = gbufferSlots(c),
+                    .signals = signalSlots(c),
+                    .imageMotion = storageSlot(c, ids.imageMotion),
+                    .fogSourceSoft = soft,
+                    .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
         readFog(pass);
+        if (shafts) {
+            pass.read(ids.fogSourceSoft, rg::Access::SampledRead, kCompute);
+            pass.read(ids.shafts, rg::Access::StorageRead, kCompute);
+        }
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.imageMotion = pass.write(ids.imageMotion, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);

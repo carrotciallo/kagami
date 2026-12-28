@@ -141,6 +141,14 @@ float2 clipSpan(float2 span, float a, float b, float low, float high)
     return float2(max(span.x, min(t.x, t.y)), min(span.y, max(t.x, t.y)));
 }
 
+// lightShafts' `offset` for a pixel: interleaved gradient noise, shifted per frame. The histories after it
+// average the steps' offsets.
+float shaftOffset(FrameConstants* frame, uint2 pixel)
+{
+    return frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))) +
+                float(frame.frameIndex & 63u) * 0.61803399);
+}
+
 // The light (nits) that the fog between `origin` and `distance` meters along `direction` scatters towards the
 // origin from the directional lights and their mirror images. `offset` in [0, 1) shifts the steps.
 float3 lightShafts(FrameConstants* frame, ShaftTexel* texels, float3 origin, float3 direction, float distance,

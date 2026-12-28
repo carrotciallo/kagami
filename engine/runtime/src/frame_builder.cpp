@@ -268,6 +268,7 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
                                    .entity = entity.index(),
                                    .current = current,
                                    .previous = previous,
+                                   .cameraHidden = model.camera == CameraVisibility::Hidden,
                                    .pose = part.skin ? firstPose + *part.skin : renderer::kNoPose});
     }
     return {};

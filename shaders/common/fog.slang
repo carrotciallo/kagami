@@ -493,6 +493,30 @@ float3 sampleFogSource(FrameConstants* frame, FroxelVolumes volumes, float3 q, f
     return fogSourceToward(fogMediumAt(frame, q, kFogSurfaceMargin).g, camera, n, i, u) / volumes.exposure;
 }
 
+// What fogAlongIn adds to the radiance from the far end, with the source of the froxels without the light in
+// the shaft maps (common/light_shafts.slang), `soft`. Only that towards the camera is known; its lobe is taken
+// from the indirect light, which most of it is.
+float3 softFogAlong(FrameConstants* frame, uint soft, float3 origin, float3 direction, float distance,
+                    float transmittance, float at, uint taps)
+{
+    SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
+    float3 source = float3(0.0);
+    [loop]
+    for (uint i = 0; i < taps; ++i)
+    {
+        float quantile = (float(i) + at) / float(taps);
+        float flight = fogFlightQuantile(frame, origin, direction, distance, transmittance, quantile);
+        float3 q = origin + direction * flight;
+        float3 uvw = froxelUvw(frame, frame.fogRange, q);
+        float g = fogMediumAt(frame, q, kFogSurfaceMargin).g;
+        float4 bands = froxelBicubic(frame.fogSourceIndirect, s, uvw);
+        float3 view = cameraRay(frame, uvw.xy * float2(frame.extent) - frame.jitter);
+        float turn = fogRestToward(g, bands, direction) / max(fogRestToward(g, bands, view), 1e-6);
+        source += froxelBicubic(soft, s, uvw).rgb * turn;
+    }
+    return source * ((1.0 - transmittance) / (float(taps) * frame.exposure));
+}
+
 // Coordinates of the camera-relative point q in a froxel volume over `range`, clamped to the grid; a point
 // behind the camera maps to the screen edge on its side.
 float3 froxelUvw(FrameConstants* frame, float2 range, float3 q)
