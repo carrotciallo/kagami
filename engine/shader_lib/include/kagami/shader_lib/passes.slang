@@ -412,10 +412,10 @@ struct DenoiseComposeParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     DenoiseSignals filtered;
-    uint padding0;
+    uint padding;
     ShaftTexel* shafts;
+    uint dynamic;
     uint radiance;
-    uint padding1;
 };
 
 struct BloomParams
@@ -482,6 +482,9 @@ struct DrtParams
     uint look;
     float vignette;
     float2 tanHalfFov;
+    uint bloom;
+    uint2 bloomExtent;
+    float bloomIntensity;
 };
 
 struct TaauParams
@@ -490,7 +493,7 @@ struct TaauParams
     uint radiance;
     uint motion;
     uint reactive;
-    uint position;
+    uint depth;
     uint dynamic;
     uint historyIn;
     uint historyOut;

@@ -368,6 +368,11 @@ void Renderer::Impl::declarePost(const FrameDesc& frame) {
     }
     const rg::TextureId sum = down.at(0);
     const gpu::UInt2 sumExtent = extents.at(0);
+    if (frame.camera.exposure == ExposureMode::Manual && !has(frameReadbacks, Readback::Radiance)) {
+        // Only drt reads the result, and adds the bloom on the way.
+        ids.bloom = {.sum = sum, .intensity = bloom};
+        return;
+    }
     auto pass =
         graph.addPass("bloom_composite", rhi::QueueType::Graphics,
                       [this, sum, sumExtent, native, bloom](rg::PassContext& c) {

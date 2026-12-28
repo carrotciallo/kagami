@@ -200,6 +200,19 @@ FogMedium fogMediumAt(FrameConstants* frame, float3 p, float margin)
     return { extinction, scattering / extinction, weight > 0.0 ? asymmetry / weight : 0.0 };
 }
 
+// The sum over the media at p of extinction times albedo times phase function; 1/(m sr). `margin` as in
+// fogVolumeShare.
+float3 fogScatteringCoefficient(FrameConstants* frame, float3 p, float margin, float cosTheta)
+{
+    float3 scattering = fogExtinctionAt(frame, p) * hgPhase(frame.fogG, cosTheta) * frame.fogAlbedo;
+    for (uint i = 0; i < frame.fogVolumeCount; ++i)
+    {
+        FogVolumeRecord v = frame.fogVolumes[i];
+        scattering += fogVolumeShare(v, p, margin) * hgPhase(v.g, cosTheta) * v.albedo;
+    }
+    return scattering;
+}
+
 // The albedo times the phase function of the mixture `medium` = fogMediumAt(p, margin), each medium
 // with its own.
 float3 fogScattering(FrameConstants* frame, FogMedium medium, float3 p, float margin, float cosTheta)
@@ -208,13 +221,7 @@ float3 fogScattering(FrameConstants* frame, FogMedium medium, float3 p, float ma
     {
         return medium.albedo * hgPhase(medium.g, cosTheta);
     }
-    float3 scattering = fogExtinctionAt(frame, p) * hgPhase(frame.fogG, cosTheta) * frame.fogAlbedo;
-    for (uint i = 0; i < frame.fogVolumeCount; ++i)
-    {
-        FogVolumeRecord v = frame.fogVolumes[i];
-        scattering += fogVolumeShare(v, p, margin) * hgPhase(v.g, cosTheta) * v.albedo;
-    }
-    return scattering / medium.extinction;
+    return fogScatteringCoefficient(frame, p, margin, cosTheta) / medium.extinction;
 }
 
 // Rounding may put a point the free flight found on a volume's surface just outside it.

@@ -105,6 +105,10 @@ struct FrameIds {
         rg::BufferId energy;      ///< Per instance: kept and clamped-off luminance (uint2).
         rg::BufferId gain;        ///< Per instance: the firefly energy gain (float).
     } refraction;
+    struct {
+        rg::TextureId sum;
+        float intensity = 0.0F;
+    } bloom; ///< For drt to add; intensity 0 without.
     rg::TextureId hudless;
     rg::TextureId ui; ///< UIColorAndAlpha; invalid without an overlay.
     rg::TextureId target;

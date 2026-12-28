@@ -267,8 +267,11 @@ void dnComposeMain(uint3 id : SV_DispatchThreadID)
     if ((p.frame.flags & kFrameLightShafts) != 0)
     {
         float2 pixel = float2(id.xy) + 0.5;
+        // The upscaler averages the noise of long steps, but drops its history where direct light moves.
+        bool averaged = any(p.frame.jitter != 0.0) && unpackAges(gStorageTextures[p.dynamic][id.xy].x).x == 0;
         radiance += lightShafts(p.frame, p.shafts, cameraRayOrigin(p.frame, pixel), cameraRay(p.frame, pixel),
-                                distance > 0.0 ? distance : kSkyDistance, shaftOffset(p.frame, id.xy));
+                                distance > 0.0 ? distance : kSkyDistance, averaged ? 2.0 * kShaftStep : kShaftStep,
+                                shaftOffset(p.frame, id.xy));
     }
     gStorageTextures[p.radiance][id.xy] = float4(radiance, 1.0);
 }

@@ -1457,6 +1457,11 @@
           "doc": "With kFrameLightShafts: the shaft maps."
         },
         {
+          "name": "dynamic",
+          "type": "uint32",
+          "doc": "R8Unorm dn_dynamic age of this frame (read)."
+        },
+        {
           "name": "radiance",
           "type": "uint32",
           "doc": "Rgba32Float pre-DRT scene radiance (written)."
@@ -1709,7 +1714,10 @@
         },
         {"name": "look", "type": "uint32", "doc": "kLook*"},
         {"name": "vignette", "type": "float", "doc": "Radiance times cos^(4 vignette) of the angle off the view axis: 0 is off, 1 the natural cos^4 falloff."},
-        {"name": "tanHalfFov", "type": "float2", "doc": "tan of the horizontal and vertical half fields of view."}
+        {"name": "tanHalfFov", "type": "float2", "doc": "tan of the horizontal and vertical half fields of view."},
+        {"name": "bloom", "type": "uint32", "doc": "The bloom sum at half the native resolution (storage slot), read when bloomIntensity > 0."},
+        {"name": "bloomExtent", "type": "uint2", "doc": "Its extent."},
+        {"name": "bloomIntensity", "type": "float", "doc": "0: no bloom, or bloom_composite added it."}
       ]
     },
     {
@@ -1722,7 +1730,7 @@
         {"name": "radiance", "type": "uint32", "doc": "Internal Rgba32Float scene radiance (storage slot)."},
         {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels (storage slot)."},
         {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
-        {"name": "position", "type": "uint32", "doc": "G-buffer position (storage slot): w > 0 marks geometry; |xyz| is the depth for motion dilation."},
+        {"name": "depth", "type": "uint32", "doc": "Internal reversed depth with the nearest glass, whose motion `motion` holds too (sampled slot); 0 is the sky."},
         {"name": "dynamic", "type": "uint32", "doc": "Internal R8Unorm dn_dynamic age of this frame (storage slot)."},
         {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a."},
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},

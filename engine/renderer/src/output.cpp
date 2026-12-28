@@ -109,29 +109,37 @@ void Renderer::Impl::declareDrt(const FrameDesc& frame, const OutputSetup& outpu
         frame.camera.orthographicHeight > 0.0F ? 0.0F : std::tan(0.5F * frame.camera.verticalFov);
     const float aspect =
         static_cast<float>(nativeExtent.width) / static_cast<float>(nativeExtent.height);
-    const gpu::DrtParams params{.frame = 0,
-                                .aces = output.acesAddress,
-                                .radiance = 0,
-                                .visibility = 0,
-                                .hudless = 0,
-                                .view = view,
-                                .look = output.transform.look == DrtLook::Agx ? gpu::kLookAgx
-                                                                              : gpu::kLookAces,
-                                .vignette = frame.vignette,
-                                .tanHalfFov = {tanHalfY * aspect, tanHalfY}};
-    auto pass = graph.addPass("drt", rhi::QueueType::Graphics, [this, params](rg::PassContext& c) {
-        gpu::DrtParams p = params;
-        p.frame = frameAddress;
-        p.radiance = storageSlot(c, ids.output);
-        p.visibility = storageSlot(c, ids.visibility);
-        p.hudless = storageSlot(c, ids.hudless);
-        c.commands().bindPipeline(pipelines.drt);
-        c.commands().pushConstants(p);
-        c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-    });
+    const gpu::Float2 tanHalfFov{tanHalfY * aspect, tanHalfY};
+    const std::uint32_t look =
+        output.transform.look == DrtLook::Agx ? gpu::kLookAgx : gpu::kLookAces;
+    auto pass =
+        graph.addPass("drt", rhi::QueueType::Graphics,
+                      [this, acesAddress = output.acesAddress, look, vignette = frame.vignette,
+                       tanHalfFov](rg::PassContext& c) {
+                          const bool bloom = ids.bloom.intensity > 0.0F;
+                          const gpu::DrtParams p{.frame = frameAddress,
+                                                 .aces = acesAddress,
+                                                 .radiance = storageSlot(c, ids.output),
+                                                 .visibility = storageSlot(c, ids.visibility),
+                                                 .hudless = storageSlot(c, ids.hudless),
+                                                 .view = view,
+                                                 .look = look,
+                                                 .vignette = vignette,
+                                                 .tanHalfFov = tanHalfFov,
+                                                 .bloom = bloom ? storageSlot(c, ids.bloom.sum) : 0,
+                                                 .bloomExtent = {(nativeExtent.width + 1) / 2,
+                                                                 (nativeExtent.height + 1) / 2},
+                                                 .bloomIntensity = ids.bloom.intensity};
+                          c.commands().bindPipeline(pipelines.drt);
+                          c.commands().pushConstants(p);
+                          c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+                      });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     pass.read(ids.output, rg::Access::StorageRead, kCompute);
     pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+    if (ids.bloom.intensity > 0.0F) {
+        pass.read(ids.bloom.sum, rg::Access::StorageRead, kCompute);
+    }
     ids.hudless = pass.write(ids.hudless, rg::Access::StorageWrite, kCompute);
 }
 

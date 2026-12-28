@@ -4,7 +4,7 @@
 //   1. Current sample: Gaussian reconstruction from the 3x3 jittered internal samples around the
 //      pixel's position, sigma 0.4 native pixels (calibrated on gate T: a sigma fixed in internal
 //      pixels blurs low scales and aliases at 1.0).
-//   2. History: motion of the closest sample in the 3x3 (sky pixels reproject their view
+//   2. History: motion of the closest sample in the 3x3, glass included (sky pixels reproject their view
 //      direction), then a 5-tap Catmull-Rom history fetch.
 //   3. Rectification: YCoCg variance clip, gamma 1.0, 1.25 once the history exceeds 8 frames, within the
 //      range of the samples.
@@ -96,26 +96,18 @@ float movedLighting(float2 centre, float2 internalSize, float exposureRatio, flo
     return contrast * smoothstep(0.3, 0.7, abs(mean - before) / deviation);
 }
 
-// Whether the 3x3 samples lie on one plane, from their distances. The contrast across an edge of the geometry
-// is no moving shadow: taking it for one showed a face thinner than an internal pixel, beside a glowing frame,
-// at full strength in each frame whose jitter hit it.
-bool onePlane(FrameConstants* frame, float distances[9], int2 pixel)
+// Whether the 3x3 samples lie on one plane, from their depths, which are linear in the image over a plane. The
+// contrast across an edge of the geometry is no moving shadow: taking it for one showed a face thinner than an
+// internal pixel, beside a glowing frame, at full strength in each frame whose jitter hit it.
+bool onePlane(FrameConstants* frame, float depths[9], int2 pixel)
 {
-    // Linear in the image over a plane: the view depth of an orthographic image, else its reciprocal.
-    float v[9];
-    for (int i = 0; i < 9; ++i)
-    {
-        float3 ray = cameraRay(frame, float2(pixel + int2(i % 3, i / 3) - 1) + 0.5);
-        v[i] = orthographic(frame) ? distances[i]
-               : distances[i] > 0.0 ? 1.0 / (distances[i] * dot(ray, cameraRay(frame, float2(pixel) + 0.5)))
-                                    : 0.0;
-    }
-    float bend = max(max(abs(v[0] + v[8] - 2.0 * v[4]), abs(v[2] + v[6] - 2.0 * v[4])),
-                     max(abs(v[1] + v[7] - 2.0 * v[4]), abs(v[3] + v[5] - 2.0 * v[4])));
-    float depth = distances[4];
-    float3 p = cameraRay(frame, float2(pixel) + 0.5) * depth;
-    float limit = kPlaneBend * pixelSizeAt(frame, float2(pixel), p);
-    return depth > 0.0 && bend * (orthographic(frame) ? 1.0 : depth * depth) < limit;
+    float bend = max(max(abs(depths[0] + depths[8] - 2.0 * depths[4]), abs(depths[2] + depths[6] - 2.0 * depths[4])),
+                     max(abs(depths[1] + depths[7] - 2.0 * depths[4]), abs(depths[3] + depths[5] - 2.0 * depths[4])));
+    // The size of a pixel in depth. A perspective depth is near / z: over z it changes by itself times the change
+    // of z over z.
+    float size = pixelSizeAt(frame, float2(pixel), float3(0.0, 0.0, -1.0)) *
+                 (orthographic(frame) ? length(frame.viewProjection[2].xyz) : depths[4]);
+    return depths[4] > 0.0 && bend < kPlaneBend * size;
 }
 
 [shader("compute")]
@@ -142,31 +134,38 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     float3 m2 = float3(0.0);
     float3 lowest = float3(1e30);
     float3 highest = float3(-1e30);
-    float closest = 1e30;
+    float closest = 0.0;
     int2 closestPixel = int2(-1);
-    float distances[9];
+    float depths[9];
+    // Weights of the columns and rows, whose products are the Gaussians'.
+    int2 last = int2(frame.extent) - 1;
+    float3x2 offsets;
+    for (int i = 0; i < 3; ++i)
+    {
+        offsets[i] = float2(clamp(nearest + i - 1, int2(0), last)) + 0.5 + frame.jitter - q;
+    }
+    float3x2 w = exp(-offsets * offsets / (2.0 * sigma * sigma));
+    float3x2 single = exp(-offsets * offsets / (2.0 * kSingleSigma * kSingleSigma));
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
         {
-            int2 p = clamp(nearest + int2(dx, dy), int2(0), int2(frame.extent) - 1);
+            int2 p = clamp(nearest + int2(dx, dy), int2(0), last);
             float3 c = gStorageTextures[gParams.radiance][p].rgb * frame.exposure;
-            float2 d = float2(p) + 0.5 + frame.jitter - q;
-            float w = exp(-dot(d, d) / (2.0 * sigma * sigma));
-            sum += c * w;
-            weights += w;
-            float single = exp(-dot(d, d) / (2.0 * kSingleSigma * kSingleSigma));
-            singleSum += c * single;
-            singleWeights += single;
+            float weight = w[dx + 1].x * w[dy + 1].y;
+            sum += c * weight;
+            weights += weight;
+            float singleWeight = single[dx + 1].x * single[dy + 1].y;
+            singleSum += c * singleWeight;
+            singleWeights += singleWeight;
             float3 y = toYCoCg(c);
             m1 += y;
             m2 += y * y;
             lowest = min(lowest, y);
             highest = max(highest, y);
-            float4 position = gStorageTextures[gParams.position][p];
-            float depth = position.w;
-            distances[(dy + 1) * 3 + dx + 1] = depth;
-            if (depth > 0.0 && depth < closest)
+            float depth = gSampledTextures[gParams.depth].Load(int3(p, 0)).r;
+            depths[(dy + 1) * 3 + dx + 1] = depth;
+            if (depth > closest)
             {
                 closest = depth;
                 closestPixel = p;
@@ -195,6 +194,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         historyLength = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
         history = catmullRom(previous, nativeSize) * frame.exposureRatio;
     }
+    int2 middle = clamp(nearest, int2(0), last);
     float moved = 0.0;
     if (historyLength > 0.0)
     {
@@ -210,20 +210,24 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         // Only where something that moves changed the direct light. Elsewhere it is the jitter: some of its
         // phases miss a line thinner than an internal pixel, the clip drops it from the history, and the
         // next phase that hits it would flash.
-        int2 middle = clamp(nearest, int2(0), int2(frame.extent) - 1);
-        if (unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0 && onePlane(frame, distances, middle))
+        if (unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0 && onePlane(frame, depths, middle))
         {
             moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
         }
         current = lerp(current, singleSum / singleWeights, moved);
     }
     historyLength = min(lerp(historyLength, 0.0, moved) + 1.0, gParams.maxHistory);
-    float reactive = gStorageTextures[gParams.reactive][clamp(int2(q), int2(0), int2(frame.extent) - 1)].r;
+    float reactive = gStorageTextures[gParams.reactive][middle].r;
     float alpha = max(1.0 / historyLength, max(0.8 * reactive, moved));
     float currentWeight = alpha / (1.0 + lerp(luminance(current), 0.0, moved));
     float historyWeight = (1.0 - alpha) / (1.0 + lerp(luminance(history), 0.0, moved));
     float3 result = (current * currentWeight + history * historyWeight) / (currentWeight + historyWeight);
-
+    if (!all(isfinite(result)))
+    {
+        // It would stay in the history, and spread through its filter.
+        result = float3(0.0);
+        historyLength = 0.0;
+    }
     gStorageTextures[gParams.historyOut][id.xy] = float4(min(result, float3(6e4)), historyLength);
     gStorageTextures[gParams.output][id.xy] = float4(result / frame.exposure, 1.0);
 }

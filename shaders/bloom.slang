@@ -4,7 +4,7 @@
 // bloomDownMain halves a level with a separable [1 3 3 1] / 8 tent (16 texels); bloomUpMain adds
 // each level to the bilinear 2x upsample of the next smaller level's sum; bloomCompositeMain
 // upsamples the half-resolution sum, divides it by kBloomLevels and writes
-// lerp(scene, bloom, intensity). Every filter's weights sum to 1 and every source texel spreads
+// lerp(scene, bloom, intensity), which drtMain does itself where no other pass reads the result. Every filter's weights sum to 1 and every source texel spreads
 // the same total weight, so the bloom image keeps the scene's mean radiance (up to the clamped
 // borders) and the composite conserves energy. Level i + 1 is level i halved and rounded up, and
 // every level stays on the exact 2x grid of the one above it (texel j covers texels 2j and 2j + 1):
@@ -58,10 +58,9 @@ void bloomCompositeMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float2 q = (float2(id.xy) + 0.5) * 0.5;
-    float3 bloom = bilinearClamped(gParams.source, q, gParams.sourceExtent).rgb / float(kBloomLevels);
     float4 scene = gStorageTextures[gParams.added][id.xy];
-    gStorageTextures[gParams.target][id.xy] = float4(lerp(scene.rgb, bloom, gParams.intensity), scene.a);
+    gStorageTextures[gParams.target][id.xy] =
+        float4(withBloom(scene.rgb, id.xy, gParams.source, gParams.sourceExtent, gParams.intensity), scene.a);
 }
 
 // Lens-flare ghosts: reflections between lens surfaces image the scene again, scaled by s through

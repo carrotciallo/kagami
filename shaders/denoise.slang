@@ -66,11 +66,26 @@ struct PreparedSignal
     float fraction;  // Mean over the 3x3 pixels of hd / (hd + depth)
 };
 
-// Gather spatial evidence from up to eight neighbors on the center's instance (`visibility`
-// texture): a 1-2 px fence wire otherwise took the floor behind it as its antilag reference, and
+// The 3x3 pixels around `pixel` on its instance, a bit each, row by row; not the center.
+uint instanceNeighbors(uint visibility, int2 pixel, int2 extent)
+{
+    uint instance = gStorageTexturesUint[visibility][uint2(pixel)].x;
+    uint mask = 0;
+    for (int i = 0; i < 9; ++i)
+    {
+        int2 q = pixel + int2(i % 3, i / 3) - 1;
+        if (i != 4 && all(q >= 0) && all(q < extent) && gStorageTexturesUint[visibility][uint2(q)].x == instance)
+        {
+            mask |= 1u << i;
+        }
+    }
+    return mask;
+}
+
+// Gather spatial evidence from the `neighbors` (instanceNeighbors) on the center's instance: a 1-2 px fence wire otherwise took the floor behind it as its antilag reference, and
 // the clamp pulled the wire's history to the floor's brightness (#216). In a mirror (`image`) they also show
 // the same image: the side of a turning pane reflected a bright wall, and the clamp drew it as lines on the front.
-PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 extent, float depth, bool image)
+PreparedSignal prepareSignal(uint texture, uint neighbors, int2 pixel, float depth, bool image)
 {
     PreparedSignal o;
     float4 center = gStorageTextures[texture][uint2(pixel)];
@@ -81,28 +96,23 @@ PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 ext
     float count = 0.0;
     o.brightest = 0.0;
     o.fraction = 0.0;
-    for (int dy = -1; dy <= 1; ++dy)
+    for (int i = 0; i < 9; ++i)
     {
-        for (int dx = -1; dx <= 1; ++dx)
+        if ((neighbors & (1u << i)) == 0)
         {
-            int2 q = pixel + int2(dx, dy);
-            if ((dx == 0 && dy == 0) || any(q < 0) || any(q >= extent) ||
-                gStorageTexturesUint[visibility][uint2(q)].x != gStorageTexturesUint[visibility][uint2(pixel)].x)
-            {
-                continue;
-            }
-            float4 tap = gStorageTextures[texture][uint2(q)];
-            float l = luminance(tap.rgb);
-            if (!isfinite(l) || (image && !sameImage(clampHitDistance(center.a), clampHitDistance(tap.a))))
-            {
-                continue;
-            }
-            o.fraction += reflectionFraction(clampHitDistance(tap.a), depth);
-            sum += l;
-            sum2 += l * l;
-            o.brightest = max(o.brightest, l);
-            count += 1.0;
+            continue;
         }
+        float4 tap = gStorageTextures[texture][uint2(pixel + int2(i % 3, i / 3) - 1)];
+        float l = luminance(tap.rgb);
+        if (!isfinite(l) || (image && !sameImage(clampHitDistance(center.a), clampHitDistance(tap.a))))
+        {
+            continue;
+        }
+        o.fraction += reflectionFraction(clampHitDistance(tap.a), depth);
+        sum += l;
+        sum2 += l * l;
+        o.brightest = max(o.brightest, l);
+        count += 1.0;
     }
     o.value = float4(x, o.restart ? kMaxHitDistance : clampHitDistance(center.a));
     o.moments = float2(sum, sum2) / max(count, 1.0);
@@ -171,7 +181,8 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
         }
         DnSurface t = currentGeometry(p.gbuffer, uint2(q));
         float3 x = gStorageTextures[p.input.diffuse][uint2(q)].rgb;
-        if (!t.valid || !all(isfinite(x)))
+        // Nor a mirror, whose motion this pass may be replacing by that of its image.
+        if (!t.valid || t.roughness < kMirrorRoughness || !all(isfinite(x)))
         {
             continue;
         }
@@ -465,11 +476,11 @@ float4 temporalPixel(uint3 id)
         gStorageTextures[p.filtered.direct][id.xy] = float4(0.0);
         return float4(0.0);
     }
-    int2 extent = int2(frame.extent);
     float depth = footprintDistance(frame, current.position);
-    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent, depth, false);
+    uint neighbors = instanceNeighbors(p.gbuffer.visibility, int2(id.xy), int2(frame.extent));
+    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, neighbors, int2(id.xy), depth, false);
     bool image = current.roughness < kMirrorRoughness;
-    PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent, depth, image);
+    PreparedSignal specularInput = prepareSignal(p.input.specular, neighbors, int2(id.xy), depth, image);
     DnTaps diffuseTaps;
     DnTaps specularTaps;
     diffuseTaps.count = 0;
@@ -544,7 +555,7 @@ float4 temporalPixel(uint3 id)
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
                                    dynamic && !image ? min(specularMaxLength, kDynamicSpecularLength) : specularMaxLength,
                                    lengthScale, dynamic && image, r, random);
-    PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent, depth, false);
+    PreparedSignal directInput = prepareSignal(p.input.direct, neighbors, int2(id.xy), depth, false);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);
     for (uint i = 0; i < 4; ++i)
@@ -643,10 +654,11 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
             int2 q = int2(id.xy) + int2(dx, dy);
             if (all(q >= 0) && all(q < extent))
             {
-                edges += signalMarked(p.emission, uint2(q), kSignalDynamicDirect) ? 1 : 0;
-                smooth += signalMarked(p.emission, uint2(q), kSignalMovingEmitter) ? 1 : 0;
-                uncovered += signalMarked(p.emission, uint2(q), kSignalUncovered) ? 1 : 0;
-                indirect = indirect || signalMarked(p.emission, uint2(q), kSignalDynamicIndirect);
+                uint marks = uint(gStorageTextures[p.emission][uint2(q)].a);
+                edges += (marks & kSignalDynamicDirect) != 0 ? 1 : 0;
+                smooth += (marks & kSignalMovingEmitter) != 0 ? 1 : 0;
+                uncovered += (marks & kSignalUncovered) != 0 ? 1 : 0;
+                indirect = indirect || (marks & kSignalDynamicIndirect) != 0;
             }
         }
     }

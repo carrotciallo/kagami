@@ -769,10 +769,10 @@ struct DenoiseComposeParams {
     GBufferSlots gbuffer;
     SignalSlots signals; ///< Demodulation factors and emission (read).
     DenoiseSignals filtered; ///< The last À-Trous output (read).
-    std::uint32_t padding0;
+    std::uint32_t padding;
     DeviceAddress shafts; ///< With kFrameLightShafts: the shaft maps.
+    std::uint32_t dynamic; ///< R8Unorm dn_dynamic age of this frame (read).
     std::uint32_t radiance; ///< Rgba32Float pre-DRT scene radiance (written).
-    std::uint32_t padding1;
 };
 
 static_assert(kIsGpuPod<DenoiseComposeParams>);
@@ -781,10 +781,10 @@ static_assert(offsetof(DenoiseComposeParams, frame) == 0);
 static_assert(offsetof(DenoiseComposeParams, gbuffer) == 8);
 static_assert(offsetof(DenoiseComposeParams, signals) == 32);
 static_assert(offsetof(DenoiseComposeParams, filtered) == 56);
-static_assert(offsetof(DenoiseComposeParams, padding0) == 68);
+static_assert(offsetof(DenoiseComposeParams, padding) == 68);
 static_assert(offsetof(DenoiseComposeParams, shafts) == 72);
-static_assert(offsetof(DenoiseComposeParams, radiance) == 80);
-static_assert(offsetof(DenoiseComposeParams, padding1) == 84);
+static_assert(offsetof(DenoiseComposeParams, dynamic) == 80);
+static_assert(offsetof(DenoiseComposeParams, radiance) == 84);
 static_assert(sizeof(DenoiseComposeParams) <= kPushConstantSize);
 
 /// One step of the bloom chain, or the flare ghosts (shaders/bloom.slang, docs/rendering.md §11).
@@ -902,10 +902,13 @@ struct DrtParams {
     std::uint32_t look; ///< kLook*
     float vignette; ///< Radiance times cos^(4 vignette) of the angle off the view axis: 0 is off, 1 the natural cos^4 falloff.
     Float2 tanHalfFov; ///< tan of the horizontal and vertical half fields of view.
+    std::uint32_t bloom; ///< The bloom sum at half the native resolution (storage slot), read when bloomIntensity > 0.
+    UInt2 bloomExtent; ///< Its extent.
+    float bloomIntensity; ///< 0: no bloom, or bloom_composite added it.
 };
 
 static_assert(kIsGpuPod<DrtParams>);
-static_assert(sizeof(DrtParams) == 48 && alignof(DrtParams) == 8);
+static_assert(sizeof(DrtParams) == 64 && alignof(DrtParams) == 8);
 static_assert(offsetof(DrtParams, frame) == 0);
 static_assert(offsetof(DrtParams, aces) == 8);
 static_assert(offsetof(DrtParams, radiance) == 16);
@@ -915,6 +918,9 @@ static_assert(offsetof(DrtParams, view) == 28);
 static_assert(offsetof(DrtParams, look) == 32);
 static_assert(offsetof(DrtParams, vignette) == 36);
 static_assert(offsetof(DrtParams, tanHalfFov) == 40);
+static_assert(offsetof(DrtParams, bloom) == 48);
+static_assert(offsetof(DrtParams, bloomExtent) == 52);
+static_assert(offsetof(DrtParams, bloomIntensity) == 60);
 static_assert(sizeof(DrtParams) <= kPushConstantSize);
 
 /// Temporal anti-aliasing and upscaling, internal to native (docs/rendering.md §7.2; shaders/taau.slang).
@@ -923,7 +929,7 @@ struct TaauParams {
     std::uint32_t radiance; ///< Internal Rgba32Float scene radiance (storage slot).
     std::uint32_t motion; ///< Internal unjittered motion, pixels (storage slot).
     std::uint32_t reactive; ///< Internal R8Unorm reactive mask (storage slot).
-    std::uint32_t position; ///< G-buffer position (storage slot): w > 0 marks geometry; |xyz| is the depth for motion dilation.
+    std::uint32_t depth; ///< Internal reversed depth with the nearest glass, whose motion `motion` holds too (sampled slot); 0 is the sky.
     std::uint32_t dynamic; ///< Internal R8Unorm dn_dynamic age of this frame (storage slot).
     std::uint32_t historyIn; ///< Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a.
     std::uint32_t historyOut; ///< Native Rgba16Float output history (storage slot).
@@ -938,7 +944,7 @@ static_assert(offsetof(TaauParams, frame) == 0);
 static_assert(offsetof(TaauParams, radiance) == 8);
 static_assert(offsetof(TaauParams, motion) == 12);
 static_assert(offsetof(TaauParams, reactive) == 16);
-static_assert(offsetof(TaauParams, position) == 20);
+static_assert(offsetof(TaauParams, depth) == 20);
 static_assert(offsetof(TaauParams, dynamic) == 24);
 static_assert(offsetof(TaauParams, historyIn) == 28);
 static_assert(offsetof(TaauParams, historyOut) == 32);
@@ -1718,10 +1724,10 @@ inline constexpr std::array<reflect::FieldInfo, 8> kDenoiseComposeParamsFields{{
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "filtered", .kind = reflect::FieldKind::Struct, .offset = 56, .size = 12, .count = 0, .type = &kDenoiseSignalsInfo},
-    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 68, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 68, .size = 4, .count = 0},
     {.name = "shafts", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
-    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
-    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 84, .size = 4, .count = 0},
+    {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kDenoiseComposeParamsInfo{.name = "DenoiseComposeParams", .size = 88, .alignment = 8, .fields = kDenoiseComposeParamsFields};
 
@@ -1778,7 +1784,7 @@ inline constexpr std::array<reflect::FieldInfo, 9> kMotionBlurParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kMotionBlurParamsInfo{.name = "MotionBlurParams", .size = 40, .alignment = 8, .fields = kMotionBlurParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 9> kDrtParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 12> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "aces", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
@@ -1788,15 +1794,18 @@ inline constexpr std::array<reflect::FieldInfo, 9> kDrtParamsFields{{
     {.name = "look", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "vignette", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
     {.name = "tanHalfFov", .kind = reflect::FieldKind::Float2, .offset = 40, .size = 8, .count = 0},
+    {.name = "bloom", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "bloomExtent", .kind = reflect::FieldKind::UInt2, .offset = 52, .size = 8, .count = 0},
+    {.name = "bloomIntensity", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 48, .alignment = 8, .fields = kDrtParamsFields};
+inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 64, .alignment = 8, .fields = kDrtParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
-    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "depth", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
     {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},

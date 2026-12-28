@@ -174,30 +174,9 @@ float acesLineBoundaryM(float jAxis, float slope, float invGamma, float jMax, fl
     return shifted * mMax / (jMax - slope * mMax);
 }
 
-float2 acesCusp(float hue, AcesParams* p)
-{
-    int low = 0;
-    int high = kAcesBaseIndex + kAcesUniformSize;
-    int i = acesHuePosition(hue, kAcesUniformSize) + kAcesBaseIndex;
-    while (low + 1 < high)
-    {
-        if (hue > p.cusps[i].z)
-        {
-            low = i;
-        }
-        else
-        {
-            high = i;
-        }
-        i = (low + high) / 2;
-    }
-    float3 lo = p.cusps[high - 1];
-    float3 hi = p.cusps[high];
-    float t = (hue - lo.z) / (hi.z - lo.z);
-    return float2(lerp(lo.x, hi.x, t), lerp(lo.y, hi.y, t));
-}
-
-float acesUpperHullGammaInv(float hue, AcesParams* p)
+// The upper of the two entries of the cusp and hull tables around `hue`. The hues of the table are nearly even,
+// so the search only spans hueSearchLower to hueSearchUpper around the even position.
+int acesHueInterval(float hue, AcesParams* p)
 {
     int i = min(kAcesBaseIndex + acesHuePosition(hue, int(kAcesTableSize)), int(kAcesTableSize) - 1);
     int lo = max(kAcesBaseIndex, i + p.hueSearchLower);
@@ -214,10 +193,7 @@ float acesUpperHullGammaInv(float hue, AcesParams* p)
         }
         i = (lo + hi) / 2;
     }
-    hi = max(1, hi);
-    // The reference weights by the hue difference itself (tables are ~1 degree apart).
-    float t = hue - p.cusps[hi - 1].z;
-    return lerp(p.upperHullGamma[hi - 1], p.upperHullGamma[hi], t);
+    return max(1, hi);
 }
 
 float3 acesGamutCompressFwd(float3 jmh, AcesParams* p)
@@ -233,8 +209,12 @@ float3 acesGamutCompressFwd(float3 jmh, AcesParams* p)
     {
         return float3(j, 0.0, h);
     }
-    float2 cusp = acesCusp(h, p);
-    float gammaTopInv = acesUpperHullGammaInv(h, p);
+    int entry = acesHueInterval(h, p);
+    float3 below = p.cusps[entry - 1];
+    float3 above = p.cusps[entry];
+    float2 cusp = lerp(below.xy, above.xy, (h - below.z) / (above.z - below.z));
+    // The reference weights by the hue difference itself (tables are ~1 degree apart).
+    float gammaTopInv = lerp(p.upperHullGamma[entry - 1], p.upperHullGamma[entry], h - below.z);
     float focusJ = lerp(cusp.x, p.midJ, min(1.0, kAcesCuspMidBlend - (cusp.x / p.limitJMax)));
     float threshold = lerp(cusp.x, p.limitJMax, kAcesFocusGainBlend);
 
