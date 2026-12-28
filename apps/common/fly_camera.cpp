@@ -8,7 +8,7 @@
 #include <cmath>
 #include <variant>
 
-namespace kagami::mirror0 {
+namespace kagami::app {
 namespace {
 
 constexpr double kWalkSpeed = 1.5;  ///< m/s
@@ -90,16 +90,18 @@ void FlyCamera::resetTo(const runtime::Camera& scene) {
     pitch_ = std::asin(std::clamp(static_cast<double>(forward.y), -1.0, 1.0));
 }
 
-void FlyCamera::apply(const runtime::Camera& scene, renderer::FrameDesc& frame,
-                      std::uint64_t nowNs) {
+bool FlyCamera::update(const runtime::Camera& scene, std::uint64_t nowNs) {
+    bool changed = false;
     if (!synced_ || !sameCamera(*synced_, scene) || resetRequested_) {
         resetTo(scene);
         previous_.reset(); // A cut: no motion vectors across it.
         resetRequested_ = false;
+        changed = true;
     }
     const double seconds =
         lastNs_ == 0 ? 0.0 : std::min(static_cast<double>(nowNs - lastNs_) * 1e-9, kMaxStepSeconds);
     lastNs_ = nowNs;
+    changed = changed || lookDelta_ != std::array{0.0, 0.0} || evDelta_ != 0.0;
 
     yaw_ -= lookDelta_[0] * kLookRadiansPerPixel;
     pitch_ = std::clamp(pitch_ - (lookDelta_[1] * kLookRadiansPerPixel), -kPitchLimit, kPitchLimit);
@@ -107,6 +109,10 @@ void FlyCamera::apply(const runtime::Camera& scene, renderer::FrameDesc& frame,
     view_.ev100 += static_cast<float>(evDelta_);
     evDelta_ = 0.0;
     // The fly camera moves and turns the view; the lens and shutter follow the scene.
+    changed = changed || view_.focalLength != scene.focalLength || view_.fNumber != scene.fNumber ||
+              view_.focusDistance != scene.focusDistance ||
+              view_.shutterAngle != scene.shutterAngle || view_.bladeCount != scene.bladeCount ||
+              view_.tiltShift != std::array{scene.tiltShift.x, scene.tiltShift.y};
     view_.focalLength = scene.focalLength;
     view_.fNumber = scene.fNumber;
     view_.focusDistance = scene.focusDistance;
@@ -129,10 +135,13 @@ void FlyCamera::apply(const runtime::Camera& scene, renderer::FrameDesc& frame,
     view_.position.x += distance * ((along * forward.x) + (side * right.x));
     view_.position.y += distance * ((along * forward.y) + (side * right.y) + vertical);
     view_.position.z += distance * ((along * forward.z) + (side * right.z));
+    return changed || along != 0.0 || side != 0.0 || vertical != 0.0;
+}
 
+void FlyCamera::apply(renderer::FrameDesc& frame) {
     frame.camera = view_;
     frame.previousCamera = previous_.value_or(view_);
     previous_ = view_;
 }
 
-} // namespace kagami::mirror0
+} // namespace kagami::app

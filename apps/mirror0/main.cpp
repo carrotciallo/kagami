@@ -3,7 +3,7 @@
 // optionally driven by an MCP client over stdio.
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp [--project DIR]] [--hdr]
-//                  [--frame-generation] [--editor-trial]
+//                  [--frame-generation]
 //                  [--perf [--camera-path NAME] [--fixed-scale]]
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
@@ -62,9 +62,6 @@
 // runs until the window closes or, offscreen, until stdin reaches end of file.
 
 #include "capture.hpp"
-#ifdef KAGAMI_EDITOR_TRIAL
-#include "overlay.hpp"
-#endif
 #if KAGAMI_DEBUG_OVERLAY
 #include "debug_panel.hpp"
 #include "ui_overlay.hpp"
@@ -122,10 +119,7 @@ struct Viewer {
     runtime::World world;
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
-    mirror0::FlyCamera fly;
-#ifdef KAGAMI_EDITOR_TRIAL
-    std::unique_ptr<editor::Overlay> editorUi;
-#endif
+    app::FlyCamera fly;
     app::LevelLoader levels;
     std::unique_ptr<app::Sound> sound;           ///< Of the window.
     std::unique_ptr<app::LoadingScreen> loading; ///< Of the window.
@@ -239,25 +233,13 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(loading.error());
     }
     v.loading = std::move(*loading);
-#ifdef KAGAMI_EDITOR_TRIAL
-    if (options.editorTrial) {
-        v.world.setPaused(true);
-        v.editorUi = std::make_unique<editor::Overlay>();
-        if (auto ready = v.editorUi->init(v.world.registry(), *v.jobs, *v.device, options.shaders);
-            !ready) {
-            return ready;
-        }
-    }
-#endif
 #if KAGAMI_DEBUG_OVERLAY
-    if (!options.editorTrial) {
-        auto ui = app::UiOverlay::create(*v.jobs, *v.device, options.shaders, KAGAMI_TOOL_FONT);
-        if (!ui) {
-            return std::unexpected(ui.error());
-        }
-        v.panelUi = std::move(*ui);
-        v.panel = std::make_unique<mirror0::DebugPanel>(v.panelUi->fonts(), v.panelUi->chain());
+    auto ui = app::UiOverlay::create(*v.jobs, *v.device, options.shaders, KAGAMI_TOOL_FONT);
+    if (!ui) {
+        return std::unexpected(ui.error());
     }
+    v.panelUi = std::move(*ui);
+    v.panel = std::make_unique<mirror0::DebugPanel>(v.panelUi->fonts(), v.panelUi->chain());
 #endif
     logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
             "wheel adjusts EV100, R returns to the scene camera");
@@ -284,7 +266,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     // The fly camera is for scenes without a camera of their own.
     if (!v.world.registry().resource<runtime::CameraView>().entity.isValid()) {
-        v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+        v.fly.update(v.world.camera(), platform::monotonicNanoseconds());
+        v.fly.apply(*frame);
     }
     v.sound->player.update(v.world, v.assets, {frame->camera.position, frame->camera.rotation},
                            sinceLastFrame, &v.renderer->acoustics());
@@ -320,12 +303,7 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
             return false;
         }
 #if KAGAMI_DEBUG_OVERLAY
-        if (v.panel && v.panel->route(event.payload)) {
-            continue;
-        }
-#endif
-#ifdef KAGAMI_EDITOR_TRIAL
-        if (v.editorUi && v.editorUi->trial->route(event.payload)) {
+        if (v.panel->route(event.payload)) {
             continue;
         }
 #endif
@@ -335,25 +313,16 @@ void idleMinimized(Viewer& v, std::uint64_t sinceLastFrame) {
 }
 
 /// Puts the panels of the developer over the frame, `seconds` after the last one.
-void showTools(Viewer& v, renderer::FrameTarget& target, renderer::FrameDesc& frame,
-               float seconds) {
-    [[maybe_unused]] const platform::ResizeEvent viewport{target.extent.width, target.extent.height,
-                                                          v.window->contentScale()};
+void showTools([[maybe_unused]] Viewer& v, [[maybe_unused]] renderer::FrameTarget& target,
+               [[maybe_unused]] float seconds) {
 #if KAGAMI_DEBUG_OVERLAY
-    if (v.panel) {
-        if (v.panel->update(v.renderer->stats(), v.device->timestampPeriod(), viewport, seconds)) {
-            v.panelUi->draw(v.panel->tree());
-            target.overlay = v.panelUi->recorder();
-        }
-        v.panel->tree().sync(*v.window);
+    const platform::ResizeEvent viewport{target.extent.width, target.extent.height,
+                                         v.window->contentScale()};
+    if (v.panel->update(v.renderer->stats(), v.device->timestampPeriod(), viewport, seconds)) {
+        v.panelUi->draw(v.panel->tree());
+        target.overlay = v.panelUi->recorder();
     }
-#endif
-#ifdef KAGAMI_EDITOR_TRIAL
-    if (v.editorUi) {
-        target.overlay = v.editorUi->build(viewport, seconds);
-        frame.camera.ev100 += v.editorUi->trial->exposureOffset(); // It belongs to the view.
-        v.editorUi->trial->tree().sync(*v.window);
-    }
+    v.panel->tree().sync(*v.window);
 #endif
 }
 
@@ -400,11 +369,6 @@ void showTools(Viewer& v, renderer::FrameTarget& target, renderer::FrameDesc& fr
         target.scene = renderer::SceneMode::None;
         target.overlay = v.loading->build(*progress, info.extent);
     } else {
-#ifdef KAGAMI_EDITOR_TRIAL
-        if (v.editorUi) {
-            v.editorUi->apply(v.world, v.builder);
-        }
-#endif
         frame = buildFrame(v, session, options, sinceLastFrame);
         if (!frame) {
             v.device->abandonAcquiredImage(v.swapchain);
@@ -416,7 +380,7 @@ void showTools(Viewer& v, renderer::FrameTarget& target, renderer::FrameDesc& fr
             // Keep the output at the new window size while reducing work between configure events.
             frame->upscaling = renderer::Taau{.renderScale = 0.5F};
         }
-        showTools(v, target, *frame, frame->deltaSeconds);
+        showTools(v, target, frame->deltaSeconds);
     }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
         v.device->abandonAcquiredImage(v.swapchain);
