@@ -60,6 +60,7 @@ struct FrameIds {
     rg::BufferId giGlassArgs;   ///< gi_trace_glass dispatch (GiTraceParams::glassArgs).
     rg::BufferId giGlassQueue;  ///< Pixels for gi_trace_glass (GiTraceParams::glassQueue).
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
+    rg::BufferId shafts;        ///< gpu::ShaftTexel, the shaft maps of the frame.
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
     rg::TextureId radiance;     ///< Internal scene radiance.
     /// What drt and the Radiance readback read: `radiance`, or taau's native output. Pass
@@ -130,6 +131,8 @@ struct FrameIds {
     rg::TextureId fogSourceDirection;
     rg::TextureId fogHistoryIndirect; ///< The previous frame's indirect band 0.
     rg::TextureId fogSourceIndirect;
+    rg::TextureId fogSourceSoft;
+    rg::TextureId fogHistorySoft;
     rg::TextureId fogScattering;
 };
 

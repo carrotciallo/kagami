@@ -457,7 +457,6 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     }
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     const bool converge = frame.accumulation == Accumulation::Converge;
-    trackLighting(frame.environment);
     clearCache = clearCache || frame.resetHistory || frameLightingSteps;
     const bool reuseLighting =
         diHistoryValid && !frame.resetHistory && frameLighting == historyLighting;

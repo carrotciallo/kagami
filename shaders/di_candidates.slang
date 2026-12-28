@@ -19,22 +19,30 @@ import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<DiCandidatesParams> gParams;
 
-// Initial candidates at `r`, drawn from light tile `tile`. Tile entries are independent draws of the
+// Where dn_temporal holds fewer frames of direct light than this, a pixel takes kYoungLightCandidates light
+// candidates: nothing has averaged their noise yet, and a lamp that lights up was grainy for a second. They come
+// from all tiles: the pixels of a workgroup would share the noise of one, and the filter cannot hide that.
+static const float kYoungHistory = 8.0;
+static const uint kYoungLightCandidates = 4 * kDiLightCandidates;
+
+// Initial candidates at `r`, drawn from light tile `tile`, or for a `young` pixel from all. Tile entries are independent draws of the
 // light-sampling distribution, so a uniform pick among them is a light-sampling candidate. With
 // `test`, the winner takes its shadow ray (step 2) and is dropped when occluded. `moving`: an instance
 // that moved since the previous frame blocks it, or anything blocks an emitter that did.
-DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, bool test, inout Random random,
+DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, bool young, bool test, inout Random random,
                              out bool moving)
 {
     moving = false;
     DiStream stream = DiStream();
     bool bsdfWinner = false;
-    const float lightCount = float(kDiLightCandidates * kDiCandidateDraws);
+    uint candidates = young ? kYoungLightCandidates : kDiLightCandidates;
+    const float lightCount = float(candidates * kDiCandidateDraws);
     float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
-    for (uint i = 0; i < kDiLightCandidates; ++i)
+    for (uint i = 0; i < candidates; ++i)
     {
         // Resampling within resampling (Talbot 2005): `chosen` stands for its draws with the weight
         // sum / proxy, whatever the proxy is, as long as it is positive wherever the target is.
+        tile = young ? min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1) : tile;
         DiSample chosen = noSample();
         IncidentLight light = {};
         float chosenPdf = 0.0;
@@ -150,35 +158,34 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     Random tileRandom = Random(group.xy, frame.frameIndex, kRandomDiTile);
     uint tile = min(uint(tileRandom.next() * float(kDiTileCount)), kDiTileCount - 1);
     Random random = Random(id.xy, frame.frameIndex, kRandomDiCandidates);
+    float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
+    bool seen = all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent));
+    uint2 p = seen ? uint2(previous) : uint2(0);
+    DiHistory* history = &gParams.history[p.y * frame.prevInternalExtent.x + p.x];
+    bool uncovered = seen && (gParams.reuse & kDiReuseBlockers) != 0 &&
+                     history.reservoir.sample.light == kDiLightNone &&
+                     movingInstance(frame, history.reservoir.sample.normal);
+    if (uncovered)
+    {
+        markSignal(gParams.emission, id.xy, kSignalUncovered);
+    }
+    bool young = gParams.directHistory != kNoDirectHistory &&
+                 (uncovered || !seen || gStorageTextures[gParams.directHistory][p].a < kYoungHistory);
     bool moving;
-    DiReservoir reservoir = initialReservoir(frame, r, tile, (gParams.reuse & (kDiReuseTemporal | kDiReuseSpatial)) != 0, random, moving);
+    DiReservoir reservoir = initialReservoir(frame, r, tile, young, (gParams.reuse & (kDiReuseTemporal | kDiReuseSpatial)) != 0, random, moving);
     if (moving)
     {
         markSignal(gParams.emission, id.xy, kSignalDynamicDirect);
     }
-    if ((gParams.reuse & (kDiReuseTemporal | kDiReuseBlockers)) != 0)
+    if (seen && (gParams.reuse & kDiReuseTemporal) != 0)
     {
-        float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
-        if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
-        {
-            uint2 p = uint2(previous);
-            DiHistory* history = &gParams.history[p.y * frame.prevInternalExtent.x + p.x];
-            if ((gParams.reuse & kDiReuseBlockers) != 0 && history.reservoir.sample.light == kDiLightNone &&
-                movingInstance(frame, history.reservoir.sample.normal))
-            {
-                markSignal(gParams.emission, id.xy, kSignalUncovered);
-            }
-            // Where a moving instance passed within the last frames, a history that found its light
-            // occluded would dilute the light uncovered now for kDiMaxConfidence frames: a dark
-            // trail behind the shadow. The age comes from earlier frames and the 3x3 neighborhood,
-            // not from this sample's own visibility, which would bias penumbrae bright.
-            bool dynamic = gParams.dynamic != kNoDynamicAge && unpackAges(gStorageTextures[gParams.dynamic][p].x).x > 0;
-            if ((gParams.reuse & kDiReuseTemporal) != 0)
-            {
-                reservoir = temporalReuse(frame, reservoir, r, *history,
-                                          dynamic ? kDiDynamicConfidence : kDiMaxConfidence, random);
-            }
-        }
+        // Where a moving instance passed within the last frames, a history that found its light
+        // occluded would dilute the light uncovered now for kDiMaxConfidence frames: a dark
+        // trail behind the shadow. The age comes from earlier frames and the 3x3 neighborhood,
+        // not from this sample's own visibility, which would bias penumbrae bright.
+        bool dynamic = gParams.dynamic != kNoDynamicAge && unpackAges(gStorageTextures[gParams.dynamic][p].x).x > 0;
+        reservoir = temporalReuse(frame, reservoir, r, *history,
+                                  dynamic ? kDiDynamicConfidence : kDiMaxConfidence, random);
     }
     gParams.reservoirs[index] = reservoir;
 }

@@ -645,6 +645,11 @@
           "doc": "R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge."
         },
         {
+          "name": "directHistory",
+          "type": "uint32",
+          "doc": "DenoiseTemporalParams::slowIn.direct, whose w tells how many frames a pixel has averaged, or kNoDirectHistory (read)."
+        },
+        {
           "name": "emission",
           "type": "uint32",
           "doc": "SignalSlots::emission: marks pixels whose light a moving instance blocks (written)."
@@ -1212,6 +1217,15 @@
           "type": "uint32"
         },
         {
+          "name": "changeIn",
+          "type": "uint32",
+          "doc": "Rgba16Float, one texel per 8x8 pixels, the previous frame's: the diffuse samples minus their histories, the light of those, their length, and the second moment of the difference (read)."
+        },
+        {
+          "name": "changeOut",
+          "type": "uint32"
+        },
+        {
           "name": "imageMotion",
           "type": "uint32",
           "doc": "SpecTraceParams::imageMotion (read)."
@@ -1424,6 +1438,12 @@
           "name": "filtered",
           "type": "DenoiseSignals",
           "doc": "The last \u00c0-Trous output (read)."
+        },
+        {
+          "name": "shafts",
+          "type": "address",
+          "pointee": "ShaftTexel",
+          "doc": "With kFrameLightShafts: the shaft maps."
         },
         {
           "name": "radiance",
@@ -1772,7 +1792,20 @@
         {"name": "historyDirection", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's NEE bands."},
         {"name": "sourceIndirect", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written: the luminance bands of the indirect and multiply scattered light (xyz: band 1, w: band 0)."},
         {"name": "historyIndirect", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's indirect bands."},
+        {"name": "sourceSoft", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written: `source` without the light of the shaft maps (kFrameLightShafts)."},
+        {"name": "historySoft", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's sourceSoft."},
         {"name": "cacheStaging", "type": "address", "pointee": "CacheStaging", "doc": "fog_inject: takes the estimates of the radiance cache's fog cells, exposed with FrameConstants::exposure."}
+      ]
+    },
+    {
+      "name": "ShaftMapParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Shaft maps (shaders/light_shafts.slang, docs/rendering.md §4.5).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "texels", "type": "address", "pointee": "ShaftTexel", "doc": "The maps of all lights."},
+        {"name": "firstMap", "type": "uint32", "doc": "Of the dispatch: directional lights first, then mirror lights."}
       ]
     },
     {

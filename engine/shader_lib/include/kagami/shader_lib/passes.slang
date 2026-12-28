@@ -193,8 +193,10 @@ struct DiCandidatesParams
     GBufferSlots gbuffer;
     uint motion;
     uint dynamic;
+    uint directHistory;
     uint emission;
     uint reuse;
+    uint padding;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;
@@ -350,6 +352,8 @@ struct DenoiseTemporalParams
     uint dynamic;
     uint directIn;
     uint directOut;
+    uint changeIn;
+    uint changeOut;
     uint imageMotion;
     uint diffuseAlbedo;
     uint specularAlbedo;
@@ -407,7 +411,10 @@ struct DenoiseComposeParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     DenoiseSignals filtered;
+    uint padding0;
+    ShaftTexel* shafts;
     uint radiance;
+    uint padding1;
 };
 
 struct BloomParams
@@ -552,7 +559,17 @@ struct FogParams
     uint historyDirection;
     uint sourceIndirect;
     uint historyIndirect;
+    uint sourceSoft;
+    uint historySoft;
     CacheStaging* cacheStaging;
+};
+
+struct ShaftMapParams
+{
+    FrameConstants* frame;
+    ShaftTexel* texels;
+    uint firstMap;
+    uint padding;
 };
 
 struct SkyParams

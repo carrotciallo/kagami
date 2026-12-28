@@ -111,6 +111,21 @@ float3 decodeDisplay(float3 encoded)
     return srgbDecode(encoded) * kAcesRefLuminance;
 }
 
+// Moves `encoded` by up to half a step of the target before it is rounded, so that a slow gradient has no
+// contours: in the dark they show as patches, tinted because each channel steps elsewhere. A value that the
+// target holds exactly, such as a color of the UI, stays. The pattern (interleaved gradient noise, Jimenez 2014)
+// is still, and shifted between the channels so that their errors largely cancel in luminance.
+float3 dither(float3 encoded, uint2 pixel)
+{
+    if (gEncode.encoding == kEncodingScrgb)
+    {
+        return encoded; // A float target.
+    }
+    float noise = 52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715)));
+    float steps = gEncode.encoding == kEncodingPq ? 1023.0 : 255.0;
+    return encoded + (frac(noise + float3(0.0, 1.0, 2.0) / 3.0) - 0.5) * (0.998 / steps);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void encodeMain(uint3 id : SV_DispatchThreadID)
@@ -135,7 +150,7 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     {
         nits = withUi(nits, gStorageTextures[gEncode.ui][id.xy]);
     }
-    gStorageTextures[gEncode.target][id.xy] = float4(encodeDisplay(nits), 1.0);
+    gStorageTextures[gEncode.target][id.xy] = float4(dither(encodeDisplay(nits), id.xy), 1.0);
 }
 
 [shader("compute")]

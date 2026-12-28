@@ -325,6 +325,31 @@ float2 froxelScreenUv(FrameConstants* frame, float2 uv)
     return uv + frame.jitter / float2(frame.extent);
 }
 
+// The volume at `uvw`, across the screen by a cubic B-spline: linear filtering shows the froxels' grid, as the
+// eye finds the kinks between them in smooth fog.
+float4 froxelBicubic(uint volume, SamplerState s, float3 uvw)
+{
+    Texture3D<float4> texture = gSampledTextures3D[NonUniformResourceIndex(volume)];
+    float3 size;
+    texture.GetDimensions(size.x, size.y, size.z);
+    float2 x = uvw.xy * size.xy - 0.5;
+    float2 f = frac(x);
+    float2 base = x - f + 0.5;
+    float2 g = 1.0 - f;
+    float2 w0 = g * g * g / 6.0;
+    float2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+    float2 w3 = f * f * f / 6.0;
+    float2 w2 = 1.0 - w0 - w1 - w3;
+    float2 low = (base - 1.0 + w1 / (w0 + w1)) / size.xy;
+    float2 high = (base + 1.0 + w3 / (w2 + w3)) / size.xy;
+    float2 share = w2 + w3;
+    float4 top = lerp(texture.SampleLevel(s, float3(low.x, low.y, uvw.z), 0.0),
+                      texture.SampleLevel(s, float3(high.x, low.y, uvw.z), 0.0), share.x);
+    float4 bottom = lerp(texture.SampleLevel(s, float3(low.x, high.y, uvw.z), 0.0),
+                         texture.SampleLevel(s, float3(high.x, high.y, uvw.z), 0.0), share.x);
+    return lerp(top, bottom, share.y);
+}
+
 // Fog between the camera and a surface `distance` meters away along `direction` (kSkyDistance for
 // the sky) at screen position `uv`: the radiance (nits) times the transmittance, plus the
 // in-scattering. Texel s of fogScattering integrates to the end of slice s (w = s + 1); nearer
@@ -340,8 +365,7 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
     uv = froxelScreenUv(frame, uv);
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float w = froxelSlice(frame.fogRange, min(distance, frame.fogRange.y));
-    float4 fog = gSampledTextures3D[NonUniformResourceIndex(frame.fogScattering)].SampleLevel(
-        s, float3(uv, (max(w, 1.0) - 0.5) / float(kFroxelDepth)), 0.0);
+    float4 fog = froxelBicubic(frame.fogScattering, s, float3(uv, (max(w, 1.0) - 0.5) / float(kFroxelDepth)));
     fog = lerp(float4(0.0, 0.0, 0.0, 1.0), fog, saturate(w));
     float3 inScattered = fog.rgb;
     float transmittance = fog.a;

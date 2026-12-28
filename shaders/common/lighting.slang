@@ -20,6 +20,12 @@ import "common/trace.slang";
 // pixel would show.
 static const float kNeeRouletteExposed = 0.05;
 
+// The most solid angle that one sample of an emissive triangle stands for, without the choice between the sun, the
+// sky and the rest: four times the whole sphere. The points of a triangle are drawn by area, so beside one the
+// sample has no bound: rays that ended next to a glowing frame brought back a hundred times its light, which lit
+// the pixels of thin faces for a frame. The margin leaves alone the triangles that are seldom drawn.
+static const float kMaxSampleSolidAngle = 16.0 * kPi;
+
 // One NEE sample (§4.1) of the light `lobes` reflect towards `v` at a secondary path vertex `p`:
 // one selection sample over every emitter, the full BSDF and one shadow ray. The sample has weight
 // 1, except on the sky and emissive triangles with `specularShare` > 0: a continuation ray that
@@ -54,7 +60,8 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
         float pdf = specularShare * specularLobePdf(b, specularLobePicks(b, dot(n, v)), n, v, ls.direction);
         specularWeight = pdf > 0.0 ? powerHeuristic(ls.pdf, pdf) : 1.0;
     }
-    float3 contribution = (f.diffuse + f.specular * specularWeight) * ls.value;
+    float bound = kind == kEmitterTriangle ? min(1.0, kMaxSampleSolidAngle * ls.pdf / share) : 1.0;
+    float3 contribution = (f.diffuse + f.specular * specularWeight) * ls.value * bound;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric, vertexScale);
     float4 ray = rayToEnd(origin, p, ls.direction, ls.distance);
     float unshadowed = luminance(contribution);
