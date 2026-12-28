@@ -68,8 +68,9 @@ struct PreparedSignal
 
 // Gather spatial evidence from up to eight neighbors on the center's instance (`visibility`
 // texture): a 1-2 px fence wire otherwise took the floor behind it as its antilag reference, and
-// the clamp pulled the wire's history to the floor's brightness (#216).
-PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 extent, float depth)
+// the clamp pulled the wire's history to the floor's brightness (#216). In a mirror (`image`) they also show
+// the same image: the side of a turning pane reflected a bright wall, and the clamp drew it as lines on the front.
+PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 extent, float depth, bool image)
 {
     PreparedSignal o;
     float4 center = gStorageTextures[texture][uint2(pixel)];
@@ -92,7 +93,7 @@ PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 ext
             }
             float4 tap = gStorageTextures[texture][uint2(q)];
             float l = luminance(tap.rgb);
-            if (!isfinite(l))
+            if (!isfinite(l) || (image && !sameImage(clampHitDistance(center.a), clampHitDistance(tap.a))))
             {
                 continue;
             }
@@ -466,8 +467,9 @@ float4 temporalPixel(uint3 id)
     }
     int2 extent = int2(frame.extent);
     float depth = footprintDistance(frame, current.position);
-    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent, depth);
-    PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent, depth);
+    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent, depth, false);
+    bool image = current.roughness < kMirrorRoughness;
+    PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent, depth, image);
     DnTaps diffuseTaps;
     DnTaps specularTaps;
     diffuseTaps.count = 0;
@@ -539,11 +541,10 @@ float4 temporalPixel(uint3 id)
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
                                    steadyLength(id.xy), lengthScale, false,
                                    r, random);
-    bool image = current.roughness < kMirrorRoughness;
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
                                    dynamic && !image ? min(specularMaxLength, kDynamicSpecularLength) : specularMaxLength,
                                    lengthScale, dynamic && image, r, random);
-    PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent, depth);
+    PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent, depth, false);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);
     for (uint i = 0; i < 4; ++i)
