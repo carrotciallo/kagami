@@ -421,9 +421,8 @@ void Renderer::Impl::declareTaau(bool valid) {
         c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
     });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-    for (const rg::TextureId t :
-         {ids.radiance, ids.motion, ids.reactive, ids.denoiserOut[kDnDynamic],
-          ids.denoiserOut[kDnSlow]}) {
+    for (const rg::TextureId t : {ids.radiance, ids.motion, ids.reactive,
+                                  ids.denoiserOut[kDnDynamic], ids.denoiserOut[kDnSlow]}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
     pass.read(ids.depth, rg::Access::SampledRead, kCompute);

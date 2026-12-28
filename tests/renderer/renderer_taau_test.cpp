@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // TAAU at the edges of what moves (docs/rendering.md §7.2), upscaled from scale 0.6 at 480x270
-// against Converge of the same instants. Everything glows: no noise of the lighting hides the edges.
+// against Converge of the same instants. Everything glows: no noise of the lighting hides the
+// edges.
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -25,7 +26,8 @@ struct Images {
 };
 
 /// The last of kFrames frames `at(i, previous frame)`, in luminance.
-template <typename At> Images lastFrame(const RendererFixture& f, const At& at) {
+template <typename At>
+Images lastFrame(const RendererFixture& f, const At& at) {
     const renderer::FrameTarget target{.extent = kGateExtent};
     Images out;
     out.reference = radianceLuminance(
@@ -109,8 +111,8 @@ TEST_CASE("TAAU: the frame of a turning mirror keeps its light") {
     CHECK(nearer >= 0.75);
 }
 
-// The variance clip lets the history of what moved away through where its light lies between those of
-// the background's pixels.
+// The variance clip lets the history of what moved away through where its light lies between those
+// of the background's pixels.
 TEST_CASE("TAAU: a fast object leaves no trail on a striped background") {
     const RendererFixture f;
     const renderer::MeshId quad = f.addMesh(makeQuad());
@@ -123,8 +125,7 @@ TEST_CASE("TAAU: a fast object leaves no trail on a striped background") {
     for (std::size_t n = 0; n < kStripes; ++n) {
         const renderer::Placement p = placeAt(
             {0.0, kWidth * (static_cast<double>(n) - (0.5 * kStripes)), 0.0}, {8.0F, 0.04F, 1.0F});
-        instances[n] = {
-            .mesh = quad, .material = stripes.at(n % 2), .current = p, .previous = p};
+        instances[n] = {.mesh = quad, .material = stripes.at(n % 2), .current = p, .previous = p};
     }
     constexpr double kStep = 0.04; // Per frame, about 4 pixels.
     const auto xAt = [](std::uint32_t frame) { return -1.0 + (kStep * frame); };
