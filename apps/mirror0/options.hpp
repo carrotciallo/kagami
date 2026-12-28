@@ -18,7 +18,6 @@ namespace kagami::mirror0 {
 
 struct Options {
     bool offscreen = false;
-    bool editorTrial = false;
     bool mcp = false;
     bool hdr = false;
     bool frameGeneration = false;

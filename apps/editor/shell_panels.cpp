@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The nodes of the panels and where they stand; trial.cpp has what they do.
-#include "trial.hpp"
+// The nodes of the panels and where they stand; shell.cpp has what they do.
+#include "shell.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,12 +37,12 @@ ui::UiStyle placed(ui::UiStyle style, UiRect rect) {
 }
 } // namespace
 
-std::vector<widgets::DockPanel> Trial::panels() const {
+std::vector<widgets::DockPanel> Shell::panels() const {
     return {{.id = "outliner", .title = say("Outliner", "大纲")},
             {.id = "inspector", .title = say("Inspector", "检查器")}};
 }
 
-widgets::DockLayout Trial::defaultLayout() {
+widgets::DockLayout Shell::defaultLayout() {
     widgets::DockLayout layout;
     layout.dock("outliner",
                 widgets::DockEdge{.side = widgets::DockSide::Left, .size = kOutlinerWidth});
@@ -51,8 +51,8 @@ widgets::DockLayout Trial::defaultLayout() {
     return layout;
 }
 
-void Trial::buildStage() {
-    const auto gallery = Kit(tree_).add(stage_, {.id = "gallery", .transition = theme::kFade});
+void Shell::buildStage() {
+    const auto gallery = Kit(tree_).add(view_, {.id = "gallery", .transition = theme::kFade});
     const auto page = [&](std::string id) {
         return Kit(tree_).add(gallery, {.id = std::move(id), .style = {.grow = 1}});
     };
@@ -62,13 +62,13 @@ void Trial::buildStage() {
     docking_ = std::make_unique<widgets::DockGallery>(tree_, page("gallery-docking"), toasts_);
 }
 
-void Trial::buildBar() {
+void Shell::buildBar(std::string_view scene) {
     Kit kit(tree_);
     const auto bar = kit.add(root_, {.id = "bar", .style = barStyle(4)});
     kit.add(bar, {.kind = UiKind::Text,
                   .id = "brand",
                   .style = {.paddingX = 4},
-                  .text = "Mirror-0",
+                  .text = std::string(scene),
                   .textStyle = {theme::kPrimary, 13},
                   .maxLines = 1});
     for (const auto& [id, title] : std::array{std::pair{"view", say("View", "视图")},
@@ -85,7 +85,7 @@ void Trial::buildBar() {
     hints_.add(kit.iconButton(bar, "full", icons::kExpand), say("Full view", "全景视图"), "F4");
 }
 
-void Trial::buildOutliner() {
+void Shell::buildOutliner() {
     Kit kit(tree_);
     const auto panel = kit.add(dock_.body("outliner"), {.id = "outliner", .style = {.grow = 1}});
     const auto search = kit.add(panel, {.id = "search", .style = {.padding = 8}});
@@ -124,7 +124,7 @@ void Trial::buildOutliner() {
                    .shown = false});
 }
 
-UiNodeId Trial::addSection(UiNodeId parent, const std::string& id, std::string title) {
+UiNodeId Shell::addSection(UiNodeId parent, const std::string& id, std::string title) {
     Kit kit(tree_);
     const auto section = kit.add(parent, {.id = id + "-section"});
     const auto header = kit.add(section, {.kind = UiKind::Button,
@@ -147,7 +147,7 @@ UiNodeId Trial::addSection(UiNodeId parent, const std::string& id, std::string t
                              .transition = theme::kFade});
 }
 
-void Trial::addNumbers(UiNodeId parent, const std::string& id, std::string label,
+void Shell::addNumbers(UiNodeId parent, const std::string& id, std::string label,
                        std::vector<NumberField::Desc> numbers) {
     Kit kit(tree_);
     const auto row = kit.add(
@@ -160,7 +160,7 @@ void Trial::addNumbers(UiNodeId parent, const std::string& id, std::string label
     }
 }
 
-void Trial::buildInspector() {
+void Shell::buildInspector() {
     Kit kit(tree_);
     const auto panel = kit.add(dock_.body("inspector"), {.id = "inspector", .style = {.grow = 1}});
     const auto head =
@@ -249,7 +249,7 @@ void Trial::buildInspector() {
                   .maxLines = 1});
 }
 
-void Trial::buildExposure() {
+void Shell::buildExposure() {
     Kit kit(tree_);
     const auto strip = kit.add(stage_, {.id = "exposure-strip", .style = barStyle(10)});
     kit.text(strip, "exposure-label", say("Exposure", "曝光"), theme::kSecondary);
@@ -259,7 +259,7 @@ void Trial::buildExposure() {
                say("Reset the exposure", "重置曝光"));
 }
 
-std::vector<widgets::MenuItem> Trial::viewItems() const {
+std::vector<widgets::MenuItem> Shell::viewItems() const {
     return {
         {.id = "toggle-full", .title = say("Full view", "全景视图"), .key = "F4"},
         {.id = "toggle-outliner", .title = say("Outliner", "大纲")},
@@ -270,22 +270,21 @@ std::vector<widgets::MenuItem> Trial::viewItems() const {
         {.id = "toggle-docking", .title = say("Docking", "停靠面板")}};
 }
 
-std::vector<widgets::MenuItem> Trial::objectItems() const {
+std::vector<widgets::MenuItem> Shell::objectItems() const {
     return {{.id = "revert", .title = say("Revert object", "还原此对象"), .icon = icons::kRevert},
             {.id = "revert-all", .title = say("Revert all", "全部还原")}};
 }
 
-UiRect Trial::dockArea() const {
+UiRect Shell::dockArea() const {
     const auto width = static_cast<float>(viewport_.width / viewport_.scale);
     const auto height = static_cast<float>(viewport_.height / viewport_.scale);
     return full_ ? UiRect{0, 0, width, height}
                  : UiRect{0, kBar, width, std::max(0.0F, height - kBar)};
 }
 
-void Trial::placeWork() {
+void Shell::placeWork() {
     const auto width = static_cast<float>(viewport_.width / viewport_.scale);
     tree_.setStyle(tree_.find("bar"), placed(barStyle(4), {0, 0, width, kBar}));
-    tree_.setStyle(stage_, {.grow = 1, .mainAlign = UiAlign::End});
     tree_.setStyle(tree_.find("gallery"), {.grow = 1});
     ui::UiStyle strip = barStyle(10);
     strip.minHeight = kExposure;
@@ -293,7 +292,7 @@ void Trial::placeWork() {
     tree_.layout(viewport_);
 }
 
-void Trial::placeFull(float width, float height) {
+void Shell::placeFull(float width, float height) {
     const float bottom = height - kFloatMargin;
     const float strip = std::min(420.0F, width - (2.0F * kFloatMargin));
     tree_.setStyle(
@@ -334,7 +333,7 @@ void Trial::placeFull(float width, float height) {
     fit(end("full", false) - kFloatMargin + 8.0F, content + 6.0F);
 }
 
-void Trial::place() {
+void Shell::place() {
     const auto paint = [&](UiNodeId node, std::uint32_t fill) {
         tree_.setPaint(node, {.fill = fill, .radius = full_ ? kFloatRadius : 0.0F});
         tree_.setShadow(node, full_ ? theme::kFloating : ui::UiShadow{});

@@ -136,7 +136,7 @@ packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, 
 | | Development | Shipping |
 | :--- | :--- | :--- |
 | Data | `--assets`, `--shaders`, defaults in the build tree | `<executable>/data` only |
-| MCP server, captures, performance runs, debug panel, editor trial, Tracy | available | not linked |
+| MCP server, captures, performance runs, debug panel, editor, Tracy | available | not linked |
 | Validation layers | `--validation` | never asked for |
 | GPU fault reports | native or fill-buffer pass breadcrumbs | native breadcrumbs only when supported; device fault info still collected |
 | Command line | all of the application, also `--selftest` | `--user-dir`, `--selftest [INPUT]`, `--windowed` |

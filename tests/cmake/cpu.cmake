@@ -515,13 +515,13 @@ if(KAGAMI_DEBUG_OVERLAY)
     add_test(NAME apps.debug_panel COMMAND kagami_debug_panel_tests)
 endif()
 
-add_executable(kagami_editor_trial_tests apps/editor_trial_test.cpp ../apps/editor/trial.cpp
-    ../apps/editor/trial_panels.cpp)
-target_include_directories(kagami_editor_trial_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
+add_executable(kagami_editor_shell_tests apps/editor_shell_test.cpp apps/editor_redraw_test.cpp
+    ../apps/editor/shell.cpp ../apps/editor/shell_panels.cpp)
+target_include_directories(kagami_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
     "${PROJECT_SOURCE_DIR}/apps/common")
-target_compile_definitions(kagami_editor_trial_tests PRIVATE
+target_compile_definitions(kagami_editor_shell_tests PRIVATE
     KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
-target_link_libraries(kagami_editor_trial_tests PRIVATE kagami_widgets kagami::runtime
+target_link_libraries(kagami_editor_shell_tests PRIVATE kagami_widgets kagami::runtime
     doctest::doctest_with_main)
-kagami_configure_target(kagami_editor_trial_tests)
-add_test(NAME apps.editor.trial COMMAND kagami_editor_trial_tests)
+kagami_configure_target(kagami_editor_shell_tests)
+add_test(NAME apps.editor.shell COMMAND kagami_editor_shell_tests)

@@ -16,7 +16,7 @@ if(NOT KAGAMI_SHIPPING)
 endif()
 
 add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp mirror0/denoiser_dump.cpp
-    mirror0/fly_camera.cpp mirror0/options.cpp mirror0/perf.cpp mirror0/sequence.cpp
+    mirror0/options.cpp mirror0/perf.cpp mirror0/sequence.cpp common/fly_camera.cpp
     common/loading_screen.cpp common/sound.cpp)
 target_include_directories(kagami_mirror0 PRIVATE common)
 target_link_libraries(kagami_mirror0 PRIVATE kagami::agent_mcp)
@@ -25,16 +25,11 @@ target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}"
     KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
     KAGAMI_DEBUG_OVERLAY=$<BOOL:${KAGAMI_DEBUG_OVERLAY}>)
-if(NOT KAGAMI_SHIPPING)
-    target_sources(kagami_mirror0 PRIVATE editor/trial.cpp editor/trial_panels.cpp
-        editor/overlay.cpp common/ui_overlay.cpp)
-    target_link_libraries(kagami_mirror0 PRIVATE kagami_widgets)
-    target_include_directories(kagami_mirror0 PRIVATE editor)
-    target_compile_definitions(kagami_mirror0 PRIVATE KAGAMI_EDITOR_TRIAL=1
-        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
-endif()
 if(KAGAMI_DEBUG_OVERLAY)
-    target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp)
+    target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp common/ui_overlay.cpp)
+    target_link_libraries(kagami_mirror0 PRIVATE kagami_widgets)
+    target_compile_definitions(kagami_mirror0 PRIVATE
+        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
 endif()
 kagami_configure_target(kagami_mirror0)
 add_dependencies(kagami_mirror0 kagami_shaders)
@@ -93,3 +88,20 @@ else()
 endif()
 kagami_configure_target(kagami_diorama)
 add_dependencies(kagami_diorama kagami_shaders)
+
+# The editor (RFC 0006). Games never ship it.
+if(NOT KAGAMI_SHIPPING)
+    add_executable(kagami_editor editor/main.cpp editor/shell.cpp editor/shell_panels.cpp
+        common/fly_camera.cpp common/ui_overlay.cpp)
+    target_include_directories(kagami_editor PRIVATE common)
+    target_link_libraries(kagami_editor PRIVATE kagami_widgets kagami::runtime)
+    target_compile_definitions(kagami_editor PRIVATE
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_EDITOR_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
+        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+    kagami_configure_target(kagami_editor)
+    add_dependencies(kagami_editor kagami_shaders)
+    if(TARGET kagami_diorama_assets)
+        add_dependencies(kagami_editor kagami_diorama_assets)
+    endif()
+endif()

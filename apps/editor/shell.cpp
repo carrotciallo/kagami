@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "trial.hpp"
+#include "shell.hpp"
 
 #include "parse_number.hpp"
 
@@ -70,7 +70,7 @@ Quat fromDegrees(const Vec3d& degrees) {
 }
 } // namespace
 
-Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
+Shell::Shell(const runtime::Registry& scene, std::string_view title, const ui::FontLibrary& fonts,
              std::span<const ui::FontId> chain, Language language)
     : scene_(&scene), language_(language),
       tree_(fonts, chain,
@@ -82,7 +82,7 @@ Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
     buildExposure();
     buildOutliner();
     buildInspector();
-    buildBar();
+    buildBar(title);
     KAGAMI_ASSERT(fields_.size() == std::to_underlying(Field::Height) + 1U,
                   "the number fields must follow Field");
     filterRows();
@@ -91,11 +91,11 @@ Trial::Trial(const runtime::Registry& scene, const ui::FontLibrary& fonts,
     }
 }
 
-std::string Trial::say(std::string_view english, std::string_view chinese) const {
+std::string Shell::say(std::string_view english, std::string_view chinese) const {
     return std::string(language_ == Language::Chinese ? chinese : english);
 }
 
-void Trial::addRow(UiNodeId parent, runtime::Entity entity) {
+void Shell::addRow(UiNodeId parent, runtime::Entity entity) {
     Kit kit(tree_);
     const auto id = rowId(entity);
     const auto row = kit.row(parent, id);
@@ -108,7 +108,7 @@ void Trial::addRow(UiNodeId parent, runtime::Entity entity) {
     kit.text(row, id + "-name", label(*scene_, entity));
 }
 
-void Trial::mark(runtime::Entity entity, bool selected) {
+void Shell::mark(runtime::Entity entity, bool selected) {
     const auto id = rowId(entity);
     tree_.setPaint(tree_.find(id), {.fill = selected ? theme::kSelected : 0U,
                                     .accent = theme::kAccent,
@@ -118,7 +118,7 @@ void Trial::mark(runtime::Entity entity, bool selected) {
     tree_.setTextColor(tree_.find(id + "-icon"), selected ? theme::kAccent : theme::kSecondary);
 }
 
-void Trial::select(runtime::Entity entity) {
+void Shell::select(runtime::Entity entity) {
     if (current_.entity.isValid()) {
         mark(current_.entity, false);
     }
@@ -162,7 +162,7 @@ void Trial::select(runtime::Entity entity) {
     moved_ = true;
 }
 
-void Trial::showFields() {
+void Shell::showFields() {
     const auto set = [&](Field field, double value) {
         fields_[std::to_underlying(field)].set(value);
     };
@@ -190,7 +190,7 @@ void Trial::showFields() {
     }
 }
 
-void Trial::changed(Field field) {
+void Shell::changed(Field field) {
     const auto value = [&](Field of) { return fields_[std::to_underlying(of)].value(); };
     const double now = value(field);
     const auto narrow = static_cast<float>(now);
@@ -267,20 +267,51 @@ void Trial::changed(Field field) {
     queue(edit);
 }
 
-void Trial::queue(const Edit& edit) {
+void Shell::queue(const Edit& edit) {
     const auto it = std::ranges::find(pending_, edit.entity, &Edit::entity);
     Edit& waiting = it != pending_.end() ? *it : pending_.emplace_back(Edit{.entity = edit.entity});
     waiting.transform = edit.transform ? edit.transform : waiting.transform;
     waiting.light = edit.light ? edit.light : waiting.light;
 }
 
-void Trial::reload() {
+void Shell::reload() {
     if (current_.entity.isValid()) {
         select(current_.entity);
     }
 }
 
-std::vector<runtime::Command> Trial::takeCommands() {
+renderer::TargetRect Shell::sceneRect() const {
+    const auto rect = tree_.rect(view_);
+    if (!rect) {
+        return {};
+    }
+    const auto clip = [](float at, std::uint32_t most) {
+        return static_cast<std::uint32_t>(
+            std::clamp(std::round(at), 0.0F, static_cast<float>(most)));
+    };
+    const std::uint32_t left = clip(rect->x, viewport_.width);
+    const std::uint32_t top = clip(rect->y, viewport_.height);
+    return {.x = left,
+            .y = top,
+            .extent = {.width = clip(rect->x + rect->width, viewport_.width) - left,
+                       .height = clip(rect->y + rect->height, viewport_.height) - top}};
+}
+
+Result<void> Shell::setPanels(std::string_view text) {
+    std::vector<std::string> ids;
+    for (const widgets::DockPanel& panel : panels()) {
+        ids.push_back(panel.id);
+    }
+    auto layout = widgets::DockLayout::parse(text, ids);
+    if (!layout) {
+        return std::unexpected(layout.error());
+    }
+    dock_.setLayout(std::move(*layout));
+    moved_ = true;
+    return {};
+}
+
+std::vector<runtime::Command> Shell::takeCommands() {
     std::vector<runtime::Command> commands;
     for (const Edit& edit : std::exchange(pending_, {})) {
         if (edit.transform) {
@@ -293,7 +324,7 @@ std::vector<runtime::Command> Trial::takeCommands() {
     return commands;
 }
 
-void Trial::filterRows() {
+void Shell::filterRows() {
     bool any = false;
     for (const Group& group : groups_) {
         bool found = false;
@@ -312,24 +343,24 @@ void Trial::filterRows() {
     tree_.setShown(tree_.find("empty"), !any);
 }
 
-void Trial::setExposure(float offset) {
+void Shell::setExposure(float offset) {
     offset_ = offset;
     tree_.setText(tree_.find("ev"), std::format("{:+.2f} EV", offset));
 }
 
-void Trial::togglePage(Page page) {
+void Shell::togglePage(Page page) {
     page_ = page_ == page ? Page::None : page;
     moved_ = true;
 }
 
-bool Trial::panelShown(std::string_view panel) const {
+bool Shell::panelShown(std::string_view panel) const {
     if (!full_) {
         return dock_.layout().isOpen(panel);
     }
     return panel == "outliner" ? fullOutliner_ : fullInspector_;
 }
 
-void Trial::togglePanel(std::string_view panel) {
+void Shell::togglePanel(std::string_view panel) {
     if (full_) {
         bool& shown = panel == "outliner" ? fullOutliner_ : fullInspector_;
         shown = !shown;
@@ -339,7 +370,7 @@ void Trial::togglePanel(std::string_view panel) {
     moved_ = true;
 }
 
-void Trial::activate(std::string_view id) {
+void Shell::activate(std::string_view id) {
     if (id == "view") {
         viewMenu_.openBelow(tree_.find(id));
     } else if (id == "object") {
@@ -391,12 +422,13 @@ void Trial::activate(std::string_view id) {
     }
 }
 
-bool Trial::overPanel() const {
+bool Shell::overPanel() const {
     const UiNodeId hovered = tree_.hovered();
-    return hovered.isValid() && hovered != root_ && hovered != stage_ && !dock_.overCenter();
+    return hovered.isValid() && hovered != root_ && hovered != stage_ && hovered != view_ &&
+           !dock_.overCenter();
 }
 
-bool Trial::route(const platform::WindowEventPayload& event) {
+bool Shell::route(const platform::WindowEventPayload& event) {
     bool used = tree_.route(event);
     // Buttons and the wheel do not reach the camera through a panel; releases do, for a look that
     // started over the scene.
@@ -440,7 +472,7 @@ bool Trial::route(const platform::WindowEventPayload& event) {
     return used;
 }
 
-bool Trial::layout(platform::ResizeEvent viewport, float seconds) {
+bool Shell::layout(platform::ResizeEvent viewport, float seconds) {
     if (viewport.width != viewport_.width || viewport.height != viewport_.height ||
         viewport.scale != viewport_.scale) {
         viewport_ = viewport;

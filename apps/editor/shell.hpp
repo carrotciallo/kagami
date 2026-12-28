@@ -11,6 +11,8 @@
 #include "kit.hpp"
 #include "menu.hpp"
 
+#include <kagami/core/error.hpp>
+#include <kagami/renderer/renderer.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -31,12 +33,14 @@ using widgets::NumberField;
 
 enum class Language : std::uint8_t { English, Chinese };
 
-/// The panels of ED0a over a paused scene. Edits come out as commands for the owner of the world;
-/// selection and exposure belong to the view.
-class Trial {
+/// The panels around the scene, which stands still. Edits come out as commands for the owner of the
+/// world; selection and exposure belong to the view.
+class Shell {
 public:
-    Trial(const runtime::Registry& scene, const render_2d::FontLibrary& fonts,
-          std::span<const render_2d::FontId> chain, Language language = Language::English);
+    /// `title` names the scene.
+    Shell(const runtime::Registry& scene, std::string_view title,
+          const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain,
+          Language language = Language::English);
     bool route(const platform::WindowEventPayload& event);
     /// `seconds` have passed since the last call. True when the cached draw list needs repainting.
     bool layout(platform::ResizeEvent viewport, float seconds = 0.0F);
@@ -45,6 +49,13 @@ public:
     /// Shows the values of the scene again, after it refused a command.
     void reload();
     [[nodiscard]] float exposureOffset() const { return offset_; }
+    /// The pixels of the window that the panels leave to the scene, after layout(). Floating panels
+    /// cover some of them. Empty when there is no room.
+    [[nodiscard]] renderer::TargetRect sceneRect() const;
+    /// Where the docked panels stand, for setPanels() of a later run.
+    [[nodiscard]] std::string panelText() const { return dock_.layout().save(); }
+    /// Fails, and changes nothing, if panelText() did not write `text`.
+    Result<void> setPanels(std::string_view text);
     render_2d::UiTree& tree() { return tree_; }
 
 private:
@@ -87,7 +98,7 @@ private:
     [[nodiscard]] std::string say(std::string_view english, std::string_view chinese) const;
     [[nodiscard]] std::vector<widgets::DockPanel> panels() const;
     [[nodiscard]] static widgets::DockLayout defaultLayout();
-    void buildBar();
+    void buildBar(std::string_view scene);
     void buildStage();
     void buildOutliner();
     void buildInspector();
@@ -131,6 +142,8 @@ private:
     widgets::Dock dock_{tree_, root_, "dock", panels(), defaultLayout()}; ///< Of the work view.
     render_2d::UiNodeId stage_ =
         Kit(tree_).add(dock_.center(), {.id = "stage", .style = {.grow = 1}});
+    /// The place of the scene, below the pages that cover it.
+    render_2d::UiNodeId view_ = Kit(tree_).add(stage_, {.id = "scene", .style = {.grow = 1}});
     widgets::Toasts toasts_{tree_};
     widgets::Menu viewMenu_{tree_, "view-menu", viewItems()};
     widgets::Menu objectMenu_{tree_, "object-menu", objectItems()};
