@@ -21,8 +21,8 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 void Renderer::Impl::declareDirectLighting() {
     // Instances are known by their index, which holds while none come or go.
     const bool blockersKnown = diHistoryValid && diHistoryInstances == instanceCount;
-    // Only temporal frames import the histories.
-    const bool averages = denoiserValid && ids.denoiserIn[kDnSlow + 2].isValid();
+    // Only temporal frames import the histories, and a reset leaves the old ones in place.
+    const bool averages = framesSinceReset > 0 && ids.denoiserIn[kDnSlow + 2].isValid();
     const auto importHistory = [&](const HistoryBuffer& h, std::string_view name) {
         return graph.importBuffer(
             h.buffer,
