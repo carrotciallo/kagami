@@ -202,7 +202,7 @@ struct Layer {
                          .readbacks = renderer::Readback::Display,
                          .overlay = overlayOf(batcher),
                          .paperWhiteNits = 80.0F,
-                         .scene3d = false});
+                         .scene = renderer::SceneMode::None});
 }
 
 /// Sum of the green channel: the area of white coverage in pixels.
@@ -400,17 +400,18 @@ TEST_CASE("Menu-only frames show the overlay on black and restart the 3D history
             .current = place,
             .previous = place}};
         unwrap(f.device->beginFrame(), "beginFrame");
-        unwrap(f.renderer->renderFrame({.camera = camera,
-                                        .previousCamera = camera,
-                                        .instances = instances,
-                                        .directLighting = false,
-                                        .indirectLighting = false,
-                                        .accumulation = renderer::Accumulation::Converge,
-                                        .resetHistory = reset},
-                                       {.extent = kExtent,
-                                        .readbacks = renderer::Readback::Display,
-                                        .overlay = overlayOf(*batcher),
-                                        .scene3d = scene3d}),
+        unwrap(f.renderer->renderFrame(
+                   {.camera = camera,
+                    .previousCamera = camera,
+                    .instances = instances,
+                    .directLighting = false,
+                    .indirectLighting = false,
+                    .accumulation = renderer::Accumulation::Converge,
+                    .resetHistory = reset},
+                   {.extent = kExtent,
+                    .readbacks = renderer::Readback::Display,
+                    .overlay = overlayOf(*batcher),
+                    .scene = scene3d ? renderer::SceneMode::Render : renderer::SceneMode::None}),
                "renderFrame");
         return value(f.renderer->readback(), "readback");
     };
@@ -436,16 +437,18 @@ TEST_CASE("Menu-only frames reject scene readbacks and unusable paper white") {
     CHECK_FALSE(f.renderer
                     ->renderFrame({}, {.extent = kExtent,
                                        .readbacks = renderer::Readback::Radiance,
-                                       .scene3d = false})
+                                       .scene = renderer::SceneMode::None})
                     .has_value());
-    CHECK_FALSE(
-        f.renderer->renderFrame({}, {.extent = kExtent, .paperWhiteNits = 0.0F, .scene3d = false})
-            .has_value());
     CHECK_FALSE(
         f.renderer
             ->renderFrame(
-                {}, {.extent = kExtent, .overlay = renderer::OverlayRecorder{}, .scene3d = false})
+                {}, {.extent = kExtent, .paperWhiteNits = 0.0F, .scene = renderer::SceneMode::None})
             .has_value());
+    CHECK_FALSE(f.renderer
+                    ->renderFrame({}, {.extent = kExtent,
+                                       .overlay = renderer::OverlayRecorder{},
+                                       .scene = renderer::SceneMode::None})
+                    .has_value());
 }
 
 } // namespace kagami::test

@@ -55,14 +55,18 @@ denoiserTextures(const FrameIds& ids) {
             ids.signals[5],      ids.dnScratch[0][2]};
 }
 
+[[nodiscard]] std::uint64_t pixelsOf(platform::Extent extent) {
+    return std::uint64_t{extent.width} * extent.height;
+}
+
 /// 32-bit words per display pixel: RGBA16F for scRGB, one packed word otherwise.
 [[nodiscard]] std::size_t displayWords(rhi::DisplayEncoding encoding) {
     return encoding == rhi::DisplayEncoding::Scrgb ? 2 : 1;
 }
 
-[[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent, Readback flags,
-                                            rhi::DisplayEncoding encoding) {
-    const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
+[[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent, platform::Extent display,
+                                            Readback flags, rhi::DisplayEncoding encoding) {
+    const std::uint64_t pixels = pixelsOf(extent);
     ReadbackLayout l;
     const auto reserve = [&](Readback plane, std::uint64_t bytes, std::uint64_t alignment) {
         if (!has(flags, plane)) {
@@ -75,7 +79,7 @@ denoiserTextures(const FrameIds& ids) {
     };
     // Align texture copies to their texel size and the pick address to its shader ABI.
     l.radiance = reserve(Readback::Radiance, pixels * 16, 16);
-    l.display = reserve(Readback::Display, pixels * 4 * displayWords(encoding), 4);
+    l.display = reserve(Readback::Display, pixelsOf(display) * 4 * displayWords(encoding), 4);
     l.motion = reserve(Readback::Motion, pixels * 8, 8);
     l.visibility = reserve(Readback::Visibility, pixels * 8, 8);
     l.depth = reserve(Readback::Depth, pixels * 4, 4);
@@ -89,7 +93,8 @@ denoiserTextures(const FrameIds& ids) {
 Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& target,
                                                         FrameSlot& slot) {
     const Readback flags = target.readbacks;
-    const ReadbackLayout layout = readbackLayout(nativeExtent, flags, target.encoding);
+    const ReadbackLayout layout =
+        readbackLayout(nativeExtent, outputExtent, flags, target.encoding);
     if (layout.size == 0) {
         return layout;
     }
@@ -159,10 +164,9 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
 
 Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::Extent extent) {
     const auto* taau = std::get_if<Taau>(&frame.upscaling);
-    const bool outputExtent =
-        taau == nullptr || (taau->renderScale == 1.0F && !taau->frameBudgetMs);
+    const bool unscaled = taau == nullptr || (taau->renderScale == 1.0F && !taau->frameBudgetMs);
     const bool temporal = frame.accumulation == Accumulation::Temporal;
-    if (has(frameReadbacks, Readback::Accumulated) && (temporal || !outputExtent)) {
+    if (has(frameReadbacks, Readback::Accumulated) && (temporal || !unscaled)) {
         return makeError(ErrorCode::InvalidArgument,
                          "the accumulated readback needs Mean or Converge frames at the output "
                          "extent");
@@ -170,7 +174,7 @@ Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::
     if (!has(frameReadbacks, Readback::Denoiser)) {
         return {};
     }
-    if (!temporal || !outputExtent) {
+    if (!temporal || !unscaled) {
         return makeError(ErrorCode::InvalidArgument,
                          "the denoiser readback needs Temporal frames at the output extent");
     }
@@ -258,6 +262,7 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
     FrameReadback result;
     result.width = req.extent.width;
     result.height = req.extent.height;
+    result.displayExtent = req.displayExtent;
     result.encoding = req.encoding;
     const auto copy = [&](auto& vector, std::uint64_t offset, std::size_t count) {
         vector.resize(count);
@@ -267,7 +272,8 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
         copy(result.radiance, req.layout.radiance, pixels * 4);
     }
     if (has(req.flags, Readback::Display)) {
-        copy(result.display, req.layout.display, pixels * displayWords(req.encoding));
+        copy(result.display, req.layout.display,
+             pixelsOf(req.displayExtent) * displayWords(req.encoding));
     }
     if (has(req.flags, Readback::Motion)) {
         copy(result.motion, req.layout.motion, pixels * 2);

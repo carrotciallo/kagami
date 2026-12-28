@@ -415,8 +415,13 @@ Result<PipelineProgress> Renderer::pipelineProgress() {
 }
 
 Result<void> Renderer::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
-    if (!target.scene3d) {
-        return impl_->renderMenu(target);
+    switch (target.scene) {
+    case SceneMode::ShowHeld:
+    case SceneMode::None:
+        return impl_->renderOverlay(target);
+    case SceneMode::Render:
+    case SceneMode::RenderAndHold:
+        break;
     }
     if (impl_->menuShown) {
         // Nothing of the frames before the menu is reprojected (docs/ui.md §2.3).

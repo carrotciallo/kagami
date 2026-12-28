@@ -65,7 +65,8 @@ TEST_CASE("20 level changes leave GPU memory where it was") {
         for (int frames = 0; !loader.update(holders, 0.0); ++frames) {
             REQUIRE(frames < 1000);
             unwrap(f.device->beginFrame(), "beginFrame");
-            unwrap(f.renderer->renderFrame({}, {.extent = {320, 180}, .scene3d = false}),
+            unwrap(f.renderer->renderFrame(
+                       {}, {.extent = {320, 180}, .scene = renderer::SceneMode::None}),
                    "renderFrame");
         }
         for (int i = 0; i < 8; ++i) {

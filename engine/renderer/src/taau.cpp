@@ -207,7 +207,7 @@ std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native, bool nat
 
 Result<void> Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTarget& target) {
     // Other frames, such as a capture between two window frames, keep the scale found so far.
-    if (!fitsMemory(frame, target) || target.extent == fitExtent) {
+    if (!fitsMemory(frame, target) || sceneRect(target).extent == fitExtent) {
         return {};
     }
     // The old extent's targets go in any case. What the category holds without them is not
@@ -216,9 +216,9 @@ Result<void> Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTa
         return r;
     }
     fitOtherBytes = transientMemory(*device).used;
-    fitExtent = target.extent;
+    fitExtent = sceneRect(target).extent;
     fitSearching = true;
-    fitSteps = estimateFitSteps(target.extent, holdsFrameTime(frame), kFitTolerance);
+    fitSteps = estimateFitSteps(fitExtent, holdsFrameTime(frame), kFitTolerance);
     return {};
 }
 
@@ -234,8 +234,8 @@ bool Renderer::Impl::finishFitSearch(const FrameDesc& frame, const FrameTarget& 
     if (firstTry) {
         // The old measurement may have been too high. Below a scale that failed, the first to fit
         // is the highest.
-        fitSteps = std::max(
-            fitSteps, estimateFitSteps(target.extent, holdsFrameTime(frame), kRefitTolerance));
+        fitSteps =
+            std::max(fitSteps, estimateFitSteps(fitExtent, holdsFrameTime(frame), kRefitTolerance));
     }
     return true;
 }
@@ -313,7 +313,8 @@ Result<void> Renderer::Impl::prepareUpscaler(const FrameDesc& frame, Readback re
 
 Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                                             const FrameTarget& frameTarget) {
-    const platform::Extent target = frameTarget.extent;
+    const platform::Extent target = sceneRect(frameTarget).extent;
+    outputExtent = frameTarget.extent;
     nativeExtent = target;
     frameExtent = target;
     jitter = {};

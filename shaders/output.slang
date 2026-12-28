@@ -121,7 +121,7 @@ float3 decodeDisplay(float3 encoded)
 // contours: in the dark they show as patches, tinted because each channel steps elsewhere. A value that the
 // target holds exactly, such as a color of the UI, stays. The pattern (interleaved gradient noise, Jimenez 2014)
 // is still, and shifted between the channels so that their errors largely cancel in luminance.
-float3 dither(float3 encoded, uint2 pixel)
+float3 dither(float3 encoded, int2 pixel)
 {
     if (gEncode.encoding == kEncodingScrgb)
     {
@@ -148,13 +148,15 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     }
     else
     {
-        nits = gEncode.hudless != 0 ? gStorageTextures[gEncode.hudless][id.xy].rgb : float3(0.0);
+        uint2 pixel = id.xy - gEncode.sceneOrigin; // Wraps to a large number left of it and above.
+        bool inside = gEncode.hudless != 0 && all(pixel < gEncode.sceneExtent);
+        nits = inside ? gStorageTextures[gEncode.hudless][pixel].rgb : float3(0.0);
     }
     if (gEncode.ui != 0)
     {
         nits = withUi(nits, gStorageTextures[gEncode.ui][id.xy]);
     }
-    gStorageTextures[gEncode.target][id.xy] = float4(dither(encodeDisplay(nits), id.xy), 1.0);
+    gStorageTextures[gEncode.target][id.xy] = float4(dither(encodeDisplay(nits), int2(id.xy) - int2(gEncode.sceneOrigin)), 1.0);
 }
 
 [shader("compute")]

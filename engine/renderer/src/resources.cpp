@@ -114,6 +114,7 @@ Renderer::Impl::~Impl() {
     device->destroySampler(sampler);
     device->destroySampler(clampSampler);
     device->destroyTexture(presentUi.texture);
+    device->destroyTexture(held.texture);
     destroyAtmosphere();
     destroyFog();
     destroyAcoustics();
@@ -511,6 +512,8 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
         retireHistoryTextures(*device, *set);
     }
     retireFsr3History();
+    device->destroyTexture(held.texture);
+    held = {};
     diHistoryValid = false;
     denoiserValid = false;
     taauValid = false;

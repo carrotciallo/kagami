@@ -176,7 +176,7 @@ struct Stage {
                                                                                       extent);
                                 },
                             .context = ui.get()},
-                    .scene3d = !menu}),
+                    .scene = menu ? renderer::SceneMode::None : renderer::SceneMode::Render}),
                "renderFrame");
         ++frame;
         unwrap(f.device->present(swapchain), "present");

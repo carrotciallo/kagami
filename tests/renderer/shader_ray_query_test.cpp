@@ -5,14 +5,15 @@
 // opaque gi_trace LDS and occupancy: 10 objects instead of 6, 20 KiB LDS and 3 subgroups per SIMD
 // instead of 5 (docs/rendering.md §3.1). Raise a bound only with a measurement.
 
+#include "spirv_reader.hpp"
+
 #include <doctest/doctest.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,15 +21,7 @@
 
 namespace {
 
-constexpr std::uint32_t kMagic = 0x07230203U;
-constexpr std::uint16_t kOpEntryPoint = 15;
-constexpr std::uint16_t kOpTypePointer = 32;
-constexpr std::uint16_t kOpFunction = 54;
-constexpr std::uint16_t kOpFunctionEnd = 56;
-constexpr std::uint16_t kOpFunctionCall = 57;
-constexpr std::uint16_t kOpVariable = 59;
-constexpr std::uint16_t kOpTypeRayQueryKHR = 4472;
-constexpr std::uint32_t kStorageFunction = 7;
+namespace spv = kagami::spirv_test;
 
 struct Function {
     std::size_t rayQueries = 0;
@@ -40,65 +33,29 @@ struct Module {
     std::unordered_map<std::uint32_t, Function> functions;
 };
 
-std::vector<std::uint32_t> readWords(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    REQUIRE_MESSAGE(file.good(), "missing " << path.string());
-    const auto bytes = static_cast<std::size_t>(std::filesystem::file_size(path));
-    REQUIRE(bytes % sizeof(std::uint32_t) == 0);
-    std::vector<char> raw(bytes);
-    file.read(raw.data(), static_cast<std::streamsize>(bytes));
-    REQUIRE(file.good());
-    std::vector<std::uint32_t> words(bytes / sizeof(std::uint32_t));
-    std::memcpy(words.data(), raw.data(), bytes);
-    REQUIRE(words.size() > 5);
-    REQUIRE(words[0] == kMagic);
-    return words;
-}
-
-std::string literalString(const std::vector<std::uint32_t>& words, std::size_t first,
-                          std::size_t end) {
-    std::string out;
-    for (std::size_t i = first; i < end; ++i) {
-        for (std::uint32_t shift = 0; shift < 32; shift += 8) {
-            const auto c = static_cast<char>((words[i] >> shift) & 0xFFU);
-            if (c == '\0') {
-                return out;
-            }
-            out.push_back(c);
-        }
-    }
-    return out;
-}
-
 Module parse(const std::filesystem::path& path) {
-    const std::vector<std::uint32_t> words = readWords(path);
+    const std::vector<std::uint32_t> words = spv::readWords(path);
     Module module;
     std::uint32_t rayQueryType = 0;
     std::unordered_map<std::uint32_t, bool> rayQueryPointer;
     Function* current = nullptr;
-    for (std::size_t i = 5; i < words.size();) {
-        const auto count = static_cast<std::size_t>(words[i] >> 16U);
-        const auto op = static_cast<std::uint16_t>(words[i] & 0xFFFFU);
-        REQUIRE(count > 0);
-        REQUIRE(i + count <= words.size());
-        if (op == kOpEntryPoint) {
-            module.entryPoints[literalString(words, i + 3, i + count)] = words[i + 2];
-        } else if (op == kOpTypeRayQueryKHR) {
-            rayQueryType = words[i + 1];
-        } else if (op == kOpTypePointer) {
-            rayQueryPointer[words[i + 1]] =
-                words[i + 2] == kStorageFunction && words[i + 3] == rayQueryType;
-        } else if (op == kOpFunction) {
-            current = &module.functions[words[i + 2]];
-        } else if (op == kOpFunctionEnd) {
+    spv::forEachInstruction(words, [&](std::uint16_t op, std::span<const std::uint32_t> inst) {
+        if (op == spv::kOpEntryPoint) {
+            module.entryPoints[spv::literalString(inst, 3, inst.size())] = inst[2];
+        } else if (op == spv::kOpTypeRayQueryKHR) {
+            rayQueryType = inst[1];
+        } else if (op == spv::kOpTypePointer) {
+            rayQueryPointer[inst[1]] = inst[2] == spv::kStorageFunction && inst[3] == rayQueryType;
+        } else if (op == spv::kOpFunction) {
+            current = &module.functions[inst[2]];
+        } else if (op == spv::kOpFunctionEnd) {
             current = nullptr;
-        } else if (op == kOpFunctionCall && current != nullptr) {
-            current->calls.push_back(words[i + 3]);
-        } else if (op == kOpVariable && current != nullptr && rayQueryPointer[words[i + 1]]) {
+        } else if (op == spv::kOpFunctionCall && current != nullptr) {
+            current->calls.push_back(inst[3]);
+        } else if (op == spv::kOpVariable && current != nullptr && rayQueryPointer[inst[1]]) {
             ++current->rayQueries;
         }
-        i += count;
-    }
+    });
     return module;
 }
 

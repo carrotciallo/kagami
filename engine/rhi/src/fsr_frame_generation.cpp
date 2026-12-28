@@ -184,6 +184,8 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* desc, void* user)
     VkImage target = imageOf(desc->outputSwapChainBuffer);
     const gpu::EncodeParams params{
         .extent = {g.extent.width, g.extent.height},
+        .sceneOrigin = {},
+        .sceneExtent = {g.extent.width, g.extent.height},
         .hudless = storageSlot(g, source),
         .target = storageSlot(g, target),
         .encoding = encodingConstant(g.encoding),
