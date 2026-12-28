@@ -199,12 +199,14 @@ Result<void> parseHints(Field& field, yyjson_val const* item, const std::filesys
                                std::pair{"radiance"sv, "Radiance"sv},
                                std::pair{"state"sv, "State"sv}};
     if (const std::string_view use = str(item, "use"); !use.empty()) {
-        const auto* known =
-            std::ranges::find(kUses, use, &std::pair<std::string_view, std::string_view>::first);
-        if (known == kUses.end()) {
+        for (const auto& [name, value] : kUses) {
+            if (name == use) {
+                field.hints.use = value;
+            }
+        }
+        if (field.hints.use.empty()) {
             return fail(file, std::format("{}: unknown use \"{}\"", field.name, use));
         }
-        field.hints.use = known->second;
     }
     for (const auto& [key, limit] :
          {std::pair{"min", &field.hints.least}, std::pair{"max", &field.hints.most}}) {
