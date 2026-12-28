@@ -41,8 +41,8 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 
 | # | Gap | Consequence | Closed in |
 | :--- | :--- | :--- | :--- |
-| F1 | Every applied command raises `World::revision()`, and `FrameBuilder` resets all temporal history on any change of it (`engine/runtime/src/frame_builder.cpp`) | Dragging an object shows a noisy image until the button is released, and particles restart | ED0c |
-| F2 | A frame fills its whole target (`FrameTarget::extent`) | The scene cannot be drawn into a part of the window | ED0c |
+| F1 | Every applied command raises `World::revision()`, and `FrameBuilder` resets all temporal history on any change of it (`engine/runtime/src/frame_builder.cpp`) | Dragging an object shows a noisy image until the button is released, and particles restart | ED0c (done: `FrameBuilder::keepHistory()`) |
+| F2 | A frame fills its whole target (`FrameTarget::extent`) | The scene cannot be drawn into a part of the window | ED0c (done: `FrameTarget::viewport`) |
 | F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b (done: clipboard and cursors), ED0c |
 | F4 | `World` has rollback to one snapshot, no undo | A snapshot per edit would copy the registry and the physics state each time | ED1 |
 | F5 | `writeSceneJson()` renumbers ids and writes every field | A small edit rewrites the file; diffs and merges become useless | ED1 |
@@ -51,7 +51,7 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 | F8 | Materials exist only inside glTF files, procmesh recipes and overrides in metas | A material cannot be made, shared or assigned | ED5 |
 | F9 | Each game brings its own C++ program, about 2,100 lines in the diorama | A new project cannot be played before someone writes C++ | ED3 |
 | F10 | MCP serves only the client that started the program (stdio, [#476](https://github.com/carrotciallo/kagami/issues/476)) and cannot import assets ([#475](https://github.com/carrotciallo/kagami/issues/475)) | An agent cannot join a running editor | ED7 |
-| F11 | Every frame renders the whole scene, also when nothing changed. A frame without the 3D passes (`FrameTarget::scene3d`) shows black, and the next one resets the histories | The GPU works at full load while the user reads a panel | ED0c |
+| F11 | Every frame renders the whole scene, also when nothing changed. A frame without the 3D passes (`FrameTarget::scene3d`) shows black, and the next one resets the histories | The GPU works at full load while the user reads a panel | ED0c (renderer done: `SceneMode::ShowHeld`) |
 | F12 | `DebugView` changes only the output pass; the rays of the lit image are traced in every view | No view is cheap enough to lay out a level on battery or beside another GPU job | ED1 |
 
 ## 3. Architecture

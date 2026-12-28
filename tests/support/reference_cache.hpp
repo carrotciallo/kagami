@@ -256,7 +256,7 @@ inline void addFrame(Key& key, const renderer::FrameDesc& frame,
     key.add(target.extent.height);
     key.add(target.encoding);
     key.add(target.testPattern);
-    key.add(target.scene3d);
+    key.add(target.scene != renderer::SceneMode::None); // As the bool that it was.
     const renderer::DisplayTransform transform =
         target.displayTransform.value_or(renderer::drtPreset(
             target.encoding == rhi::DisplayEncoding::Sdr ? renderer::DrtPreset::Sdr

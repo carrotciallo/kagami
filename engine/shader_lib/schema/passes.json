@@ -1829,6 +1829,15 @@
           "type": "uint2"
         },
         {
+          "name": "sceneOrigin",
+          "type": "uint2",
+          "doc": "Of the viewport, which `hudless` fills."
+        },
+        {
+          "name": "sceneExtent",
+          "type": "uint2"
+        },
+        {
           "name": "hudless",
           "type": "uint32",
           "doc": "0: black (menu-only frame)."

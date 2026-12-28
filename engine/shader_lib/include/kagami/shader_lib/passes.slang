@@ -582,6 +582,8 @@ struct SkyParams
 struct EncodeParams
 {
     uint2 extent;
+    uint2 sceneOrigin;
+    uint2 sceneExtent;
     uint hudless;
     uint target;
     uint encoding;

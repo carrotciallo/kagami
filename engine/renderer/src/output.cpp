@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Stages 6 to 8 (Charter §13): the DRT, the UI overlay and the single output encoding, which
-// composites the overlay in linear light (docs/ui.md §2), plus menu-only frames.
+// composites the overlay in linear light (docs/ui.md §2), plus the frames without 3D passes.
 
 #include "renderer_impl.hpp"
 
@@ -13,6 +13,7 @@ namespace kagami::renderer {
 namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
+constexpr rg::ResourceState kHeldState{.access = rg::Access::StorageRead, .stages = kCompute};
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
 
 [[nodiscard]] rhi::Format displayFormat(rhi::DisplayEncoding encoding) {
@@ -47,6 +48,16 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
     if (!(target.paperWhiteNits > 0.0F) || target.paperWhiteNits > 10000.0F) {
         return makeError(ErrorCode::InvalidArgument, "paper white outside (0, 10000] cd/m2");
     }
+    if (target.viewport) {
+        const TargetRect& v = *target.viewport;
+        const auto inside = [](std::uint32_t at, std::uint32_t size, std::uint32_t whole) {
+            return size > 0 && size <= whole && at <= whole - size;
+        };
+        if (!inside(v.x, v.extent.width, target.extent.width) ||
+            !inside(v.y, v.extent.height, target.extent.height)) {
+            return makeError(ErrorCode::InvalidArgument, "the viewport is not inside the target");
+        }
+    }
     if (target.overlay && target.overlay->record == nullptr) {
         return makeError(ErrorCode::InvalidArgument, "overlay without a recorder");
     }
@@ -58,6 +69,11 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
     }
     if (has(target.readbacks, Readback::Display)) {
         return makeError(ErrorCode::InvalidArgument, "display readback needs an offscreen target");
+    }
+    if (device.swapchainInfo(target.swapchain).frameGeneration &&
+        (target.viewport || target.scene == SceneMode::ShowHeld)) {
+        return makeError(ErrorCode::Unsupported,
+                         "frame generation needs a rendered scene that fills the window");
     }
     return {};
 }
@@ -87,7 +103,7 @@ Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameDes
         return std::unexpected(valid.error());
     }
     frameReadbacks = target.readbacks;
-    if (auto r = prepareReadbacks(frame, target.extent); !r) {
+    if (auto r = prepareReadbacks(frame, sceneRect(target).extent); !r) {
         return std::unexpected(r.error());
     }
     const auto transform = displayTransform(target);
@@ -101,10 +117,45 @@ Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameDes
     return OutputSetup{.transform = *transform, .acesAddress = *params};
 }
 
-void Renderer::Impl::declareDrt(const FrameDesc& frame, const OutputSetup& output) {
+Result<void> Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target,
+                                           const OutputSetup& output) {
+    if (auto r = declareDrt(frame, target, output); !r) {
+        return r;
+    }
+    return declareEncode(target);
+}
+
+Result<rg::TextureId> Renderer::Impl::importHeld() {
+    if (held.extent != nativeExtent) {
+        device->destroyTexture(held.texture);
+        held = {};
+        auto texture = device->createTexture({.width = nativeExtent.width,
+                                              .height = nativeExtent.height,
+                                              .format = rhi::Format::Rgba16Float,
+                                              .usage = rhi::TextureUsage::Storage,
+                                              .category = rhi::MemoryCategory::TransientTargets,
+                                              .debugName = "held_scene"});
+        if (!texture) {
+            return std::unexpected(texture.error());
+        }
+        held = {.texture = *texture, .extent = nativeExtent};
+    }
+    return graph.importTexture(
+        held.texture,
+        {.state = held.written ? kHeldState : rg::ResourceState{}, .name = "held_scene"});
+}
+
+Result<void> Renderer::Impl::declareDrt(const FrameDesc& frame, const FrameTarget& target,
+                                        const OutputSetup& output) {
     view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
-    ids.hudless =
-        createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
+    const Result<rg::TextureId> hudless =
+        target.scene == SceneMode::RenderAndHold
+            ? importHeld()
+            : createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
+    if (!hudless) {
+        return std::unexpected(hudless.error());
+    }
+    ids.hudless = *hudless;
     const float tanHalfY =
         frame.camera.orthographicHeight > 0.0F ? 0.0F : std::tan(0.5F * frame.camera.verticalFov);
     const float aspect =
@@ -133,22 +184,34 @@ void Renderer::Impl::declareDrt(const FrameDesc& frame, const OutputSetup& outpu
     pass.read(ids.output, rg::Access::StorageRead, kCompute);
     pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
     ids.hudless = pass.write(ids.hudless, rg::Access::StorageWrite, kCompute);
+    if (target.scene == SceneMode::RenderAndHold) {
+        graph.exportTexture(ids.hudless, kHeldState);
+    }
+    return {};
 }
 
 Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
+    const auto create = [this](rhi::Format format, rhi::TextureUsage usage, const char* name) {
+        return graph.createTexture({.width = outputExtent.width,
+                                    .height = outputExtent.height,
+                                    .format = format,
+                                    .usage = usage,
+                                    .category = rhi::MemoryCategory::TransientTargets,
+                                    .debugName = name});
+    };
     // The UI of such a target joins in Device::present(), over the generated frame as well.
     const bool generates = generatesFrames(target);
     if (target.overlay) {
-        const auto ui = generates ? importPresentUi()
-                                  : createNativeTarget(rhi::Format::Rgba16Float,
-                                                       rhi::TextureUsage::ColorAttachment |
-                                                           rhi::TextureUsage::Storage,
-                                                       "ui_color_and_alpha");
+        const auto ui =
+            generates ? importPresentUi()
+                      : create(rhi::Format::Rgba16Float,
+                               rhi::TextureUsage::ColorAttachment | rhi::TextureUsage::Storage,
+                               "ui_color_and_alpha");
         if (!ui) {
             return std::unexpected(ui.error());
         }
         const auto drawn =
-            target.overlay->record(target.overlay->context, graph, *ui, nativeExtent);
+            target.overlay->record(target.overlay->context, graph, *ui, outputExtent);
         if (!drawn) {
             return std::unexpected(drawn.error());
         }
@@ -157,10 +220,12 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
         }
     }
     const bool toSwapchain = target.swapchain.isValid();
-    ids.target = toSwapchain
-                     ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
-                     : createNativeTarget(displayFormat(target.encoding), kReadable, "display");
-    encode = gpu::EncodeParams{.extent = {nativeExtent.width, nativeExtent.height},
+    ids.target = toSwapchain ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
+                             : create(displayFormat(target.encoding), kReadable, "display");
+    const TargetRect viewport = sceneRect(target);
+    encode = gpu::EncodeParams{.extent = {outputExtent.width, outputExtent.height},
+                               .sceneOrigin = {viewport.x, viewport.y},
+                               .sceneExtent = {viewport.extent.width, viewport.extent.height},
                                .hudless = 0,
                                .target = 0,
                                .encoding = encodingConstant(target.encoding),
@@ -178,7 +243,7 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
             p.target = storageSlot(c, ids.target);
             c.commands().bindPipeline(pipelines.encode);
             c.commands().pushConstants(p);
-            c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+            c.commands().dispatch((p.extent.x + 7) / 8, (p.extent.y + 7) / 8, 1);
         });
     if (ids.hudless.isValid()) {
         pass.read(ids.hudless, rg::Access::StorageRead, kCompute);
@@ -219,6 +284,7 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
         readback = {.valid = true,
                     .slot = slotIndex,
                     .extent = nativeExtent,
+                    .displayExtent = outputExtent,
                     .encoding = target.encoding,
                     .flags = target.readbacks,
                     .layout = layout,
@@ -232,19 +298,33 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
     return {};
 }
 
-Result<void> Renderer::Impl::renderMenu(const FrameTarget& target) {
+Result<void> Renderer::Impl::renderOverlay(const FrameTarget& target) {
     if (auto valid = validateTarget(*device, target); !valid) {
         return valid;
     }
     if (target.readbacks != Readback::None && target.readbacks != Readback::Display) {
-        return makeError(ErrorCode::InvalidArgument, "a menu-only frame reads back Display only");
+        return makeError(ErrorCode::InvalidArgument,
+                         "a frame without 3D passes reads back Display only");
+    }
+    const platform::Extent extent = sceneRect(target).extent;
+    const bool shows = target.scene == SceneMode::ShowHeld;
+    if (shows && (!held.written || held.extent != extent)) {
+        return makeError(ErrorCode::InvalidArgument, "no image of this size is held");
     }
     // Without waitPipelines(): a loading screen shows while the 3D pipelines still build.
-    menuShown = true;
-    nativeExtent = target.extent;
-    nativeGroups = {(nativeExtent.width + 7) / 8, (nativeExtent.height + 7) / 8};
+    menuShown = menuShown || !shows;
+    nativeExtent = extent;
+    outputExtent = target.extent;
     graph.reset();
     ids = {};
+    if (shows) {
+        const auto image = importHeld();
+        if (!image) {
+            return std::unexpected(image.error());
+        }
+        ids.hudless = *image;
+        graph.exportTexture(ids.hudless, kHeldState);
+    }
     if (auto r = declareEncode(target); !r) {
         return r;
     }

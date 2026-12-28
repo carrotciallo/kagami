@@ -413,13 +413,13 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     if (!drawn) {
         return makeError(drawn.error().code,
-                         std::format("frame {}x{} (internal {}x{}): {}", target.extent.width,
-                                     target.extent.height, allocExtent.width, allocExtent.height,
+                         std::format("frame {}x{} (internal {}x{}): {}", nativeExtent.width,
+                                     nativeExtent.height, allocExtent.width, allocExtent.height,
                                      drawn.error().message));
     }
     const bool found = finishFitSearch(frame, target, overrun.empty());
     if (!overrun.empty() || (found && upscaled)) {
-        logInfo("{}x{} renders at {}x{}: {}", target.extent.width, target.extent.height,
+        logInfo("{}x{} renders at {}x{}: {}", nativeExtent.width, nativeExtent.height,
                 allocExtent.width, allocExtent.height,
                 overrun.empty() ? "estimated from the last extent's targets" : overrun);
     }
@@ -430,6 +430,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);
     commitFog();
+    held.written = held.written || target.scene == SceneMode::RenderAndHold;
     return {};
 }
 
@@ -510,8 +511,7 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     declareMotionBlur(frame.camera);
     declarePost(frame);
     declareExposure(frame, slotIndex);
-    declareDrt(frame, output);
-    if (auto r = declareEncode(target); !r) {
+    if (auto r = declareOutput(frame, target, output); !r) {
         return r;
     }
     finishSky();
