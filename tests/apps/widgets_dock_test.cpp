@@ -41,7 +41,7 @@ DockLayout threePanels() {
 }
 
 struct Fixture : DockFixture {
-    Fixture() : DockFixture(editorFont().fonts, editorFont().chain) {}
+    Fixture() : DockFixture(editorFont().fonts, editorFont().chain, editorFont().numbers) {}
 
     [[nodiscard]] std::string group(std::string_view panel) const {
         std::string out;

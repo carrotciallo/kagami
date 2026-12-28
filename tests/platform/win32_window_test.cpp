@@ -17,12 +17,17 @@
 #endif
 #include <msctf.h>
 #include <windows.h>
+// After the header that defines the types they use.
+#include <shellapi.h>
+#include <shlobj.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <ostream> // doctest prints string_view with it
@@ -682,6 +687,34 @@ TEST_CASE("Win32 window copies and pastes Unicode text with LF line ends") {
     EmptyClipboard();
     CloseClipboard();
     CHECK(paste().empty());
+}
+
+TEST_CASE("Win32 window reports dropped files") {
+    auto window = makeWindow("kagami win32 drop test");
+    constexpr std::wstring_view kFiles{L"C:\\a b\\\u706f.glb\0C:\\c\0\0", 19};
+    constexpr std::size_t kBytes = kFiles.size() * sizeof(wchar_t);
+    const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + kBytes);
+    REQUIRE(memory != nullptr);
+    auto* bytes = static_cast<std::byte*>(GlobalLock(memory));
+    const DROPFILES header{
+        .pFiles = sizeof(DROPFILES), .pt = {30, 40}, .fNC = FALSE, .fWide = TRUE};
+    std::memcpy(bytes, &header, sizeof(header));
+    std::memcpy(bytes + sizeof(header), kFiles.data(), kBytes);
+    GlobalUnlock(memory);
+    // WM_DROPFILES carries its handle in wParam; the window frees it.
+    SendMessageW(static_cast<HWND>(window->nativeHandle().surface), WM_DROPFILES,
+                 reinterpret_cast<WPARAM>(memory), 0);
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    const kagami::platform::FileDropEvent* drop = nullptr;
+    for (const WindowEvent& event : events) {
+        const auto* files = std::get_if<kagami::platform::FileDropEvent>(&event.payload);
+        drop = files != nullptr ? files : drop;
+    }
+    REQUIRE(drop != nullptr);
+    CHECK((drop->paths == std::vector<std::filesystem::path>{L"C:\\a b\\\u706f.glb", L"C:\\c"}));
+    CHECK(drop->x == 30.0);
+    CHECK(drop->y == 40.0);
 }
 
 TEST_CASE("Win32 window shows the shape of the pointer over its client area") {

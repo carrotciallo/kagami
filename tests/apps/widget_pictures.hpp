@@ -21,13 +21,17 @@ inline constexpr double kVisibleShare = 0.0002;
 
 struct Pictures {
     TextFixture t;
+    render_2d::FontId numbers =
+        value(t.fonts.addFont(value(platform::readFile(KAGAMI_FONT_DIR "/NotoSansMono-Regular.ttf"),
+                                    "readFile")),
+              "addFont");
 
     /// `act` brings a new page into the state to show, at the content scales 1 to `scales`.
     template <typename Page, typename Act>
     void check(const std::string& name, std::uint32_t scales, const Act& act) {
         for (std::uint32_t scale = 1; scale <= scales; ++scale) {
             const std::array font{t.chain.back()}; // Noto Sans SC alone, as in the editor.
-            Page page(t.fonts, font);
+            Page page(t.fonts, font, numbers);
             page.viewport = {800 * scale, 700 * scale, static_cast<double>(scale)};
             page.frame();
             page.frame(); // Lists need a layout for their rows.

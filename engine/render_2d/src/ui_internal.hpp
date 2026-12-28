@@ -58,6 +58,7 @@ struct UiTree::Impl {
 
     const FontLibrary* fonts;
     std::vector<FontId> fallback;
+    std::optional<FontId> numbers;
     HandlePool<UiNodeRecord, UiNodeTag> nodes;
     std::unordered_map<std::string, UiNodeId> ids;
     UiNodeId root;

@@ -279,6 +279,17 @@ bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
     if (data.key == KeyCode::Escape || (data.key >= KeyCode::F1 && data.key <= KeyCode::F12)) {
         return false;
     }
+    const UiModifiers with = modifiers();
+    const auto listed = node.desc.keys && !with.control && !with.alt && !with.shift
+                            ? listKey(data.key)
+                            : std::nullopt;
+    if (listed == UiKey::Up || listed == UiKey::Down || listed == UiKey::PageUp ||
+        listed == UiKey::PageDown) {
+        if (data.pressed) {
+            emit(UiEventKind::Key, node, *listed);
+        }
+        return true;
+    }
     if (!data.pressed) {
         return true;
     }
@@ -287,7 +298,6 @@ bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
     }
     const TextLayout empty;
     const auto& text = node.paragraph ? *node.paragraph : empty;
-    const UiModifiers with = modifiers();
     if ((with.control && fieldShortcut(field, labelled(data), text)) ||
         field.key(data.key, text, with.shift)) {
         fieldEdited(node, field);

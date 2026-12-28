@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct wl_display;
@@ -141,8 +142,15 @@ private:
     /// A new offer of another client; its types follow.
     void onDataOffer(wl_data_offer* offer);
     void onSelection(wl_data_offer* offer);
-    void dropOffer(wl_data_offer* offer) noexcept;
-    /// Moves the bytes that the pipes of copies and of the paste take without blocking.
+    void forgetOffer(wl_data_offer* offer) noexcept;
+    /// Something is dragged over the window; accepts it if it is files.
+    void onDragEnter(std::uint32_t serial, wl_data_offer* offer);
+    void onDrop();
+    /// Asks another client for its data as `type`.
+    [[nodiscard]] std::optional<ClipboardPaste> receive(wl_data_offer* offer, const char* type);
+    void takeFiles(std::string_view uris);
+    void pumpDrop(std::uint64_t now);
+    /// Moves the bytes that the pipes of copies, of the paste and of a drop take without blocking.
     void pumpClipboard();
     void bindColorManager(wl_registry* registry, std::uint32_t name, std::uint32_t version);
     void createColorFeedback();
@@ -223,6 +231,7 @@ private:
     struct DataOffer {
         wl_data_offer* offer = nullptr;
         std::size_t type = SIZE_MAX; ///< Index of its best text type.
+        bool files = false;
     };
     std::vector<DataOffer> dataOffers_;
     wl_data_offer* selection_ = nullptr; ///< The clipboard of another client; in dataOffers_.
@@ -231,6 +240,11 @@ private:
     std::shared_ptr<const std::string> copied_;
     std::vector<ClipboardCopy> copies_;
     std::optional<ClipboardPaste> paste_;
+    wl_data_offer* dragged_ = nullptr; ///< Over the window now; in dataOffers_.
+    wl_data_offer* dropped_ = nullptr; ///< Until drop_ has its files; in dataOffers_.
+    std::optional<ClipboardPaste> drop_;
+    double dragX_ = 0.0; ///< Logical pixels, also of the last drop.
+    double dragY_ = 0.0;
     std::uint32_t inputSerial_ = 0; ///< Of the last key or button, or of the keyboard's focus.
 
     wl_surface* surface_ = nullptr;

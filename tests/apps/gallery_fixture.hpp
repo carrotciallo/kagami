@@ -29,9 +29,9 @@ struct PageFixture {
     w::Toasts toasts{tree};
     std::vector<ui::UiEvent> events; ///< Of the last frame.
 
-    PageFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain,
+    PageFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain, ui::FontId numbers,
                 std::uint32_t nodes)
-        : tree(fonts, chain, nodes) {
+        : tree(fonts, chain, nodes, numbers) {
         tree.setPointerFocusRing(false); // As in the editor.
     }
     virtual ~PageFixture() = default;
@@ -106,8 +106,9 @@ struct PageFixture {
 struct GalleryFixture : PageFixture {
     w::Gallery gallery{tree, root, hints, toasts};
 
-    GalleryFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
-        : PageFixture(fonts, chain, w::Gallery::kNodes) {
+    GalleryFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain,
+                   ui::FontId numbers)
+        : PageFixture(fonts, chain, numbers, w::Gallery::kNodes) {
         frame();
     }
     void handle(const ui::UiEvent& event) override { gallery.handle(event); }
@@ -117,8 +118,8 @@ struct GalleryFixture : PageFixture {
 struct DataFixture : PageFixture {
     w::DataGallery gallery{tree, root, toasts};
 
-    DataFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
-        : PageFixture(fonts, chain, w::DataGallery::kNodes) {
+    DataFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain, ui::FontId numbers)
+        : PageFixture(fonts, chain, numbers, w::DataGallery::kNodes) {
         frame();
         frame(); // The lists know their size now.
     }
@@ -129,8 +130,8 @@ struct DataFixture : PageFixture {
 struct DockFixture : PageFixture {
     w::DockGallery gallery{tree, root, toasts};
 
-    DockFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain)
-        : PageFixture(fonts, chain, w::DockGallery::kNodes) {
+    DockFixture(const ui::FontLibrary& fonts, std::span<const ui::FontId> chain, ui::FontId numbers)
+        : PageFixture(fonts, chain, numbers, w::DockGallery::kNodes) {
         frame();
         frame(); // The page knows its size now.
     }

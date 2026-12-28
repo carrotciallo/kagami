@@ -234,12 +234,14 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     v.loading = std::move(*loading);
 #if KAGAMI_DEBUG_OVERLAY
-    auto ui = app::UiOverlay::create(*v.jobs, *v.device, options.shaders, KAGAMI_TOOL_FONT);
+    auto ui = app::UiOverlay::create(*v.jobs, *v.device, options.shaders, KAGAMI_TOOL_FONT,
+                                     KAGAMI_NUMBER_FONT);
     if (!ui) {
         return std::unexpected(ui.error());
     }
     v.panelUi = std::move(*ui);
-    v.panel = std::make_unique<mirror0::DebugPanel>(v.panelUi->fonts(), v.panelUi->chain());
+    v.panel = std::make_unique<mirror0::DebugPanel>(v.panelUi->fonts(), v.panelUi->chain(),
+                                                    v.panelUi->numbers());
 #endif
     logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
             "wheel adjusts EV100, R returns to the scene camera");

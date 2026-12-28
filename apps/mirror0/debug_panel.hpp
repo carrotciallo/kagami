@@ -23,7 +23,8 @@ namespace kagami::mirror0 {
 class DebugPanel {
 public:
     /// The font library outlives the panel.
-    DebugPanel(const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain);
+    DebugPanel(const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain,
+               render_2d::FontId numbers);
 
     /// True if the viewer must not act on the event.
     bool route(const platform::WindowEventPayload& event);

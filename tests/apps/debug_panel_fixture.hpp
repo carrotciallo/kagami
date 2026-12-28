@@ -19,8 +19,9 @@ struct DebugPanelFixture {
     renderer::GpuStats stats;
     bool shown = false; ///< By the last frame.
 
-    DebugPanelFixture(const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain)
-        : panel(fonts, chain) {
+    DebugPanelFixture(const render_2d::FontLibrary& fonts, std::span<const render_2d::FontId> chain,
+                      render_2d::FontId numbers)
+        : panel(fonts, chain, numbers) {
         constexpr std::array<std::string_view, 8> kPasses{
             "visibility", "restir_di", "restir_gi",  "specular_trace",
             "denoise",    "taau",      "fog_inject", "tonemap"};

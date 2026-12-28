@@ -60,8 +60,9 @@ Graph::Graph(ui::UiTree& tree, UiNodeId parent, Desc desc)
         // Of one width, or the head would jump with each value.
         values_.push_back(kit.add(head, {.kind = ui::UiKind::Text,
                                          .id = id + "-value",
-                                         .width = 52,
-                                         .textStyle = {theme::kPrimary, theme::kFont},
+                                         .width = 56,
+                                         .textStyle = {theme::kPrimary, theme::kNumberFont},
+                                         .font = tree.numberFont(),
                                          .maxLines = 1,
                                          .textAlign = ui::TextAlign::End}));
     }

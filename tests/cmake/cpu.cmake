@@ -497,7 +497,8 @@ endif()
 add_executable(kagami_widgets_tests apps/widgets_test.cpp apps/widgets_data_test.cpp
     apps/widgets_dock_test.cpp)
 target_compile_definitions(kagami_widgets_tests PRIVATE
-    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
+    KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
 target_link_libraries(kagami_widgets_tests PRIVATE kagami_widgets doctest::doctest_with_main)
 kagami_configure_target(kagami_widgets_tests)
 add_test(NAME apps.widgets COMMAND kagami_widgets_tests)
@@ -508,7 +509,8 @@ if(KAGAMI_DEBUG_OVERLAY)
     target_include_directories(kagami_debug_panel_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/apps/mirror0")
     target_compile_definitions(kagami_debug_panel_tests PRIVATE
-        KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+        KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
+        KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
     target_link_libraries(kagami_debug_panel_tests PRIVATE kagami_widgets kagami::renderer
         doctest::doctest_with_main)
     kagami_configure_target(kagami_debug_panel_tests)
@@ -516,11 +518,12 @@ if(KAGAMI_DEBUG_OVERLAY)
 endif()
 
 add_executable(kagami_editor_shell_tests apps/editor_shell_test.cpp apps/editor_redraw_test.cpp
-    ../apps/editor/shell.cpp ../apps/editor/shell_panels.cpp)
+    ../apps/editor/shell.cpp ../apps/editor/shell_commands.cpp ../apps/editor/shell_panels.cpp)
 target_include_directories(kagami_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
     "${PROJECT_SOURCE_DIR}/apps/common")
 target_compile_definitions(kagami_editor_shell_tests PRIVATE
-    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf")
+    KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
+    KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
 target_link_libraries(kagami_editor_shell_tests PRIVATE kagami_widgets kagami::runtime
     doctest::doctest_with_main)
 kagami_configure_target(kagami_editor_shell_tests)

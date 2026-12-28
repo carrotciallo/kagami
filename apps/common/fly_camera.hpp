@@ -24,6 +24,8 @@ public:
     enum class Held : std::uint8_t { Forward, Back, Left, Right, Down, Up, Fast, Look, Count };
 
     void handle(const platform::WindowEvent& event);
+    /// Returns to the scene camera, as R does.
+    void reset() { resetRequested_ = true; }
     /// Moves the view by the input since the last call. True if it is another one now.
     bool update(const runtime::Camera& scene, std::uint64_t nowNs);
     /// Replaces the frame's camera and previous camera with the view and that of the last frame.

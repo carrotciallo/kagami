@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copy, paste and cursor shapes of the Wayland window against a compositor inside the test.
+// Copy, paste, dropped files and cursor shapes of the Wayland window against a compositor inside
+// the test.
 #include "fake_compositor.hpp"
 #include "linux/wayland_window.hpp"
 
@@ -16,6 +17,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +28,7 @@
 #include <vector>
 
 using kagami::platform::CursorShape;
+using kagami::platform::FileDropEvent;
 using kagami::platform::PasteEvent;
 using kagami::platform::WindowEvent;
 using kagami::platform::detail::WaylandWindow;
@@ -52,11 +55,33 @@ public:
         compositor_->run([&] {
             wl_resource* offered = create(wl_resource_get_client(device_), &wl_data_offer_interface,
                                           3, 0, &offerInterface(), *this);
+            ++state_.offers;
             wl_data_device_send_data_offer(device_, offered);
             for (const char* type : types) {
                 wl_data_offer_send_offer(offered, type);
             }
             wl_data_device_send_selection(device_, offered);
+        });
+    }
+    /// Another client drags data of `types` to a place in the window.
+    void drag(std::vector<const char*> types, double x, double y) {
+        compositor_->run([&] {
+            wl_resource* offered = create(wl_resource_get_client(device_), &wl_data_offer_interface,
+                                          3, 0, &offerInterface(), *this);
+            ++state_.offers;
+            wl_data_device_send_data_offer(device_, offered);
+            for (const char* type : types) {
+                wl_data_offer_send_offer(offered, type);
+            }
+            wl_data_device_send_enter(device_, 11, compositor_->surface(), 0, 0, offered);
+            wl_data_device_send_motion(device_, 0, wl_fixed_from_double(x),
+                                       wl_fixed_from_double(y));
+        });
+    }
+    void drop() {
+        compositor_->run([&] {
+            wl_data_device_send_drop(device_);
+            wl_data_device_send_leave(device_);
         });
     }
     /// Another client pastes; returns the end it reads.
@@ -87,6 +112,10 @@ public:
         std::string pasteType;
         int pasteFd = -1;
         std::uint32_t shape = 0;
+        std::string accepted; ///< Type of the drag; empty if the window refuses it.
+        std::uint32_t action = 0;
+        int finished = 0; ///< Drops.
+        int offers = 0;   ///< That the window has not destroyed.
     };
     [[nodiscard]] State state() const {
         State copy;
@@ -147,7 +176,11 @@ private:
     }
     static const struct wl_data_offer_interface& offerInterface() {
         static const struct wl_data_offer_interface kOffer{
-            .accept = nullptr,
+            .accept =
+                [](wl_client*, wl_resource* resource, std::uint32_t serial, const char* type) {
+                    CHECK(serial == 11);
+                    owner(resource).state_.accepted = type != nullptr ? type : "";
+                },
             .receive =
                 [](wl_client*, wl_resource* resource, const char* type, std::int32_t fd) {
                     State& desktop = owner(resource).state_;
@@ -157,9 +190,14 @@ private:
                     desktop.pasteType = type;
                     desktop.pasteFd = fd;
                 },
-            .destroy = destroy,
-            .finish = nullptr,
-            .set_actions = nullptr,
+            .destroy =
+                [](wl_client* client, wl_resource* resource) {
+                    --owner(resource).state_.offers;
+                    destroy(client, resource);
+                },
+            .finish = [](wl_client*, wl_resource* resource) { ++owner(resource).state_.finished; },
+            .set_actions = [](wl_client*, wl_resource* resource, std::uint32_t,
+                              std::uint32_t action) { owner(resource).state_.action = action; },
         };
         return kOffer;
     }
@@ -306,6 +344,44 @@ TEST_CASE("Wayland gives up a paste that its owner never sends") {
     REQUIRE(poll(&descriptor, 1, 0) == 1);
     CHECK((static_cast<unsigned>(descriptor.revents) & unsigned{POLLERR}) != 0);
     close(writer);
+}
+
+TEST_CASE("Wayland takes dropped files and refuses other data") {
+    Fixture f;
+    const auto files = [&] { // One without paths if there is none.
+        FileDropEvent drop;
+        for (WindowEvent& event : f.events()) {
+            if (auto* payload = std::get_if<FileDropEvent>(&event.payload)) {
+                drop = std::move(*payload);
+            }
+        }
+        return drop;
+    };
+    f.desktop.drag({"text/plain"}, 5, 5);
+    CHECK(files().paths.empty());
+    (void)f.turn();
+    CHECK(f.desktop.state().accepted.empty());
+    CHECK(f.desktop.state().action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+
+    f.desktop.drag({"text/plain", "text/uri-list"}, 30, 40); // In place of the last one.
+    (void)f.turn();
+    (void)f.turn();
+    CHECK(f.desktop.state().accepted == "text/uri-list");
+    CHECK(f.desktop.state().action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    CHECK(f.desktop.state().offers == 1);
+    f.desktop.drop();
+    CHECK(files().paths.empty()); // Its owner has not sent it yet.
+    (void)f.turn();
+    f.desktop.answer("# from a file manager\r\nfile:///a%20b/%E7%81%AF.glb\r\n"
+                     "file://localhost/c\nfile://elsewhere/d\r\nhttps://example.com/e\r\n"
+                     "file:///bad%2\r\nfile:///bad%00\r\n");
+    const auto drop = files();
+    CHECK((drop.paths == std::vector<std::filesystem::path>{"/a b/灯.glb", "/c"}));
+    CHECK(drop.x == 60.0); // Pixels, at a content scale of 2.
+    CHECK(drop.y == 80.0);
+    (void)f.turn();
+    CHECK(f.desktop.state().finished == 1);
+    CHECK(f.desktop.state().offers == 0);
 }
 
 TEST_CASE("Wayland keys carry the label of the layout, and presses are counted") {

@@ -94,7 +94,7 @@ ColorField::ColorField(ui::UiTree& tree, UiNodeId parent, std::string id, const 
                                          .hover = theme::kRaised},
                                .transition = theme::kFade});
     swatch_ = kit.add(button_, {.id = id_ + "-swatch", .width = 32, .height = theme::kRow - 8.0F});
-    text_ = kit.text(button_, id_ + "-value", "", theme::kPrimary);
+    text_ = kit.number(button_, id_ + "-value", "", theme::kPrimary);
     addPicker();
     follow();
     show();

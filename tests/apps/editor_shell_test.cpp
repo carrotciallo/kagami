@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "editor_font.hpp"
 #include "shell.hpp"
-
-#include <kagami/platform/system.hpp>
 
 #include <doctest/doctest.h>
 
-#include <array>
 #include <format>
 #include <string>
 #include <string_view>
@@ -21,15 +19,10 @@ struct Fixture {
     rt::Registry scene;
     rt::Entity box = scene.create();
     rt::Entity lamp = scene.create();
-    kagami::render_2d::FontLibrary fonts;
-    std::array<kagami::render_2d::FontId, 1> chain{font()};
-    kagami::editor::Shell shell{filled(), "garden", fonts, chain};
+    kagami::editor::Shell shell{filled(), "garden", kagami::test::editorFont().fonts,
+                                kagami::test::editorFont().chain,
+                                kagami::test::editorFont().numbers};
 
-    kagami::render_2d::FontId font() {
-        const auto bytes = p::readFile(KAGAMI_EDITOR_FONT);
-        REQUIRE(bytes);
-        return fonts.addFont(*bytes).value();
-    }
     const rt::Registry& filled() {
         scene.set(box, rt::Name{"Box"});
         scene.set(box, rt::Transform{.position = {1.23456, 0, 0}});
@@ -149,6 +142,9 @@ TEST_CASE("ED0a: number fields drag, take typed values and give up on Escape") {
         CHECK(f.shell.takeCommands().empty());
     }
 
+    f.click(Fixture::row(f.lamp));
+    CHECK_FALSE(f.shell.tree().enabled(f.shell.tree().find("tool-revert"))); // It has no edit.
+    f.click(Fixture::row(f.box));
     f.click("object");
     f.click("revert");
     moved = position();
@@ -293,5 +289,67 @@ TEST_CASE("ED0c: the panels come back where the last run left them") {
     CHECK(next.shown("outliner"));
     CHECK_FALSE(next.shell.setPanels("nothing of this kind"));
     CHECK(next.shell.panelText() == left);
+}
+
+TEST_CASE("ED0c: menus, tool bar, keys and palette give the same commands") {
+    Fixture f;
+    f.settle();
+    f.click("tool-toggle");
+    CHECK_FALSE(f.shown("inspector"));
+    f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = true});
+    REQUIRE(f.key(p::KeyCode::Digit2));
+    f.settle();
+    CHECK(f.shown("inspector"));
+
+    f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftShift, .pressed = true});
+    REQUIRE(f.key(p::KeyCode::P));
+    f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftShift, .pressed = false});
+    f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = false});
+    f.settle();
+    REQUIRE(f.shown("palette"));
+    CHECK_FALSE(f.shell.takeCameraReset());
+    f.type("相机"); // The interface is English.
+    f.settle();
+    CHECK_FALSE(f.shown("palette-toggle"));
+    REQUIRE(f.key(p::KeyCode::Enter));
+    f.settle();
+    CHECK_FALSE(f.shown("palette"));
+    CHECK(f.shell.takeCameraReset());
+    CHECK_FALSE(f.shell.takeCameraReset());
+    CHECK(f.key(p::KeyCode::R));
+    CHECK(f.shell.takeCameraReset());
+}
+
+TEST_CASE("ED0c: the key for the filter opens the outliner, in both views") {
+    Fixture f;
+    f.settle();
+    const auto find = [&] {
+        f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = true});
+        REQUIRE(f.key(p::KeyCode::F));
+        f.shell.route(p::KeyEvent{.key = p::KeyCode::LeftControl, .pressed = false});
+        f.settle();
+        CHECK(f.shown("outliner"));
+        CHECK(f.shell.tree().focused() == f.shell.tree().find("filter"));
+    };
+    f.click("dock-close-outliner");
+    CHECK_FALSE(f.shown("outliner"));
+    find();
+    f.type("Box");
+    find();
+    f.type("灯"); // In place of the old text.
+    f.settle();
+    CHECK(f.text("filter") == "灯");
+    REQUIRE(f.key(p::KeyCode::F4));
+    f.settle();
+    CHECK_FALSE(f.shown("outliner"));
+    find();
+}
+
+TEST_CASE("ED0c: dropped files get an answer") {
+    Fixture f;
+    f.settle();
+    REQUIRE(f.shell.route(p::FileDropEvent{.paths = {u8"/a/灯.glb", "/a/b"}, .x = 5, .y = 5}));
+    f.settle();
+    CHECK(f.text("toast-0-text") == "灯.glb +1: files cannot be imported yet");
 }
 } // namespace

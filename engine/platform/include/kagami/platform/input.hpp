@@ -9,8 +9,10 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace kagami::platform {
 
@@ -165,6 +167,14 @@ struct PasteEvent {
     std::string utf8;
 };
 
+/// Files and directories that the user has dragged from another program and let go over the window.
+/// While they are dragged the pointer sends no other event.
+struct FileDropEvent {
+    std::vector<std::filesystem::path> paths; ///< At least one, all absolute.
+    double x = 0.0;                           ///< Framebuffer pixels.
+    double y = 0.0;
+};
+
 /// Absolute pointer position in framebuffer pixels.
 struct MouseMoveEvent {
     double x = 0.0;
@@ -199,8 +209,8 @@ struct DisplayColorChanged {};
 
 using WindowEventPayload =
     std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, KeyRepeatEvent, TextEvent,
-                 TextInputEvent, PasteEvent, MouseMoveEvent, MouseDeltaEvent, MouseButtonEvent,
-                 ScrollEvent, PointerLockEvent, DisplayColorChanged>;
+                 TextInputEvent, PasteEvent, FileDropEvent, MouseMoveEvent, MouseDeltaEvent,
+                 MouseButtonEvent, ScrollEvent, PointerLockEvent, DisplayColorChanged>;
 
 struct WindowEvent {
     std::uint64_t timestampNs = 0;

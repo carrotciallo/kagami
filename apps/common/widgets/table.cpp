@@ -130,14 +130,15 @@ UiNodeId Table::mount(const Row& row) {
             }
             kit.icon(parent, id + "-icon", {});
         }
-        kit.add(parent,
-                {.kind = ui::UiKind::Text,
-                 .id = cell,
-                 .style = i == 0 ? ui::UiStyle{.grow = 1} : cellStyle(i),
-                 .width = 1,
-                 .textStyle = {theme::kText, theme::kFont},
-                 .maxLines = 1,
-                 .textAlign = desc_.columns[i].number ? ui::TextAlign::End : ui::TextAlign::Start});
+        const bool number = desc_.columns[i].number;
+        kit.add(parent, {.kind = ui::UiKind::Text,
+                         .id = cell,
+                         .style = i == 0 ? ui::UiStyle{.grow = 1} : cellStyle(i),
+                         .width = 1,
+                         .textStyle = {theme::kText, number ? theme::kNumberFont : theme::kFont},
+                         .font = number ? tree_->numberFont() : std::nullopt,
+                         .maxLines = 1,
+                         .textAlign = number ? ui::TextAlign::End : ui::TextAlign::Start});
     }
     return node;
 }

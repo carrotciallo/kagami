@@ -24,6 +24,9 @@ public:
     render_2d::UiNodeId add(render_2d::UiNodeId parent, render_2d::UiNodeDesc desc);
     render_2d::UiNodeId text(render_2d::UiNodeId parent, std::string id, std::string text,
                              std::uint32_t color = theme::kText, float width = 0.0F);
+    /// Text whose digits line up with those of the rows above and below.
+    render_2d::UiNodeId number(render_2d::UiNodeId parent, std::string id, std::string text,
+                               std::uint32_t color = theme::kText, float width = 0.0F);
     render_2d::UiNodeId icon(render_2d::UiNodeId parent, std::string id, render_2d::UiIcon icon,
                              std::uint32_t color = theme::kSecondary);
     /// A button without a frame that takes children in a row.

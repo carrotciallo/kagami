@@ -13,7 +13,9 @@ namespace {
 namespace p = platform;
 
 struct Fixture : DebugPanelFixture {
-    Fixture() : DebugPanelFixture(editorFont().fonts, editorFont().chain) { frame(); }
+    Fixture() : DebugPanelFixture(editorFont().fonts, editorFont().chain, editorFont().numbers) {
+        frame();
+    }
 
     /// Whether some node in view shows this text.
     [[nodiscard]] bool shows(std::string_view text) {

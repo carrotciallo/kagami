@@ -28,8 +28,8 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
                                        .height = theme::kRow});
     button_ = kit.add(cell, {.kind = UiKind::Button,
                              .id = desc_.id,
-                             .style = {.paddingX = 6,
-                                       .gap = 5,
+                             .style = {.paddingX = 4,
+                                       .gap = 3,
                                        .grow = 1,
                                        .direction = ui::UiDirection::Row,
                                        .crossAlign = ui::UiAlign::Center},
@@ -44,14 +44,21 @@ NumberField::NumberField(ui::UiTree& tree, UiNodeId parent, Desc desc)
     if (!desc_.label.empty()) {
         kit.text(button_, desc_.id + "-label", desc_.label, desc_.labelColor);
     }
-    text_ = kit.text(button_, desc_.id + "-value", "", theme::kPrimary);
+    text_ = kit.add(button_, {.kind = UiKind::Text,
+                              .id = desc_.id + "-value",
+                              .style = {.grow = 1}, // A long number ends within its cell.
+                              .width = 1,
+                              .textStyle = {theme::kPrimary, theme::kNumberFont},
+                              .font = tree.numberFont(),
+                              .maxLines = 1});
     input_ = kit.add(
         cell, {.kind = UiKind::TextField,
                .id = desc_.id + "-input",
                .style = {.padding = 3, .paddingX = 3, .grow = 1},
                .width = 1,
                .height = theme::kRow,
-               .textStyle = {theme::kPrimary, theme::kFont},
+               .textStyle = {theme::kPrimary, theme::kNumberFont},
+               .font = tree.numberFont(),
                .paint = {.fill = theme::kField, .accent = theme::kAccent, .radius = theme::kRadius},
                .purpose = platform::TextInputPurpose::Number,
                .shown = false});

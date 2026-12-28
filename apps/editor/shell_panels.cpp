@@ -75,6 +75,9 @@ void Shell::buildBar(std::string_view scene) {
                                               std::pair{"object", say("Object", "对象")}}) {
         kit.text(kit.row(bar, id), std::format("{}-title", id), title);
     }
+    kit.add(bar, {.id = "tools-space", .width = 8, .height = 1});
+    toolBar_ =
+        std::make_unique<widgets::ToolBar>(tree_, bar, "tool", hints_, commands(Place::ToolBar));
     kit.spacer(bar, "bar-space");
     kit.text(bar, "mode",
              std::format("{}   {}", say("Paused", "已暂停"),
@@ -172,7 +175,7 @@ void Shell::buildInspector() {
                    .textStyle = {theme::kPrimary, 14},
                    .maxLines = 1});
     kit.spacer(head, "selection-space");
-    kit.text(head, "kind", "", theme::kSecondary);
+    kit.number(head, "kind", "", theme::kSecondary);
     const auto body = kit.add(panel, {.kind = UiKind::Scroll,
                                       .id = "inspector-body",
                                       .style = {.grow = 1},
@@ -254,25 +257,9 @@ void Shell::buildExposure() {
     const auto strip = kit.add(stage_, {.id = "exposure-strip", .style = barStyle(10)});
     kit.text(strip, "exposure-label", say("Exposure", "曝光"), theme::kSecondary);
     kit.slider(strip, "exposure", 0.5F);
-    kit.text(strip, "ev", "+0.00 EV", theme::kSelectedText, 62);
+    kit.number(strip, "ev", "+0.00 EV", theme::kSelectedText, 62);
     hints_.add(kit.iconButton(strip, "reset", icons::kRevert),
                say("Reset the exposure", "重置曝光"));
-}
-
-std::vector<widgets::MenuItem> Shell::viewItems() const {
-    return {
-        {.id = "toggle-full", .title = say("Full view", "全景视图"), .key = "F4"},
-        {.id = "toggle-outliner", .title = say("Outliner", "大纲")},
-        {.id = "toggle", .title = say("Inspector", "检查器")},
-        {.id = "reset-panels", .title = say("Reset the panels", "重置面板")},
-        {.id = "toggle-gallery", .title = say("Component gallery", "组件展示"), .separated = true},
-        {.id = "toggle-data", .title = say("Data components", "数据组件")},
-        {.id = "toggle-docking", .title = say("Docking", "停靠面板")}};
-}
-
-std::vector<widgets::MenuItem> Shell::objectItems() const {
-    return {{.id = "revert", .title = say("Revert object", "还原此对象"), .icon = icons::kRevert},
-            {.id = "revert-all", .title = say("Revert all", "全部还原")}};
 }
 
 UiRect Shell::dockArea() const {
@@ -354,13 +341,6 @@ void Shell::place() {
     tree_.setShown(tree_.find("gallery-components"), page_ == Page::Components);
     tree_.setShown(tree_.find("gallery-data"), page_ == Page::Data);
     tree_.setShown(tree_.find("gallery-docking"), page_ == Page::Docking);
-    viewMenu_.setChecked("toggle-full", full_);
-    viewMenu_.setChecked("toggle-outliner", panelShown("outliner"));
-    viewMenu_.setChecked("toggle", panelShown("inspector"));
-    viewMenu_.setChecked("toggle-gallery", page_ == Page::Components);
-    viewMenu_.setChecked("toggle-data", page_ == Page::Data);
-    viewMenu_.setChecked("toggle-docking", page_ == Page::Docking);
-    viewMenu_.setEnabled("reset-panels", !full_);
     if (full_) {
         placeFull(static_cast<float>(viewport_.width / viewport_.scale),
                   static_cast<float>(viewport_.height / viewport_.scale));

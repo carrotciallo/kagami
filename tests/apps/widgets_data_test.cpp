@@ -12,7 +12,7 @@ namespace kagami::test {
 namespace {
 
 struct Fixture : DataFixture {
-    Fixture() : DataFixture(editorFont().fonts, editorFont().chain) {}
+    Fixture() : DataFixture(editorFont().fonts, editorFont().chain, editorFont().numbers) {}
 
     [[nodiscard]] bool selected(std::string_view row) const {
         return node(row).paint.fill == w::theme::kSelected;

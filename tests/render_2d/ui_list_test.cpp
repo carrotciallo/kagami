@@ -72,6 +72,23 @@ TEST_CASE("UI children change their order and nothing else") {
     CHECK(f.top(a) == 20.0F);
 }
 
+TEST_CASE("UI text fields with keys report those that do not edit a line") {
+    Fixture f;
+    const auto field =
+        f.add({.kind = ui::UiKind::TextField, .id = "find", .height = 10, .keys = true});
+    f.tree.layout(kViewport);
+    REQUIRE(f.tree.focus(field));
+    (void)f.tree.takeEvents();
+    CHECK(f.press(p::KeyCode::Down));
+    CHECK(f.tree.route(p::KeyRepeatEvent{.key = p::KeyCode::PageUp}));
+    CHECK(f.press(p::KeyCode::Left)); // The caret.
+    const auto events = f.tree.takeEvents();
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].kind == ui::UiEventKind::Key);
+    CHECK(events[0].value == ui::UiValue{ui::UiKey::Down});
+    CHECK(events[1].value == ui::UiValue{ui::UiKey::PageUp});
+}
+
 TEST_CASE("UI lists with keys hold the focus of their rows and report the keys") {
     ListFixture f;
     f.row("a");
