@@ -120,7 +120,9 @@ inline constexpr std::uint32_t kTlasMaskSubsurface = 1U << 3U;
 inline constexpr std::uint32_t kTlasMaskThroughHair = 1U << 4U;
 /// Instances without kInstanceMoving, on top of kTlasMaskOpaque: what they block now, they blocked in the previous frame too (docs/rendering.md §6.2).
 inline constexpr std::uint32_t kTlasMaskStill = 1U << 5U;
-/// Instance mask of primary-equivalent and reflection rays.
+/// Every instance but those hidden from the camera (docs/rendering.md §8.3): the mask of traced camera rays.
+inline constexpr std::uint32_t kTlasMaskCamera = 1U << 6U;
+/// Instance mask of all other primary-equivalent rays and of reflection rays.
 inline constexpr std::uint32_t kRayMaskAll = 255U;
 /// BSDF LUT resolution along cos(theta_v) and perceptual roughness.
 inline constexpr std::uint32_t kBsdfLutSize = 32U;

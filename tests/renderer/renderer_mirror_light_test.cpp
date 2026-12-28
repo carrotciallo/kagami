@@ -148,6 +148,34 @@ TEST_CASE("what stands between the sun and a mirror darkens its image") {
     }
 }
 
+TEST_CASE("the camera sees through a hidden instance, and light does not") {
+    const RendererFixture f;
+    const double expected = kIlluminance * 0.8 * kAlbedo / std::numbers::pi * reflectance();
+    for (const bool blocksLight : {false, true}) {
+        CAPTURE(blocksLight);
+        MirrorScene scene(f, false);
+        // On the way from the mirror to the slab, or in front of the camera.
+        const renderer::Placement at = blocksLight ? placeAt({-0.75, 1.0, 0.0}, {0.9F, 0.1F, 0.9F})
+                                                   : placeAt({-1.5, 0.8, 0.0}, {0.3F, 0.1F, 0.3F});
+        scene.instances.push_back({.mesh = scene.instances[1].mesh,
+                                   .material = scene.instances[1].material,
+                                   .current = at,
+                                   .previous = at,
+                                   .cameraHidden = true});
+        for (const renderer::Accumulation accumulation :
+             {renderer::Accumulation::Converge, renderer::Accumulation::Temporal}) {
+            CAPTURE(static_cast<int>(accumulation));
+            renderer::FrameDesc frame = scene.frame(accumulation);
+            frame.indirectLighting = false; // It finds a way around the blocker.
+            const auto r = f.render(
+                frame, {.extent = kViewExtent, .readbacks = renderer::Readback::Radiance}, 64);
+            const double lit = centerRadiance(r, 16) / expected;
+            MESSAGE("lit " << lit);
+            CHECK((blocksLight ? lit < 0.05 : lit > 0.95));
+        }
+    }
+}
+
 TEST_CASE("the light of a mirror leaves with it") {
     // Temporal, 8 frames after the mirror turned by 15 degrees in one: no ray from where its light
     // was meets anything that moved, and the histories kept 48 % of it.

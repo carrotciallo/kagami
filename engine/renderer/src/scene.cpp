@@ -441,7 +441,9 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .flags = instanceFlags(desc, moving),
                                                 .blasLod = blasLod.value_or(0),
                                                 .historyId = historyId});
-        if (forward && routing.translucent) {
+        if (desc.cameraHidden) {
+            // In the TLAS only.
+        } else if (forward && routing.translucent) {
             translucentDraws.push_back(
                 {.instance = index,
                  .meshletCount = mesh->meshletCount,
@@ -460,8 +462,10 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
             const rhi::AccelerationStructureHandle blas =
                 mesh->skin ? geometry->posedBlas : mesh->blas.at(*blasLod).handle;
             (routing.tlasMask == gpu::kTlasMaskTransmissive ? transmissiveTlas : tlasInstances)
-                .push_back(rhi::makeInstance(transform, device->accelerationStructureAddress(blas),
-                                             index, routing.tlasMask, routing.tlasFlags));
+                .push_back(rhi::makeInstance(
+                    transform, device->accelerationStructureAddress(blas), index,
+                    routing.tlasMask | (desc.cameraHidden ? 0U : gpu::kTlasMaskCamera),
+                    routing.tlasFlags));
         }
         lastTriangles += mesh->triangleCount;
     }

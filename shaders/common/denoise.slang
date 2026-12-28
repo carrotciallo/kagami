@@ -175,6 +175,8 @@ float imageDistance(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixel, Dn
     return hd / (1.0 + 2.0 * max(curvature / max(count, 1.0), 0.0) * hd);
 }
 
+static const float kStillMirrorLength = 128.0;
+
 // Smooth reflectors use the virtual point. Fade it out with roughness or inconsistent
 // parallax. The history is as long as its image may take to drift half the lobe's footprint against
 // the surface: lights at several distances share a pixel and move at different speeds, so a longer
@@ -209,6 +211,12 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
         return surfacePixel;
     }
     float2 rejected = mirror ? float2(-1.0) : surfacePixel;
+    // Nothing moves, the camera neither: the image rests on its pixels, and its noise averages out.
+    if (mirror && (frame.flags & kFrameDynamicLighting) == 0 && all(abs(virtualPixel - (float2(pixel) + 0.5)) < 0.02))
+    {
+        virtualPixel = float2(pixel) + 0.5;
+        maxLength = kStillMirrorLength;
+    }
     int2 q = int2(floor(virtualPixel));
     if (any(q < 0) || any(q >= int2(frame.prevInternalExtent)))
     {

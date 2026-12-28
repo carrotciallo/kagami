@@ -76,9 +76,9 @@ struct PathHit
     uint primitive;
 };
 
-// Closest triangle along the segment, with its surface and material. False on a miss.
+// Closest triangle along the segment among the instances in `mask`, with its surface and material. False on a miss.
 bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxDistance, float traveled,
-              out PathHit hit)
+              uint mask, out PathHit hit)
 {
     RayDesc ray;
     ray.Origin = origin;
@@ -88,7 +88,7 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
     // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
     // slots (#231).
-    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, 0xFF, ray);
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, mask, ray);
     while (query.Proceed())
     {
     }
@@ -109,12 +109,13 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
 
 // Closest surface the path scatters at, skipping cut-out texels and, with probability 1 - alpha,
 // alpha-blended surfaces. False on a miss.
-bool tracePath(FrameConstants* frame, float3 origin, float3 direction, inout Random random, out PathHit hit)
+bool tracePath(FrameConstants* frame, float3 origin, float3 direction, uint mask, inout Random random,
+               out PathHit hit)
 {
     float traveled = 0.0;
     for (uint i = 0; i < kMaxPassThrough; ++i)
     {
-        if (!traceHit(frame, origin, direction, 1e30, traveled, hit))
+        if (!traceHit(frame, origin, direction, 1e30, traveled, mask, hit))
         {
             return false;
         }
@@ -149,7 +150,7 @@ Visibility shadowSegment(FrameConstants* frame, float3 origin, float3 direction,
     for (uint i = 0; i < kMaxPassThrough; ++i)
     {
         PathHit hit;
-        if (!traceHit(frame, origin, direction, remaining, 0.0, hit))
+        if (!traceHit(frame, origin, direction, remaining, 0.0, kRayMaskAll, hit))
         {
             r.transmittance *= fogTransmittance(frame, origin, direction, remaining);
             return r;
@@ -260,7 +261,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     for (uint vertex = 0; vertex < kMaxBounces + kMaxInterfaceEvents; ++vertex)
     {
         PathHit hit;
-        bool found = tracePath(frame, origin, direction, random, hit);
+        bool found = tracePath(frame, origin, direction, vertex == 0 ? kTlasMaskCamera : kRayMaskAll, random, hit);
         // Free flight through the fog; a segment that ends on a volume's back face ran inside it.
         bool inVolume = found && hit.transmission > 0.0 && hit.material.thickness > 0.0 && !hit.surface.frontFace;
         FogEvent fog = { kNoScatter, float3(0.0), 0.0 };

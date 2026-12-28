@@ -266,12 +266,9 @@ void dnComposeMain(uint3 id : SV_DispatchThreadID)
     radiance = composeDenoised(p.frame, id.xy, distance, radiance);
     if ((p.frame.flags & kFrameLightShafts) != 0)
     {
-        // Interleaved gradient noise, shifted per frame: TAAU averages the steps' offsets.
-        float offset = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))) +
-                            float(p.frame.frameIndex & 63u) * 0.61803399);
         float2 pixel = float2(id.xy) + 0.5;
         radiance += lightShafts(p.frame, p.shafts, cameraRayOrigin(p.frame, pixel), cameraRay(p.frame, pixel),
-                                distance > 0.0 ? distance : kSkyDistance, offset);
+                                distance > 0.0 ? distance : kSkyDistance, shaftOffset(p.frame, id.xy));
     }
     gStorageTextures[p.radiance][id.xy] = float4(radiance, 1.0);
 }

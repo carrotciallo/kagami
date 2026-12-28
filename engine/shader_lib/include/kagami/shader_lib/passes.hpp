@@ -530,16 +530,18 @@ struct SpecTraceParams {
     GBufferSlots gbuffer;
     SignalSlots signals;
     std::uint32_t imageMotion; ///< Rgba16Float, meters: previous minus current position of the image a mirror pixel shows; 0 elsewhere (written).
-    std::uint32_t padding;
+    std::uint32_t fogSourceSoft; ///< With kFrameLightShafts: gSampledTextures3D index of the froxels' source without the light in the shaft maps.
+    DeviceAddress shafts; ///< With kFrameLightShafts: the shaft maps.
 };
 
 static_assert(kIsGpuPod<SpecTraceParams>);
-static_assert(sizeof(SpecTraceParams) == 64 && alignof(SpecTraceParams) == 8);
+static_assert(sizeof(SpecTraceParams) == 72 && alignof(SpecTraceParams) == 8);
 static_assert(offsetof(SpecTraceParams, frame) == 0);
 static_assert(offsetof(SpecTraceParams, gbuffer) == 8);
 static_assert(offsetof(SpecTraceParams, signals) == 32);
 static_assert(offsetof(SpecTraceParams, imageMotion) == 56);
-static_assert(offsetof(SpecTraceParams, padding) == 60);
+static_assert(offsetof(SpecTraceParams, fogSourceSoft) == 60);
+static_assert(offsetof(SpecTraceParams, shafts) == 64);
 static_assert(sizeof(SpecTraceParams) <= kPushConstantSize);
 
 /// The real-time subsurface pass (docs/rendering.md §14): replaces the diffuse signal of subsurface pixels.
@@ -1587,14 +1589,15 @@ inline constexpr std::array<reflect::FieldInfo, 10> kGiSparseParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kGiSparseParamsInfo{.name = "GiSparseParams", .size = 104, .alignment = 8, .fields = kGiSparseParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kSpecTraceParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 6> kSpecTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "imageMotion", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+    {.name = "fogSourceSoft", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "shafts", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams", .size = 64, .alignment = 8, .fields = kSpecTraceParamsFields};
+inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams", .size = 72, .alignment = 8, .fields = kSpecTraceParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kSubsurfaceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

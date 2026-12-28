@@ -288,7 +288,8 @@ struct SpecTraceParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint imageMotion;
-    uint padding;
+    uint fogSourceSoft;
+    ShaftTexel* shafts;
 };
 
 struct SubsurfaceParams

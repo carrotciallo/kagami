@@ -294,6 +294,9 @@ struct InstanceDesc {
     Placement current;
     Placement previous;      ///< Last frame's placement, for motion vectors.
     bool lightProxy = false; ///< Visible surface of a rect light (see gpu::kInstanceLightProxy).
+    /// The camera sees through it; it still blocks light and shows in reflections and indirect
+    /// light.
+    bool cameraHidden = false;
     std::uint32_t pose = kNoPose; ///< FrameDesc::poses index; exactly the skinned meshes have one.
 };
 

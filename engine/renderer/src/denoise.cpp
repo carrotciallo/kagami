@@ -326,7 +326,6 @@ void Renderer::Impl::declareFilters(bool reset) {
 }
 
 void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 3>& filtered) {
-    declareShaftMaps();
     const bool shafts = fog.shaftSuns + fog.shaftMirrors > 0;
     auto pass = graph.addPass(
         "dn_compose", rhi::QueueType::Graphics, [this, filtered, shafts](rg::PassContext& c) {

@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 31U;
+inline constexpr std::uint32_t kSchemaVersion = 32U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -37,10 +37,10 @@ enum class LightKind : std::uint32_t {
     Sun = 3, ///< A directional light that also lights the atmosphere; intensity in lx at the top of the atmosphere. At most one per world.
 };
 
-/// Light::camera: whether primary rays see a rect light's surface.
+/// Light::camera, Model::camera: whether primary rays see a rect light's surface or a model.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
 enum class CameraVisibility : std::uint32_t {
-    Visible = 0, ///< The camera sees the emitting quad.
+    Visible = 0, ///< The camera sees it.
     Hidden = 1, ///< The camera sees through it; reflections, indirect rays and direct lighting still do (Cycles' per-light camera ray visibility).
 };
 
@@ -218,18 +218,24 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PreviousTra
 /// Renders a cooked model asset.
 struct Model {
     Guid asset{}; ///< Manifest GUID of a model.
+    CameraVisibility camera{CameraVisibility::Visible}; ///< Whether primary rays see it: a hidden model still blocks light.
+    std::uint32_t padding{};
 };
 
 static_assert(std::is_trivially_copyable_v<Model> && std::is_standard_layout_v<Model>);
-static_assert(sizeof(Model) == 16 && alignof(Model) == 8);
+static_assert(sizeof(Model) == 24 && alignof(Model) == 8);
 static_assert(offsetof(Model, asset) == 0);
+static_assert(offsetof(Model, camera) == 16);
+static_assert(offsetof(Model, padding) == 20);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Model& value) {
     out.u64(value.asset.high); out.u64(value.asset.low);
+    out.u32(static_cast<std::uint32_t>(value.camera));
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Model& value) {
     value.asset.high = in.u64(); value.asset.low = in.u64();
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.camera = static_cast<CameraVisibility>(raw); } }
 }
 
 struct Light {
@@ -1799,10 +1805,12 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPreviousTransformFields{{
 }};
 inline constexpr reflect::TypeInfo kPreviousTransformInfo{.name = "PreviousTransform", .size = 64, .alignment = 8, .fields = kPreviousTransformFields};
 
-inline constexpr std::array<reflect::FieldInfo, 1> kModelFields{{
+inline constexpr std::array<reflect::FieldInfo, 3> kModelFields{{
     {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "camera", .kind = reflect::FieldKind::Enum, .offset = 16, .size = 4, .count = 0, .enumInfo = &kCameraVisibilityEnum},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 16, .alignment = 8, .fields = kModelFields};
+inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 24, .alignment = 8, .fields = kModelFields};
 
 inline constexpr std::array<reflect::FieldInfo, 13> kLightFields{{
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kLightKindEnum},

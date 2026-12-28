@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 31,
+  "version": 32,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -27,9 +27,9 @@
        {"name": "Rect", "doc": "intensity in nits; one-sided."},
        {"name": "Sun", "doc": "A directional light that also lights the atmosphere; intensity in lx at the top of the atmosphere. At most one per world."}
      ]},
-    {"name": "CameraVisibility", "doc": "Light::camera: whether primary rays see a rect light's surface.",
+    {"name": "CameraVisibility", "doc": "Light::camera, Model::camera: whether primary rays see a rect light's surface or a model.",
      "values": [
-       {"name": "Visible", "doc": "The camera sees the emitting quad."},
+       {"name": "Visible", "doc": "The camera sees it."},
        {"name": "Hidden", "doc": "The camera sees through it; reflections, indirect rays and direct lighting still do (Cycles' per-light camera ray visibility)."}
      ]},
     {"name": "LightResponse", "doc": "Light::response: how surfaces respond to the light.",
@@ -128,7 +128,8 @@
     ]},
     {"name": "Model", "component": true, "doc": "Renders a cooked model asset.",
      "fields": [
-      {"name": "asset", "type": "guid", "doc": "Manifest GUID of a model."}
+      {"name": "asset", "type": "guid", "doc": "Manifest GUID of a model."},
+      {"name": "camera", "type": "CameraVisibility", "default": "Visible", "doc": "Whether primary rays see it: a hidden model still blocks light."}
     ]},
     {"name": "Light", "component": true,
      "fields": [
