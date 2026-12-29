@@ -72,6 +72,11 @@ function(kagami_configure_target target)
             # C4324 reports padding added by alignas(); cache-line alignment is intentional.
             /wd4324
             $<$<CONFIG:Debug>:/RTC1>)
+        if(_type STREQUAL "EXECUTABLE")
+            # Makes UTF-8 the code page of the program: std::filesystem::path::string() throws for
+            # what the code page lacks, and libstdc++ gives UTF-8 on every system.
+            target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/utf8.manifest")
+        endif()
     else()
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -Wpedantic -Werror

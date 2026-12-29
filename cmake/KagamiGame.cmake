@@ -32,8 +32,6 @@ macro(_kagami_release_program program name symbols)
     set(_work "${PROJECT_BINARY_DIR}/packages/work")
     if(WIN32)
         set(_platform windows)
-        # The manifest makes UTF-8 the code page of the program: paths with any character work.
-        target_sources(${program} PRIVATE "${PROJECT_SOURCE_DIR}/cmake/utf8.manifest")
         set_target_properties(${program} PROPERTIES WIN32_EXECUTABLE ON)
         target_link_options(${program} PRIVATE /ENTRY:mainCRTStartup)
         set(_program "$<TARGET_FILE:${program}>")
