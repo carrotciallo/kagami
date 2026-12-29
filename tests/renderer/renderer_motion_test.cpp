@@ -780,7 +780,7 @@ TEST_CASE("D-d: a board that comes towards the camera keeps its history") {
         std::vector<double> light;
         runTemporal(
             *f.device, *f.renderer, target, kApproach, at,
-            [](std::uint32_t i) {
+            [&](std::uint32_t i) {
                 return i + 1 == kApproach ? renderer::Readback::Radiance : renderer::Readback::None;
             },
             [&](std::uint32_t, const renderer::FrameReadback& r) { light = radianceLuminance(r); });
