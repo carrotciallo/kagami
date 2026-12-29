@@ -477,7 +477,7 @@
         {
           "name": "emission",
           "type": "uint32",
-          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w holds the marks of common/signals.slang: a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter; a glossy reflection shows a mirror."
+          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w holds the marks of common/signals.slang: a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter; a glossy reflection shows a mirror. Above them it holds the share of directional lights in `direct`."
         },
         {
           "name": "direct",
@@ -1297,6 +1297,11 @@
           "name": "reactive",
           "type": "uint32",
           "doc": "ResolveParams::reactive: how fast moving waves turn the reflection of a pixel (read)."
+        },
+        {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "SignalSlots::emission, for directionalShare (read)."
         }
       ]
     },

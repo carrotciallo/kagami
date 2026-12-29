@@ -59,6 +59,8 @@ static const uint kDirectMarks = 3;
 static const uint kBrightenedMarks = 2;
 static const uint kBrightenedTaps = 24;
 static const float kBrightenedRadius = 10.0; // Pixels.
+// How much the noise of lamps counts against the raw signal at the edge of a shadow of a directional light.
+static const float kLampNoise = 16.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -397,9 +399,11 @@ float3 spreadOutliers(DenoiseTemporalParams p, int2 pixel, uint neighbors)
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
 // occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
 // direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
-// while TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise,
-// unless another light has a wide penumbra there.
-float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
+// while TAAU puts the raw samples where the jitter had them. Beside the edge the light of directional lights has
+// no noise, unless another one has a wide penumbra there. That of lamps has: under the moon it was all grain, of
+// which TAAU kept the dark, along every moulding of a front that street lamps light. So the raw signal counts by
+// how the directional light compares with that noise, over the pixels and in the history (`variance`).
+float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance, float variance)
 {
     const uint kLights = 0x155; // The lower bit of each code.
     int2 last = int2(p.frame.extent) - 1;
@@ -421,6 +425,8 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
     uint wide = 0;
     uint medium = 0;
     uint narrow = 0;
+    float directional = 0.0;
+    float3 lamps = float3(0.0); // Sum of the light, of its square, and count.
     for (uint i = 0; i < 25; ++i)
     {
         int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
@@ -432,10 +438,20 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
             wide |= low & ~high;
             medium |= high & ~low;
             narrow |= high & low;
+            float light = luminance(gStorageTextures[p.input.direct][uint2(q)].rgb);
+            float share = directionalShare(p.emission, uint2(q));
+            directional = max(directional, light * share);
+            light *= 1.0 - share;
+            lamps += float3(light, light * light, 1.0);
         }
     }
     lit &= kLights;
-    return (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
+    float edge = (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
+    // An edge that comes and goes under the jitter varies by a quarter of its square.
+    float square = directional * directional;
+    float mean = lamps.x / lamps.z;
+    float noise = max(lamps.y / lamps.z - mean * mean, variance - 0.25 * square);
+    return edge * square / max(square + kLampNoise * max(noise, 0.0), 1e-12);
 }
 
 // Per 8x8 pixels: by how much this frame's diffuse samples differ from the histories that they join (x),
@@ -627,7 +643,8 @@ float4 temporalPixel(uint3 id)
     // Only with jitter: the upscaler then averages the raw samples.
     if (any(frame.jitter != 0.0) && !directInput.restart)
     {
-        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0), shadowEdge(p, int2(id.xy), current.instance));
+        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0), 
+                          shadowEdge(p, int2(id.xy), current.instance, t.moments.y * t.moments.y));
     }
     gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
     gStorageTextures[p.directOut][id.xy] = float4(t.fast, t.moments);

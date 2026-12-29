@@ -80,6 +80,20 @@ bool signalMarked(uint emission, uint2 pixel, uint mark)
     return (uint(gStorageTextures[emission][pixel].a) & mark) != 0;
 }
 
+// How much of SignalSlots::direct comes from directional lights, 0 to 1 in 32 steps, above the marks.
+static const uint kShareShift = 6;
+static const float kShareSteps = 31.0;
+
+void setDirectionalShare(uint emission, uint2 pixel, float share)
+{
+    markSignal(emission, pixel, uint(round(saturate(share) * kShareSteps)) << kShareShift);
+}
+
+float directionalShare(uint emission, uint2 pixel)
+{
+    return float(uint(gStorageTextures[emission][pixel].a) >> kShareShift) / kShareSteps;
+}
+
 // The ages that dn_dynamic keeps in an R8Unorm texture: how many more frames the direct (x) and the indirect
 // light (y) of a pixel count as dynamic, 0 to kDynamicFrames, four bits each. The texel is 0 when both are.
 static const uint kDynamicFrames = 8; // After the last mark.

@@ -303,12 +303,13 @@ void Renderer::Impl::declareFilters(bool reset) {
                     .imageMotion = storageSlot(c, ids.imageMotion),
                     .diffuseAlbedo = storageSlot(c, ids.signals[2]),
                     .specularAlbedo = storageSlot(c, ids.signals[3]),
-                    .reactive = storageSlot(c, ids.reactive)});
+                    .reactive = storageSlot(c, ids.reactive),
+                    .emission = storageSlot(c, ids.signals[4])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
-        read(pass, std::array{ids.visibility, ids.signals[2], ids.signals[3], ids.imageMotion,
-                              ids.reactive, next[kDnDynamic]});
+        read(pass, std::array{ids.visibility, ids.signals[2], ids.signals[3], ids.signals[4],
+                              ids.imageMotion, ids.reactive, next[kDnDynamic]});
         ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
         read(pass, inputOf(ids));
         read(pass, std::span(previous).first(kDnDynamic));
