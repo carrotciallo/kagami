@@ -283,7 +283,7 @@ The work view comes with ED0c and ED1, the full view with ED2, because its tray 
   saving, recovery from a cut-off journal, agent and user edits in turns, import of broken files.
 - **GUI**: recorded input drives the editor offscreen, and the test compares the resulting scene file. Pictures of
   each panel at content scale 1 and 2, in English and Chinese, go through the image and VLM gates of the roadmap.
-- **GPU**: the touched cases with synchronization validation and GPU-assisted validation, zero messages. The
+- **GPU**: the touched cases under the validation passes of their risk tier (AGENTS.md §4.3), zero messages. The
   frame of a full-window scene without the editor must not get slower.
 - **GPU load** (§3.8): a held image equals the last rendered one, also after the GUI over it changed. Each kind of change wakes the
   viewport, tested one by one, as a missed one leaves a stale image. The pass list shows what the solid view leaves out, and gate

@@ -23,14 +23,15 @@ ctest --test-dir build/dev -R '^(repo\.|schema\.)' --output-on-failure
 # Formatting check (CI pins clang-format 23.1.4)
 git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 
-# Targeted GPU test under both validation passes (required for rhi/render_graph/renderer/render_2d/.slang edits)
+# Targeted GPU test, once on the final diff (tiers: AGENTS.md §4.3)
 VK_LOADER_LAYERS_DISABLE=~implicit~ \
 VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1 \
 MESA_SHADER_CACHE_DIR=build/dev/mesa-shader-cache \
 KAGAMI_TEST_VALIDATION=sync \
   build/dev/tests/<gpu_test_binary> -tc="*<pattern>*"
 
-# Repeat with KAGAMI_TEST_VALIDATION=gpuav (expect 0 validation messages in both passes)
+# High-risk tier only (rhi, render_graph, GPU synchronization): repeat with KAGAMI_TEST_VALIDATION=gpuav
+# Every pass that runs must report 0 validation messages
 
 # Sanitizer runs (CPU/sim changes -> asan; jobs/audio/streaming/multi-queue -> tsan)
 cmake --build build/asan --target <test_target> -j8 && ctest --test-dir build/asan -R "<regex>" --output-on-failure
