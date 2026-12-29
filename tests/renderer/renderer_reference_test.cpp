@@ -100,14 +100,16 @@ struct FurnaceCase {
 /// A downward-facing emissive panel (radiance `radiance` nits, white) of `size` centered at
 /// `center`, placed out of the camera's view of the checked blocks.
 struct EmissivePanel {
-    std::array<float, 2> size;
-    std::array<double, 3> center;
-    float radiance;
+    std::array<float, 2> size{};
+    std::array<double, 3> center{};
+    float radiance = 0.0F;
+    bool halfCutOut = false; ///< The alpha test takes the -x half away.
 
     [[nodiscard]] std::array<std::array<double, 3>, 4> corners() const {
-        const double hx = size[0] * 0.5;
+        const double hx = size[0] * (halfCutOut ? 0.25 : 0.5);
         const double hy = size[1] * 0.5;
-        const auto [x, y, z] = center;
+        const auto [cx, y, z] = center;
+        const double x = halfCutOut ? cx + hx : cx;
         return {
             {{x - hx, y - hy, z}, {x + hx, y - hy, z}, {x + hx, y + hy, z}, {x - hx, y + hy, z}}};
     }
@@ -137,11 +139,16 @@ void checkLitPlane(std::span<const renderer::LightDesc> lights,
     std::vector instances{renderer::InstanceDesc{
         .mesh = plane, .material = gray, .current = place, .previous = place}};
     for (const EmissivePanel& panel : panels) {
-        const renderer::MaterialId emissive =
-            f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
-                           .emissive = {panel.radiance, panel.radiance, panel.radiance},
-                           .metallic = 0.0F,
-                           .specular = 0.0F});
+        renderer::MaterialDesc desc{.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                    .emissive = {panel.radiance, panel.radiance, panel.radiance},
+                                    .metallic = 0.0F,
+                                    .specular = 0.0F};
+        if (panel.halfCutOut) {
+            desc.baseColor =
+                uploadAlpha(f, 16, {255, 255, 255}, [](double u, double) { return u >= 0.5; });
+            desc.alphaMode = renderer::AlphaMode::Mask;
+        }
+        const renderer::MaterialId emissive = f.addMaterial(desc);
         const renderer::Placement at = placeAt({panel.center[0], panel.center[1], panel.center[2]},
                                                {panel.size[0], panel.size[1], 1.0F},
                                                quatFromAxisAngle({1.0F, 0.0F, 0.0F}, kPi));
@@ -345,6 +352,14 @@ TEST_CASE("M1 emissive triangles: NEE with MIS on a Lambertian plane") {
         const std::array panels{
             EmissivePanel{.size = {0.01F, 0.01F}, .center = {0.5, -0.8, 1.0}, .radiance = 1.0e5F}};
         check({}, panels, 256);
+    }
+    SUBCASE("cut-out panel") {
+        // Small enough that rays rarely find it: its light is there only if NEE samples it.
+        const std::array panels{EmissivePanel{.size = {0.1F, 0.05F},
+                                              .center = {-0.3, 1.0, 1.0},
+                                              .radiance = 2.0e3F,
+                                              .halfCutOut = true}};
+        check({}, panels, 512);
     }
     SUBCASE("panel and rect light") {
         const std::array panels{

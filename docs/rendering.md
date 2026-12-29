@@ -371,6 +371,9 @@ therefore add no emission and no sky on their first hit or miss. See §4.3 for m
    a small lamp is most of the light of what stands beside it, however little of the power of all lamps it
    has. One that opened between brighter ones was drawn once in a thousand samples there, and showed as
    dots.
+   Cut-out emitters (§8.2) are in the table too (2026-12-30); a sample that lands in one of their holes
+   carries no light. Before, only rays that hit them by chance found them: the lanterns of a bar lit nothing.
+   Blended and transmissive emitters are still left to such rays.
 
 This avoids mixing lumens and lux in one table. The mesh tables are shared by all instances of a
 mesh and are rebuilt only when the set of emissive meshes changes; the CPU rebuilds the outer table
@@ -1847,6 +1850,10 @@ from cancelling two rounded values.
        random. Edges are now 2.1–2.7 px wide, and the RMS error around them fell from 8.7 to 5.5 %
        (still) and from 11.4 to 9.0 % (moving). Without jitter nothing averages the samples, and the
        history stays.
+       The raw signal also holds the grain of the lamps there. Along the mouldings of a front in moonlight
+       that street lamps light, TAAU kept only the dark of it: 0.47 nits against 1.29. So the raw signal now
+       counts by `d² / (d² + 16 σ²)` (2026-12-30), with `d` the light of the directional lights, whose share
+       `di_reuse` stores above the marks (`setDirectionalShare`), and σ² the variance of the rest: 1.15 nits.
      - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
        reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
        the energy at frame 2, now 98 %.

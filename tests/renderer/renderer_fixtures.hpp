@@ -261,4 +261,30 @@ inline std::uint32_t countFireflies(const renderer::FrameReadback& r, platform::
     return fireflies;
 }
 
+/// An sRGB RGBA8 image of `size` x `size` texels whose alpha is `coverage(u, v)` at each texel
+/// center, with a constant `color`.
+[[nodiscard]] inline renderer::ImageId uploadAlpha(const RendererFixture& f, std::uint32_t size,
+                                                   std::array<std::uint8_t, 3> color,
+                                                   const auto& coverage) {
+    std::vector<std::byte> rgba;
+    rgba.reserve(std::size_t{size} * size * 4);
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            const double u = (x + 0.5) / size;
+            const double v = (y + 0.5) / size;
+            const auto alpha = static_cast<std::uint8_t>(coverage(u, v) ? 255 : 0);
+            for (const std::uint8_t c : {color[0], color[1], color[2], alpha}) {
+                rgba.push_back(std::byte{c});
+            }
+        }
+    }
+    const std::vector<std::vector<std::byte>> mips{rgba};
+    return value(f.renderer->addImage({.width = size,
+                                       .height = size,
+                                       .format = rhi::Format::Rgba8Srgb,
+                                       .mips = mips,
+                                       .name = "alpha"}),
+                 "addImage");
+}
+
 } // namespace kagami::test

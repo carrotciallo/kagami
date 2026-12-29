@@ -643,7 +643,7 @@ float4 temporalPixel(uint3 id)
     // Only with jitter: the upscaler then averages the raw samples.
     if (any(frame.jitter != 0.0) && !directInput.restart)
     {
-        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0), 
+        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0),
                           shadowEdge(p, int2(id.xy), current.instance, t.moments.y * t.moments.y));
     }
     gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
