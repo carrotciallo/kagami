@@ -43,6 +43,10 @@ public:
     /// The tiles of the mesh as it is now.
     [[nodiscard]] NavTiles tiles(const Registry& registry, const EntityPhysics& physics);
 
+    /// navigation::Navmesh::edges() of the mesh as it is now.
+    [[nodiscard]] std::vector<std::array<Vec3d, 2>> edges(const Registry& registry,
+                                                          const EntityPhysics& physics);
+
     /// One tick of every NavAgent, before the characters move.
     void stepAgents(Registry& registry, const EntityPhysics& physics, float seconds);
 

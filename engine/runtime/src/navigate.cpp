@@ -385,6 +385,12 @@ NavTiles Navigator::tiles(const Registry& registry, const EntityPhysics& physics
     return out;
 }
 
+std::vector<std::array<Vec3d, 2>> Navigator::edges(const Registry& registry,
+                                                   const EntityPhysics& physics) {
+    const navigation::Navmesh* mesh = update(registry, physics);
+    return mesh != nullptr ? mesh->edges() : std::vector<std::array<Vec3d, 2>>{};
+}
+
 void NavigatorDeleter::operator()(Navigator* navigator) const noexcept {
     delete navigator; // NOLINT(cppcoreguidelines-owning-memory): of World::navigator_.
 }

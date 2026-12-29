@@ -108,7 +108,8 @@ struct FrameIds {
     struct {
         rg::TextureId sum;
         float intensity = 0.0F;
-    } bloom; ///< For drt to add; intensity 0 without.
+    } bloom;                 ///< For drt to add; intensity 0 without.
+    rg::TextureId reference; ///< Held reference radiance for split view (output.cpp).
     rg::TextureId hudless;
     rg::TextureId ui; ///< UIColorAndAlpha; invalid without an overlay.
     rg::TextureId target;
@@ -148,6 +149,7 @@ struct ReadbackRequest {
     platform::Extent displayExtent;
     rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
     Readback flags = Readback::None;
+    bool hasProbe = false;
     ReadbackLayout layout;
     Vec3d origin;
     rhi::SyncPoint done;

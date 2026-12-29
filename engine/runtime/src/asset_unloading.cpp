@@ -24,6 +24,9 @@ std::vector<Guid> assetsOf(const Registry& registry, Entity entity) {
     if (const auto* model = registry.get<Model>(entity)) {
         add(model->asset);
     }
+    if (const auto* overrideMat = registry.get<MaterialOverride>(entity)) {
+        add(overrideMat->material);
+    }
     if (const auto* light = registry.get<Light>(entity)) {
         add(light->ies);
         add(light->gobo);
@@ -112,6 +115,14 @@ void AssetLibrary::unload(renderer::Renderer& renderer, const std::set<Guid>& ke
                renderer.removeImage(loaded.second.table).has_value();
     });
     std::erase_if(textures_, [&](const auto& loaded) { return !keep.contains(loaded.first); });
+    std::erase_if(materials_, [&](const auto& loaded) {
+        if (keep.contains(loaded.first)) {
+            return false;
+        }
+        const Result<void> removed = renderer.removeMaterial(loaded.second.id);
+        KAGAMI_ASSERT(removed.has_value(), "the library has its own materials");
+        return true;
+    });
     releaseUnused(renderer);
 }
 

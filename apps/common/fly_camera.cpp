@@ -125,6 +125,20 @@ bool FlyCamera::update(const runtime::Camera& scene, std::uint64_t nowNs) {
 
     const Vec3 forward = rotate(view_.rotation, Vec3{0.0F, 0.0F, -1.0F});
     const Vec3 right = rotate(view_.rotation, Vec3{1.0F, 0.0F, 0.0F});
+    if (const auto framed = std::exchange(framed_, std::nullopt)) {
+        constexpr double kRoom = 1.3; // Around the sphere.
+        const auto& [center, radius] = *framed;
+        const double size = std::max(radius, 0.1) * kRoom;
+        const double away =
+            size / std::sin(static_cast<double>(std::min(view_.verticalFov, 2.0F)) * 0.5);
+        view_.position = {center.x - (forward.x * away), center.y - (forward.y * away),
+                          center.z - (forward.z * away)};
+        if (view_.orthographicHeight > 0.0F) {
+            view_.orthographicHeight = static_cast<float>(size * 2.0);
+        }
+        previous_.reset(); // A cut.
+        changed = true;
+    }
     const auto axis = [this](Held positive, Held negative) {
         return (held(positive) ? 1.0 : 0.0) - (held(negative) ? 1.0 : 0.0);
     };

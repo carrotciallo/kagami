@@ -67,6 +67,12 @@ inline constexpr std::uint32_t kDiReuseBlockers = 4U;
 /// DrtParams::view
 inline constexpr std::uint32_t kViewLit = 0U;
 inline constexpr std::uint32_t kViewInstanceIds = 1U;
+/// Solid headlight shading without ray tracing (RFC 0006 §3.8).
+inline constexpr std::uint32_t kViewSolid = 2U;
+/// Solid headlight shading tinted by hashed entity id.
+inline constexpr std::uint32_t kViewSolidEntity = 3U;
+/// Exposure-relative luminance false-color bands (ED5).
+inline constexpr std::uint32_t kViewFalseColor = 4U;
 /// EncodeParams::encoding
 inline constexpr std::uint32_t kEncodingSrgb = 0U;
 inline constexpr std::uint32_t kEncodingPq = 1U;
@@ -913,6 +919,32 @@ static_assert(offsetof(MotionBlurParams, shutter) == 32);
 static_assert(offsetof(MotionBlurParams, padding) == 36);
 static_assert(sizeof(MotionBlurParams) <= kPushConstantSize);
 
+/// Solid viewport shading without ray tracing (RFC 0006 §3.8; shaders/solid.slang).
+struct SolidParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t visibility; ///< Internal Rg32Uint VisBuffer (storage slot).
+    std::uint32_t position; ///< Internal G-buffer position (storage slot).
+    std::uint32_t normal; ///< Internal G-buffer shading normal (storage slot).
+    std::uint32_t albedo; ///< Internal G-buffer base color in linear Rec.2020 (storage slot).
+    std::uint32_t emission; ///< Internal resolved emission in linear Rec.2020 (storage slot).
+    std::uint32_t radiance; ///< Internal Rgba32Float output radiance (storage slot).
+    std::uint32_t entityColor; ///< Nonzero: tint surfaces by hashed entity id (kViewSolidEntity).
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<SolidParams>);
+static_assert(sizeof(SolidParams) == 40 && alignof(SolidParams) == 8);
+static_assert(offsetof(SolidParams, frame) == 0);
+static_assert(offsetof(SolidParams, visibility) == 8);
+static_assert(offsetof(SolidParams, position) == 12);
+static_assert(offsetof(SolidParams, normal) == 16);
+static_assert(offsetof(SolidParams, albedo) == 20);
+static_assert(offsetof(SolidParams, emission) == 24);
+static_assert(offsetof(SolidParams, radiance) == 28);
+static_assert(offsetof(SolidParams, entityColor) == 32);
+static_assert(offsetof(SolidParams, padding) == 36);
+static_assert(sizeof(SolidParams) <= kPushConstantSize);
+
 struct DrtParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress aces; ///< AcesParams
@@ -926,10 +958,14 @@ struct DrtParams {
     std::uint32_t bloom; ///< The bloom sum at half the native resolution (storage slot), read when bloomIntensity > 0.
     UInt2 bloomExtent; ///< Its extent.
     float bloomIntensity; ///< 0: no bloom, or bloom_composite added it.
+    float referenceSplitX; ///< Normalized horizontal split in [0, 1] where pixels at or right of it read `referenceSlot`; < 0 disables split view.
+    std::uint32_t referenceSlot; ///< Native Rgba32Float held reference radiance (storage slot), read when referenceSplitX >= 0.
+    float paperWhiteNits; ///< Display paper white in cd/m^2 (100 for SDR, FrameTarget::paperWhiteNits for HDR) for solid and false-color views.
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<DrtParams>);
-static_assert(sizeof(DrtParams) == 64 && alignof(DrtParams) == 8);
+static_assert(sizeof(DrtParams) == 80 && alignof(DrtParams) == 8);
 static_assert(offsetof(DrtParams, frame) == 0);
 static_assert(offsetof(DrtParams, aces) == 8);
 static_assert(offsetof(DrtParams, radiance) == 16);
@@ -942,6 +978,10 @@ static_assert(offsetof(DrtParams, tanHalfFov) == 40);
 static_assert(offsetof(DrtParams, bloom) == 48);
 static_assert(offsetof(DrtParams, bloomExtent) == 52);
 static_assert(offsetof(DrtParams, bloomIntensity) == 60);
+static_assert(offsetof(DrtParams, referenceSplitX) == 64);
+static_assert(offsetof(DrtParams, referenceSlot) == 68);
+static_assert(offsetof(DrtParams, paperWhiteNits) == 72);
+static_assert(offsetof(DrtParams, padding) == 76);
 static_assert(sizeof(DrtParams) <= kPushConstantSize);
 
 /// Temporal anti-aliasing and upscaling, internal to native (docs/rendering.md §7.2; shaders/taau.slang).
@@ -958,7 +998,7 @@ struct TaauParams {
     std::uint32_t output; ///< Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot).
     std::uint32_t historyValid; ///< 0 restarts every pixel (resetHistory or a new history).
     float maxHistory; ///< History length cap: max(16, phaseCount).
-    std::uint32_t padding;
+    std::uint32_t solid; ///< Nonzero in solid view: skip denoiser dynamic/surfaceHistory reads and use neutral exposure 1.0.
 };
 
 static_assert(kIsGpuPod<TaauParams>);
@@ -975,7 +1015,7 @@ static_assert(offsetof(TaauParams, historyOut) == 36);
 static_assert(offsetof(TaauParams, output) == 40);
 static_assert(offsetof(TaauParams, historyValid) == 44);
 static_assert(offsetof(TaauParams, maxHistory) == 48);
-static_assert(offsetof(TaauParams, padding) == 52);
+static_assert(offsetof(TaauParams, solid) == 52);
 static_assert(sizeof(TaauParams) <= kPushConstantSize);
 
 /// FSR 3.1 upscaler passes (docs/rendering.md §7.4; shaders/fsr3_upscale.slang). A pass sets only the slots it uses.
@@ -1288,14 +1328,45 @@ struct PickParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress result; ///< PickResult
     UInt2 pixel; ///< Native (output) pixel.
+    std::uint32_t visibility; ///< Internal Rg32Uint VisBuffer (storage slot), read when useVisBuffer is nonzero.
+    std::uint32_t useVisBuffer; ///< Nonzero: pick from the Visibility Buffer without tracing a ray (solid view).
 };
 
 static_assert(kIsGpuPod<PickParams>);
-static_assert(sizeof(PickParams) == 24 && alignof(PickParams) == 8);
+static_assert(sizeof(PickParams) == 32 && alignof(PickParams) == 8);
 static_assert(offsetof(PickParams, frame) == 0);
 static_assert(offsetof(PickParams, result) == 8);
 static_assert(offsetof(PickParams, pixel) == 16);
+static_assert(offsetof(PickParams, visibility) == 24);
+static_assert(offsetof(PickParams, useVisBuffer) == 28);
 static_assert(sizeof(PickParams) <= kPushConstantSize);
+
+/// Output of the 1-pixel linear Rec.2020 radiance and nit probe (ED5).
+struct ProbeResult {
+    Float3 radiance; ///< Linear Rec.2020 radiance at the probed pixel, cd/m^2.
+    float luminance; ///< CIE Y luminance of `radiance`, cd/m^2 (nits).
+};
+
+static_assert(kIsGpuPod<ProbeResult>);
+static_assert(sizeof(ProbeResult) == 16 && alignof(ProbeResult) == 4);
+static_assert(offsetof(ProbeResult, radiance) == 0);
+static_assert(offsetof(ProbeResult, luminance) == 12);
+
+/// 1-pixel linear Rec.2020 radiance and nit probe (shaders/pick.slang probeMain).
+struct ProbeParams {
+    DeviceAddress result; ///< ProbeResult
+    std::uint32_t radiance; ///< Native Rgba32Float scene radiance (storage slot).
+    UInt2 pixel; ///< Native (output) pixel.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<ProbeParams>);
+static_assert(sizeof(ProbeParams) == 24 && alignof(ProbeParams) == 8);
+static_assert(offsetof(ProbeParams, result) == 0);
+static_assert(offsetof(ProbeParams, radiance) == 8);
+static_assert(offsetof(ProbeParams, pixel) == 12);
+static_assert(offsetof(ProbeParams, padding) == 20);
+static_assert(sizeof(ProbeParams) <= kPushConstantSize);
 
 struct ExposureParams {
     DeviceAddress frame; ///< FrameConstants
@@ -1824,7 +1895,20 @@ inline constexpr std::array<reflect::FieldInfo, 9> kMotionBlurParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kMotionBlurParamsInfo{.name = "MotionBlurParams", .size = 40, .alignment = 8, .fields = kMotionBlurParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 12> kDrtParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kSolidParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "albedo", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "entityColor", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSolidParamsInfo{.name = "SolidParams", .size = 40, .alignment = 8, .fields = kSolidParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 16> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "aces", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
@@ -1837,8 +1921,12 @@ inline constexpr std::array<reflect::FieldInfo, 12> kDrtParamsFields{{
     {.name = "bloom", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
     {.name = "bloomExtent", .kind = reflect::FieldKind::UInt2, .offset = 52, .size = 8, .count = 0},
     {.name = "bloomIntensity", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "referenceSplitX", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
+    {.name = "referenceSlot", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "paperWhiteNits", .kind = reflect::FieldKind::Float, .offset = 72, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 64, .alignment = 8, .fields = kDrtParamsFields};
+inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 80, .alignment = 8, .fields = kDrtParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 13> kTaauParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1853,7 +1941,7 @@ inline constexpr std::array<reflect::FieldInfo, 13> kTaauParamsFields{{
     {.name = "output", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
     {.name = "historyValid", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "maxHistory", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
+    {.name = "solid", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 56, .alignment = 8, .fields = kTaauParamsFields};
 
@@ -2011,12 +2099,28 @@ inline constexpr std::array<reflect::FieldInfo, 19> kTranslucentDenoiseParamsFie
 }};
 inline constexpr reflect::TypeInfo kTranslucentDenoiseParamsInfo{.name = "TranslucentDenoiseParams", .size = 88, .alignment = 8, .fields = kTranslucentDenoiseParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 5> kPickParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "result", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "pixel", .kind = reflect::FieldKind::UInt2, .offset = 16, .size = 8, .count = 0},
+    {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "useVisBuffer", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
+inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 32, .alignment = 8, .fields = kPickParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kProbeResultFields{{
+    {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "luminance", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kProbeResultInfo{.name = "ProbeResult", .size = 16, .alignment = 4, .fields = kProbeResultFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kProbeParamsFields{{
+    {.name = "result", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "pixel", .kind = reflect::FieldKind::UInt2, .offset = 12, .size = 8, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kProbeParamsInfo{.name = "ProbeParams", .size = 24, .alignment = 8, .fields = kProbeParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -2061,7 +2165,7 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
 inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 58> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 61> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kSkinParamsInfo,
@@ -2101,6 +2205,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 58> kPassesTypes{{
     &kGlareParamsInfo,
     &kDofParamsInfo,
     &kMotionBlurParamsInfo,
+    &kSolidParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
     &kFsr3ParamsInfo,
@@ -2115,6 +2220,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 58> kPassesTypes{{
     &kTranslucentResolveParamsInfo,
     &kTranslucentDenoiseParamsInfo,
     &kPickParamsInfo,
+    &kProbeResultInfo,
+    &kProbeParamsInfo,
     &kExposureParamsInfo,
     &kAcousticSourceInfo,
     &kAcousticSampleInfo,

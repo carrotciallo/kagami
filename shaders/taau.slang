@@ -145,6 +145,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     }
     float2 internalSize = float2(frame.extent);
     float2 nativeSize = float2(frame.nativeExtent);
+    float exposure = gParams.solid != 0 ? 1.0 : frame.exposure;
+    float exposureRatio = gParams.solid != 0 ? 1.0 : frame.exposureRatio;
     // The output pixel's centre in internal pixels; internal sample p sits at p + 0.5 + jitter.
     float2 q = (float2(id.xy) + 0.5) * internalSize / nativeSize;
     int2 nearest = int2(floor(q - frame.jitter));
@@ -176,7 +178,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         {
             int2 p = clamp(nearest + int2(dx, dy), int2(0), last);
             float4 radiance = gStorageTextures[gParams.radiance][p];
-            float3 c = radiance.rgb * frame.exposure;
+            float3 c = radiance.rgb * exposure;
             float weight = w[dx + 1].x * w[dy + 1].y;
             sum += c * weight;
             weights += weight;
@@ -217,10 +219,11 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     int2 middle = clamp(nearest, int2(0), last);
     float historyLength = 0.0;
     float3 history = float3(0.0);
-    if (gParams.historyValid != 0 && all(previous >= 0.0) && all(previous < nativeSize) && !uncovered(middle, last))
+    if (gParams.historyValid != 0 && all(previous >= 0.0) && all(previous < nativeSize) &&
+        (gParams.solid != 0 || !uncovered(middle, last)))
     {
         historyLength = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
-        history = catmullRom(previous, nativeSize) * frame.exposureRatio;
+        history = catmullRom(previous, nativeSize) * exposureRatio;
     }
     float moved = 0.0;
     if (historyLength > 0.0)
@@ -237,9 +240,10 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         // Only where something that moves changed the direct light. Elsewhere it is the jitter: some of its
         // phases miss a line thinner than an internal pixel, the clip drops it from the history, and the
         // next phase that hits it would flash.
-        if (unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0 && onePlane(frame, depths, middle))
+        if (gParams.solid == 0 && unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0 &&
+            onePlane(frame, depths, middle))
         {
-            moved = movedLighting(centre, internalSize, frame.exposureRatio, mean.x, deviation.x);
+            moved = movedLighting(centre, internalSize, exposureRatio, mean.x, deviation.x);
         }
         current = lerp(current, singleSum / singleWeights, moved);
     }
@@ -256,5 +260,5 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         historyLength = 0.0;
     }
     gStorageTextures[gParams.historyOut][id.xy] = float4(min(result, float3(6e4)), historyLength);
-    gStorageTextures[gParams.output][id.xy] = float4(result / frame.exposure, 1.0);
+    gStorageTextures[gParams.output][id.xy] = float4(result / exposure, 1.0);
 }

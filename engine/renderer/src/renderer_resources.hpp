@@ -583,6 +583,7 @@ struct ReadbackLayout {
     std::uint64_t visibility = 0;
     std::uint64_t depth = 0;
     std::uint64_t pick = 0;
+    std::uint64_t probe = 0;
     std::uint64_t accumulated = 0;
     std::uint64_t size = 0;
 };

@@ -20,7 +20,6 @@
 #include <string>
 #include <system_error>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace kagami::runtime {
@@ -36,62 +35,8 @@ modifiedTime(const std::filesystem::path& path) {
     return time;
 }
 
-[[nodiscard]] renderer::AlphaMode alphaModeOf(cooked::AlphaMode mode) {
-    switch (mode) {
-    case cooked::AlphaMode::Opaque:
-        return renderer::AlphaMode::Opaque;
-    case cooked::AlphaMode::Mask:
-        return renderer::AlphaMode::Mask;
-    case cooked::AlphaMode::Blend:
-        return renderer::AlphaMode::Blend;
-    }
-    return renderer::AlphaMode::Opaque;
-}
-
 [[nodiscard]] std::optional<std::uint32_t> skinOf(std::uint32_t skin) {
     return skin == cooked::kNoSkin ? std::nullopt : std::optional(skin);
-}
-
-[[nodiscard]] std::array<float, 3> rgb(const Vec3& color) {
-    return {color.x, color.y, color.z};
-}
-
-/// Without the textures, as toonDesc().
-[[nodiscard]] renderer::ToonModel toonModel(const cooked::ToonMaterial& toon) {
-    switch (toon.model) {
-    case cooked::ToonModel::Generic:
-        return renderer::ToonGeneric{};
-    case cooked::ToonModel::Face:
-        return renderer::ToonFace{};
-    case cooked::ToonModel::Hair:
-        return renderer::ToonHair{.primary = {.color = rgb(toon.primaryColor),
-                                              .shift = toon.primaryShift,
-                                              .exponent = toon.primaryExponent},
-                                  .secondary = {.color = rgb(toon.secondaryColor),
-                                                .shift = toon.secondaryShift,
-                                                .exponent = toon.secondaryExponent},
-                                  .shiftImageScale = toon.highlightShiftTextureScale};
-    }
-    return renderer::ToonGeneric{};
-}
-
-/// giEqualization waits for the ambient probe (RFC 0003 §3.5).
-[[nodiscard]] renderer::ToonDesc toonDesc(const cooked::ToonMaterial& toon) {
-    return {.model = toonModel(toon),
-            .shadeColor = rgb(toon.shadeColor),
-            .shadingShift = toon.shadingShift,
-            .shadingToony = toon.shadingToony,
-            .shadingShiftTextureScale = toon.shadingShiftTextureScale,
-            .rimColor = rgb(toon.rimColor),
-            .rimLightingMix = toon.rimLightingMix,
-            .rimFresnelPower = toon.rimFresnelPower,
-            .rimLift = toon.rimLift,
-            .shadowStrength = toon.shadowStrength,
-            .specularStrength = toon.specularStrength,
-            .specularToony = toon.specularToony,
-            .outline = {.width = toon.outlineWidth, .color = rgb(toon.outlineColor)},
-            .depthRim = {.width = toon.depthRimWidth, .color = rgb(toon.depthRimColor)},
-            .throughHair = toon.throughHair};
 }
 
 } // namespace
@@ -221,101 +166,14 @@ Result<void> AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
                                            std::span<const cooked::ToonMaterial> toon,
                                            std::vector<renderer::MaterialId>& uploaded) {
     uploaded.reserve(materials.size());
-    const auto bindTextures =
-        [&](std::span<const std::pair<Guid, renderer::ImageId*>> slots) -> Result<void> {
-        for (const auto& [guid, slot] : slots) {
-            if (guid.isNull()) {
-                continue;
-            }
-            auto id = uploadImage(renderer, guid, true);
-            if (!id) {
-                return std::unexpected(id.error());
-            }
-            *slot = *id;
-        }
-        return {};
-    };
     for (const cooked::Material& material : materials) {
-        renderer::MaterialDesc desc{
-            .baseColorFactor = {material.baseColorFactor.x, material.baseColorFactor.y,
-                                material.baseColorFactor.z, material.baseColorFactor.w},
-            .emissive = {material.emissive.x, material.emissive.y, material.emissive.z},
-            .metallic = material.metallic,
-            .roughness = material.roughness,
-            .normalScale = material.normalScale,
-            .specular = material.specular,
-            .alphaMode = alphaModeOf(material.alphaMode),
-            .alphaCutoff = material.alphaCutoff,
-            .doubleSided = material.doubleSided != 0,
-            .specularColor = {material.specularColor.x, material.specularColor.y,
-                              material.specularColor.z},
-            .ior = material.ior,
-            .transmission = material.transmission,
-            .thickness = material.thickness,
-            .attenuationDistance = material.attenuationDistance,
-            .attenuationColor = {material.attenuationColor.x, material.attenuationColor.y,
-                                 material.attenuationColor.z},
-            .dispersion = material.dispersion,
-            .clearcoat = material.clearcoat,
-            .clearcoatRoughness = material.clearcoatRoughness,
-            .clearcoatNormalScale = material.clearcoatNormalScale,
-            .sheenColor = {material.sheenColor.x, material.sheenColor.y, material.sheenColor.z},
-            .sheenRoughness = material.sheenRoughness,
-            .anisotropyStrength = material.anisotropyStrength,
-            .anisotropyRotation = material.anisotropyRotation,
-            .iridescence = material.iridescence,
-            .iridescenceIor = material.iridescenceIor,
-            .iridescenceThicknessMin = material.iridescenceThicknessMin,
-            .iridescenceThicknessMax = material.iridescenceThicknessMax,
-            .diffuseTransmission = material.diffuseTransmission,
-            .diffuseTransmissionColor = {material.diffuseTransmissionColor.x,
-                                         material.diffuseTransmissionColor.y,
-                                         material.diffuseTransmissionColor.z},
-            .subsurfaceRadius = {material.subsurfaceRadius.x, material.subsurfaceRadius.y,
-                                 material.subsurfaceRadius.z},
-            .waveSlope = material.waveSlope,
-            .waveLength = material.waveLength,
-            .acoustic = static_cast<gpu::Acoustic>(material.acoustic)};
-        const std::array textureSlots{
-            std::pair{material.baseColor, &desc.baseColor},
-            std::pair{material.normal, &desc.normal},
-            std::pair{material.metalRough, &desc.metalRough},
-            std::pair{material.emissiveTexture, &desc.emissiveImage},
-            std::pair{material.transmissionTexture, &desc.transmissionImage},
-            std::pair{material.thicknessTexture, &desc.thicknessImage},
-            std::pair{material.clearcoatTexture, &desc.clearcoatImage},
-            std::pair{material.clearcoatRoughnessTexture, &desc.clearcoatRoughnessImage},
-            std::pair{material.clearcoatNormalTexture, &desc.clearcoatNormalImage},
-            std::pair{material.sheenColorTexture, &desc.sheenColorImage},
-            std::pair{material.sheenRoughnessTexture, &desc.sheenRoughnessImage},
-            std::pair{material.anisotropyTexture, &desc.anisotropyImage},
-            std::pair{material.iridescenceTexture, &desc.iridescenceImage},
-            std::pair{material.iridescenceThicknessTexture, &desc.iridescenceThicknessImage},
-            std::pair{material.diffuseTransmissionTexture, &desc.diffuseTransmissionImage},
-            std::pair{material.diffuseTransmissionColorTexture,
-                      &desc.diffuseTransmissionColorImage}};
-        if (auto bound = bindTextures(textureSlots); !bound) {
-            return std::unexpected(bound.error());
-        }
         const auto style =
             std::ranges::find(toon, uploaded.size(), &cooked::ToonMaterial::material);
-        if (style != toon.end()) {
-            renderer::ToonDesc& t = desc.toon.emplace(toonDesc(*style));
-            std::vector slots{std::pair{style->shadeMultiplyTexture, &t.shadeMultiply},
-                              std::pair{style->shadingShiftTexture, &t.shadingShiftImage},
-                              std::pair{style->rimMultiplyTexture, &t.rimMultiply},
-                              std::pair{style->shadowMaskTexture, &t.shadowMask}};
-            if (auto* face = std::get_if<renderer::ToonFace>(&t.model)) {
-                slots.emplace_back(style->faceTexture, &face->sdf);
-            }
-            if (auto* hair = std::get_if<renderer::ToonHair>(&t.model)) {
-                slots.emplace_back(style->highlightShiftTexture, &hair->shiftImage);
-            }
-            if (auto bound = bindTextures(slots); !bound) {
-                return std::unexpected(bound.error());
-            }
+        auto desc = buildMaterialDesc(renderer, material, style != toon.end() ? &*style : nullptr);
+        if (!desc) {
+            return std::unexpected(desc.error());
         }
-        auto id = renderer.addMaterial(desc);
+        auto id = renderer.addMaterial(*desc);
         if (!id) {
             return std::unexpected(id.error());
         }
@@ -602,6 +460,7 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::LightProfile:
             case cooked::AssetType::Texture:
             case cooked::AssetType::Environment:
+            case cooked::AssetType::Material:
                 out.push_back(dependency);
                 break;
             case cooked::AssetType::Scene:
@@ -633,7 +492,8 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
 
 bool AssetLibrary::resident(const cooked::ManifestEntry& entry) const {
     return byGuid_.contains(entry.guid) || profiles_.contains(entry.guid) ||
-           textures_.contains(entry.guid) || environments_.contains(entry.guid);
+           textures_.contains(entry.guid) || environments_.contains(entry.guid) ||
+           materials_.contains(entry.guid);
 }
 
 Result<void> AssetLibrary::loadDependency(renderer::Renderer& renderer,
@@ -647,7 +507,89 @@ Result<void> AssetLibrary::loadDependency(renderer::Renderer& renderer,
     if (entry.type == cooked::AssetType::Environment) {
         return loadEnvironment(renderer, entry.guid).transform([](const EnvironmentAsset&) {});
     }
+    if (entry.type == cooked::AssetType::Material) {
+        return loadMaterial(renderer, entry.guid).transform([](renderer::MaterialId) {});
+    }
     return loadImage(renderer, entry.guid).transform([](renderer::ImageId) {});
+}
+
+Result<std::vector<std::pair<Guid, AssetLibrary::Texture>>>
+AssetLibrary::stageReloadTextures(renderer::Renderer& renderer) {
+    std::vector<std::pair<Guid, Texture>> textures;
+    for (const auto& [guid, texture] : textures_) {
+        const cooked::ManifestEntry* entry = manifest_.find(guid);
+        if (entry == nullptr || Manifest::hashOf(*entry) == texture.hash) {
+            continue; // Removed from the cook (kept as is) or unchanged.
+        }
+        auto replacement = uploadImage(renderer, guid, false);
+        if (!replacement) {
+            return std::unexpected(replacement.error());
+        }
+        textures.emplace_back(guid,
+                              Texture{.hash = Manifest::hashOf(*entry), .image = *replacement});
+    }
+    return textures;
+}
+
+Result<std::vector<std::pair<std::size_t, Asset>>>
+AssetLibrary::stageReloadModels(renderer::Renderer& renderer) {
+    std::vector<std::pair<std::size_t, Asset>> replacements;
+    for (std::size_t i = 0; i < assets_.size(); ++i) {
+        const Asset& asset = assets_[i];
+        const cooked::ManifestEntry* entry = manifest_.find(asset.guid);
+        if (asset.version == Hash128{} || entry == nullptr || versionOf(*entry) == asset.version) {
+            continue; // Procedural, removed from the cook (kept as is), or unchanged.
+        }
+        auto replacement = upload(renderer, *entry);
+        if (!replacement) {
+            for (const auto& [index, staged] : replacements) {
+                removeMaterials(renderer, staged);
+            }
+            return std::unexpected(replacement.error());
+        }
+        replacements.emplace_back(i, std::move(*replacement));
+    }
+    return replacements;
+}
+
+Result<std::vector<AssetLibrary::StagedMaterial>>
+AssetLibrary::stageReloadMaterials(renderer::Renderer& renderer) {
+    std::vector<StagedMaterial> stagedMaterials;
+    for (const auto& [guid, mat] : materials_) {
+        const cooked::ManifestEntry* entry = manifest_.find(guid);
+        if (entry == nullptr || versionOf(*entry) == mat.version) {
+            continue;
+        }
+        auto desc = readArtifact(directory_, *entry, cooked::AssetType::Material)
+                        .and_then([](const std::vector<std::byte>& matBytes) {
+                            return readCookedMaterial(matBytes);
+                        })
+                        .and_then([&](const CookedMaterial& cooked) {
+                            return buildMaterialDesc(renderer, cooked.material,
+                                                     cooked.toon ? &*cooked.toon : nullptr);
+                        });
+        if (!desc) {
+            return std::unexpected(desc.error());
+        }
+        stagedMaterials.push_back({.guid = guid, .version = versionOf(*entry), .desc = *desc});
+    }
+    return stagedMaterials;
+}
+
+Result<void> AssetLibrary::applyReloadMaterials(renderer::Renderer& renderer,
+                                                std::span<const StagedMaterial> staged) {
+    for (std::size_t i = 0; i < staged.size(); ++i) {
+        if (auto updated =
+                renderer.updateMaterial(materials_.at(staged[i].guid).id, staged[i].desc);
+            !updated) {
+            for (std::size_t j = 0; j < i; ++j) {
+                const StandaloneMaterial& old = materials_.at(staged[j].guid);
+                [[maybe_unused]] const auto reverted = renderer.updateMaterial(old.id, old.desc);
+            }
+            return std::unexpected(updated.error());
+        }
+    }
+    return {};
 }
 
 Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
@@ -678,49 +620,54 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     }
     Manifest previousManifest = std::move(manifest_);
     manifest_ = std::move(*manifest);
+
     // Stage every replacement first: a failed upload leaves the old manifest and bindings.
-    std::vector<std::pair<Guid, Texture>> textures;
-    for (const auto& [guid, texture] : textures_) {
-        const cooked::ManifestEntry* entry = manifest_.find(guid);
-        if (entry == nullptr || Manifest::hashOf(*entry) == texture.hash) {
-            continue; // Removed from the cook (kept as is) or unchanged.
-        }
-        auto replacement = uploadImage(renderer, guid, false);
-        if (!replacement) {
-            manifest_ = std::move(previousManifest);
-            releaseUnused(renderer);
-            return std::unexpected(replacement.error());
-        }
-        textures.emplace_back(guid,
-                              Texture{.hash = Manifest::hashOf(*entry), .image = *replacement});
+    auto textures = stageReloadTextures(renderer);
+    if (!textures) {
+        manifest_ = std::move(previousManifest);
+        releaseUnused(renderer);
+        return std::unexpected(textures.error());
     }
-    std::vector<std::pair<std::size_t, Asset>> replacements;
-    for (std::size_t i = 0; i < assets_.size(); ++i) {
-        const Asset& asset = assets_[i];
-        const cooked::ManifestEntry* entry = manifest_.find(asset.guid);
-        if (asset.version == Hash128{} || entry == nullptr || versionOf(*entry) == asset.version) {
-            continue; // Procedural, removed from the cook (kept as is), or unchanged.
-        }
-        auto replacement = upload(renderer, *entry);
-        if (!replacement) {
-            for (const auto& [index, staged] : replacements) {
-                removeMaterials(renderer, staged);
-            }
-            manifest_ = std::move(previousManifest);
-            releaseUnused(renderer);
-            return std::unexpected(replacement.error());
-        }
-        replacements.emplace_back(i, std::move(*replacement));
+    auto replacements = stageReloadModels(renderer);
+    if (!replacements) {
+        manifest_ = std::move(previousManifest);
+        releaseUnused(renderer);
+        return std::unexpected(replacements.error());
     }
-    const auto reloaded = static_cast<std::uint32_t>(textures.size() + replacements.size());
-    for (const auto& [guid, texture] : textures) {
+    auto stagedMaterials = stageReloadMaterials(renderer);
+    if (!stagedMaterials) {
+        for (const auto& [index, staged] : *replacements) {
+            removeMaterials(renderer, staged);
+        }
+        manifest_ = std::move(previousManifest);
+        releaseUnused(renderer);
+        return std::unexpected(stagedMaterials.error());
+    }
+    if (auto applied = applyReloadMaterials(renderer, *stagedMaterials); !applied) {
+        for (const auto& [index, staged] : *replacements) {
+            removeMaterials(renderer, staged);
+        }
+        manifest_ = std::move(previousManifest);
+        releaseUnused(renderer);
+        return std::unexpected(applied.error());
+    }
+
+    const auto reloaded = static_cast<std::uint32_t>(textures->size() + replacements->size() +
+                                                     stagedMaterials->size());
+    for (const auto& [guid, texture] : *textures) {
         logInfo("hot reload: {}", Manifest::nameOf(*manifest_.find(guid)));
         textures_[guid] = texture;
     }
-    for (auto& [index, replacement] : replacements) {
+    for (auto& [index, replacement] : *replacements) {
         logInfo("hot reload: {}", assets_[index].name);
         removeMaterials(renderer, assets_[index]);
         assets_[index] = std::move(replacement);
+    }
+    for (const StagedMaterial& staged : *stagedMaterials) {
+        logInfo("hot reload: {}", Manifest::nameOf(*manifest_.find(staged.guid)));
+        StandaloneMaterial& mat = materials_.at(staged.guid);
+        mat.version = staged.version;
+        mat.desc = staged.desc;
     }
     if (reloaded > 0) {
         releaseUnused(renderer);

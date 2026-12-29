@@ -81,6 +81,12 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 
 - **Source.** JSON `*.scene.json` with `"schema_version"`, `"resources"` and `"entities"`
   (`{"id", "components": {"Transform": {...}}}`).
+- **Groups and prefab instances** (`runtime/src/scene_prefabs.cpp`). Two optional arrays, for sources only:
+  - `"groups"`: `{"id", "name", "parent", "members"}`. They order the outliner of the editor and are not cooked.
+  - `"prefabs"`: `{"id", "name", "prefab", "position", "rotation", "scale", "group", "overrides"}`. `prefab` is the GUID of a scene,
+    and `overrides` maps an entity id in it to components: an object with the fields that differ, or `null` to remove one. The
+    cooker expands an instance into entities, first with the overrides in the space of the prefab, then with the placement.
+    Prefabs may contain others, up to 8 deep and without cycles. A scene without these arrays cooks to the same bytes as before.
 - **Migrations.** `runtime/src/scene_migrations.cpp` holds a chain of JSON-DOM rewrites, one per
   version step. v1 is the Mirror-0 flat shape: entity-level `name`, `transform`, `light`
   (`type`: `directional|spot|rect`, snake_case keys), `spin`, `asset` (a library name), and
@@ -128,7 +134,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   local medium with the fields of `Fog` in a box or an ellipsoid, at most 32 per world
   ([rendering.md §4.5](./rendering.md#45-froxel-volumetric-fog-quality-gated)), v31 the `Flurry` component
   ([rendering.md §9.6](./rendering.md#96-petals-leaves-and-snow)), v32 Model `camera`
-  ([rendering.md §8.3](./rendering.md#83-tlas-instance-masks-and-rhi-prerequisites)).
+  ([rendering.md §8.3](./rendering.md#83-tlas-instance-masks-and-rhi-prerequisites)), v33 the `MaterialOverride`
+  component, which gives one part of a `Model`, or all, a material asset.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -165,6 +172,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `stress7b.cameras.json` stores scene-camera records with world position and quaternion
   rotation. Replay `walk` in array order and wrap to the first frame, replay each of the
   three `spin` arrays separately, and apply each `teleport` record as a camera cut.
+- **Material assets.** A `.material.json` has the members of `cooked::Material`, textures by GUID as `baseColorTexture`,
+  `normalTexture` and so on, `alphaMode` (`opaque|mask|blend`), `doubleSided`, `acoustic` and a `"toon"` object. It cooks to a
+  `.kmat`: `MaterialHeader`, the `Material`, and the `ToonMaterial` if there is one. A `MaterialOverride` uses it.
 - **Toon materials** (RFC 0003 §3.1). A model's material may carry toon parameters
   (`cooked::ToonMaterial`, schema v11): shade color, shading shift and toony factor, ambient
   equalization, parametric rim, cast-shadow strength, strength and edge hardness of the specular
@@ -291,7 +301,13 @@ changed it re-reads the manifest and re-uploads every resident model whose conte
 dependency's, changed, and every standalone texture (gobos, particle textures) whose content
 hash changed. All uploads finish before any replacement is published, so a failed reload keeps
 the old manifest and bindings, and is not repeated until the manifest is written again; the frame
-builder draws the new data from the next frame on, and a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The engine never links the cooker.
+builder draws the new data from the next frame on, and a non-zero count invalidates temporal history. Standalone materials
+are reloaded in place. IES profiles are not hot-reloaded. The engine never links the cooker.
+
+`SimulationLibrary::reload()` does the same for cached scripts, prefabs, graphs, timelines, colliders, physics materials
+and animations. It is for editors, never for a replay. A running `World` keeps its entities; the
+editor reads the source of an open scene again when another program has changed it. `editMaterial()` and `editTimeline()` show values that
+are not saved yet, until the next reload.
 
 The Mirror-0 runtime glTF path and the hard-coded room setup are removed. The room and plinth
 are procmesh recipes, the four sample models are metas with a `"source"` found on the search

@@ -115,6 +115,8 @@ Renderer::Impl::~Impl() {
     device->destroySampler(clampSampler);
     device->destroyTexture(presentUi.texture);
     device->destroyTexture(held.texture);
+    device->destroyTexture(heldRadiance.texture);
+    device->destroyTexture(heldReference.texture);
     destroyAtmosphere();
     destroyFog();
     destroyAcoustics();
@@ -336,6 +338,11 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"acoustics", "directMain", &pipelines.acousticsDirect},
         ComputeEntry{"acoustics", "pathsMain", &pipelines.acousticsPaths},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+        ComputeEntry{"solid", "solidMain", &pipelines.solid},
+        ComputeEntry{"pick", "pickVisBufferMain", &pipelines.pickVisBuffer},
+#endif
+        ComputeEntry{"pick", "probeMain", &pipelines.probe},
         ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
         ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},
         ComputeEntry{"sky", "transmittanceMain", &pipelines.skyTransmittance},
@@ -514,6 +521,10 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
     retireFsr3History();
     device->destroyTexture(held.texture);
     held = {};
+    device->destroyTexture(heldRadiance.texture);
+    heldRadiance = {};
+    device->destroyTexture(heldReference.texture);
+    heldReference = {};
     diHistoryValid = false;
     denoiserValid = false;
     taauValid = false;

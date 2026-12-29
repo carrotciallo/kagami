@@ -35,7 +35,7 @@ public:
                                                 const ActionMap& actions);
 
     [[nodiscard]] const render_2d::UiTree& tree() const noexcept { return tree_; }
-    /// Changes the strings and the font chain.
+    /// Changes the strings and the font chain. "zh-CN" is "zh" for a document with only that.
     void setLocale(std::string_view locale);
     /// The string `key` in the current locale, or `key` itself without one.
     [[nodiscard]] std::string text(std::string_view key) const;

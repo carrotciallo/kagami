@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
                                                .hrtf = options["--hrtf"],
                                                .license = options["--license"],
                                                .notices = options["--notices"],
-                                               .assetLicenses = options["--asset-licenses"],
+                                               .assetLicenses = {options["--asset-licenses"]},
                                                .vendor = options["--vendor"]},
                                               options["--out"]);
             });

@@ -16,6 +16,15 @@
 
 namespace kagami::exporter {
 
+/// One input action declared in a `*.game.json` file.
+struct ActionSpec {
+    std::string name;
+    std::string kind = "button"; ///< "button", "axis", or "stick".
+    std::vector<std::string> bindings;
+
+    friend bool operator==(const ActionSpec&, const ActionSpec&) = default;
+};
+
 /// A `*.game.json` file.
 struct GameDescription {
     std::string id; ///< Reverse DNS (platform::userDirectories()).
@@ -23,8 +32,19 @@ struct GameDescription {
     std::string program; ///< Name of the executable, without .exe.
     std::string version;
     std::vector<std::string> roots; ///< Assets by name: these and all that they depend on ship.
+    std::string start;              ///< Start scene asset name (optional).
+    std::string fonts;              ///< Font set asset name (optional).
+    std::string hud;                ///< HUD UI document asset name (optional).
+    std::string menu;               ///< Menu UI document asset name (optional).
+    std::string executable;         ///< Optional custom C++ game binary path (RFC 0006 §3.6).
+    float bloom = 0.04F;
+    float vignette = 0.2F;
+    std::vector<ActionSpec> actions;
+
+    friend bool operator==(const GameDescription&, const GameDescription&) = default;
 };
 [[nodiscard]] Result<GameDescription> parseGame(std::string_view json);
+[[nodiscard]] std::string writeGameJson(const GameDescription& game);
 
 /// `manifest` with only what `roots` reach.
 [[nodiscard]] Result<runtime::Manifest> reachable(const runtime::Manifest& manifest,
@@ -44,9 +64,12 @@ struct PackageInputs {
     std::filesystem::path assets;  ///< Output of kagami_cook.
     std::filesystem::path shaders; ///< Every .spv file in it ships.
     std::filesystem::path hrtf;
-    std::filesystem::path license;       ///< Text of the license of the game.
+    std::filesystem::path license;       ///< Text of the license of the game, if there is one.
+    std::filesystem::path engineLicense; ///< Of the engine, if `license` is another one.
     std::filesystem::path notices;       ///< THIRD_PARTY_NOTICES.txt of the program.
-    std::filesystem::path assetLicenses; ///< assets/licenses.json.
+    std::vector<std::filesystem::path> assetLicenses; ///< Each as assets/licenses.json.
+    /// Where assets without an entry in them are works of the authors of the game; or empty.
+    std::filesystem::path ownAssets;
     /// Every file below it ships at the same place: vendor runtimes next to the program, and the
     /// texts of their licenses. Empty without any.
     std::filesystem::path vendor;

@@ -2,6 +2,8 @@
 #include "security.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <format>
 #include <string>
 #include <system_error>
@@ -123,6 +125,105 @@ Result<std::filesystem::path> resolveWritePath(std::string_view path,
         return denied(path, "it exists and is not a regular file");
     }
     return file;
+}
+
+namespace {
+
+[[nodiscard]] Result<bool> verifyAssetParentLinks(std::string_view relativePath,
+                                                  const std::filesystem::path& realRoot,
+                                                  const std::filesystem::path& parentPath,
+                                                  std::filesystem::path& outResolvedParent) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    fs::path probe = realRoot;
+    for (const fs::path& segment : parentPath) {
+        probe /= segment;
+        const fs::file_type type = fs::symlink_status(probe, error).type();
+        if (type == fs::file_type::not_found) { // Sets `error` too.
+            return false;
+        }
+        if (error) {
+            return denied(relativePath, "cannot inspect parent directory");
+        }
+        const fs::path resolved = fs::canonical(probe, error);
+        if (error) {
+            return denied(relativePath, "parent directory resolves to a broken link");
+        }
+        if (resolved != realRoot && !inside(resolved, realRoot)) {
+            return denied(relativePath, "it resolves outside its root");
+        }
+        probe = resolved;
+    }
+    outResolvedParent = std::move(probe);
+    return true;
+}
+
+[[nodiscard]] Result<void> checkAssetPathSyntax(std::string_view relativePath) {
+    const bool allowed = !relativePath.empty() && std::ranges::all_of(relativePath, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '.' || c == '_' || c == '/' || c == '-';
+    });
+    if (!allowed) {
+        return denied(relativePath, "only [A-Za-z0-9._/-] are allowed");
+    }
+    if (relativePath.starts_with('/') || relativePath.ends_with('/') ||
+        relativePath.contains("//")) {
+        return denied(relativePath, "must be a clean relative file path inside the project root");
+    }
+    const std::filesystem::path given(relativePath);
+    for (const std::filesystem::path& part : given) {
+        if (part == ".." || part == ".") {
+            return denied(relativePath, "relative traversal segments are not allowed");
+        }
+    }
+    std::string ext = given.extension().string();
+    std::ranges::transform(ext, ext.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    constexpr std::array<std::string_view, 9> kAllowedExtensions{
+        ".glb", ".vrm", ".png", ".jpg", ".hdr", ".wav", ".ies", ".luau", ".json"};
+    if (!std::ranges::contains(kAllowedExtensions, ext)) {
+        return denied(relativePath,
+                      "extension must be one of .glb, .vrm, .png, .jpg, .hdr, .wav, .ies, .luau, "
+                      ".json");
+    }
+    return {};
+}
+
+} // namespace
+
+Result<std::string> resolveAssetPath(std::string_view relativePath,
+                                     const std::filesystem::path& projectRoot) {
+    namespace fs = std::filesystem;
+    if (projectRoot.empty()) {
+        return denied(relativePath, "asset import requires a project root");
+    }
+    if (auto ok = checkAssetPathSyntax(relativePath); !ok) {
+        return std::unexpected(ok.error());
+    }
+    const fs::path given(relativePath);
+    const auto realRoot = realDirectory(relativePath, projectRoot);
+    if (!realRoot) {
+        return std::unexpected(realRoot.error());
+    }
+
+    fs::path resolvedParent;
+    const auto prefixExists =
+        verifyAssetParentLinks(relativePath, *realRoot, given.parent_path(), resolvedParent);
+    if (!prefixExists) {
+        return std::unexpected(prefixExists.error());
+    }
+    if (*prefixExists) {
+        std::error_code error;
+        const fs::path target = resolvedParent / given.filename();
+        const fs::file_type type = fs::symlink_status(target, error).type();
+        if (error && type != fs::file_type::not_found) {
+            return denied(relativePath, "cannot inspect target path");
+        }
+        if (type != fs::file_type::not_found && type != fs::file_type::regular) {
+            return denied(relativePath, "target exists and is not a regular file");
+        }
+    }
+    return given.lexically_normal().generic_string();
 }
 
 } // namespace kagami::agent_mcp

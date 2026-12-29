@@ -16,6 +16,14 @@
 
 namespace kagami::renderer {
 
+bool solidViewSupported() noexcept {
+#if defined(KAGAMI_SHIPPING) && KAGAMI_SHIPPING
+    return false;
+#else
+    return true;
+#endif
+}
+
 Renderer::Renderer(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 Renderer::~Renderer() = default;
 
@@ -423,8 +431,9 @@ Result<void> Renderer::renderFrame(const FrameDesc& frame, const FrameTarget& ta
     case SceneMode::RenderAndHold:
         break;
     }
-    if (impl_->menuShown) {
-        // Nothing of the frames before the menu is reprojected (docs/ui.md §2.3).
+    if (impl_->menuShown || (impl_->wasSolid && !isSolidView(frame.view))) {
+        // Nothing of the frames before the menu or solid view is reprojected
+        // (docs/ui.md §2.3, RFC 0006 §3.8).
         FrameDesc restart = frame;
         restart.resetHistory = true;
         return impl_->renderFrame(restart, target);
@@ -445,9 +454,11 @@ GpuStats Renderer::stats() const {
     const auto timings = impl_->graph.passTimings();
     const auto& resolution = impl_->dynamicResolution;
     const std::span samples(resolution.sampleFrames.data(), resolution.samples);
+    // The solid view picks no tiers for the instances that it has gathered.
+    const std::size_t tiered = impl_->wasSolid ? 0 : impl_->instanceCount;
     std::vector<std::uint8_t> blasLods;
-    blasLods.reserve(impl_->instanceCount);
-    for (const RtTier& tier : std::span(impl_->rtTiers).first(impl_->instanceCount)) {
+    blasLods.reserve(tiered);
+    for (const RtTier& tier : std::span(impl_->rtTiers).first(tiered)) {
         blasLods.push_back(tier.resident ? static_cast<std::uint8_t>(tier.lod) : kNotInTlas);
     }
     return GpuStats{.passes = {timings.begin(), timings.end()},
@@ -461,7 +472,10 @@ GpuStats Renderer::stats() const {
                     .skinning = impl_->posing.stats,
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
-                    .scaleSampleFrames = {samples.begin(), samples.end()}};
+                    .scaleSampleFrames = {samples.begin(), samples.end()},
+                    .usedSolidView = impl_->lastUsedSolidView,
+                    .builtAccelerationStructures = impl_->lastBuiltAccelerationStructures,
+                    .tracedRays = impl_->lastTracedRays};
 }
 
 std::optional<Renderer::FrameSpan> Renderer::frameSpan() const noexcept {

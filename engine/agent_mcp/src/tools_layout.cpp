@@ -370,8 +370,10 @@ ToolOutput Session::placeRow(const ToolCall& call) {
                               placedJson(doc.get(), (*targets)[i].entity, (*placements)[i]));
     }
     if (own) {
-        const Result<void> committed = world.commit();
-        KAGAMI_ASSERT(committed.has_value(), "the row's own transaction is open");
+        transactionCommands_ = count;
+        if (const Result<void> committed = commitWithHook("layout_row"); !committed) {
+            return toolError(committed.error().message);
+        }
     } else {
         transactionCommands_ += count;
     }

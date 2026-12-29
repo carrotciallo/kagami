@@ -556,4 +556,53 @@ Result<CookedEnvironment> readCookedEnvironment(std::span<const std::byte> bytes
     return environment;
 }
 
+std::vector<std::byte> writeCookedMaterial(const CookedMaterial& material) {
+    BinaryWriter out;
+    cooked::write(out, cooked::FileHeader{.magic = cooked::kMaterialMagic,
+                                          .version = cooked::kSchemaVersion});
+    cooked::write(out, cooked::MaterialHeader{.hasToon = material.toon.has_value() ? 1U : 0U});
+    cooked::write(out, material.material);
+    if (material.toon) {
+        cooked::ToonMaterial toon = *material.toon;
+        toon.material = 0;
+        cooked::write(out, toon);
+    }
+    return out.take();
+}
+
+Result<CookedMaterial> readCookedMaterial(std::span<const std::byte> bytes) {
+    BinaryReader in(bytes);
+    cooked::FileHeader file;
+    cooked::read(in, file);
+    if (!in.ok() || file.magic != cooked::kMaterialMagic ||
+        file.version != cooked::kSchemaVersion) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "not a .kmat of this cooker version (re-cook the source)");
+    }
+    cooked::MaterialHeader header;
+    cooked::read(in, header);
+    if (!in.ok() || header.hasToon > 1U) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kmat");
+    }
+    CookedMaterial out;
+    cooked::read(in, out.material);
+    if (header.hasToon == 1U) {
+        cooked::ToonMaterial toon;
+        cooked::read(in, toon);
+        if (!in.ok() || toon.material != 0) {
+            return makeError(ErrorCode::InvalidArgument, "corrupt .kmat");
+        }
+        if (auto valid = validateToon(toon); !valid) {
+            return std::unexpected(valid.error());
+        }
+        out.toon = toon;
+    }
+    if (!in.ok() || in.remaining() != 0 ||
+        out.material.acoustic >= gpu::reflection::kAcousticValues.size() ||
+        out.material.doubleSided > 1U) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kmat");
+    }
+    return out;
+}
+
 } // namespace kagami::runtime

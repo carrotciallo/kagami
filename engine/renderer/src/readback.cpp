@@ -65,11 +65,12 @@ denoiserTextures(const FrameIds& ids) {
 }
 
 [[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent, platform::Extent display,
-                                            Readback flags, rhi::DisplayEncoding encoding) {
+                                            Readback flags, bool hasProbe,
+                                            rhi::DisplayEncoding encoding) {
     const std::uint64_t pixels = pixelsOf(extent);
     ReadbackLayout l;
-    const auto reserve = [&](Readback plane, std::uint64_t bytes, std::uint64_t alignment) {
-        if (!has(flags, plane)) {
+    const auto reserve = [&](bool enabled, std::uint64_t bytes, std::uint64_t alignment) {
+        if (!enabled) {
             return kUnusedOffset;
         }
         const std::uint64_t mask = alignment - 1;
@@ -77,14 +78,16 @@ denoiserTextures(const FrameIds& ids) {
         l.size = offset + bytes;
         return offset;
     };
-    // Align texture copies to their texel size and the pick address to its shader ABI.
-    l.radiance = reserve(Readback::Radiance, pixels * 16, 16);
-    l.display = reserve(Readback::Display, pixelsOf(display) * 4 * displayWords(encoding), 4);
-    l.motion = reserve(Readback::Motion, pixels * 8, 8);
-    l.visibility = reserve(Readback::Visibility, pixels * 8, 8);
-    l.depth = reserve(Readback::Depth, pixels * 4, 4);
-    l.accumulated = reserve(Readback::Accumulated, pixels * 16, 16);
-    l.pick = reserve(Readback::Pick, sizeof(gpu::PickResult), alignof(gpu::PickResult));
+    // Align texture copies to their texel size and pick/probe addresses to their shader ABI.
+    l.radiance = reserve(has(flags, Readback::Radiance), pixels * 16, 16);
+    l.display =
+        reserve(has(flags, Readback::Display), pixelsOf(display) * 4 * displayWords(encoding), 4);
+    l.motion = reserve(has(flags, Readback::Motion), pixels * 8, 8);
+    l.visibility = reserve(has(flags, Readback::Visibility), pixels * 8, 8);
+    l.depth = reserve(has(flags, Readback::Depth), pixels * 4, 4);
+    l.accumulated = reserve(has(flags, Readback::Accumulated), pixels * 16, 16);
+    l.pick = reserve(has(flags, Readback::Pick), sizeof(gpu::PickResult), alignof(gpu::PickResult));
+    l.probe = reserve(hasProbe, sizeof(gpu::ProbeResult), alignof(gpu::ProbeResult));
     return l;
 }
 
@@ -93,8 +96,9 @@ denoiserTextures(const FrameIds& ids) {
 Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& target,
                                                         FrameSlot& slot) {
     const Readback flags = target.readbacks;
+    const bool hasProbe = target.probePixel.has_value();
     const ReadbackLayout layout =
-        readbackLayout(nativeExtent, outputExtent, flags, target.encoding);
+        readbackLayout(nativeExtent, outputExtent, flags, hasProbe, target.encoding);
     if (layout.size == 0) {
         return layout;
     }
@@ -122,17 +126,58 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
         pickPixel = {std::min(target.pickPixel[0], nativeExtent.width - 1),
                      std::min(target.pickPixel[1], nativeExtent.height - 1)};
         const std::uint64_t result = device->bufferAddress(slot.readback) + layout.pick;
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+        if (!ids.tlas.isValid()) {
+            auto pass =
+                graph.addPass("pick", rhi::QueueType::Graphics, [this, result](rg::PassContext& c) {
+                    c.commands().bindPipeline(pipelines.pickVisBuffer);
+                    c.commands().pushConstants(
+                        gpu::PickParams{.frame = frameAddress,
+                                        .result = result,
+                                        .pixel = {pickPixel[0], pickPixel[1]},
+                                        .visibility = storageSlot(c, ids.visibility),
+                                        .useVisBuffer = 1U});
+                    c.commands().dispatch(1, 1, 1);
+                });
+            pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+            pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+            ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
+        } else
+#endif
+        {
+            frameTracedRays = true;
+            auto pass =
+                graph.addPass("pick", rhi::QueueType::Graphics, [this, result](rg::PassContext& c) {
+                    c.commands().bindPipeline(pipelines.pick);
+                    c.commands().pushConstants(
+                        gpu::PickParams{.frame = frameAddress,
+                                        .result = result,
+                                        .pixel = {pickPixel[0], pickPixel[1]},
+                                        .visibility = 0U,
+                                        .useVisBuffer = 0U});
+                    c.commands().dispatch(1, 1, 1);
+                });
+            pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+            pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+            pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
+            ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
+        }
+    }
+
+    if (hasProbe) {
+        probePixel = {std::min((*target.probePixel)[0], nativeExtent.width - 1),
+                      std::min((*target.probePixel)[1], nativeExtent.height - 1)};
+        const std::uint64_t result = device->bufferAddress(slot.readback) + layout.probe;
         auto pass =
-            graph.addPass("pick", rhi::QueueType::Graphics, [this, result](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.pick);
-                c.commands().pushConstants(gpu::PickParams{.frame = frameAddress,
-                                                           .result = result,
-                                                           .pixel = {pickPixel[0], pickPixel[1]}});
+            graph.addPass("probe", rhi::QueueType::Graphics, [this, result](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.probe);
+                c.commands().pushConstants(
+                    gpu::ProbeParams{.result = result,
+                                     .radiance = storageSlot(c, ids.output),
+                                     .pixel = {probePixel[0], probePixel[1]}});
                 c.commands().dispatch(1, 1, 1);
             });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
-        pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
+        pass.read(ids.output, rg::Access::StorageRead, kCompute);
         ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
     }
 
@@ -163,6 +208,11 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
 }
 
 Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::Extent extent) {
+    if (isSolidView(frame.view) &&
+        has(frameReadbacks, Readback::Denoiser | Readback::Accumulated)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "denoiser and accumulated readbacks are unavailable in solid view");
+    }
     const auto* taau = std::get_if<Taau>(&frame.upscaling);
     const bool unscaled = taau == nullptr || (taau->renderScale == 1.0F && !taau->frameBudgetMs);
     const bool temporal = frame.accumulation == Accumulation::Temporal;
@@ -321,6 +371,12 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
                               .position = Vec3d{req.origin.x + pick.position.x,
                                                 req.origin.y + pick.position.y,
                                                 req.origin.z + pick.position.z}};
+    }
+    if (req.hasProbe) {
+        gpu::ProbeResult probe{};
+        std::memcpy(&probe, bytes.subspan(req.layout.probe).data(), sizeof(probe));
+        result.probeRadiance = Vec3{probe.radiance.x, probe.radiance.y, probe.radiance.z};
+        result.probeNits = probe.luminance;
     }
     return result;
 }

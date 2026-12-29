@@ -497,6 +497,8 @@ public:
                                                            const Vec3d& to) const;
     /// The tiles of the navigation mesh, for the cooker.
     [[nodiscard]] NavTiles navTiles() const;
+    /// The sides of the polygons of the navigation mesh, to look at. Empty without a mesh.
+    [[nodiscard]] std::vector<std::array<Vec3d, 2>> navigationEdges() const;
 
     /// None when `entity` has no Character.
     [[nodiscard]] std::optional<CharacterState> characterState(Entity entity) const;

@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 namespace kagami::test {
@@ -112,6 +113,75 @@ TEST_CASE("Cooked meshes shared by dark and emissive models retain emitter geome
         CHECK(f.renderer->triangleCount(mesh) == 0);
         previousMesh = mesh;
     }
+}
+
+TEST_CASE("a material asset looks like the same values in a model, and edits show before a cook") {
+    const ScratchDir scratch("material-asset");
+    const auto source = scratch.path() / "source";
+    const auto out = scratch.path() / "out";
+    std::filesystem::create_directories(source);
+    constexpr std::string_view kValues =
+        R"({"baseColor": [0.7, 0.2, 0.1, 1], "metallic": 0.5, "roughness": 0.4})";
+    const Guid red = deriveGuid(Guid{}, "red-box");
+    const Guid plain = deriveGuid(Guid{}, "plain-box");
+    const Guid paint = deriveGuid(Guid{}, "paint");
+    writeText(source / "red.procmesh.json",
+              std::format(R"({{"shape": "box", "material": {}}})", kValues));
+    writeText(source / "plain.procmesh.json", R"({"shape": "box", "material": {}})");
+    writeText(source / "paint.material.json", kValues);
+    for (const auto& [name, guid] :
+         {std::pair{"red.procmesh.json", red}, std::pair{"plain.procmesh.json", plain},
+          std::pair{"paint.material.json", paint}}) {
+        writeText(source / (std::string(name) + ".meta.json"),
+                  std::format(R"({{"guid": "{}"}})", toString(guid)));
+    }
+    REQUIRE(cook(source, out).failed == 0);
+
+    RendererFixture f;
+    auto assets = value(runtime::AssetLibrary::open(out), "open assets");
+    const auto camera = cameraAt({0.0, 0.0, 3.0});
+    const auto at = placeAt({});
+    const std::array lights{renderer::LightDesc{.type = renderer::LightType::Rect,
+                                                .placement = placeAt({0.0, 0.0, 4.0}),
+                                                .intensity = 4000.0F,
+                                                .size = {1.0F, 1.0F}}};
+    const auto imageOf = [&](renderer::MeshId mesh, renderer::MaterialId material) {
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = mesh, .material = material, .current = at, .previous = at}};
+        return f
+            .render({.camera = camera,
+                     .previousCamera = camera,
+                     .instances = instances,
+                     .lights = lights,
+                     .accumulation = renderer::Accumulation::Mean},
+                    {.extent = kExtent, .readbacks = renderer::Readback::Radiance})
+            .radiance;
+    };
+    const auto part = [&](const Guid& model) {
+        return assets.at(value(assets.load(*f.renderer, model), "load model")).parts.front();
+    };
+    const auto own = part(red);
+    const auto other = part(plain);
+    const auto material = value(assets.loadMaterial(*f.renderer, paint), "loadMaterial");
+    const auto expected = imageOf(own.mesh, own.material);
+    CHECK(imageOf(other.mesh, material) == expected);
+    CHECK(imageOf(other.mesh, other.material) != expected);
+
+    unwrap(assets.editMaterial(*f.renderer, paint,
+                               {.material = {.baseColorFactor = {0.1F, 0.6F, 0.1F, 1.0F}}}),
+           "editMaterial");
+    const auto edited = imageOf(other.mesh, material);
+    CHECK(edited != expected);
+
+    // What was saved takes the place of the edit, under the same id.
+    writeText(source / "paint.material.json", R"({"baseColor": [0.1, 0.1, 0.8, 1]})");
+    REQUIRE(cook(source, out).failed == 0);
+    writtenLater(out / "manifest.bin");
+    CHECK(value(assets.reload(*f.renderer), "reload") == 1);
+    CHECK(assets.findMaterial(paint) == material);
+    const auto saved = imageOf(other.mesh, material);
+    CHECK(saved != expected);
+    CHECK(saved != edited);
 }
 
 TEST_CASE("a streamed texture has a whole image for loadImage and no file held open") {

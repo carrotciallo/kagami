@@ -4,6 +4,9 @@
 // JSON as text that keeps its bytes: an edit changes the pieces that it concerns and leaves the
 // spaces, the order and the numbers of everything else as somebody wrote them (RFC 0006 §3.3).
 
+#include <kagami/core/error.hpp>
+
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +49,14 @@ struct JsonList {
 /// `members` in one line, or one below the other when the line would pass 100 columns. `indent` are
 /// the spaces of the line that it starts in, of which `used` columns are taken.
 [[nodiscard]] std::string laidOut(JsonList members, std::string_view indent, std::size_t used);
+
+/// `text` as a JSON string, with its quotes.
+[[nodiscard]] std::string toJsonString(std::string_view text);
+/// The text of a JSON string, or none if `json` is something else.
+[[nodiscard]] std::optional<std::string> fromJsonString(std::string_view json);
+
+/// The bytes of a file.
+[[nodiscard]] Result<std::string> readText(const std::filesystem::path& path);
 
 /// The spaces of the last line in `before`, or none if it has no line break.
 [[nodiscard]] std::optional<std::string> indentOf(std::string_view before);

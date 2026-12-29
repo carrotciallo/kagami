@@ -90,6 +90,8 @@ Dialog::Dialog(ui::UiTree& tree, std::string id, std::string title, std::string 
                      .id = id_ + "-text",
                      .text = std::move(text),
                      .textStyle = {theme::kText, theme::kFont}});
+    field_ = kit.field(panel_, id_ + "-input", {});
+    tree.setShown(field_, false);
     const auto row = kit.add(
         panel_, {.id = id_ + "-buttons",
                  .style = {.gap = 8, .direction = UiDirection::Row, .mainAlign = UiAlign::End}});
@@ -108,9 +110,32 @@ void Dialog::open() {
     tree_->focus(tree_->find((loses ? buttons_.front() : buttons_.back()).id));
 }
 
+void Dialog::ask(std::string title, std::string text, std::optional<std::string> input) {
+    tree_->setText(tree_->find(id_ + "-title"), std::move(title));
+    tree_->setText(tree_->find(id_ + "-text"), std::move(text));
+    tree_->setShown(field_, input.has_value());
+    if (input) {
+        tree_->setText(field_, std::move(*input));
+    }
+    open();
+    if (input) {
+        tree_->focus(field_);
+        tree_->selectAll(field_);
+    }
+}
+
+std::string Dialog::input() const {
+    return tree_->describe(field_)->text;
+}
+
 std::optional<std::string> Dialog::handle(const ui::UiEvent& event) {
     if (!open_) {
         return std::nullopt;
+    }
+    if (event.kind == ui::UiEventKind::Submit && event.id == id_ + "-input") {
+        open_ = false;
+        tree_->closePopup(popup_);
+        return buttons_.back().id;
     }
     if (event.id == id_ && event.kind == ui::UiEventKind::Closed) {
         if (tree_->visible(popup_)) {

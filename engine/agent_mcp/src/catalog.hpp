@@ -31,6 +31,7 @@ enum class Handler : std::uint8_t {
     SetStruct,
     LookAt,
     SaveScene,
+    ImportAsset,
     PlaceOn,
     PlaceNextTo,
     PlaceRow,
@@ -69,6 +70,8 @@ struct Tool {
 [[nodiscard]] std::span<const std::string_view> settableStructs() noexcept;
 /// Every tool, in listing order (built once).
 [[nodiscard]] const std::vector<Tool>& tools();
+/// If a tool works on a world that ticks, and not on the scene that an editor shows.
+[[nodiscard]] bool needsGame(Handler handler) noexcept;
 /// The tool named `name` (dotted aliases accepted), or null.
 [[nodiscard]] const Tool* findTool(std::string_view name);
 /// Validates `args` against `tool`'s input schema (required keys, unknown keys, types, bounds).

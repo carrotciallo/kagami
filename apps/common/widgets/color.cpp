@@ -53,6 +53,8 @@ Color pure(double hue) {
     return {part(0.0), part(4.0), part(2.0)};
 }
 
+} // namespace
+
 std::optional<Color> fromHex(std::string_view text) {
     if (text.starts_with('#')) {
         text.remove_prefix(1);
@@ -69,8 +71,6 @@ std::optional<Color> fromHex(std::string_view text) {
     }
     return out;
 }
-
-} // namespace
 
 std::string toHex(const Color& color) {
     return std::format("#{:06X}", toPaint(color) >> 8U);

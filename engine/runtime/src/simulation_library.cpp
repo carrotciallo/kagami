@@ -44,6 +44,7 @@ Result<SimulationLibrary> SimulationLibrary::open(std::filesystem::path director
     SimulationLibrary library;
     library.directory_ = std::move(directory);
     library.manifest_ = std::move(*manifest);
+    library.manifestHash_ = hash128(*bytes);
     for (const cooked::ManifestEntry& entry : library.manifest_.entries) {
         if (const auto* clips = library.animationOf(entry); clips != nullptr) {
             library.animationByModel_.emplace_back(entry.guid, clips->guid);
@@ -245,6 +246,10 @@ Result<const Timeline*> SimulationLibrary::timeline(const Guid& guid) {
     return &timelines_.emplace(guid, std::move(*timeline)).first->second;
 }
 
+void SimulationLibrary::editTimeline(const Guid& guid, Timeline timeline) {
+    timelines_.insert_or_assign(guid, std::move(timeline));
+}
+
 Result<const Registry*> SimulationLibrary::prefab(const Guid& guid) {
     if (!prefabs_.contains(guid)) {
         if (auto loaded = loadPrefabs({guid}); !loaded) {
@@ -426,6 +431,154 @@ Result<void> SimulationLibrary::check(std::span<const AssetVersion> versions) co
         }
     }
     return {};
+}
+
+namespace {
+
+template <typename Map, typename Loader>
+[[nodiscard]] Result<std::vector<std::pair<Guid, typename Map::mapped_type>>>
+stageReloadedEntries(const Map& cache, const Manifest& current, const Manifest& previous,
+                     const Loader& load) {
+    std::vector<std::pair<Guid, typename Map::mapped_type>> staged;
+    for (const Guid& guid : std::views::keys(cache)) {
+        const cooked::ManifestEntry* entry = current.find(guid);
+        if (entry == nullptr) {
+            continue;
+        }
+        const cooked::ManifestEntry* oldEntry = previous.find(guid);
+        if (oldEntry != nullptr && Manifest::hashOf(*oldEntry) == Manifest::hashOf(*entry)) {
+            continue;
+        }
+        auto value = load(*entry);
+        if (!value) {
+            return named(*entry, value.error());
+        }
+        staged.emplace_back(guid, std::move(*value));
+    }
+    return staged;
+}
+
+template <typename Map>
+std::size_t commitStagedEntries(Map& cache,
+                                std::vector<std::pair<Guid, typename Map::mapped_type>>& staged) {
+    for (auto& [guid, value] : staged) {
+        cache.at(guid) = std::move(value);
+    }
+    return staged.size();
+}
+
+} // namespace
+
+Result<std::size_t> SimulationLibrary::reload() {
+    if (directory_.empty()) {
+        return std::size_t{0};
+    }
+    auto bytes = platform::readFile(directory_ / "manifest.bin");
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    const Hash128 hash = hash128(*bytes);
+    if (hash == manifestHash_) {
+        return std::size_t{0};
+    }
+    auto manifest = readManifest(*bytes);
+    if (!manifest) {
+        return std::unexpected(manifest.error());
+    }
+    Manifest previousManifest = std::move(manifest_);
+    std::vector<std::pair<Guid, Guid>> previousAnimations = std::move(animationByModel_);
+    manifest_ = std::move(*manifest);
+    animationByModel_.clear();
+    for (const cooked::ManifestEntry& entry : manifest_.entries) {
+        if (const auto* clips = animationOf(entry); clips != nullptr) {
+            animationByModel_.emplace_back(entry.guid, clips->guid);
+        }
+    }
+    const auto rollback = [&] {
+        manifest_ = std::move(previousManifest);
+        animationByModel_ = std::move(previousAnimations);
+    };
+
+    auto stagedScripts = stageReloadedEntries(
+        scripts_, manifest_, previousManifest,
+        [&](const cooked::ManifestEntry& entry) -> Result<std::string> {
+            const auto data = readArtifact(directory_, entry, cooked::AssetType::Script);
+            if (!data) {
+                return std::unexpected(data.error());
+            }
+            std::string source(data->size(), '\0');
+            std::ranges::transform(*data, source.begin(),
+                                   [](std::byte b) { return static_cast<char>(b); });
+            if (const auto valid = checkScript(source); !valid) {
+                return std::unexpected(valid.error());
+            }
+            return source;
+        });
+    if (!stagedScripts) {
+        rollback();
+        return std::unexpected(stagedScripts.error());
+    }
+    auto stagedGraphs = stageReloadedEntries(
+        graphs_, manifest_, previousManifest, [&](const cooked::ManifestEntry& entry) {
+            return readArtifact(directory_, entry, cooked::AssetType::MotionGraph)
+                .and_then([](const std::vector<std::byte>& data) { return readMotionGraph(data); });
+        });
+    if (!stagedGraphs) {
+        rollback();
+        return std::unexpected(stagedGraphs.error());
+    }
+    auto stagedTimelines = stageReloadedEntries(
+        timelines_, manifest_, previousManifest, [&](const cooked::ManifestEntry& entry) {
+            return readArtifact(directory_, entry, cooked::AssetType::Sequence)
+                .and_then([](const std::vector<std::byte>& data) { return readTimeline(data); });
+        });
+    if (!stagedTimelines) {
+        rollback();
+        return std::unexpected(stagedTimelines.error());
+    }
+    auto stagedMaterials = stageReloadedEntries(
+        materials_, manifest_, previousManifest, [&](const cooked::ManifestEntry& entry) {
+            return readArtifact(directory_, entry, cooked::AssetType::PhysicsMaterial)
+                .and_then([](const std::vector<std::byte>& data) {
+                    return readCookedPhysicsMaterial(data);
+                });
+        });
+    if (!stagedMaterials) {
+        rollback();
+        return std::unexpected(stagedMaterials.error());
+    }
+    auto stagedAnimations = stageReloadedEntries(
+        animations_, manifest_, previousManifest, [&](const cooked::ManifestEntry& entry) {
+            return readArtifact(directory_, entry, cooked::AssetType::Animation)
+                .and_then([](const std::vector<std::byte>& data) {
+                    return animation::AnimationSet::load(data);
+                });
+        });
+    if (!stagedAnimations) {
+        rollback();
+        return std::unexpected(stagedAnimations.error());
+    }
+    auto stagedPrefabs =
+        stageReloadedEntries(prefabs_, manifest_, previousManifest,
+                             [&](const cooked::ManifestEntry& entry) { return readPrefab(entry); });
+    if (!stagedPrefabs) {
+        rollback();
+        return std::unexpected(stagedPrefabs.error());
+    }
+
+    const std::size_t reloaded = commitStagedEntries(scripts_, *stagedScripts) +
+                                 commitStagedEntries(graphs_, *stagedGraphs) +
+                                 commitStagedEntries(timelines_, *stagedTimelines) +
+                                 commitStagedEntries(materials_, *stagedMaterials) +
+                                 commitStagedEntries(animations_, *stagedAnimations) +
+                                 commitStagedEntries(prefabs_, *stagedPrefabs);
+    if (const auto file = platform::readFile(directory_ / kNavTilesFile); file) {
+        if (auto tiles = readNavTiles(*file); tiles) {
+            navTiles_ = std::move(*tiles);
+        }
+    }
+    manifestHash_ = hash;
+    return reloaded;
 }
 
 } // namespace kagami::runtime

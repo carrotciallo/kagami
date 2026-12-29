@@ -95,6 +95,7 @@ kagami_add_module(NAME render_graph LAYER 2 DEPS core rhi)
 
 # Layer 3
 kagami_add_module(NAME renderer LAYER 3 DEPS core rhi render_graph shader_lib)
+target_compile_definitions(kagami_renderer PRIVATE KAGAMI_SHIPPING=$<BOOL:${KAGAMI_SHIPPING}>)
 kagami_add_module(NAME render_2d LAYER 3 DEPS core platform rhi render_graph shader_lib)
 # The text stack stays private: the public API exposes only font ids, glyph indices and pixels.
 target_link_libraries(kagami_render_2d PRIVATE kagami_harfbuzz kagami_sheenbidi kagami_msdfgen

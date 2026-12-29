@@ -2,6 +2,8 @@
 #include "json_text.hpp"
 
 #include <kagami/core/assert.hpp>
+#include <kagami/core/json.hpp>
+#include <kagami/platform/system.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -178,12 +180,35 @@ std::string laidOut(JsonList members, std::string_view indent, std::size_t used)
     return join(members);
 }
 
+std::string toJsonString(std::string_view text) {
+    const json::MutDoc doc(yyjson_mut_doc_new(nullptr));
+    yyjson_mut_doc_set_root(doc.get(), yyjson_mut_strncpy(doc.get(), text.data(), text.size()));
+    return json::write(doc.get(), YYJSON_WRITE_NOFLAG);
+}
+
+std::optional<std::string> fromJsonString(std::string_view json) {
+    const auto doc = json::read(json);
+    const yyjson_val* root = doc ? yyjson_doc_get_root(doc->get()) : nullptr;
+    return yyjson_is_str(root)
+               ? std::optional(std::string(yyjson_get_str(root), yyjson_get_len(root)))
+               : std::nullopt;
+}
+
 std::optional<std::string> indentOf(std::string_view before) {
     const std::size_t line = before.rfind('\n');
     if (line == std::string_view::npos) {
         return std::nullopt;
     }
     return std::string(before.substr(line + 1));
+}
+
+Result<std::string> readText(const std::filesystem::path& path) {
+    return platform::readFile(path).transform([](const std::vector<std::byte>& bytes) {
+        std::string text(bytes.size(), '\0');
+        std::ranges::transform(bytes, text.begin(),
+                               [](std::byte b) { return std::to_integer<char>(b); });
+        return text;
+    });
 }
 
 } // namespace kagami::editor

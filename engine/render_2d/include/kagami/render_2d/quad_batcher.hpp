@@ -70,11 +70,22 @@ public:
     /// pixelSize / 9 - 0.5 pixels.
     void textOutline(const TextLayout& layout, float x, float y, std::uint32_t color, float width);
 
+    /// Where record() puts the quads.
+    struct Placement {
+        float x = 0.0F; ///< Of the origin of all coordinates.
+        float y = 0.0F;
+        std::optional<platform::Extent> clip; ///< Nothing is drawn beyond it, from the origin.
+        bool over = false; ///< The target keeps what is in it, which came from another batcher.
+    };
     /// Declares the pass that clears `target` (UIColorAndAlpha, RGBA16F) and draws the quads.
     /// Returns the target's new version, or `target` when there is nothing to draw. Call at most
     /// once per device frame.
     [[nodiscard]] Result<rg::TextureId> record(rg::RenderGraph& graph, rg::TextureId target,
-                                               platform::Extent extent);
+                                               platform::Extent extent, const Placement& placement);
+    [[nodiscard]] Result<rg::TextureId> record(rg::RenderGraph& graph, rg::TextureId target,
+                                               platform::Extent extent) {
+        return record(graph, target, extent, Placement{});
+    }
 
 private:
     QuadBatcher(rhi::Device& device, GlyphAtlas* glyphs)

@@ -194,10 +194,9 @@ void Renderer::Impl::beginPoses() {
     posing.vertexCount = 0;
 }
 
-Result<Renderer::Impl::InstanceGeometry> Renderer::Impl::poseInstance(const FrameDesc& frame,
-                                                                      const InstanceDesc& desc,
-                                                                      MeshResource& mesh,
-                                                                      std::uint32_t slotIndex) {
+Result<Renderer::Impl::InstanceGeometry>
+Renderer::Impl::poseInstance(const FrameDesc& frame, const InstanceDesc& desc, MeshResource& mesh,
+                             std::uint32_t slotIndex, bool solid) {
     if (!mesh.skin) {
         if (desc.pose != kNoPose) {
             return makeError(ErrorCode::InvalidArgument, "a pose for a rigid mesh: " + mesh.name);
@@ -214,24 +213,30 @@ Result<Renderer::Impl::InstanceGeometry> Renderer::Impl::poseInstance(const Fram
         return makeError(ErrorCode::InvalidArgument,
                          "a pose with fewer joints than its mesh: " + mesh.name);
     }
-    std::vector<PosedBlas>& structures = skin.blas.at(slotIndex);
-    if (skin.posed == structures.size()) {
-        const rhi::BlasTriangles triangles =
-            posedTriangles(skin, mesh.triangleCount, skin.buffer, 0);
-        auto blas = device->createBlas(
-            rhi::BlasDesc{.geometries = std::span(&triangles, 1),
-                          .flags = rhi::AccelerationStructureFlags::PreferFastTrace |
-                                   rhi::AccelerationStructureFlags::AllowUpdate,
-                          .debugName = mesh.name});
-        if (!blas) {
-            return std::unexpected(blas.error());
+    rhi::AccelerationStructureHandle blasHandle;
+    bool rebuild = false;
+    if (!solid) {
+        std::vector<PosedBlas>& structures = skin.blas.at(slotIndex);
+        if (skin.posed == structures.size()) {
+            const rhi::BlasTriangles triangles =
+                posedTriangles(skin, mesh.triangleCount, skin.buffer, 0);
+            auto blas = device->createBlas(
+                rhi::BlasDesc{.geometries = std::span(&triangles, 1),
+                              .flags = rhi::AccelerationStructureFlags::PreferFastTrace |
+                                       rhi::AccelerationStructureFlags::AllowUpdate,
+                              .debugName = mesh.name});
+            if (!blas) {
+                return std::unexpected(blas.error());
+            }
+            // Structures created together would also be rebuilt together: spread them out.
+            structures.push_back(PosedBlas{
+                .handle = *blas,
+                .refits = static_cast<std::uint32_t>(posing.instances.size()) % kMaxRefits});
         }
-        // Structures created together would also be rebuilt together: spread them out.
-        structures.push_back(
-            PosedBlas{.handle = *blas,
-                      .refits = static_cast<std::uint32_t>(posing.instances.size()) % kMaxRefits});
+        const PosedBlas& blas = structures[skin.posed];
+        blasHandle = blas.handle;
+        rebuild = !blas.built || blas.refits >= kMaxRefits;
     }
-    const PosedBlas& blas = structures[skin.posed];
     const JointBox box = posedBox(skin, pose.current);
     const Vec3 center = (box.lo + box.hi) * 0.5F;
     gpu::MeshRecord record = mesh.record;
@@ -246,11 +251,11 @@ Result<Renderer::Impl::InstanceGeometry> Renderer::Impl::poseInstance(const Fram
                                              .pose = desc.pose,
                                              .record = index,
                                              .firstVertex = posing.vertexCount,
-                                             .rebuild = !blas.built || blas.refits >= kMaxRefits});
+                                             .rebuild = rebuild});
     ++skin.posed;
     posing.vertexCount += skin.vertexCount;
     return InstanceGeometry{
-        .mesh = index, .boundsCenter = center, .posedBlas = blas.handle, .moving = differs(pose)};
+        .mesh = index, .boundsCenter = center, .posedBlas = blasHandle, .moving = differs(pose)};
 }
 
 Result<void> Renderer::Impl::preparePoses(const FrameDesc& frame, std::uint32_t slotIndex) {
@@ -325,7 +330,8 @@ Result<void> Renderer::Impl::preparePoses(const FrameDesc& frame, std::uint32_t 
     return {};
 }
 
-Result<void> Renderer::Impl::declareSkinning(const FrameSlot& slot, std::uint32_t slotIndex) {
+Result<void> Renderer::Impl::declareSkinning(const FrameSlot& slot, std::uint32_t slotIndex,
+                                             bool refitBlas) {
     std::vector<rg::BufferId>& sources = posing.sources;
     sources.clear();
     for (const MeshId id : meshOrder) {
@@ -371,6 +377,10 @@ Result<void> Renderer::Impl::declareSkinning(const FrameSlot& slot, std::uint32_
         pass.sideEffect();
         pass.read(ids.posedVertices, rg::Access::StorageRead, kAllShaders);
     }
+    if (!refitBlas) {
+        return {};
+    }
+    frameBuiltAccelerationStructures = true;
     return declareRefits(slotIndex);
 }
 

@@ -43,7 +43,7 @@ add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph
     tools/cook_mesh_test.cpp tools/cook_environment_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp tools/cook_script_test.cpp tools/cook_font_set_test.cpp
-    tools/cook_navigation_test.cpp tools/export_test.cpp)
+    tools/cook_navigation_test.cpp tools/export_test.cpp tools/material_and_prefab_cook_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_compile_definitions(kagami_cooker_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
@@ -87,7 +87,7 @@ add_test(NAME core.assert
 # --- platform ------------------------------------------------------------------------------------
 
 # White-box tests include private backend headers from engine/platform/src.
-add_executable(kagami_platform_tests platform/platform_test.cpp)
+add_executable(kagami_platform_tests platform/platform_test.cpp platform/process_ipc_test.cpp)
 target_link_libraries(kagami_platform_tests PRIVATE kagami::platform doctest::doctest_with_main)
 target_include_directories(kagami_platform_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src"
                                                     "${CMAKE_CURRENT_SOURCE_DIR}/support")
@@ -204,8 +204,9 @@ target_link_libraries(kagami_render_graph_unit_tests PRIVATE
 kagami_configure_target(kagami_render_graph_unit_tests)
 add_test(NAME render_graph.unit COMMAND kagami_render_graph_unit_tests)
 
-# White-box tests of the GPU-free auto-exposure math in engine/renderer/src.
-add_executable(kagami_renderer_unit_tests renderer/renderer_exposure_unit_test.cpp)
+# White-box tests of the GPU-free auto-exposure math and solid-view surface in engine/renderer.
+add_executable(kagami_renderer_unit_tests renderer/renderer_exposure_unit_test.cpp
+    renderer/solid_view_cpu_test.cpp)
 target_link_libraries(kagami_renderer_unit_tests PRIVATE kagami::renderer doctest::doctest_with_main)
 target_include_directories(kagami_renderer_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/renderer/src")
 kagami_configure_target(kagami_renderer_unit_tests)
@@ -421,6 +422,7 @@ add_test(NAME runtime.input_replay.ui COMMAND kagami_ui_runtime_tests "--test-su
 # --- agent_mcp & apps CPU tests -----------------------------------------------------------------
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/stdio_test.cpp
+                                       agent_mcp/local_server_test.cpp
                                        agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp
                                        agent_mcp/physics_tools_test.cpp agent_mcp/audio_tools_test.cpp
                                        agent_mcp/script_tools_test.cpp)
@@ -505,9 +507,9 @@ add_test(NAME apps.widgets COMMAND kagami_widgets_tests)
 
 if(KAGAMI_DEBUG_OVERLAY)
     add_executable(kagami_debug_panel_tests apps/debug_panel_test.cpp
-        ../apps/mirror0/debug_panel.cpp)
+        ../apps/mirror0/debug_panel.cpp ../apps/common/frame_statistics.cpp)
     target_include_directories(kagami_debug_panel_tests PRIVATE
-        "${PROJECT_SOURCE_DIR}/apps/mirror0")
+        "${PROJECT_SOURCE_DIR}/apps/common" "${PROJECT_SOURCE_DIR}/apps/mirror0")
     target_compile_definitions(kagami_debug_panel_tests PRIVATE
         KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
         KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
@@ -517,26 +519,40 @@ if(KAGAMI_DEBUG_OVERLAY)
     add_test(NAME apps.debug_panel COMMAND kagami_debug_panel_tests)
 endif()
 
+add_executable(kagami_player_host_tests apps/player_host_test.cpp)
+target_compile_definitions(kagami_player_host_tests PRIVATE
+    KAGAMI_DIORAMA_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/diorama")
+target_link_libraries(kagami_player_host_tests PRIVATE kagami_player_host kagami_exporter
+    kagami::runtime kagami::platform doctest::doctest_with_main)
+kagami_configure_target(kagami_player_host_tests)
+if(TARGET kagami_diorama_assets)
+    target_compile_definitions(kagami_player_host_tests PRIVATE
+        KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama")
+    target_sources(kagami_player_host_tests PRIVATE ../apps/diorama/input_track.cpp)
+    target_include_directories(kagami_player_host_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps")
+    add_dependencies(kagami_player_host_tests kagami_diorama_assets)
+endif()
+add_test(NAME apps.player.host COMMAND kagami_player_host_tests)
+
 add_executable(kagami_editor_core_tests apps/entity_edits_test.cpp
-    apps/scene_document_test.cpp apps/scene_file_test.cpp)
+    apps/scene_document_test.cpp apps/scene_file_test.cpp apps/scene_prefabs_test.cpp
+    apps/editor_core_extended_test.cpp apps/json_document_test.cpp)
 target_compile_definitions(kagami_editor_core_tests PRIVATE
     KAGAMI_ASSET_DIR="${PROJECT_SOURCE_DIR}/assets")
+target_include_directories(kagami_editor_core_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_editor_core_tests PRIVATE kagami_editor_core kagami::platform
     doctest::doctest_with_main)
 kagami_configure_target(kagami_editor_core_tests)
 add_test(NAME apps.editor.core COMMAND kagami_editor_core_tests)
 
 add_executable(kagami_editor_shell_tests apps/editor_shell_test.cpp apps/editor_redraw_test.cpp
-    apps/inspector_test.cpp
-    ../apps/editor/field_values.cpp ../apps/editor/inspector.cpp ../apps/editor/labels.cpp
-    ../apps/editor/shell.cpp ../apps/editor/shell_commands.cpp
-    ../apps/editor/shell_inspector.cpp ../apps/editor/shell_outliner.cpp ../apps/editor/shell_panels.cpp)
-target_include_directories(kagami_editor_shell_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/editor"
-    "${PROJECT_SOURCE_DIR}/apps/common")
+    apps/document_panel_test.cpp apps/inspector_test.cpp apps/viewport_test.cpp)
 target_compile_definitions(kagami_editor_shell_tests PRIVATE
+    KAGAMI_SOURCE_ROOT="${PROJECT_SOURCE_DIR}"
     KAGAMI_EDITOR_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
     KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
-target_link_libraries(kagami_editor_shell_tests PRIVATE kagami_editor_core kagami_widgets
-    kagami::runtime doctest::doctest_with_main)
+target_link_libraries(kagami_editor_shell_tests PRIVATE kagami_editor_ui
+    doctest::doctest_with_main)
 kagami_configure_target(kagami_editor_shell_tests)
 add_test(NAME apps.editor.shell COMMAND kagami_editor_shell_tests)

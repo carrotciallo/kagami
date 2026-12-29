@@ -21,4 +21,11 @@ namespace kagami::agent_mcp {
 [[nodiscard]] Result<std::filesystem::path>
 resolveWritePath(std::string_view path, const std::filesystem::path& projectRoot);
 
+/// Validates an asset destination path relative to `projectRoot`: made of [A-Za-z0-9._/-],
+/// relative (no leading '/' or ".."), ending in a supported cooker asset extension (.glb, .vrm,
+/// .png, .jpg, .hdr, .wav, .ies, .luau, .json), and staying inside `projectRoot` after resolving
+/// symbolic links on existing ancestor directories. Returns the normalized relative path.
+[[nodiscard]] Result<std::string> resolveAssetPath(std::string_view relativePath,
+                                                   const std::filesystem::path& projectRoot);
+
 } // namespace kagami::agent_mcp

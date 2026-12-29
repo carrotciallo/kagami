@@ -27,6 +27,7 @@ namespace {
 std::atomic<std::uint64_t> gLoggedErrors{0};
 std::atomic<std::FILE*> gLogFile{nullptr}; ///< Stays open: any thread may log until the end.
 std::mutex gLogMutex;
+LogListener gLogListener; ///< Under gLogMutex.
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 constexpr std::array<const char*, 3> kLevelNames{"info", "warn", "error"};
@@ -35,6 +36,11 @@ constexpr std::array<const char*, 3> kLevelNames{"info", "warn", "error"};
 
 std::uint64_t loggedErrors() noexcept {
     return gLoggedErrors.load(std::memory_order_relaxed);
+}
+
+void setLogListener(LogListener listener) noexcept {
+    const std::scoped_lock lock(gLogMutex);
+    gLogListener = listener;
 }
 
 Result<void> logToFile(const std::filesystem::path& path) {
@@ -82,6 +88,9 @@ void writeLog(LogLevel level, std::string_view message) noexcept {
                   kLevelNames.at(static_cast<std::size_t>(level)));
     const std::scoped_lock lock(gLogMutex);
     writeOutputs({head.data(), message, "\n"});
+    if (gLogListener.hear != nullptr) {
+        gLogListener.hear(gLogListener.context, level, message);
+    }
 }
 
 } // namespace detail

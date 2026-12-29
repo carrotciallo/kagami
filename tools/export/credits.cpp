@@ -30,6 +30,7 @@ struct Work {
 };
 
 struct Licenses {
+    std::filesystem::path root; ///< Where the paths of the works start.
     std::map<std::string, std::string, std::less<>> addresses; ///< Of the permitted licenses.
     std::vector<Work> works;
 };
@@ -102,49 +103,34 @@ struct Licenses {
     return parsed.transform([&] { return std::move(out); });
 }
 
-[[nodiscard]] Result<const Work*> workOf(const Licenses& licenses, const std::string& path) {
-    const auto of = [&](const Work& work) {
-        return std::ranges::any_of(work.paths, [&](const auto& p) { return matches(p, path); });
-    };
-    for (const Work& work : licenses.works) {
-        if (of(work)) {
-            return &work;
-        }
-    }
-    return makeError(ErrorCode::NotFound,
-                     std::format("licenses.json has no entry for the asset '{}'", path));
+/// `file` as a path below the canonical `root`; empty if it is not there.
+[[nodiscard]] std::string pathBelow(const std::filesystem::path& file,
+                                    const std::filesystem::path& root) {
+    const std::string path = file.lexically_relative(root).generic_string();
+    return path == "." || path.starts_with("..") ? std::string{} : path;
 }
 
-} // namespace
+[[nodiscard]] const Work* workOf(const Licenses& licenses, const std::filesystem::path& file) {
+    const std::string path = pathBelow(file, licenses.root);
+    const auto work = std::ranges::find_if(licenses.works, [&](const Work& each) {
+        return !path.empty() && std::ranges::any_of(each.paths, [&](const auto& pattern) {
+            return matches(pattern, path);
+        });
+    });
+    return work != licenses.works.end() ? &*work : nullptr;
+}
 
-Result<std::string> creditsOf(std::span<const std::filesystem::path> files,
-                              const std::filesystem::path& licenses) {
-    const auto parsed = platform::readFile(licenses).and_then(
-        [](const std::vector<std::byte>& bytes) { return parseLicenses(bytes); });
-    if (!parsed) {
-        return std::unexpected(parsed.error());
-    }
-    std::error_code error;
-    const std::filesystem::path root =
-        std::filesystem::weakly_canonical(licenses, error).parent_path();
-    std::set<const Work*> used;
-    for (const std::filesystem::path& file : files) {
-        const auto path = std::filesystem::weakly_canonical(file, error).lexically_relative(root);
-        const auto work = workOf(*parsed, path.generic_string());
-        if (!work) {
-            return std::unexpected(work.error());
-        }
-        used.insert(*work);
-    }
-    std::string text = "This game contains works by others and by its authors:\n";
-    std::set<std::string> texts;
-    for (const Work& work : parsed->works) {
+/// The works in `licenses` that `used` has, and the names of the texts that go with them.
+[[nodiscard]] std::string entriesOf(const Licenses& licenses, const std::set<const Work*>& used,
+                                    std::set<std::filesystem::path>& texts) {
+    std::string text;
+    for (const Work& work : licenses.works) {
         if (!used.contains(&work)) {
             continue;
         }
         text +=
             std::format("\n{}\n    by {}\n    {}\n    License: {}, {}\n", work.title, work.author,
-                        work.source, work.license, parsed->addresses.at(work.license));
+                        work.source, work.license, licenses.addresses.at(work.license));
         if (!work.changes.empty()) {
             text += std::format("    Changes: {}\n", work.changes);
         }
@@ -152,11 +138,60 @@ Result<std::string> creditsOf(std::span<const std::filesystem::path> files,
             text += std::format("    {}\n", work.copyright);
         }
         if (!work.text.empty()) {
-            texts.insert(work.text);
+            texts.insert(licenses.root / work.text);
         }
     }
-    for (const std::string& name : texts) {
-        const auto license = platform::readFile(root / name);
+    return text;
+}
+
+} // namespace
+
+Result<std::string> creditsOf(std::span<const std::filesystem::path> files,
+                              std::span<const std::filesystem::path> licenses,
+                              const std::filesystem::path& own) {
+    std::error_code error;
+    const auto canonical = [&](const std::filesystem::path& path) {
+        return std::filesystem::weakly_canonical(path, error);
+    };
+    std::vector<Licenses> lists;
+    lists.reserve(licenses.size());
+    for (const std::filesystem::path& file : licenses) {
+        auto parsed = platform::readFile(file).and_then(
+            [](const std::vector<std::byte>& bytes) { return parseLicenses(bytes); });
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        parsed->root = canonical(file).parent_path();
+        lists.push_back(std::move(*parsed));
+    }
+    std::set<const Work*> used;
+    bool others = false; // Of the authors.
+    for (const std::filesystem::path& file : files) {
+        const std::filesystem::path path = canonical(file);
+        const Work* work = nullptr;
+        for (const Licenses& list : lists) {
+            work = work != nullptr ? work : workOf(list, path);
+        }
+        if (work != nullptr) {
+            used.insert(work);
+        } else if (!own.empty() && !pathBelow(path, canonical(own)).empty()) {
+            others = true;
+        } else {
+            return makeError(ErrorCode::NotFound,
+                             std::format("licenses.json has no entry for the asset '{}'",
+                                         path.generic_string()));
+        }
+    }
+    std::string text = "This game contains works by others and by its authors:\n";
+    std::set<std::filesystem::path> texts;
+    for (const Licenses& list : lists) {
+        text += entriesOf(list, used, texts);
+    }
+    if (others) {
+        text += "\nAll other works in it are by the authors of the game.\n";
+    }
+    for (const std::filesystem::path& file : texts) {
+        const auto license = platform::readFile(file);
         if (!license) {
             return std::unexpected(license.error());
         }

@@ -46,13 +46,13 @@ These gaps were found in the code. Each blocks the editor, whatever GUI it gets:
 | F3 | `platform` has no clipboard, no cursor shapes but the arrow, and no file drop | No copy and paste, no resize cursors, no import by drop | ED0b (done: clipboard and cursors), ED0c (done: `FileDropEvent`) |
 | F4 | `World` has rollback to one snapshot, no undo | A snapshot per edit would copy the registry and the physics state each time | ED1 (done: `editor::SceneDocument`, `runtime::EditScene`) |
 | F5 | `writeSceneJson()` renumbers ids and writes every field | A small edit rewrites the file; diffs and merges become useless | ED1 (done: `editor::SceneDocument`) |
-| F6 | `SpawnPrefab` creates plain entities, and entities have neither parent nor group | A changed prefab does not reach the scenes that use it; large scenes are a flat list | ED4 |
-| F7 | Scenes are not hot-reloaded ([data_model.md §5](../data_model.md#5-runtime-assets-and-hot-reload)) | An outside change to an open scene needs a restart | ED2 |
-| F8 | Materials exist only inside glTF files, procmesh recipes and overrides in metas | A material cannot be made, shared or assigned | ED5 |
-| F9 | Each game brings its own C++ program, about 2,100 lines in the diorama | A new project cannot be played before someone writes C++ | ED3 |
-| F10 | MCP serves only the client that started the program (stdio, [#476](https://github.com/carrotciallo/kagami/issues/476)) and cannot import assets ([#475](https://github.com/carrotciallo/kagami/issues/475)) | An agent cannot join a running editor | ED7 |
+| F6 | `SpawnPrefab` creates plain entities, and entities have neither parent nor group | A changed prefab does not reach the scenes that use it; large scenes are a flat list | ED4 (done: `"groups"` and `"prefabs"` of a source scene, `runtime::parseSceneJson()`) |
+| F7 | Scenes are not hot-reloaded ([data_model.md §5](../data_model.md#5-runtime-assets-and-hot-reload)) | An outside change to an open scene needs a restart | ED2 (done in the editor: it reads the file again, `SimulationLibrary::reload()`) |
+| F8 | Materials exist only inside glTF files, procmesh recipes and overrides in metas | A material cannot be made, shared or assigned | ED5 (done: `*.material.json`, `MaterialOverride`) |
+| F9 | Each game brings its own C++ program, about 2,100 lines in the diorama | A new project cannot be played before someone writes C++ | ED3 (done: `apps/player/`) |
+| F10 | MCP serves only the client that started the program (stdio, [#476](https://github.com/carrotciallo/kagami/issues/476)) and cannot import assets ([#475](https://github.com/carrotciallo/kagami/issues/475)) | An agent cannot join a running editor | ED7 (done: `agent_mcp::LocalMcpServer`, `asset_import`) |
 | F11 | Every frame renders the whole scene, also when nothing changed. A frame without the 3D passes (`FrameTarget::scene3d`) shows black, and the next one resets the histories | The GPU works at full load while the user reads a panel | ED0c (done: `SceneMode::ShowHeld`, `apps/editor/redraw.hpp`) |
-| F12 | `DebugView` changes only the output pass; the rays of the lit image are traced in every view | No view is cheap enough to lay out a level on battery or beside another GPU job | ED1 |
+| F12 | `DebugView` changes only the output pass; the rays of the lit image are traced in every view | No view is cheap enough to lay out a level on battery or beside another GPU job | ED1 (done: `shaders/solid.slang`) |
 
 ## 3. Architecture
 
@@ -184,6 +184,24 @@ start to use it; later stages replace remaining hand work.
 ED0a to ED0c and ED1 come first and in this order. ED2 and ED3 may swap. ED4, ED5 and ED6 are independent of each other;
 within ED6, sequences come first, since the game needs them most.
 
+### 4.1 State and decisions
+
+All stages are built (2026-12-29). What the owner has to judge is open: a level made in the editor, the cabinet of the
+showcase game, and packages for Windows, which need a kit from MSVC. These choices were made on the way:
+
+- **Selection** is drawn as oriented boxes, not as an outline from the Visibility Buffer. There is no selection by a frame, and the camera
+  flies but does not orbit.
+- **Journal**: only scenes have one. Other documents ask before they close, but a crash loses their unsaved edits.
+- **Time line**: it has no zoom, and a key stays at least 0.01 s from its neighbors.
+- **Audition** of sound cues and music plays the cooked version, so the last saved one.
+- **Light meter**: it measures the real-time image, also over the reference side of a comparison.
+- **Comparison**: the renderer has one set of histories, so the reference converges as a whole picture first and is then held beside
+  the live one.
+- **Agents**: the user gives each session one of three permissions. An edit by the user rolls back a transaction that an agent
+  has not finished, since both change one document. `prefab_spawn` makes plain entities; only the user places instances.
+- **Packages**: the editor packages games that run in `kagami_player`. One with its own program goes through CMake, which knows how
+  to build it.
+
 ## 5. Decision D1 — GUI foundation
 
 **The editor uses the engine's own UI** (owner, 2026-12-26). `render_2d` grows into a modern component library, and Dear ImGui
@@ -283,7 +301,7 @@ The work view comes with ED0c and ED1, the full view with ED2, because its tray 
   saving, recovery from a cut-off journal, agent and user edits in turns, import of broken files.
 - **GUI**: recorded input drives the editor offscreen, and the test compares the resulting scene file. Pictures of
   each panel at content scale 1 and 2, in English and Chinese, go through the image and VLM gates of the roadmap.
-- **GPU**: the touched cases with synchronization validation and GPU-assisted validation, zero messages. The
+- **GPU**: the touched cases under the validation passes of their risk tier (AGENTS.md §4.3), zero messages. The
   frame of a full-window scene without the editor must not get slower.
 - **GPU load** (§3.8): a held image equals the last rendered one, also after the GUI over it changed. Each kind of change wakes the
   viewport, tested one by one, as a missed one leaves a stale image. The pass list shows what the solid view leaves out, and gate
