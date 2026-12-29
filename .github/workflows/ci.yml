@@ -254,6 +254,11 @@ jobs:
     needs: changes
     runs-on: windows-2025
     timeout-minutes: 45
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 500M
     strategy:
       fail-fast: false
       matrix:
@@ -261,6 +266,7 @@ jobs:
           - name: msvc-dev # the minimum toolset (MSVC 19.44), as the Linux jobs use theirs
             preset: msvc-dev
             toolset: "14.44"
+            ccache: true # Only here: main needs this check, and each cache takes up to 500 MB.
           - name: msvc-dev, latest # the image's default toolset
             preset: msvc-dev
             toolset: ""
@@ -275,6 +281,25 @@ jobs:
         with:
           arch: x64
           toolset: ${{ matrix.toolset }}
+      - name: Install ccache
+        if: needs.changes.outputs.code == 'true' && matrix.ccache
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          name=ccache-4.14.4-windows-x86_64
+          curl -fsSL --retry 5 --retry-all-errors -o ccache.zip \
+            "https://github.com/ccache/ccache/releases/download/v4.14.4/$name.zip"
+          echo 'e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e *ccache.zip' | sha256sum --check
+          unzip -q ccache.zip
+          cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+      - name: Restore compiler cache
+        id: ccache
+        if: needs.changes.outputs.code == 'true' && matrix.ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.preset }}-
       - name: Restore dependency downloads
         id: downloads
         if: needs.changes.outputs.code == 'true'
@@ -288,7 +313,11 @@ jobs:
         run: mkdir -p build/${{ matrix.preset }} && cp -R .downloads build/${{ matrix.preset }}/_deps
       - name: Configure
         if: needs.changes.outputs.code == 'true'
-        run: cmake --preset ${{ matrix.preset }}
+        # ccache cannot keep the shared .pdb of /Zi, so the debug information goes into the objects.
+        run: >-
+          cmake --preset ${{ matrix.preset }}
+          ${{ matrix.ccache && '-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded' || '' }}
       - name: Collect dependency downloads
         id: collect
         if: needs.changes.outputs.code == 'true' && matrix.name == 'msvc-dev' && steps.downloads.outputs.cache-hit != 'true'
@@ -306,6 +335,16 @@ jobs:
       - name: Build
         if: needs.changes.outputs.code == 'true'
         run: cmake --build --preset ${{ matrix.preset }}
+      - name: Compiler cache statistics
+        if: needs.changes.outputs.code == 'true' && matrix.ccache
+        run: ccache --show-stats --verbose
+      - name: Save compiler cache
+        # Only main's, as in the linux job.
+        if: needs.changes.outputs.code == 'true' && matrix.ccache && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Test
         if: needs.changes.outputs.code == 'true' && matrix.preset != 'msvc-ship'
         run: ctest --preset ${{ matrix.preset }} --parallel $env:NUMBER_OF_PROCESSORS
