@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -412,6 +413,153 @@ TEST_CASE("D-d: still penumbrae beside something that moves") {
     const double rms = rootMeanSquare(errors);
     MESSAGE("D-d: in still penumbrae, of the lit floor: " << rms << " over " << errors.size());
     CHECK(rms <= 0.05);
+}
+
+namespace {
+
+constexpr std::uint32_t kShadowWarmup = 64;
+constexpr std::array kRecoveryFrames{1U, 2U, 4U, 8U, 16U};
+constexpr platform::Extent kShadowExtent{.width = 240, .height = 144};
+constexpr float kShadowViewHeight = 4.0F;
+
+// The sun is at 45 degrees and the boards' centers project onto the floor at z = 0.
+// The inner half-meter of each region stays clear of the silhouettes and penumbrae.
+std::vector<bool> shadowRegion(double center) {
+    constexpr double kPixel = kShadowViewHeight / kShadowExtent.height;
+    std::vector<bool> mask(std::size_t{kShadowExtent.width} * kShadowExtent.height);
+    for (std::size_t y = 0; y < kShadowExtent.height; ++y) {
+        for (std::size_t x = 0; x < kShadowExtent.width; ++x) {
+            const double worldX =
+                (static_cast<double>(x) + 0.5 - (kShadowExtent.width / 2.0)) * kPixel;
+            const double worldZ =
+                (static_cast<double>(y) + 0.5 - (kShadowExtent.height / 2.0)) * kPixel;
+            mask[(y * kShadowExtent.width) + x] =
+                std::abs(worldX - center) < 0.25 && std::abs(worldZ) < 0.25;
+        }
+    }
+    return mask;
+}
+
+void checkDirectionalRecovery(const RendererFixture& f,
+                              const std::function<renderer::FrameDesc(std::uint32_t)>& at,
+                              renderer::Upscaling upscaling) {
+    const renderer::FrameTarget target{.extent = kShadowExtent};
+    const auto uncovered = shadowRegion(-2.0);
+    const auto lit = shadowRegion(0.0);
+    const auto shadow = shadowRegion(2.0);
+    const auto reference = [&](std::uint32_t i) {
+        return radianceLuminance(renderConverge(*f.device, *f.renderer, at(i), target, 16));
+    };
+    const auto before = reference(kShadowWarmup - 1);
+    // At both final poses all three regions have the same visibility as at frame 4.
+    const auto after = reference(kShadowWarmup + kRecoveryFrames.back() - 1);
+    const double light = maskedMean(after, lit);
+    REQUIRE(light > 0.0);
+    REQUIRE(maskedMean(before, uncovered) < 0.01 * light);
+    const double uncoveredLight = maskedMean(after, uncovered);
+    REQUIRE(uncoveredLight > 0.95 * light);
+    REQUIRE(maskedMean(after, shadow) < 0.01 * light);
+
+    runTemporal(
+        *f.device, *f.renderer, target, kShadowWarmup + kRecoveryFrames.back(),
+        [&](std::uint32_t i) {
+            auto frame = at(i);
+            frame.upscaling = upscaling;
+            return frame;
+        },
+        [](std::uint32_t i) {
+            if (i + 1 < kShadowWarmup) {
+                return renderer::Readback::None;
+            }
+            const std::uint32_t recovery = i + 1 - kShadowWarmup;
+            return recovery == 0 || std::ranges::binary_search(kRecoveryFrames, recovery)
+                       ? renderer::Readback::Radiance
+                       : renderer::Readback::None;
+        },
+        [&](std::uint32_t i, const renderer::FrameReadback& readback) {
+            const auto now = radianceLuminance(readback);
+            REQUIRE(now.size() == after.size());
+            const auto recovery = i + 1 - kShadowWarmup;
+            const double ratio = maskedMean(now, uncovered) / uncoveredLight;
+            const double litRatio = maskedMean(now, lit) / light;
+            const double shadowRatio = maskedMean(now, shadow) / light;
+            MESSAGE("D-d: recovery frame " << recovery << ", uncovered " << ratio << ", always lit "
+                                           << litRatio << ", always shadowed " << shadowRatio);
+            CHECK(litRatio >= 0.95);
+            CHECK(litRatio <= 1.05);
+            CHECK(shadowRatio < 0.02);
+            if (recovery == 0) {
+                CHECK(ratio < 0.02);
+            }
+            if (recovery == 4) {
+                CHECK(ratio >= 0.95);
+                CHECK(ratio <= 1.05);
+            }
+        });
+}
+
+} // namespace
+
+TEST_CASE("D-d: a moving blocker uncovers a stationary sun") {
+    const RendererFixture f;
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MaterialId matte = f.addMaterial({.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F},
+                                                      .metallic = 0.0F,
+                                                      .roughness = 1.0F,
+                                                      .specular = 0.0F});
+    const renderer::Placement floor = placeAt({0.0, -0.1, 0.0}, {12.0F, 0.2F, 8.0F});
+    const auto board = [](double x) { return placeAt({x, 4.0, 4.0}, {1.5F, 0.1F, 1.5F}); };
+    std::array instances{
+        renderer::InstanceDesc{.mesh = box, .material = matte, .current = floor, .previous = floor},
+        renderer::InstanceDesc{.mesh = box, .material = matte},
+        renderer::InstanceDesc{
+            .mesh = box, .material = matte, .current = board(2.0), .previous = board(2.0)},
+        renderer::InstanceDesc{.mesh = box, .material = matte}};
+    const Vec3 xAxis{1.0F, 0.0F, 0.0F};
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional,
+        .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle(xAxis, -0.25F * kPi)),
+        .intensity = 100000.0F,
+        .angularRadius = 0.004654F,
+        .sun = true}};
+    renderer::CameraDesc camera = cameraAt({0.0, 3.0, 0.0});
+    camera.rotation = quatFromAxisAngle(xAxis, -0.5F * kPi);
+    camera.orthographicHeight = kShadowViewHeight;
+    camera.ev100 = 13.2F;
+    for (const bool sweep : {false, true}) {
+        CAPTURE(sweep);
+        const auto at = [&](std::uint32_t i) {
+            const auto pose = [&](std::uint32_t frame) {
+                if (frame < kShadowWarmup) {
+                    return board(-2.0);
+                }
+                const double advance = sweep ? 1.2 + (0.09 * (frame - kShadowWarmup)) : 2.0;
+                return board(-2.0 - advance);
+            };
+            const auto neighbor = [&](std::uint32_t frame) {
+                return placeAt({2.9, 4.0, 4.0 + (0.15 * std::sin(0.2 * frame))},
+                               {0.12F, 0.1F, 1.5F});
+            };
+            const std::uint32_t previous = i == 0 ? 0 : i - 1;
+            instances[1].current = pose(i);
+            instances[1].previous = pose(previous);
+            instances[3].current = neighbor(i);
+            instances[3].previous = neighbor(previous);
+            return renderer::FrameDesc{.camera = camera,
+                                       .previousCamera = camera,
+                                       .instances = instances,
+                                       .lights = lights,
+                                       .indirectLighting = false};
+        };
+        {
+            INFO("native, no jitter");
+            checkDirectionalRecovery(f, at, renderer::NoUpscale{});
+        }
+        {
+            INFO("TAAU, scale 0.65");
+            checkDirectionalRecovery(f, at, renderer::Taau{.renderScale = 0.65F});
+        }
+    }
 }
 
 TEST_CASE("D-d: a lamp that its cover uncovers lights the room at once") {

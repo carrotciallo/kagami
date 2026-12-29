@@ -315,6 +315,8 @@ void bindMesh(const rhi::Device& device, MeshResource& mesh, const MeshPlacement
         // Entries without a resident list repeat LOD0's address; no instance selects them.
         const std::uint64_t size = j < mesh.blasLodCount ? bytes(kLists.at(j)) : 0;
         record.blasIndices.at(j) = base + at.at(size != 0 ? kLists.at(j) : Indices);
+        record.blasTriangleCounts.at(j) =
+            static_cast<std::uint32_t>(size / sizeof(std::uint32_t) / 3);
         mesh.blas.at(j).triangles = rhi::BlasTriangles{
             .vertexBuffer = mesh.buffer,
             .vertexOffset = at.at(Vertices),
@@ -322,7 +324,7 @@ void bindMesh(const rhi::Device& device, MeshResource& mesh, const MeshPlacement
             .vertexStride = sizeof(gpu::MeshVertex),
             .indexBuffer = mesh.buffer,
             .indexOffset = at.at(size != 0 ? kLists.at(j) : Indices),
-            .triangleCount = static_cast<std::uint32_t>(size / sizeof(std::uint32_t) / 3)};
+            .triangleCount = record.blasTriangleCounts.at(j)};
     }
 }
 

@@ -616,7 +616,10 @@
         {
           "name": "surface",
           "type": "DiSurface"
-        }
+        },
+        {"name": "shadowInstance", "type": "uint32", "doc": "Directional light (high 8 bits) and its previous opaque blocker (low 24), or kInvalidInstance."},
+        {"name": "shadowPrimitive", "type": "uint32", "doc": "Blocker's BLAS LOD (high 2 bits) and its hit triangle (low 30 bits)."},
+        {"name": "shadowMesh", "type": "uint32", "doc": "Blocker's mesh record; checked before reading the stored BLAS triangle."}
       ]
     },
     {
@@ -722,6 +725,8 @@
           "type": "uint32",
           "doc": "1: resample neighbors; 0: shade each pixel's own reservoir."
         },
+        {"name": "motion", "type": "uint32", "doc": "Rg32Float, pixels."},
+        {"name": "previous", "type": "address", "pointee": "DiHistory", "doc": "Reprojected directional shadow evidence, null when invalid."},
         {
           "name": "reservoirs",
           "type": "address",

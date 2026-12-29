@@ -185,6 +185,9 @@ struct DiHistory
 {
     DiReservoir reservoir;
     DiSurface surface;
+    uint shadowInstance;
+    uint shadowPrimitive;
+    uint shadowMesh;
 };
 
 struct DiCandidatesParams
@@ -214,7 +217,8 @@ struct DiReuseParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint spatial;
-    uint padding;
+    uint motion;
+    DiHistory* previous;
     DiReservoir* reservoirs;
     DiHistory* history;
 };

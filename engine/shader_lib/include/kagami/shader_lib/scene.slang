@@ -162,6 +162,7 @@ struct MeshRecord
     uint lodLevelCount;
     float lodRadius;
     uint* blasIndices[kBlasLods];
+    uint blasTriangleCounts[kBlasLods];
     float blasErrors[kBlasLods];
     float3 headUp;
     float3 headForward;
