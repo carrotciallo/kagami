@@ -45,7 +45,7 @@ public:
     /// Non-blocking poll for the most recently finished cook summary.
     [[nodiscard]] std::optional<CookSummary> pollCompletion();
 
-    /// Whether a cook pass is currently running or queued.
+    /// Whether a cook pass is running or queued, or pollCompletion() has one to give.
     [[nodiscard]] bool busy() const noexcept;
 
     /// Blocks until all queued cook work finishes (for shutdown and deterministic tests).

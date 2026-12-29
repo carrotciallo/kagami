@@ -50,6 +50,13 @@ void dropJournal(Editor& e) {
     }
 }
 
+/// The user has given up what is not saved. A question about a recovery that is still open stays.
+void giveUp(Editor& e) {
+    if (e.unjournaled || (e.file && e.file->document().modified())) {
+        dropJournal(e);
+    }
+}
+
 /// Tells the panels what is there.
 void showProject(Editor& e) {
     std::vector<AssetName> assets;
@@ -85,20 +92,20 @@ void showProject(Editor& e) {
     e.shell->showProject(std::move(state));
 }
 
-/// Makes the world of a document that was just read.
-[[nodiscard]] Result<void> makeWorld(Editor& e, const Guid& scene) {
-    runtime::Registry registry = e.file->document().scene();
+/// The world of a document that was just read.
+[[nodiscard]] Result<runtime::World> worldOf(const Editor& e, const SceneDocument& document,
+                                             const Guid& scene) {
+    runtime::Registry registry = document.scene();
     registry.resource<runtime::Level>().scene = scene; // As loadScene() does it.
+    return editWorld(std::move(registry), e.library.get());
+}
+
+void enterWorld(Editor& e, runtime::World world) {
     interruptAgents(e);
-    auto world = editWorld(std::move(registry), e.library.get());
-    if (!world) {
-        return std::unexpected(world.error());
-    }
-    e.world = std::move(*world);
+    e.world = std::move(world);
     e.builder.invalidateHistory();
     e.redraw.sceneChanged();
     showWorld(e);
-    return {};
 }
 
 void closeScene(Editor& e) {
@@ -168,12 +175,14 @@ void closeProject(Editor& e) {
     if (!file) {
         return std::unexpected(file.error());
     }
+    auto world = worldOf(e, file->document(), scene);
+    if (!world) {
+        return std::unexpected(world.error());
+    }
+    giveUp(e);
     closeScene(e);
     e.file = std::make_unique<SceneFile>(std::move(*file));
-    if (auto made = makeWorld(e, scene); !made) {
-        closeScene(e);
-        return made;
-    }
+    enterWorld(e, std::move(*world));
     const std::vector<runtime::Entity> all{e.world.registry().entities().begin(),
                                            e.world.registry().entities().end()};
     if (const auto reached = e.assets.reach(scene, e.world.registry(), all)) {
@@ -201,15 +210,21 @@ void loadScene(Editor& e) {
     if (!e.opening || !e.pipelinesReady) {
         return;
     }
-    const Guid scene = *e.opening;
+    const Guid scene = e.opening->scene;
     const auto progress = e.assets.preload(*e.renderer, scene, kLoadBudget);
     if (progress && !progress->done()) {
         return;
     }
+    if (e.shell->asking()) {
+        return; // The answer may be about this scene, or end the editor.
+    }
+    const std::optional<std::string> givenUp = std::move(e.opening->givenUp);
     e.opening.reset();
-    const Result<void> entered =
-        progress ? enterScene(e, scene) : Result<void>(std::unexpected(progress.error()));
-    if (!entered) {
+    if (!progress) {
+        refuse(e, progress.error());
+    } else if (e.file && e.file->document().modified() && givenUp != e.file->document().text()) {
+        leave(e, scene); // The user has gone on with the scene that is open.
+    } else if (const auto entered = enterScene(e, scene); !entered) {
         refuse(e, entered.error());
     }
 }
@@ -235,12 +250,14 @@ void followFile(Editor& e) {
     if (!file) {
         return; // It may be half written, or gone; saving asks then.
     }
-    const Guid scene = e.world.registry().resource<runtime::Level>().scene;
-    e.file = std::make_unique<SceneFile>(std::move(*file));
-    if (auto made = makeWorld(e, scene); !made) {
-        refuse(e, made.error());
+    auto world = worldOf(e, file->document(), e.world.registry().resource<runtime::Level>().scene);
+    if (!world) {
+        refuse(e, world.error());
         closeScene(e);
+        return;
     }
+    e.file = std::make_unique<SceneFile>(std::move(*file));
+    enterWorld(e, std::move(*world));
 }
 
 void followAssets(Editor& e) {
@@ -299,12 +316,9 @@ void takeCook(Editor& e, const CookSummary& cook) {
     followFile(e);
     followDocuments(e);
     openStartScene(e);
-    if (e.placing && e.file && e.assets.manifest().find(*e.placing) != nullptr) {
-        if (const SourceAsset* asset = e.workspace->find(*e.placing)) {
-            placeAsset(e, *asset, {.position = newPlace(e)});
-        }
-        e.placing.reset();
-    } else if (!e.workspace->cooking()) {
+    placeImported(e);
+    const bool waits = e.play && e.placing && e.assets.manifest().find(*e.placing) != nullptr;
+    if (!e.workspace->cooking() && !waits) {
         e.placing.reset(); // It cannot be cooked, which was said above.
     }
 }
@@ -330,7 +344,9 @@ void keepJournal(Editor& e, std::uint64_t now) {
 
 void go(Editor& e, const Editor::Destination& to) {
     if (const auto* scene = std::get_if<Guid>(&to)) {
-        e.opening = *scene;
+        const bool unsaved = e.file && e.file->document().modified();
+        e.opening = {.scene = *scene,
+                     .givenUp = unsaved ? std::optional(e.file->document().text()) : std::nullopt};
     } else if (const auto* project = std::get_if<std::filesystem::path>(&to)) {
         openProject(e, *project);
     } else if (std::holds_alternative<Editor::ClosedDocument>(to)) {
@@ -408,8 +424,8 @@ void leaveNow(Editor& e) {
     }
     const Editor::Destination to = std::move(*e.leaving);
     e.leaving.reset();
-    if (!std::holds_alternative<Editor::ClosedDocument>(to)) {
-        dropJournal(e);
+    if (std::holds_alternative<Editor::Outside>(to)) {
+        giveUp(e); // For a scene or a project, that waits until it can open.
     }
     go(e, to);
 }
@@ -435,7 +451,7 @@ void openStartScene(Editor& e) {
     }
     const std::string name = std::exchange(e.startScene, {});
     if (entry != nullptr && entry->type == runtime::cooked::AssetType::Scene) {
-        e.opening = entry->guid;
+        e.opening = {.scene = entry->guid, .givenUp = {}};
     } else {
         e.shell->tell(std::format("{}: {}", name,
                                   e.shell->say("there is no such scene, or it cannot be cooked",
@@ -458,6 +474,7 @@ void openProject(Editor& e, const std::filesystem::path& path) {
         refuse(e, workspace.error());
         return;
     }
+    giveUp(e);
     closeProject(e);
     e.workspace = std::move(*workspace);
     openAgents(e);
@@ -532,6 +549,16 @@ void importFiles(Editor& e, const Import& request) {
                   Tone::Good);
 }
 
+void placeImported(Editor& e) {
+    if (!e.placing || !e.file || e.play || e.assets.manifest().find(*e.placing) == nullptr) {
+        return;
+    }
+    if (const SourceAsset* asset = e.workspace->find(*e.placing)) {
+        placeAsset(e, *asset, {.position = newPlace(e)});
+    }
+    e.placing.reset();
+}
+
 void followSession(Editor& e, std::uint64_t now) {
     for (ConsolePanel::Line& line : e.log->take()) {
         e.shell->console().add(std::move(line));
@@ -557,7 +584,8 @@ void recover(Editor& e, bool restore) {
     const auto restored =
         e.journal->recoverLatest()
             .and_then([&](JournalEntry left) { return e.file->restore(std::move(left.sceneText)); })
-            .and_then([&] { return makeWorld(e, scene); });
+            .and_then([&] { return worldOf(e, e.file->document(), scene); })
+            .transform([&](runtime::World world) { enterWorld(e, std::move(world)); });
     if (!restored) {
         refuse(e, restored.error());
     }

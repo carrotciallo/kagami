@@ -89,11 +89,17 @@ TEST_CASE("EditJournal: append, recover latest, tolerate truncated crash tail, c
     REQUIRE(afterCrash.has_value());
     CHECK(afterCrash->sceneText == R"({"entities":[{"id":2}]})");
 
+    // What comes after the crash must not join the cut line.
+    REQUIRE(journal->append("After", "user", R"({"entities":[{"id":3}]})").has_value());
+    REQUIRE(journal->append("Again", "user", R"({"entities":[{"id":2}]})").has_value());
+    const auto afterAppend = journal->recoverLatest();
+    REQUIRE(afterAppend.has_value());
+    CHECK(afterAppend->name == "Again");
+
     // Simulate a syntactically valid line with a corrupted hash.
     {
         std::ofstream out(journal->path(), std::ios::binary | std::ios::app);
-        out << "\n"
-            << R"({"timestamp":1000,"author":"user","name":"Bad","sceneText":"{}","hash":1})"
+        out << R"({"timestamp":1000,"author":"user","name":"Bad","sceneText":"{}","hash":1})"
             << "\n";
     }
     const auto afterCorrupt = journal->recoverLatest();
@@ -359,9 +365,10 @@ TEST_CASE("AssetBrowser: import, meta editing, findUses, missing refs, replaceGu
     service.requestCook();
     service.requestCook(); // Coalesced while running or queued.
     service.waitIdle();
-    CHECK_FALSE(service.busy());
+    CHECK(service.busy()); // Until somebody has seen what failed.
 
     const auto summary = service.pollCompletion();
+    CHECK_FALSE(service.busy());
     REQUIRE(summary.has_value());
     if (!summary) {
         return;
@@ -398,11 +405,12 @@ TEST_CASE("ED7: a new project becomes a package, which replaces only packages of
     CHECK(players.front().platform == kagami::exporter::Platform::Linux);
 
     const std::filesystem::path assets = KAGAMI_ASSET_DIR;
-    const ed::PackageRequest request{.project = *project,
-                                     .cooked = cooked,
-                                     .hrtf = assets / "audio" / "fabian.khrtf",
-                                     .engineLicenses = assets / "licenses.json",
-                                     .out = temp.path / "out"};
+    ed::PackageRequest request{.project = *project,
+                               .cooked = cooked,
+                               .broken = {},
+                               .hrtf = assets / "audio" / "fabian.khrtf",
+                               .engineLicenses = assets / "licenses.json",
+                               .out = temp.path / "out"};
     const auto package = ed::writePackage(request, players.front());
     REQUIRE_MESSAGE(package.has_value(), (package ? "" : package.error().message));
     CHECK_FALSE(package->credited);
@@ -413,6 +421,29 @@ TEST_CASE("ED7: a new project becomes a package, which replaces only packages of
     writeFileText(package->directory / "old.txt", "of the last package");
     CHECK(ed::writePackage(request, players.front()).has_value());
     CHECK_FALSE(std::filesystem::exists(package->directory / "old.txt"));
+
+    // The last good version of an asset does not ship; a broken one that does not ship is no
+    // matter.
+    const auto sources = ed::scanSourceAssets(project->root, {});
+    const auto scene = std::ranges::find(sources, "scene", &ed::SourceAsset::kind);
+    REQUIRE(scene != sources.end());
+    request.broken = {*scene};
+    request.broken.front().error = "broken";
+    writeFileText(package->directory / "old.txt", "of the last package");
+    const auto refused = ed::writePackage(request, players.front());
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().message.contains("broken"));
+    CHECK(std::filesystem::exists(package->directory / "old.txt"));
+    request.broken.front().guid = kagami::randomGuid();
+    request.broken.front().sourcePath = "/nowhere/else.scene.json";
+    CHECK(ed::writePackage(request, players.front()).has_value());
+    request.broken.clear();
+
+    // The editor ended after it had put the package aside.
+    const std::filesystem::path aside = package->directory.string() + ".old";
+    std::filesystem::rename(package->directory, aside);
+    CHECK(ed::writePackage(request, players.front()).has_value());
+    CHECK_FALSE(std::filesystem::exists(aside));
 
     std::filesystem::remove(package->directory / "data" / "game.json");
     CHECK_FALSE(ed::writePackage(request, players.front()).has_value());

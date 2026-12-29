@@ -202,8 +202,16 @@ void perform(Editor& e, const AgentAction& action) {
     if (!e.agents) {
         return;
     }
+    const bool open = e.world.transactionOpen();
+    const auto showUndone = [&] {
+        if (open && !e.world.transactionOpen()) { // It was that of this agent.
+            e.shell->reload();
+            e.redraw.sceneChanged();
+        }
+    };
     if (!action.access) {
         e.agents->server.disconnectClient(action.agent);
+        showUndone();
         return;
     }
     const auto approval =
@@ -213,6 +221,7 @@ void perform(Editor& e, const AgentAction& action) {
         !done) {
         refuse(e, done.error()); // It has left.
     }
+    showUndone();
 }
 
 Result<void> joinEditor(const Options& options) {

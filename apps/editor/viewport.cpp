@@ -293,6 +293,11 @@ bool Viewport::route(const platform::WindowEventPayload& event, std::span<const 
     if (const auto* focus = std::get_if<platform::FocusEvent>(&event);
         focus != nullptr && !focus->focused) {
         control_ = shift_ = false; // Releases arrive at the other window.
+        pressed_.reset();
+        if (gizmo_.dragging()) {
+            gizmo_.endDrag();
+            changed_ = true;
+        }
         return false;
     }
     if (const auto* to = std::get_if<platform::MouseMoveEvent>(&event)) {

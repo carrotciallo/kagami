@@ -131,6 +131,8 @@ public:
     void askOverwrite(const Save& save);
     /// The document is not saved and would be lost; the answer is a Save, a Leave, or nothing.
     void askLeave();
+    /// Whether the user has still to answer askLeave() or askOverwrite().
+    [[nodiscard]] bool asking() const { return quitDialog_.isOpen() || overwriteDialog_.isOpen(); }
     /// A crash left changes, the last one named `edit`; the answer is a Recover.
     void askRecover(std::string_view edit);
     [[nodiscard]] std::string say(std::string_view english, std::string_view chinese) const;

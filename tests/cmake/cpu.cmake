@@ -539,6 +539,8 @@ add_executable(kagami_editor_core_tests apps/entity_edits_test.cpp
     apps/editor_core_extended_test.cpp apps/json_document_test.cpp)
 target_compile_definitions(kagami_editor_core_tests PRIVATE
     KAGAMI_ASSET_DIR="${PROJECT_SOURCE_DIR}/assets")
+target_include_directories(kagami_editor_core_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_editor_core_tests PRIVATE kagami_editor_core kagami::platform
     doctest::doctest_with_main)
 kagami_configure_target(kagami_editor_core_tests)

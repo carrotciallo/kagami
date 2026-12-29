@@ -3,6 +3,7 @@
 #include "json.hpp"
 
 #include <kagami/agent_mcp/local_server.hpp>
+#include <kagami/core/assert.hpp>
 #include <kagami/platform/ipc.hpp>
 
 #include <algorithm>
@@ -128,16 +129,16 @@ struct LocalMcpServer::Impl {
         }
     }
 
-    void rollbackIfOwned(Client& client) {
-        if (transactionOwner == client.id && targets.world != nullptr &&
-            targets.world->transactionOpen()) {
-            if (client.session != nullptr) {
-                [[maybe_unused]] const auto rolled = client.session->callTool("txn_rollback", "{}");
-            } else {
-                [[maybe_unused]] const auto rolled = targets.world->rollback();
-            }
-            transactionOwner.reset();
+    /// For the host, whatever the policy of the client is by now. True if it had one open.
+    bool rollbackIfOwned(const Client& client) {
+        if (transactionOwner != client.id) {
+            return false;
         }
+        KAGAMI_ASSERT(client.session != nullptr, "a transaction is opened through a session");
+        client.session->abortTransaction();
+        KAGAMI_ASSERT(!targets.world->transactionOpen(), "an open transaction can be rolled back");
+        transactionOwner.reset();
+        return true;
     }
 
     void ensureSession(Client& client) const {
@@ -252,7 +253,7 @@ LocalMcpServer& LocalMcpServer::operator=(LocalMcpServer&& other) noexcept = def
 
 LocalMcpServer::~LocalMcpServer() {
     if (impl_ && impl_->transactionOwner.has_value()) {
-        if (Impl::Client* owner = impl_->findClient(*impl_->transactionOwner)) {
+        if (const Impl::Client* owner = impl_->findClient(*impl_->transactionOwner)) {
             impl_->rollbackIfOwned(*owner);
         }
     }
@@ -305,6 +306,9 @@ Result<void> LocalMcpServer::setApproval(std::uint64_t clientId, ClientApproval 
         impl_->rollbackIfOwned(*client);
         break;
     case ClientApproval::Approved:
+        if (!client->policy.allows(Capability::SceneEdit)) {
+            impl_->rollbackIfOwned(*client); // It could neither commit nor roll back any more.
+        }
         impl_->ensureSession(*client);
         break;
     case ClientApproval::Denied:
@@ -320,13 +324,9 @@ bool LocalMcpServer::abortTransaction() {
     if (!impl_ || !impl_->transactionOwner) {
         return false;
     }
-    Impl::Client* owner = impl_->findClient(*impl_->transactionOwner);
-    impl_->transactionOwner.reset();
-    if (owner == nullptr || owner->session == nullptr) {
-        return false;
-    }
-    owner->session->abortTransaction();
-    return true;
+    const Impl::Client* owner = impl_->findClient(*impl_->transactionOwner);
+    KAGAMI_ASSERT(owner != nullptr, "a client that leaves takes its transaction along");
+    return impl_->rollbackIfOwned(*owner);
 }
 
 void LocalMcpServer::disconnectClient(std::uint64_t clientId) {

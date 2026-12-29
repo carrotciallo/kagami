@@ -299,6 +299,7 @@ void stopPlay(Editor& e) {
     e.play.reset();
     showWorldOf(e, nullptr);
     showState(e);
+    placeImported(e);
 }
 
 void perform(Editor& e, const PlayAction& action) {

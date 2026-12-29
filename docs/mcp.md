@@ -39,7 +39,7 @@ cache directory of the user, a named pipe on Windows. `kagami_editor --agent [--
 relays stdio to it, so any MCP client can start it as a server ([editor.md §10](./editor.md#10-agents)).
 
 - **Permission**: a client waits until the user approves it, and gets a `Policy` of its own. It can be changed or
-  withdrawn at any time; closing the connection rolls back an open transaction.
+  withdrawn at any time. Closing the connection, or a permission that no longer allows edits, rolls back an open transaction.
 - **Turns**: the server runs messages at frame boundaries. Edits wait while the user drags, and while another client has a
   transaction open. When the user edits the scene, `abortTransaction()` rolls back the open one, and later edits of
   that client fail until it begins, commits or rolls back.

@@ -8,11 +8,13 @@
 #include "json_text.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <span>
@@ -26,6 +28,14 @@ struct EditInfo {
     std::string name; ///< For the history.
     /// Edits in a row with the same group, as those of one drag, are undone together. 0: alone.
     std::uint64_t group = 0;
+};
+
+/// A change of the source of a prefab, which is a part of an edit of the scene.
+struct SourceEdit {
+    Guid prefab;
+    std::filesystem::path file; ///< What the resolver reads for `prefab`.
+    std::string before;
+    std::string after;
 };
 
 class SceneDocument {
@@ -53,6 +63,11 @@ public:
     /// text(). The world gets the entities of the instances.
     [[nodiscard]] Result<void> applyText(runtime::World& world, const EditInfo& info,
                                          std::string_view text);
+    /// The same, along with the source of a prefab. The file changes once the world has taken the
+    /// new source for every instance; if it cannot be written, nothing changes. undo() puts the
+    /// file back, unless something else has changed it since.
+    [[nodiscard]] Result<void> applyWithSource(runtime::World& world, const EditInfo& info,
+                                               std::string_view text, SourceEdit source);
     /// Another program or document has changed a prefab: makes the instances anew.
     [[nodiscard]] Result<void> refreshPrefabs(runtime::World& world);
     /// Takes the last edit back, or makes it again; there is one.
@@ -107,12 +122,14 @@ private:
     struct Edit {
         EditInfo info;
         std::vector<Change> changes; ///< In the order in which they were made.
+        std::optional<SourceEdit> source;
     };
 
     /// The world has the entities of an instance.
     struct Instance {
         std::string body; ///< What of its text makes them.
         std::vector<runtime::Entity> entities;
+        std::vector<runtime::MemberPath> paths; ///< Of each of `entities`.
         runtime::SceneIds members;
     };
     using Instances = std::map<std::uint64_t, Instance>;
@@ -166,6 +183,13 @@ private:
     /// Brings the world from one state of the changed pieces to the other.
     [[nodiscard]] Result<void> follow(runtime::World& world, std::span<const Change> changes,
                                       bool back);
+    /// The same, and reads the prefab of every instance again.
+    [[nodiscard]] Result<void> followAnew(runtime::World& world, std::span<const Change> changes,
+                                          bool back);
+    /// The same with the source of a prefab, whose file it writes.
+    [[nodiscard]] Result<void> followSource(runtime::World& world, std::span<const Change> changes,
+                                            const SourceEdit& source, bool back);
+    [[nodiscard]] bool sourceIs(const SourceEdit& source, std::string_view text) const;
     void remember(const EditInfo& info, std::vector<Change> changes);
 
     std::string original_; ///< As opened: the text without any edit.

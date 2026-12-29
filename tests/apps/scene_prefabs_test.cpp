@@ -2,14 +2,18 @@
 // Prefab instances, groups and the edits of agents in a scene document (RFC 0006 §2 F6 and F10).
 #include "prefab_edits.hpp"
 #include "scene_document.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/core/guid.hpp>
+#include <kagami/platform/system.hpp>
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -199,6 +203,151 @@ TEST_CASE("Scene prefabs: a changed prefab changes its instances, without an edi
     CHECK(f.document.entitiesOf(9).size() == 2);
     f.lamp = good;
     CHECK(f.document.refreshPrefabs(f.world).has_value());
+}
+
+TEST_CASE("Scene prefabs: a member stays the same entity when its source moves") {
+    Fixture f;
+    const rt::Entity post = f.member(1);
+    const rt::Entity light = f.member(2);
+    f.lamp = R"({
+  "schema_version": 33,
+  "entities": [
+    {"id": 2, "components": {"Transform": {"position": [0, 2, 0]}, "Light": {"intensity": 5},
+      "IkTarget": {"model": 1}}},
+    {"id": 1, "components": {"Name": {"value": "post"}, "Transform": {"position": [1, 0, 0]}}}
+  ]
+})";
+    REQUIRE(f.document.refreshPrefabs(f.world).has_value());
+    CHECK(f.member(1) == post);
+    CHECK(f.member(2) == light);
+    CHECK(f.world.registry().get<rt::Light>(light) != nullptr);
+    CHECK(f.world.registry().get<rt::Light>(post) == nullptr);
+    f.checkText();
+
+    // One goes, and another one comes in its place.
+    f.lamp.replace(f.lamp.find("\"id\": 1"), 7, "\"id\": 7");
+    f.lamp.replace(f.lamp.find("\"model\": 1"), 10, "\"model\": 7");
+    REQUIRE(f.document.refreshPrefabs(f.world).has_value());
+    CHECK(f.member(2) == light);
+    CHECK(f.member(7) != post);
+    CHECK_FALSE(f.world.registry().alive(post));
+    f.checkText();
+}
+
+TEST_CASE("Scene prefabs: members of nested prefabs are known by their path") {
+    std::string outer = R"({"schema_version": 33, "entities": [], "prefabs": [
+        {"id": 3, "prefab": "11111111-2222-4333-8444-555555555556"},
+        {"id": 4, "prefab": "11111111-2222-4333-8444-555555555556", "position": [5, 0, 0]}]})";
+    auto document = ed::SceneDocument::open(std::string(kScene), [&](const kagami::Guid& guid) {
+                        return kagami::Result<std::string>(
+                            guid == kagami::parseGuid(kGuid) ? outer : std::string(kLamp));
+                    }).value();
+    rt::World world = rt::World::create(document.scene()).value();
+    const std::vector<rt::Entity> before(document.entitiesOf(9).begin(),
+                                         document.entitiesOf(9).end());
+    REQUIRE(before.size() == 4);
+    outer = R"({"schema_version": 33, "entities": [], "prefabs": [
+        {"id": 4, "prefab": "11111111-2222-4333-8444-555555555556", "position": [5, 0, 0]},
+        {"id": 3, "prefab": "11111111-2222-4333-8444-555555555556"}]})";
+    REQUIRE(document.refreshPrefabs(world).has_value());
+    const auto after = document.entitiesOf(9);
+    CHECK(std::vector(after.begin(), after.end()) ==
+          std::vector{before[2], before[3], before[0], before[1]});
+}
+
+TEST_CASE("Scene prefabs: groups and a new list of resources change in one edit") {
+    Fixture f;
+    rt::Fog fog = f.world.registry().resource<rt::Fog>();
+    fog.density = 0.5F;
+    const auto bytes = std::as_bytes(std::span(&fog, 1));
+    REQUIRE(f.document
+                .apply(f.world, {.name = "Both"},
+                       {.resources = {{.resource = rt::kResourceId<rt::Fog>,
+                                       .value = {bytes.begin(), bytes.end()}}},
+                        .removed = {f.document.ids().entities.at(2)}})
+                .has_value());
+    const auto check = [&] {
+        const auto again = ed::SceneDocument::open(f.document.text(), [&](const kagami::Guid&) {
+            return kagami::Result<std::string>(f.lamp);
+        });
+        REQUIRE(again.has_value());
+        CHECK(again->scene().resource<rt::Fog>().density == 0.5F);
+        REQUIRE(again->metadata().groups.size() == 1);
+        CHECK(again->metadata().groups.front().members == std::vector<std::uint64_t>{1});
+        f.checkText();
+    };
+    check();
+    REQUIRE(f.document.undo(f.world).has_value());
+    CHECK(f.document.text() == kScene);
+    REQUIRE(f.document.redo(f.world).has_value());
+    check();
+}
+
+TEST_CASE("Scene prefabs: overrides go to the source, and undo takes them back from there") {
+    const kagami::test::ScratchDir scratch("prefab-source");
+    const std::filesystem::path file = scratch.path() / "lamp.scene.json";
+    const auto write = [&](std::string_view text) {
+        REQUIRE(
+            kagami::platform::writeFileAtomic(file, std::as_bytes(std::span(text))).has_value());
+    };
+    const auto read = [&] {
+        const auto bytes = kagami::platform::readFile(file).value();
+        std::string text(bytes.size(), '\0');
+        std::ranges::transform(bytes, text.begin(),
+                               [](std::byte b) { return std::to_integer<char>(b); });
+        return text;
+    };
+    write(kLamp);
+    const kagami::Guid guid = kagami::parseGuid(kGuid).value_or(kagami::Guid{});
+    auto document = ed::SceneDocument::open(
+                        R"({"schema_version": 33, "entities": [], "prefabs": [
+        {"id": 1, "prefab": "11111111-2222-4333-8444-555555555555",
+         "overrides": {"2": {"Light": {"intensity": 9}}}},
+        {"id": 2, "prefab": "11111111-2222-4333-8444-555555555555"}]})",
+                        [&](const kagami::Guid&) { return kagami::Result<std::string>(read()); })
+                        .value();
+    rt::World world = rt::World::create(document.scene()).value();
+    const std::string scene = document.text();
+    const auto intensity = [&](std::uint64_t instance) {
+        return world.registry().get<rt::Light>(document.entitiesOf(instance)[1])->intensity;
+    };
+    const auto apply = [&](const std::string& after) {
+        return document.applyWithSource(
+            world, {.name = "Apply"}, ed::revertPrefabOverride(scene, 1).value(),
+            {.prefab = guid, .file = file, .before = std::string(kLamp), .after = after});
+    };
+
+    // A source that no world takes changes nothing.
+    CHECK_FALSE(apply("{").has_value());
+    CHECK(read() == kLamp);
+    CHECK(document.text() == scene);
+    CHECK_FALSE(document.canUndo());
+    CHECK(intensity(1) == 9.0F);
+
+    const std::string after =
+        ed::applyPrefabOverridesToSource(kLamp, document.metadata().prefabs.front().overridesJson)
+            .value();
+    REQUIRE(apply(after).has_value());
+    CHECK(read() == after);
+    CHECK(intensity(1) == 9.0F);
+    CHECK(intensity(2) == 9.0F);
+    REQUIRE(document.undo(world).has_value());
+    CHECK(read() == kLamp);
+    CHECK(document.text() == scene);
+    CHECK(intensity(1) == 9.0F);
+    CHECK(intensity(2) == 5.0F);
+    REQUIRE(document.redo(world).has_value());
+    CHECK(read() == after);
+    CHECK(intensity(2) == 9.0F);
+
+    // What another program wrote in the meantime stays.
+    const std::string foreign = after + "\n";
+    write(foreign);
+    REQUIRE(document.undo(world).has_value());
+    CHECK(read() == foreign);
+    CHECK(document.text() == scene);
+    CHECK_FALSE(document.redo(world).has_value());
+    CHECK(document.text() == scene);
 }
 
 TEST_CASE("Scene prefabs: what an agent did to the world is one edit") {

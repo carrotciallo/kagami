@@ -144,6 +144,19 @@ TEST_CASE("Viewport: the tool moves the selection along an axis, as one edit") {
     REQUIRE(f.document.undo(f.world).has_value());
     CHECK(f.document.text() == kScene);
 
+    // The release goes to another window.
+    f.press(f.at({0, 0, 0}, 60));
+    f.shell.route(f.at({0, 0, 0}, 80));
+    f.perform();
+    f.shell.route(p::FocusEvent{false});
+    CHECK_FALSE(f.shell.viewport().dragging());
+    f.shell.route(p::FocusEvent{true});
+    f.shell.route(f.at({0, 0, 0}, 140));
+    CHECK(f.shell.takeActions().empty());
+    REQUIRE(f.document.undo(f.world).has_value());
+    f.shell.reload();
+    f.settle();
+
     f.press(f.at({0, 0, 0}, 60));
     f.shell.route(f.at({0, 0, 0}, 80));
     CHECK(f.shell.route(p::KeyEvent{.key = p::KeyCode::Escape, .pressed = true}));

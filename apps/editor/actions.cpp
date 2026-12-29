@@ -108,10 +108,6 @@ void save(Editor& e, const Save& request) {
     }
 }
 
-[[nodiscard]] Result<std::string> readSource(const Editor& e, const Guid& guid) {
-    return e.workspace->prefabs()(guid);
-}
-
 /// A new prefab of the entities, which an instance replaces.
 [[nodiscard]] Result<void> makePrefab(Editor& e, const MakePrefab& request) {
     SceneDocument& document = e.file->document();
@@ -144,20 +140,25 @@ void save(Editor& e, const Save& request) {
     if (source == nullptr) {
         return makeError(ErrorCode::NotFound, "the prefab has no source file");
     }
-    return readSource(e, instance->prefab)
-        .and_then([&](const std::string& prefab) {
-            return applyPrefabOverridesToSource(prefab, instance->overridesJson);
-        })
-        .and_then([&](const std::string& text) {
-            return platform::writeFileAtomic(source->sourcePath, std::as_bytes(std::span(text)),
-                                             platform::Durability::Disk);
-        })
-        .and_then([&] { return revertPrefabOverride(document.text(), id); })
-        .and_then([&](const std::string& text) {
-            return document.applyText(
-                e.world, {.name = e.shell->say("Apply overrides", "覆盖写回 prefab")}, text);
-        })
-        .and_then([&] { return document.refreshPrefabs(e.world); });
+    if (instance->overridesJson.empty()) {
+        return {};
+    }
+    const auto before = e.workspace->prefabs()(instance->prefab);
+    if (!before) {
+        return std::unexpected(before.error());
+    }
+    auto after = applyPrefabOverridesToSource(*before, instance->overridesJson);
+    if (!after) {
+        return std::unexpected(after.error());
+    }
+    return revertPrefabOverride(document.text(), id).and_then([&](const std::string& text) {
+        return document.applyWithSource(
+            e.world, {.name = e.shell->say("Apply overrides", "覆盖写回 prefab")}, text,
+            {.prefab = instance->prefab,
+             .file = source->sourcePath,
+             .before = *before,
+             .after = std::move(*after)});
+    });
 }
 
 struct Perform {

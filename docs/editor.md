@@ -85,7 +85,8 @@ The scene renders after a change and holds its image once it has settled. An idl
 
 **Prefabs**: *Make a prefab* turns the selection into a scene file of its own and puts an instance in its place. Changes to the
 prefab reach every instance; a field that you change on an instance stays as an override. *Apply overrides to the prefab* and
-*Revert overrides* move them back or drop them.
+*Revert overrides* move them back or drop them. *Apply* writes the file of the prefab at once; Undo restores that file too, unless
+something else has changed it since.
 
 ## 5. Assets
 
@@ -128,7 +129,8 @@ Keys stay between their neighbors, at least 0.01 s apart. The time line has no z
 
 The game runs on a copy: Stop leaves the document as it was. *Take the selection over into the scene* keeps what physics or a script
 has done to the selected entities. A click into the scene gives keys and pointer to the game, Escape takes them back. Scripts that
-you save while the game runs are loaded at once, and their errors appear in the console.
+you save while the game runs are loaded at once, and their errors appear in the console. Assets cannot be placed until you stop; an
+imported model that finishes meanwhile is placed then.
 
 A game with C++ code names its program as `"executable"` in the `*.game.json`. The editor starts it with `--assets DIR`, the
 cooked output, and shows what it prints in the console. The program plays the files as they were saved.
@@ -136,7 +138,8 @@ cooked output, and shows what it prints in the console. The program plays the fi
 ## 9. Packages
 
 *File > Package the game* writes a directory for each platform into `packages/` beside the project. It runs on a machine without
-Kagami. The package contains what the roots of the game file reach, as saved.
+Kagami. The package contains what the roots of the game file reach, as saved. An asset among them that does not cook stops the
+packaging, and the package that was there before stays.
 
 It needs the player, built once for the release and again after each change of the engine:
 

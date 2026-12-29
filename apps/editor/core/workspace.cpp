@@ -93,8 +93,11 @@ std::optional<CookSummary> Workspace::poll(std::uint64_t now) {
         cook_.requestCook();
     }
     auto summary = cook_.pollCompletion();
-    if (summary && !summary->fatalError) {
-        setSources(std::exchange(summary->sources, {}));
+    if (summary) {
+        problem_ = summary->fatalError;
+        if (!problem_) {
+            setSources(std::exchange(summary->sources, {}));
+        }
     }
     return summary;
 }

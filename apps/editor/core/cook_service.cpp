@@ -51,7 +51,7 @@ std::optional<CookSummary> CookService::pollCompletion() {
 
 bool CookService::busy() const noexcept {
     const std::scoped_lock lock(mutex_);
-    return running_ || dirty_;
+    return running_ || dirty_ || latest_.has_value();
 }
 
 void CookService::waitIdle() {

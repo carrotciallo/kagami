@@ -2,6 +2,9 @@
 #include "packager.hpp"
 
 #include <kagami/platform/system.hpp>
+#include <kagami/runtime/manifest.hpp>
+
+#include <cooker.hpp>
 
 #include <algorithm>
 #include <array>
@@ -43,10 +46,57 @@ constexpr std::array kTargets{Target{Platform::Linux, "linux", "kagami_player"},
     return std::filesystem::exists(file, error) ? std::move(file) : std::filesystem::path{};
 }
 
-/// Moves a package that is complete to its place.
+/// Fails if the package has an asset whose source did not cook: it would be an older version.
+[[nodiscard]] Result<void> checkAssets(const PackageRequest& request,
+                                       const std::filesystem::path& package) {
+    if (request.broken.empty()) {
+        return {};
+    }
+    const auto files = cooker::sourceFiles(request.cooked);
+    if (!files) {
+        return std::unexpected(files.error());
+    }
+    const auto manifest = platform::readFile(package / "data" / "assets" / "manifest.bin")
+                              .and_then([](const std::vector<std::byte>& bytes) {
+                                  return runtime::readManifest(bytes);
+                              });
+    if (!manifest) {
+        return std::unexpected(manifest.error());
+    }
+    for (const SourceAsset& broken : request.broken) {
+        const bool ships =
+            broken.guid.isNull() || // Nobody knows what it would be.
+            std::ranges::any_of(
+                manifest->entries, [&](const runtime::cooked::ManifestEntry& entry) {
+                    const auto file = files->find(entry.guid);
+                    return entry.guid == broken.guid ||
+                           (file != files->end() && file->second.lexically_normal() ==
+                                                        broken.sourcePath.lexically_normal());
+                });
+        if (ships) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: {}", broken.relativePath, broken.error));
+        }
+    }
+    return {};
+}
+
+/// Moves a package that is complete to its place. The one before stays until that is done.
 [[nodiscard]] Result<void> replacePackage(const std::filesystem::path& from,
                                           const std::filesystem::path& to, std::string_view game) {
     std::error_code error;
+    const auto failed = [&] {
+        return makeError(ErrorCode::Io,
+                         std::format("cannot write {}: {}", to.string(), error.message()));
+    };
+    std::filesystem::path backup = to;
+    backup += ".old";
+    if (std::filesystem::exists(backup, error) && !std::filesystem::exists(to, error)) {
+        std::filesystem::rename(backup, to, error); // The editor ended between the two steps below.
+        if (error) {
+            return failed();
+        }
+    }
     if (std::filesystem::exists(to, error)) {
         const auto old = readDescription(to / "data" / "game.json");
         if (!old || old->id != game) {
@@ -54,12 +104,22 @@ constexpr std::array kTargets{Target{Platform::Linux, "linux", "kagami_player"},
                 ErrorCode::InvalidArgument,
                 std::format("{} is there, and is no package of this game", to.string()));
         }
-        std::filesystem::remove_all(to, error);
+        std::filesystem::remove_all(backup, error);
+        if (!error) {
+            std::filesystem::rename(to, backup, error);
+        }
+        if (error) {
+            return failed();
+        }
     }
     std::filesystem::rename(from, to, error);
-    return error ? makeError(ErrorCode::Io,
-                             std::format("cannot write {}: {}", to.string(), error.message()))
-                 : Result<void>{};
+    if (error) {
+        auto result = failed();
+        std::filesystem::rename(backup, to, error);
+        return result;
+    }
+    std::filesystem::remove_all(backup, error); // Else the next package does it.
+    return {};
 }
 
 } // namespace
@@ -118,6 +178,7 @@ Result<Package> writePackage(const PackageRequest& request, const PlayerKit& pla
     std::error_code error;
     std::filesystem::remove_all(partial, error);
     return exporter::writePackage(inputs, partial)
+        .and_then([&] { return checkAssets(request, partial); })
         .and_then([&] { return replacePackage(partial, directory, id); })
         .transform([&] { return Package{.directory = directory, .credited = !licenses.empty()}; })
         .transform_error([&](Error failed) {

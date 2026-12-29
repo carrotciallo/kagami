@@ -121,9 +121,15 @@ struct Editor {
     struct ClosedDocument {}; ///< The document of the document panel is closed.
     using Destination =
         std::variant<Outside, Guid, std::filesystem::path, ClosedDocument>; ///< A scene, a project.
-    std::optional<Destination> leaving;       ///< While a question about it is open.
-    std::string startScene;                   ///< By its name, once the project is cooked.
-    std::optional<Guid> opening;              ///< The scene whose assets load.
+    std::optional<Destination> leaving; ///< While a question about it is open.
+    std::string startScene;             ///< By its name, once the project is cooked.
+    /// The scene whose assets load, while the one before it is still open.
+    struct Opening {
+        Guid scene;
+        /// The text of the open document if the user has given it up. A later edit asks again.
+        std::optional<std::string> givenUp;
+    };
+    std::optional<Opening> opening;
     std::optional<std::uint64_t> unjournaled; ///< Time of the last edit that is not in `journal`.
     std::optional<Guid> placing; ///< An imported model that goes into the scene once it is cooked.
     std::optional<Pick> pick;    ///< For the next frame of the scene.
@@ -191,6 +197,8 @@ void showWorld(Editor& e);
 void createProject(Editor& e, const NewProject& project);
 void createScene(Editor& e, const NewScene& scene);
 void importFiles(Editor& e, const Import& request);
+/// Puts Editor::placing into the scene, unless it is not cooked yet or the game runs.
+void placeImported(Editor& e);
 /// Loads a scene that is being opened, takes what the cooker has made, and keeps the journal.
 void followSession(Editor& e, std::uint64_t now);
 /// Answers Shell::askRecover().

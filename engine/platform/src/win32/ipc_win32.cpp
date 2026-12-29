@@ -214,7 +214,10 @@ struct LocalServer::Impl {
     void closeListener() noexcept {
         if (listenPipe != INVALID_HANDLE_VALUE) {
             if (acceptPending) {
-                CancelIo(listenPipe);
+                // The system uses acceptOv until the accept has ended.
+                CancelIoEx(listenPipe, &acceptOv);
+                DWORD transferred = 0;
+                GetOverlappedResult(listenPipe, &acceptOv, &transferred, TRUE);
                 acceptPending = false;
             }
             CloseHandle(listenPipe);

@@ -148,6 +148,11 @@ void placeAsset(Editor& e, const SourceAsset& asset, const AssetPlace& place) {
     if (!e.file) {
         return;
     }
+    if (e.play) { // The document stays as it is while the game runs.
+        e.shell->tell(e.shell->say("Stop the game to place assets", "请先停止试玩再放置资产"),
+                      Tone::Warning);
+        return;
+    }
     interruptAgents(e);
     if (asset.kind == "scene") {
         placePrefab(e, asset, place.position);

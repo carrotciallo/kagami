@@ -87,6 +87,22 @@ constexpr std::string_view kEditorAppId = "dev.kagami.editor";
 
 constexpr std::uintmax_t kMostBytes = std::uintmax_t{16} << 20U;
 
+/// Whether an entry can go behind what the file holds. A crash leaves a line without its end,
+/// which would swallow the entry.
+[[nodiscard]] bool takesEntries(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size == 0) {
+        return true;
+    }
+    if (size > kMostBytes) {
+        return false;
+    }
+    std::ifstream in(path, std::ios::binary);
+    in.seekg(-1, std::ios::end);
+    return in.get() == '\n';
+}
+
 [[nodiscard]] std::string sceneKey(const std::filesystem::path& scenePath) {
     std::error_code ec;
     std::filesystem::path normalized = std::filesystem::weakly_canonical(scenePath, ec);
@@ -133,8 +149,8 @@ Result<void> EditJournal::append(std::string_view name, std::string_view author,
         return makeError(ErrorCode::Io, std::format("cannot create journal directory {}: {}",
                                                     path_.parent_path().string(), ec.message()));
     }
-    // Only the last entry matters, so a file that has grown starts anew with it.
-    if (const auto size = std::filesystem::file_size(path_, ec); !ec && size > kMostBytes) {
+    // Only the last entry matters, so a file that has grown or was cut off starts anew with it.
+    if (!takesEntries(path_)) {
         return platform::writeFileAtomic(path_, std::as_bytes(std::span(*line)));
     }
     std::ofstream out(path_, std::ios::binary | std::ios::app);

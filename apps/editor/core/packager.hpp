@@ -4,6 +4,7 @@
 // Packages of a project that needs no program of its own (docs/shipping.md §7): the player that the
 // ship preset has built, with what the project cooks.
 
+#include "asset_browser.hpp"
 #include "package.hpp"
 #include "project.hpp"
 
@@ -26,6 +27,9 @@ struct PlayerKit {
 struct PackageRequest {
     ProjectInfo project;
     std::filesystem::path cooked;
+    /// The sources that failed to cook. `cooked` has the last good version of their assets, which
+    /// does not ship.
+    std::vector<SourceAsset> broken;
     std::filesystem::path hrtf;
     /// Of the assets that come with the engine; a licenses.json of the project comes before it.
     std::filesystem::path engineLicenses;

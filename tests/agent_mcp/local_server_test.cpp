@@ -249,6 +249,46 @@ TEST_CASE("LocalMcpServer defers mutating tools during drag and runs them on rel
     CHECK(recorder.edits[0].afterCount == 1);
 }
 
+TEST_CASE("LocalMcpServer undoes the transaction of a client that loses the right to it") {
+    const test::ScratchDir scratch("mcp-local-owner");
+    const std::filesystem::path endpoint = scratch.path() / "mcp.sock";
+    Room room;
+    auto server = LocalMcpServer::bind(
+        endpoint, SessionTargets{.world = &room.world, .assets = &room.assets}, Policy{});
+    REQUIRE(server.has_value());
+    auto client = platform::LocalClient::connect(endpoint);
+    REQUIRE(client.has_value());
+    REQUIRE(pumpUntil(*server, false, [&](std::size_t) { return server->clients().size() == 1; }));
+    const std::uint64_t id = server->clients()[0].id;
+
+    const auto open = [&] {
+        REQUIRE(server->setApproval(id, ClientApproval::Approved, Policy{}).has_value());
+        for (
+            const char* message :
+            {R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"txn_begin"}})",
+             R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"entity_spawn","arguments":{"name":"cube","components":{"Transform":{}}}}})"}) {
+            REQUIRE(client->send(message).has_value());
+        }
+        REQUIRE(pumpUntil(*server, false,
+                          [&](std::size_t) { return room.world.registry().size() == 1; }));
+        REQUIRE(room.world.transactionOpen());
+    };
+    const auto undone = [&] {
+        CHECK_FALSE(room.world.transactionOpen());
+        CHECK(room.world.registry().size() == 0);
+        CHECK_FALSE(server->abortTransaction()); // Nobody owns one.
+    };
+    open();
+    REQUIRE(server->setApproval(id, ClientApproval::Approved, Policy{.sceneEdit = false}));
+    undone();
+    open();
+    REQUIRE(server->setApproval(id, ClientApproval::Denied, Policy{.sceneEdit = false}));
+    undone();
+    open();
+    server->disconnectClient(id);
+    undone();
+}
+
 TEST_CASE(
     "A session in an editor has no game, saves its document and hears of an aborted transaction") {
     auto world = runtime::World::create(runtime::Registry{});

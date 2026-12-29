@@ -2,8 +2,10 @@
 // Packages of the open project.
 #include "editor.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
+#include <iterator>
 #include <utility>
 
 namespace kagami::editor {
@@ -38,11 +40,19 @@ void followPackages(Editor& e) {
         if (e.workspace->cooking()) {
             return;
         }
+        if (e.workspace->problem()) {
+            refuse(e, *e.workspace->problem());
+            e.packaging.reset();
+            return;
+        }
         PackageRequest request{.project = e.workspace->info(),
                                .cooked = e.workspace->cooked(),
+                               .broken = {},
                                .hrtf = KAGAMI_DEFAULT_HRTF,
                                .engineLicenses = KAGAMI_ENGINE_LICENSES,
                                .out = e.packaging->out};
+        std::ranges::copy_if(e.workspace->sources(), std::back_inserter(request.broken),
+                             [](const SourceAsset& source) { return !source.error.empty(); });
         e.packaging->done =
             std::async(std::launch::async,
                        [request = std::move(request), players = findPlayers(e.options.players)] {

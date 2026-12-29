@@ -6,6 +6,8 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/json.hpp>
+#include <kagami/core/log.hpp>
+#include <kagami/platform/system.hpp>
 
 #include <algorithm>
 #include <format>
@@ -93,6 +95,7 @@ Result<SceneDocument> SceneDocument::open(std::string text, runtime::PrefabResol
     SceneDocument document(std::move(text), *current, std::move(*scene), std::move(prefabs));
     for (runtime::ExpandedPrefab& each : expanded) {
         document.instances_.emplace(each.instance, Instance{.entities = std::move(each.entities),
+                                                            .paths = std::move(each.paths),
                                                             .members = std::move(each.members)});
     }
     document.readBodies();
@@ -324,18 +327,20 @@ Result<SceneDocument::Instance> SceneDocument::expand(const runtime::Registry& w
     }
     const std::vector<Entity>& from = expanded.front().entities;
     Instance made{.body = std::move(body)};
-    // Entities stay the same ones as long as they can, so that an instance moves smoothly.
-    if (old != nullptr && old->entities.size() == from.size()) {
-        made.entities = old->entities;
-    } else {
-        made.entities.reserve(from.size());
-        for (std::size_t i = 0; i < from.size(); ++i) {
-            made.entities.push_back(world.upcoming(edit.created++));
-        }
-        if (old != nullptr) {
-            edit.removed.insert(edit.removed.end(), old->entities.begin(), old->entities.end());
+    // A member of the prefab stays the same entity, wherever it stands in the source.
+    std::map<runtime::MemberPath, Entity> left;
+    if (old != nullptr) {
+        for (const auto [path, entity] : std::views::zip(old->paths, old->entities)) {
+            left.emplace(path, entity);
         }
     }
+    made.paths = std::move(expanded.front().paths);
+    made.entities.reserve(from.size());
+    for (const runtime::MemberPath& path : made.paths) {
+        const auto same = left.extract(path);
+        made.entities.push_back(same ? same.mapped() : world.upcoming(edit.created++));
+    }
+    std::ranges::copy(left | std::views::values, std::back_inserter(edit.removed));
     std::map<std::uint64_t, Entity> names;
     for (const auto [source, target] : std::views::zip(from, made.entities)) {
         names.emplace(source.packed(), target);
@@ -554,8 +559,8 @@ Result<SceneDocument::Plan> SceneDocument::plan(const runtime::Registry& world,
         removed.push_back(id->second);
     }
     if (!edit.resources.empty()) {
-        // Before the groups and prefabs, as it may be a new member that moves them.
-        plan.changes.insert(plan.changes.begin(), changedResources(world, edit.resources));
+        // Behind the groups and prefabs: it may be a new member that moves them.
+        plan.changes.push_back(changedResources(world, edit.resources));
     }
     std::size_t end = order_.size();
     for (const auto& [id, components] : byId) {
@@ -650,16 +655,61 @@ Result<void> SceneDocument::applyText(runtime::World& world, const EditInfo& inf
     return {};
 }
 
-Result<void> SceneDocument::refreshPrefabs(runtime::World& world) {
+Result<void> SceneDocument::applyWithSource(runtime::World& world, const EditInfo& info,
+                                            std::string_view text, SourceEdit source) {
+    std::vector<Change> changes = metadataChanges(text);
+    if (auto followed = followSource(world, changes, source, false); !followed) {
+        return followed;
+    }
+    take(changes);
+    remember(info, std::move(changes));
+    history_.back().source = std::move(source);
+    return {};
+}
+
+Result<void> SceneDocument::followAnew(runtime::World& world, std::span<const Change> changes,
+                                       bool back) {
     const Instances before = instances_;
-    for (auto& [id, instance] : instances_) {
+    for (Instance& instance : instances_ | std::views::values) {
         instance.body.clear();
     }
-    auto followed = follow(world, {}, false);
+    auto followed = follow(world, changes, back);
     if (!followed) {
         instances_ = before;
     }
     return followed;
+}
+
+Result<void> SceneDocument::followSource(runtime::World& world, std::span<const Change> changes,
+                                         const SourceEdit& source, bool back) {
+    const std::string& to = back ? source.before : source.after;
+    // The world takes the new source, with every instance of it, before the file does.
+    const runtime::PrefabResolver files = prefabs_;
+    prefabs_ = [&](const Guid& guid) {
+        return guid == source.prefab ? Result<std::string>(to) : files(guid);
+    };
+    auto followed = followAnew(world, changes, back);
+    prefabs_ = files;
+    if (!followed) {
+        return followed;
+    }
+    return platform::writeFileAtomic(source.file, std::as_bytes(std::span(to)),
+                                     platform::Durability::Disk)
+        .or_else([&](const Error& failed) -> Result<void> {
+            if (const auto returned = followAnew(world, changes, !back); !returned) {
+                logError("editor: {}", returned.error().message);
+            }
+            return std::unexpected(failed);
+        });
+}
+
+bool SceneDocument::sourceIs(const SourceEdit& source, std::string_view text) const {
+    const auto now = prefabs_(source.prefab);
+    return now && *now == text;
+}
+
+Result<void> SceneDocument::refreshPrefabs(runtime::World& world) {
+    return followAnew(world, {}, false);
 }
 
 void SceneDocument::remember(const EditInfo& info, std::vector<Change> changes) {
@@ -669,7 +719,7 @@ void SceneDocument::remember(const EditInfo& info, std::vector<Change> changes) 
     history_.resize(done_);
     if (info.group == 0 || done_ == 0 || history_.back().info.group != info.group ||
         saved_ == done_) {
-        history_.push_back({.info = info, .changes = std::move(changes)});
+        history_.push_back({.info = info, .changes = std::move(changes), .source = {}});
         ++done_;
         return;
     }
@@ -688,19 +738,33 @@ void SceneDocument::remember(const EditInfo& info, std::vector<Change> changes) 
 }
 
 Result<void> SceneDocument::undo(runtime::World& world) {
-    const std::vector<Change>& changes = history_[done_ - 1].changes;
-    return follow(world, changes, true).transform([&] {
-        takeBack(changes);
-        --done_;
-    });
+    const Edit& edit = history_[done_ - 1];
+    const bool whole = edit.source && sourceIs(*edit.source, edit.source->after);
+    if (edit.source && !whole) {
+        // The work of another program stays, and the scene gets its own part back.
+        logWarn("editor: {} has changed since and stays as it is", edit.source->file.string());
+    }
+    return (whole ? followSource(world, edit.changes, *edit.source, true)
+                  : follow(world, edit.changes, true))
+        .transform([&] {
+            takeBack(edit.changes);
+            --done_;
+        });
 }
 
 Result<void> SceneDocument::redo(runtime::World& world) {
-    const std::vector<Change>& changes = history_[done_].changes;
-    return follow(world, changes, false).transform([&] {
-        take(changes);
-        ++done_;
-    });
+    const Edit& edit = history_[done_];
+    if (edit.source && !sourceIs(*edit.source, edit.source->before)) {
+        // Without its values in the source, the scene would lose them.
+        return makeError(ErrorCode::InvalidArgument,
+                         edit.source->file.string() + " has changed since");
+    }
+    return (edit.source ? followSource(world, edit.changes, *edit.source, false)
+                        : follow(world, edit.changes, false))
+        .transform([&] {
+            take(edit.changes);
+            ++done_;
+        });
 }
 
 } // namespace kagami::editor

@@ -483,9 +483,32 @@ Result<SceneSourceMetadata> parseSceneMetadata(std::string_view json) {
 
 namespace {
 
+/// Of the entities of a prefab in their order, from its own ids and what its instances made.
+[[nodiscard]] std::vector<MemberPath> memberPaths(const Registry& prefab, const SceneIds& directIds,
+                                                  const std::vector<ExpandedPrefab>& nested) {
+    std::vector<MemberPath> bySlot(prefab.slotCount());
+    for (const auto& [id, entity] : directIds.entities) {
+        bySlot[entity.index()] = {id};
+    }
+    for (const ExpandedPrefab& each : nested) {
+        for (std::size_t i = 0; i < each.entities.size(); ++i) {
+            MemberPath& path = bySlot[each.entities[i].index()];
+            path = {each.instance};
+            path.insert(path.end(), each.paths[i].begin(), each.paths[i].end());
+        }
+    }
+    std::vector<MemberPath> paths;
+    paths.reserve(prefab.size());
+    for (const Entity entity : prefab.entities()) {
+        paths.push_back(std::move(bySlot[entity.index()]));
+    }
+    return paths;
+}
+
 [[nodiscard]] Result<void> instantiatePrefab(Registry& registry, const PrefabInstance& inst,
                                              const Registry& prefab,
                                              const SceneIds& prefabDirectIds,
+                                             const std::vector<ExpandedPrefab>& nested,
                                              std::size_t prefabIndex, const std::string& path,
                                              std::vector<ExpandedPrefab>* expanded) {
     if (registry.size() + prefab.size() > kMaxEntities) {
@@ -534,6 +557,7 @@ namespace {
     if (expanded != nullptr) {
         expanded->push_back({.instance = inst.id,
                              .entities = std::move(appended),
+                             .paths = memberPaths(prefab, prefabDirectIds, nested),
                              .members = std::move(memberIds)});
     }
     return {};
@@ -562,16 +586,18 @@ Result<void> expandPrefabs(Registry& registry, const std::vector<PrefabInstance>
                                          toString(inst.prefab), prefabText.error().message));
         }
         SceneIds prefabDirectIds;
+        std::vector<ExpandedPrefab> nested;
         stack.push_back(inst.prefab);
-        auto parsed = parseSceneWithStack(*prefabText, resolver, stack, &prefabDirectIds, nullptr);
+        auto parsed = parseSceneWithStack(*prefabText, resolver, stack, &prefabDirectIds,
+                                          expanded != nullptr ? &nested : nullptr);
         stack.pop_back();
         if (!parsed) {
             return makeError(
                 parsed.error().code,
                 std::format("{} ({}): {}", path, toString(inst.prefab), parsed.error().message));
         }
-        if (auto added =
-                instantiatePrefab(registry, inst, *parsed, prefabDirectIds, pi, path, expanded);
+        if (auto added = instantiatePrefab(registry, inst, *parsed, prefabDirectIds, nested, pi,
+                                           path, expanded);
             !added) {
             return added;
         }

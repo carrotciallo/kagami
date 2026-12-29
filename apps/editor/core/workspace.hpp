@@ -39,7 +39,10 @@ public:
     }
     /// Whether there is any cooked output yet.
     [[nodiscard]] bool hasOutput() const;
+    /// Whether poll() has another cook to come.
     [[nodiscard]] bool cooking() const { return cook_.busy(); }
+    /// Why the last cook made nothing at all, if so.
+    [[nodiscard]] const std::optional<Error>& problem() const { return problem_; }
 
     /// By their paths, as of the last cook, with its errors.
     [[nodiscard]] std::span<const SourceAsset> sources() const { return sources_; }
@@ -67,6 +70,7 @@ private:
     std::shared_ptr<Files> files_ = std::make_shared<Files>(); ///< Of prefabs().
     platform::FileWatcher watcher_;
     std::optional<std::uint64_t> changed_; ///< When, while a cook waits for more.
+    std::optional<Error> problem_;
     CookService cook_;
 };
 

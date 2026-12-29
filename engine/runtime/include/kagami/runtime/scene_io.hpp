@@ -83,11 +83,15 @@ struct SceneIds {
         }
     }
 };
+/// Where an entity of a prefab comes from: the ids of the instances that lead to it, from outside
+/// in, and then its own one. It stays the same when its source is put in another order.
+using MemberPath = std::vector<std::uint64_t>;
 /// The entities that a PrefabInstance of the scene made.
 struct ExpandedPrefab {
-    std::uint64_t instance = 0;   ///< PrefabInstance::id.
-    std::vector<Entity> entities; ///< With those of nested prefabs, in a fixed order.
-    SceneIds members;             ///< Those that overrides can name, by their ids in the prefab.
+    std::uint64_t instance = 0;    ///< PrefabInstance::id.
+    std::vector<Entity> entities;  ///< With those of nested prefabs, in a fixed order.
+    std::vector<MemberPath> paths; ///< Of each of `entities`, within the instance.
+    SceneIds members;              ///< Those that overrides can name, by their ids in the prefab.
 };
 /// Parses a source scene and, when `resolver` is non-empty, recursively expands `"prefabs"`: first
 /// the overrides of their members, in the space of the prefab, then the placement of the instance
