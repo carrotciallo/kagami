@@ -76,7 +76,7 @@ jobs:
     # compiler cache for the next one.
     timeout-minutes: ${{ matrix.tidy && 90 || 60 }}
     env:
-      # Compiles are cached per preset across runs; clang-tidy (dev) still runs on every file.
+      # Compiles are cached per preset across runs, passes of clang-tidy (dev) in .tidy.
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content
@@ -173,6 +173,13 @@ jobs:
           path: .ccache
           key: ccache-${{ matrix.preset }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.preset }}-
+      - name: Restore clang-tidy passes
+        if: needs.changes.outputs.code == 'true' && matrix.tidy
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tidy
+          key: tidy-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tidy-
       - name: Restore dependency downloads
         id: downloads
         if: needs.changes.outputs.code == 'true'
@@ -192,6 +199,7 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${{ matrix.tidy && format('-DKAGAMI_CLANG_TIDY_CACHE={0}/.tidy', github.workspace) || '' }}
       - name: Collect dependency downloads
         id: collect
         if: needs.changes.outputs.code == 'true' && matrix.preset == 'gcc-dev' && steps.downloads.outputs.cache-hit != 'true'
@@ -209,6 +217,16 @@ jobs:
       - name: Build
         if: needs.changes.outputs.code == 'true'
         run: cmake --build --preset ${{ matrix.preset }}
+      - name: Remove old clang-tidy passes
+        if: always() && needs.changes.outputs.code == 'true' && matrix.tidy
+        run: mkdir -p .tidy && find .tidy -type f -mtime +7 -delete && ls .tidy | wc -l
+      - name: Save clang-tidy passes
+        # Empty files, so every run keeps its own, also one that failed or ran out of time.
+        if: always() && needs.changes.outputs.code == 'true' && matrix.tidy
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tidy
+          key: tidy-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Compiler cache statistics
         if: needs.changes.outputs.code == 'true'
         run: ccache --show-stats

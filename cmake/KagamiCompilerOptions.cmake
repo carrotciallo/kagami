@@ -50,6 +50,11 @@ endif()
 if(KAGAMI_ENABLE_CLANG_TIDY)
     string(REGEX MATCH "^[0-9]+" _kagami_cxx_major "${CMAKE_CXX_COMPILER_VERSION}")
     find_program(KAGAMI_CLANG_TIDY_EXE NAMES clang-tidy clang-tidy-${_kagami_cxx_major} REQUIRED)
+    set(_kagami_clang_tidy "${KAGAMI_CLANG_TIDY_EXE}")
+    if(KAGAMI_CLANG_TIDY_CACHE)
+        list(PREPEND _kagami_clang_tidy
+             sh "${CMAKE_CURRENT_LIST_DIR}/clang_tidy_cached.sh" "${KAGAMI_CLANG_TIDY_CACHE}")
+    endif()
 endif()
 
 # Applies Kagami's language, warning and analysis policy to a first-party target.
@@ -94,6 +99,6 @@ function(kagami_configure_target target)
     endif()
 
     if(KAGAMI_ENABLE_CLANG_TIDY)
-        set_target_properties(${target} PROPERTIES CXX_CLANG_TIDY "${KAGAMI_CLANG_TIDY_EXE}")
+        set_target_properties(${target} PROPERTIES CXX_CLANG_TIDY "${_kagami_clang_tidy}")
     endif()
 endfunction()
