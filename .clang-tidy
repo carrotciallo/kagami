@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
+# readability-redundant-typename is off for its cost: a third of the time of all checks together.
 Checks: >
   -*,
   bugprone-*,
@@ -26,6 +27,7 @@ Checks: >
   -portability-avoid-pragma-once,
   -readability-identifier-length,
   -readability-magic-numbers,
+  -readability-redundant-typename,
   -readability-trailing-comma
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*[/\\](engine|tests|tools|apps)[/\\].*'
