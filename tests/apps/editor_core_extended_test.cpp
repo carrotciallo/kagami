@@ -363,7 +363,6 @@ TEST_CASE("AssetBrowser: import, meta editing, findUses, missing refs, replaceGu
 
     ed::CookService service({.sourceRoot = src, .outDir = outDir});
     service.requestCook();
-    service.requestCook(); // Coalesced while running or queued.
     service.waitIdle();
     CHECK(service.busy()); // Until somebody has seen what failed.
 
@@ -382,6 +381,21 @@ TEST_CASE("AssetBrowser: import, meta editing, findUses, missing refs, replaceGu
               return !source.error.empty() && source.relativePath == "broken.sound.json";
           }) == 1);
     CHECK(std::filesystem::exists(outDir / "manifest.bin"));
+
+    // Two requests in a row give one or two cooks, as the worker may take the first before the
+    // second arrives. The last one finds everything in the cache either way.
+    service.requestCook();
+    service.requestCook();
+    service.waitIdle();
+    const auto again = service.pollCompletion();
+    CHECK_FALSE(service.busy());
+    REQUIRE(again.has_value());
+    if (!again) {
+        return;
+    }
+    CHECK_FALSE(again->fatalError.has_value());
+    CHECK(again->stats.misses == 0);
+    CHECK(again->stats.failed == 1);
 }
 
 TEST_CASE("ED7: a new project becomes a package, which replaces only packages of its game") {
