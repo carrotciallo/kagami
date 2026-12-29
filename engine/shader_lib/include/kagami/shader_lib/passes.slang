@@ -28,6 +28,7 @@ static const uint kDiTileCount = 128u;
 static const uint kDiTileSize = 1024u;
 static const uint kDiReuseTemporal = 1u;
 static const uint kDiReuseSpatial = 2u;
+static const uint kDiBlockerLights = 3u;
 static const uint kDiReuseBlockers = 4u;
 static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
@@ -63,6 +64,7 @@ static const uint kRandomDenoisePreBlur = 17u;
 static const uint kRandomGiUpsample = 18u;
 static const uint kRandomToonTemporal = 19u;
 static const uint kRandomFogCells = 20u;
+static const uint kRandomDiDirectional = 21u;
 
 struct OcclusionParams
 {
@@ -190,6 +192,11 @@ struct DiHistory
     DiSurface surface;
 };
 
+struct DiBlockers
+{
+    uint instance[kDiBlockerLights];
+};
+
 struct DiCandidatesParams
 {
     FrameConstants* frame;
@@ -217,9 +224,13 @@ struct DiReuseParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint spatial;
-    uint padding;
+    uint motion;
+    DiBlockers* previousBlockers;
+    DiBlockers* blockers;
     DiReservoir* reservoirs;
     DiHistory* history;
+    uint previousFrame;
+    uint padding;
 };
 
 struct CacheStaging

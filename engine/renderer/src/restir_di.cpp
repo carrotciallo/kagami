@@ -91,19 +91,36 @@ void Renderer::Impl::declareDirectLighting() {
         ids.diReservoirs = pass.write(ids.diReservoirs, rg::Access::StorageWrite, kCompute);
     }
     {
-        auto pass = graph.addPass("di_reuse", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(lighting.diReuse);
-            c.commands().pushConstants(
-                gpu::DiReuseParams{.frame = frameAddress,
-                                   .gbuffer = gbufferSlots(c),
-                                   .signals = signalSlots(c),
-                                   .spatial = diSpatial,
-                                   .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
-                                   .history = device->bufferAddress(c.buffer(ids.diHistoryOut))});
-            c.commands().dispatch(groups[0], groups[1], 1);
-        });
+        const bool checkUncovered = blockersKnown && dynamicLighting;
+        auto pass = graph.addPass(
+            "di_reuse", rhi::QueueType::Graphics,
+            [this, checkUncovered, pixels](rg::PassContext& c) {
+                const auto historyOut = device->bufferAddress(c.buffer(ids.diHistoryOut));
+                const auto blockerOffset = pixels * sizeof(gpu::DiHistory);
+                gpu::DiReuseParams params{.frame = frameAddress,
+                                          .gbuffer = gbufferSlots(c),
+                                          .signals = signalSlots(c),
+                                          .spatial = diSpatial,
+                                          .blockers = historyOut + blockerOffset,
+                                          .reservoirs =
+                                              device->bufferAddress(c.buffer(ids.diReservoirs)),
+                                          .history = historyOut,
+                                          .previousFrame = diHistoryFrame};
+                if (checkUncovered) {
+                    params.motion = storageSlot(c, ids.motion);
+                    params.previousBlockers =
+                        device->bufferAddress(c.buffer(ids.diHistoryIn)) + blockerOffset;
+                }
+                c.commands().bindPipeline(lighting.diReuse);
+                c.commands().pushConstants(params);
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
         readShading(pass);
         pass.read(ids.diReservoirs, rg::Access::StorageRead, kCompute);
+        if (checkUncovered) {
+            pass.read(ids.motion, rg::Access::StorageRead, kCompute);
+            pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
+        }
         addToSignals(pass);
         ids.signals[5] = pass.write(ids.signals[5], rg::Access::StorageWrite, kCompute);
         ids.diHistoryOut = pass.write(ids.diHistoryOut, rg::Access::StorageWrite, kCompute);

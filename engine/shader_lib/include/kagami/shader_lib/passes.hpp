@@ -62,6 +62,8 @@ inline constexpr std::uint32_t kDiTileSize = 1024U;
 inline constexpr std::uint32_t kDiReuseTemporal = 1U;
 /// DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors.
 inline constexpr std::uint32_t kDiReuseSpatial = 2U;
+/// Directional lights whose blockers DiBlockers keeps, the first of the frame.
+inline constexpr std::uint32_t kDiBlockerLights = 3U;
 /// DiCandidatesParams::reuse: `history` holds the previous frame's blockers (DiSample::normal), of the same instances.
 inline constexpr std::uint32_t kDiReuseBlockers = 4U;
 /// DrtParams::view
@@ -109,6 +111,7 @@ enum class RandomStream : std::uint32_t {
     GiUpsample = 18,
     ToonTemporal = 19,
     FogCells = 20,
+    DiDirectional = 21,
 };
 
 /// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.
@@ -349,6 +352,15 @@ static_assert(sizeof(DiHistory) == 64 && alignof(DiHistory) == 4);
 static_assert(offsetof(DiHistory, reservoir) == 0);
 static_assert(offsetof(DiHistory, surface) == 40);
 
+/// What blocked the directional lights at a pixel, kept for the next frame behind the DiHistory array.
+struct DiBlockers {
+    std::array<std::uint32_t, kDiBlockerLights> instance; ///< Opaque instance that blocked the first shadow ray to directional light i, or kInvalidInstance.
+};
+
+static_assert(kIsGpuPod<DiBlockers>);
+static_assert(sizeof(DiBlockers) == 12 && alignof(DiBlockers) == 4);
+static_assert(offsetof(DiBlockers, instance) == 0);
+
 struct DiCandidatesParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
@@ -394,20 +406,28 @@ struct DiReuseParams {
     GBufferSlots gbuffer;
     SignalSlots signals;
     std::uint32_t spatial; ///< 1: resample neighbors; 0: shade each pixel's own reservoir.
-    std::uint32_t padding;
+    std::uint32_t motion; ///< Rg32Float, pixels.
+    DeviceAddress previousBlockers; ///< DiBlockers[] of the previous frame's extent, null when invalid.
+    DeviceAddress blockers; ///< DiBlockers[extent.x * extent.y] for the next frame (written).
     DeviceAddress reservoirs; ///< DiCandidatesParams::reservoirs (read).
     DeviceAddress history; ///< DiHistory[extent.x * extent.y] for the next frame (written).
+    std::uint32_t previousFrame; ///< FrameConstants::frameIndex that previousBlockers was written with.
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<DiReuseParams>);
-static_assert(sizeof(DiReuseParams) == 80 && alignof(DiReuseParams) == 8);
+static_assert(sizeof(DiReuseParams) == 104 && alignof(DiReuseParams) == 8);
 static_assert(offsetof(DiReuseParams, frame) == 0);
 static_assert(offsetof(DiReuseParams, gbuffer) == 8);
 static_assert(offsetof(DiReuseParams, signals) == 32);
 static_assert(offsetof(DiReuseParams, spatial) == 56);
-static_assert(offsetof(DiReuseParams, padding) == 60);
-static_assert(offsetof(DiReuseParams, reservoirs) == 64);
-static_assert(offsetof(DiReuseParams, history) == 72);
+static_assert(offsetof(DiReuseParams, motion) == 60);
+static_assert(offsetof(DiReuseParams, previousBlockers) == 64);
+static_assert(offsetof(DiReuseParams, blockers) == 72);
+static_assert(offsetof(DiReuseParams, reservoirs) == 80);
+static_assert(offsetof(DiReuseParams, history) == 88);
+static_assert(offsetof(DiReuseParams, previousFrame) == 96);
+static_assert(offsetof(DiReuseParams, padding) == 100);
 static_assert(sizeof(DiReuseParams) <= kPushConstantSize);
 
 /// Radiance cache training sums of one slot for this frame (docs/rendering.md §5.1): exposed radiance in 19.13 fixed point.
@@ -1430,7 +1450,7 @@ static_assert(sizeof(AcousticsParams) <= kPushConstantSize);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 21> kRandomStreamValues{{
+inline constexpr std::array<reflect::EnumValue, 22> kRandomStreamValues{{
     {.name = "Acoustics", .value = 0},
     {.name = "DiCandidates", .value = 1},
     {.name = "Reference", .value = 2},
@@ -1452,6 +1472,7 @@ inline constexpr std::array<reflect::EnumValue, 21> kRandomStreamValues{{
     {.name = "GiUpsample", .value = 18},
     {.name = "ToonTemporal", .value = 19},
     {.name = "FogCells", .value = 20},
+    {.name = "DiDirectional", .value = 21},
 }};
 inline constexpr reflect::EnumInfo kRandomStreamEnum{.name = "RandomStream", .values = kRandomStreamValues};
 
@@ -1581,6 +1602,11 @@ inline constexpr std::array<reflect::FieldInfo, 2> kDiHistoryFields{{
 }};
 inline constexpr reflect::TypeInfo kDiHistoryInfo{.name = "DiHistory", .size = 64, .alignment = 4, .fields = kDiHistoryFields};
 
+inline constexpr std::array<reflect::FieldInfo, 1> kDiBlockersFields{{
+    {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 12, .count = 3},
+}};
+inline constexpr reflect::TypeInfo kDiBlockersInfo{.name = "DiBlockers", .size = 12, .alignment = 4, .fields = kDiBlockersFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kDiCandidatesParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
@@ -1602,16 +1628,20 @@ inline constexpr std::array<reflect::FieldInfo, 2> kDiPresampleParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDiPresampleParamsInfo{.name = "DiPresampleParams", .size = 16, .alignment = 8, .fields = kDiPresampleParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kDiReuseParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kDiReuseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
-    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
-    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "previousBlockers", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "blockers", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 88, .size = 8, .count = 0},
+    {.name = "previousFrame", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 100, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 80, .alignment = 8, .fields = kDiReuseParamsFields};
+inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 104, .alignment = 8, .fields = kDiReuseParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kCacheStagingFields{{
     {.name = "red", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -2136,7 +2166,7 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
 inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 60> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 61> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kSkinParamsInfo,
@@ -2151,6 +2181,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 60> kPassesTypes{{
     &kDiReservoirInfo,
     &kDiSurfaceInfo,
     &kDiHistoryInfo,
+    &kDiBlockersInfo,
     &kDiCandidatesParamsInfo,
     &kDiPresampleParamsInfo,
     &kDiReuseParamsInfo,

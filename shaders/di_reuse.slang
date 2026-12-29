@@ -132,10 +132,11 @@ static const uint kPenumbraRays = 4;
 // difference of the darkening between the channels, within the penumbra. `shadow` is its shadowCode, `reached`
 // whether any light came.
 float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint i, float2 u,
-                         out uint shadow, out bool reached)
+                         out uint blocker, out uint shadow, out bool reached)
 {
     shadow = 0;
     reached = false;
+    blocker = kInvalidInstance;
     float pixelSize = pixelSizeAt(frame, float2(pixel), r.position);
     bool mirrored = i >= frame.directionalCount;
     uint mirrorLight = mirrored ? i - frame.directionalCount : kNoMirrorLight;
@@ -173,7 +174,6 @@ float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint 
         }
         e.distance *= 0.999;
     }
-    uint blocker;
     float blockerDistance;
     float3 transmittance =
         receiverTransmittance(frame, r, e.direction, e.distance, mirrorLight, blocker, blockerDistance);
@@ -195,21 +195,30 @@ float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint 
     {
         markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
     }
+    blocker = grazing ? kInvalidInstance : blocker;
     return shadeDirect(frame, pixel, r, e, transmittance);
 }
 
 // The directional lights and those that mirrors reflect, for `active` pixels: one sample each. They are few, and
 // each is small in the sky. In a penumbra that is several pixels wide, one ray per frame is noise of 0 or 1 that
 // the denoiser cannot hide while the edge moves: groups that hold both sides of one take kPenumbraRays there. The
-// choice hangs on 64 pixels, so that it hardly depends on a pixel's own first ray. `shadows` gets the shadowCodes.
+// choice hangs on 64 pixels, so that it hardly depends on a pixel's own first ray. `shadows` gets the shadowCodes,
+// `blockers` and `reachedMask` what the first rays met. They draw from a stream of their own, in the order of the
+// lights, so that markUncovered can repeat them.
 // All pixels of the group must call it: it has barriers.
 float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool active, DiReceiver r,
-                        inout Random random, out uint shadows)
+                        out DiBlockers blockers, out uint reachedMask, out uint shadows)
 {
     float3 direct = float3(0.0);
     float3 single[kShadowLights] = {};
     float2 offset[kShadowLights] = {};
     shadows = 0;
+    for (uint i = 0; i < kDiBlockerLights; ++i)
+    {
+        blockers.instance[i] = kInvalidInstance;
+    }
+    Random random = Random(pixel, frame.frameIndex, kRandomDiDirectional);
+    reachedMask = 0;
     if (first)
     {
         gLit = 0;
@@ -242,7 +251,8 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
             float2 u = round == 0 ? random.next2() : frac(offset[i] + float(ray) * float2(0.7548777, 0.5698403));
             uint shadow;
             bool reached;
-            float3 light = sampleDirectional(frame, pixel, r, i, u, shadow, reached);
+            uint blocker;
+            float3 light = sampleDirectional(frame, pixel, r, i, u, blocker, shadow, reached);
             shadows |= shadow;
             if (round == 1)
             {
@@ -250,8 +260,13 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
                 continue;
             }
             direct += light;
+            if (i < min(frame.directionalCount, kDiBlockerLights))
+            {
+                blockers.instance[i] = blocker;
+            }
             if (i < kShadowLights)
             {
+                reachedMask |= reached ? 1u << i : 0;
                 single[i] = light;
                 offset[i] = u;
                 uint code = shadow >> (2 * i);
@@ -310,6 +325,45 @@ void shadeSky(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random ran
     addSpecular(gParams.signals, pixel, e.specular * weight, e.distance, frame.exposure);
 }
 
+// Marks a pixel where a directional light shines again because what blocked it has moved. The previous frame's
+// first shadow ray, drawn anew from its seed, has to reach the light now: a ray in another direction would also
+// pass a still penumbra by chance.
+void markUncovered(FrameConstants* frame, uint2 pixel, DiReceiver r, uint reachedMask)
+{
+    if (gParams.previousBlockers == nullptr || reachedMask == 0)
+    {
+        return;
+    }
+    float2 p = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
+    if (!all(p >= 0.0) || !all(p < float2(frame.prevInternalExtent)))
+    {
+        return;
+    }
+    uint2 q = uint2(p);
+    DiBlockers blockers = gParams.previousBlockers[q.y * frame.prevInternalExtent.x + q.x];
+    Random random = Random(q, gParams.previousFrame, kRandomDiDirectional);
+    uint count = min(frame.directionalCount, kDiBlockerLights);
+    [loop]
+    for (uint i = 0; i < count; ++i)
+    {
+        float2 u = random.next2();
+        LightRecord light = frame.lights[i];
+        if ((reachedMask & (1u << i)) == 0 || light.changed != 0 || !movingInstance(frame, blockers.instance[i]))
+        {
+            continue;
+        }
+        u.x = diskImportance(u.x);
+        LightSample ls = sampleLight(light, r.position, u);
+        float3 origin = receiverOrigin(r, ls.direction);
+        float4 ray = rayToEnd(origin, r.position, ls.direction, ls.distance);
+        if (segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque))
+        {
+            markSignal(gParams.signals.emission, pixel, kSignalUncovered);
+            return;
+        }
+    }
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
@@ -347,9 +401,12 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         }
     }
     uint shadows;
-    float3 direct = shadeDirectional(frame, id.xy, local == 0, active, r, random, shadows);
+    uint reachedMask;
+    DiBlockers blockers;
+    float3 direct = shadeDirectional(frame, id.xy, local == 0, active, r, blockers, reachedMask, shadows);
     if (active)
     {
+        markUncovered(frame, id.xy, r, reachedMask);
         shadeSky(frame, id.xy, r, random);
         if (any(transmittance > 0.0))
         {
@@ -374,5 +431,6 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         history.surface = packSurface(r);
         history.reservoir = reservoir;
         gParams.history[index] = history;
+        gParams.blockers[index] = blockers;
     }
 }
