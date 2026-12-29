@@ -290,7 +290,7 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors -o ccache.zip \
             "https://github.com/ccache/ccache/releases/download/v4.14.4/$name.zip"
           echo 'e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e *ccache.zip' | sha256sum --check
-          unzip -q ccache.zip
+          cmake -E tar xf ccache.zip
           cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
       - name: Restore compiler cache
         id: ccache
