@@ -56,10 +56,12 @@ constexpr float kLargestLift = 1000.0F;
     return 0.0F;
 }
 
-/// Luminance of an NEE-sampled emissive material, or 0 when NEE leaves it to BSDF hits: blended,
-/// cut-out and transmissive surfaces are not opaque emitters.
+/// Luminance of an NEE-sampled emissive material, or 0 when NEE leaves it to BSDF hits: blended
+/// and transmissive surfaces are not opaque emitters. A cut-out one is: samples that land in its
+/// holes carry no light (`surfaceEmission`).
 [[nodiscard]] float emitterLuminance(const gpu::MaterialRecord& m) {
-    if ((m.flags & (gpu::kMaterialAlphaModeMask | gpu::kMaterialTransmission)) != 0) {
+    if ((m.flags & gpu::kMaterialAlphaModeMask) == gpu::kAlphaModeBlend ||
+        (m.flags & gpu::kMaterialTransmission) != 0) {
         return 0.0F;
     }
     return std::max((m.emissive.x * kRec709Luminance[0]) + (m.emissive.y * kRec709Luminance[1]) +

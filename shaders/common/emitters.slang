@@ -155,11 +155,14 @@ float emissiveTrianglePdf(EmitterTriangle t, float3 p, float3 q)
     return cosLight > 0.0 ? d2 / (0.5 * twiceArea * cosLight) : 0.0;
 }
 
-// Emitted radiance of an NEE-emitter surface towards the ray that found it.
+// Emitted radiance of an NEE-emitter surface towards the ray that found it: none from the holes of
+// a cut-out surface, which light samples also land in.
 float3 surfaceEmission(FrameConstants* frame, Surface s, MaterialSample m)
 {
-    bool doubleSided = (frame.materials[s.material].flags & kMaterialDoubleSided) != 0;
-    return s.frontFace || doubleSided ? m.emission : float3(0.0);
+    MaterialRecord record = frame.materials[s.material];
+    bool hole = (record.flags & kMaterialAlphaModeMask) == kAlphaModeMask && m.alpha < alphaCutoff(record);
+    bool facing = s.frontFace || (record.flags & kMaterialDoubleSided) != 0;
+    return facing && !hole ? m.emission : float3(0.0);
 }
 
 LightSample sampleEmissiveTriangle(FrameConstants* frame, EmissiveTriangle record, float3 p, float2 u)
