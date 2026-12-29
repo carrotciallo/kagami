@@ -665,6 +665,8 @@ private:
     void declareDirectLighting();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareCacheClear(bool table);
+    /// The share of their samples that the cells of the radiance cache keep in this frame.
+    [[nodiscard]] float fadeCache(bool cleared);
     void declareRadianceCache(); ///< Clear, training and resolve; and the fog around them.
     void declareIndirectLighting();
     [[nodiscard]] bool giDeposits() const;

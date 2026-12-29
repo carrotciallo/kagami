@@ -1634,6 +1634,16 @@ What else happens depends on how far the lights changed (2026-12-27):
 - **A glide**, any smaller movement: nothing starts over. The cache fades as for moving instances
   (§5.1), and the marks of dynamic light shorten the histories where the light really changes.
 
+- **A glowing surface** that goes on or off (2026-12-30) is no light of the scene, and starts nothing over
+  everywhere: with thousands of lamps in view, one more or less is a small thing. `EmitterTable::powerSwitched`
+  tells it from a lamp that grows or fades: the power changes by more than 4 times what it did in the frame
+  before. In that frame (`kFrameLampsSwitched`) `dn_dynamic` compares the samples of 24 pixels within 10 px
+  with their histories. Where the histories hold 1.5 times the light or half of it, or differ by a tenth and
+  by 4 standard errors, they start over. The cache keeps a tenth of its samples then, and fades for 10 frames.
+  Before, nothing noticed. A room of a realistic scene whose lamps went out stood in 5 times its light
+  and took 50 frames to darken; when they came back, a quarter of the light was still missing after 50. Both are there in the
+  first frame now, and the grain of the new histories is gone after about 9.
+
 Before, a glide was treated as a step. In a room lit by a lamp and a moon that turned by 1.25° per
 frame, the light of the whole room shook when the moon set off: the noise from one frame to the next
 was 0.157 SDR levels where nothing changed, against 0.017 under a still moon. It is 0.023 now, and the
@@ -2070,7 +2080,7 @@ reuse or the residual warm-up lag in indirect light.
 | Gate | Scene | Pass criteria *(calibrate)* |
 | :--- | :--- | :--- |
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
-| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving; a sun that turns above a roof | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains. Below the roof the change from frame to frame is ≤ 1.25 times that under a still sun |
+| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a glowing surface toggled; a light, a lamp and 144 lamps that keep moving; a sun that turns above a roof | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains. Below the roof the change from frame to frame is ≤ 1.25 times that under a still sun |
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
 | **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
 | **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |

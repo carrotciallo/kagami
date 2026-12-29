@@ -1327,6 +1327,26 @@
           "doc": "SignalSlots::emission: w marks lighting that changes through a moving instance (read)."
         },
         {
+          "name": "direct",
+          "type": "uint32",
+          "doc": "SignalSlots::direct (read)."
+        },
+        {
+          "name": "diffuse",
+          "type": "uint32",
+          "doc": "SignalSlots::diffuse (read)."
+        },
+        {
+          "name": "directHistory",
+          "type": "uint32",
+          "doc": "The slow history of direct light of the previous frame (read)."
+        },
+        {
+          "name": "diffuseHistory",
+          "type": "uint32",
+          "doc": "The slow history of diffuse light of the previous frame (read)."
+        },
+        {
           "name": "ageIn",
           "type": "uint32",
           "doc": "R8Unorm: the previous frame's ages of dynamic light (shaders/common/signals.slang packAges)."

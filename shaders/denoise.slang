@@ -59,6 +59,13 @@ static const uint kDirectMarks = 3;
 static const uint kBrightenedMarks = 2;
 static const uint kBrightenedTaps = 24;
 static const float kBrightenedRadius = 10.0; // Pixels.
+// By how much the histories of those pixels outshine their samples where a lamp has gone out, and the samples
+// the histories where one has come on.
+static const float kDimmed = 1.5;
+static const float kLit = 2.0;
+// Or, where they are quiet, a difference of this share that is so many times its standard error.
+static const float kSwitchedShare = 0.1;
+static const float kSwitchedSigmas = 4.0;
 // How much the noise of lamps counts against the raw signal at the edge of a shadow of a directional light.
 static const float kLampNoise = 16.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
@@ -616,13 +623,14 @@ float4 temporalPixel(uint3 id)
     float directLength = dynamicDirect ? kDynamicDirectLength : ages.x > 0 ? kMovingEmitterLength : kDiffuseMaxLength;
     // Length 0 also starts the antilag reference over, which otherwise pulls the new light back to the dark.
     float directScale = ages.x == kUncoveredAge ? 0.0 : lengthScale;
+    float indirectScale = ages.y == kUncoveredAge ? 0.0 : lengthScale;
     bool dynamic = any(ages > 0); // What changes the direct light also changes the light it reflects.
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   steadyLength(id.xy), lengthScale, false,
+                                   steadyLength(id.xy), indirectScale, false,
                                    r, random);
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
                                    dynamic && !image ? min(specularMaxLength, kDynamicSpecularLength) : specularMaxLength,
-                                   lengthScale, dynamic && image, r, random);
+                                   indirectScale, dynamic && image, r, random);
     PreparedSignal directInput = prepareSignal(p.input.direct, neighbors, int2(id.xy), depth, false);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);
@@ -736,22 +744,41 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
             }
         }
     }
+    int2 previous = int2(floor(previousUnjitteredPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy)));
+    bool seen = p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent));
     // Few pixels draw an emitter that lights up while it is small, and those that do not would stay dark dots
     // under their long histories: the marks of the brightened ones reach further.
+    // Where a large one goes on or off, the mean of their samples tells.
+    bool switched = seen && (frame.flags & kFrameLampsSwitched) != 0 && p.directHistory != kNoDirectHistory;
     uint brightened = 0;
+    float2 light = float2(0.0);
+    float2 held = float2(0.0);
+    float3 squares = float3(0.0); // Of the differences between the two, and their count.
     for (uint i = 0; i < kBrightenedTaps && (frame.flags & kFrameLampsChanged) != 0; ++i)
     {
         float angle = 2.39996323 * float(i);
         int2 q = int2(id.xy) + int2(round(kBrightenedRadius * sqrt(float(i) / float(kBrightenedTaps)) * float2(cos(angle), sin(angle))));
         brightened += all(q >= 0) && all(q < extent) && signalMarked(p.emission, uint2(q), kSignalBrightened) ? 1 : 0;
+        int2 there = previous + q - int2(id.xy);
+        if (switched && all(min(q, there) >= 0) && all(q < extent) &&
+            all(there < int2(frame.prevInternalExtent)))
+        {
+            float2 now = float2(luminance(gStorageTextures[p.direct][uint2(q)].rgb),
+                                luminance(gStorageTextures[p.diffuse][uint2(q)].rgb));
+            float2 before = frame.exposureRatio *
+                            float2(luminance(gStorageTextures[p.directHistory][uint2(there)].rgb),
+                                   luminance(gStorageTextures[p.diffuseHistory][uint2(there)].rgb));
+            light += now;
+            held += before;
+            squares += float3((now - before) * (now - before), 1.0);
+        }
     }
     uint2 ages = uint2(0);
-    int2 previous = int2(floor(previousUnjitteredPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy)));
-    if (p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent)))
+    if (seen)
     {
         ages = unpackAges(gStorageTextures[p.ageIn][uint2(previous)].x);
         ages.x = ages.x == kUncoveredAge || ages.x == kUncoveredAge + 1 ? 0 : max(ages.x, 1) - 1;
-        ages.y = max(ages.y, 1) - 1;
+        ages.y = ages.y == kUncoveredAge ? 0 : max(ages.y, 1) - 1;
     }
     // What moves also shades the light of other, dimmer emitters: a few such rays do not make an edge.
     bool2 marked = bool2(edges >= kDirectMarks && 3 * edges >= smooth, indirect);
@@ -767,5 +794,10 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
     {
         ages = uint2(kUncoveredAge, kDynamicFrames);
     }
+    // Histories that are far off start over, too.
+    float2 difference = abs(held - light);
+    float2 noise = sqrt(max(squares.xy - difference * difference / max(squares.z, 1.0), 0.0));
+    bool2 clear = difference > kSwitchedSigmas * noise && difference > kSwitchedShare * held;
+    ages = select(clear || held > kDimmed * light || light > kLit * held, uint2(kUncoveredAge), ages);
     gStorageTextures[p.ageOut][id.xy] = float4(packAges(ages), 0.0, 0.0, 0.0);
 }

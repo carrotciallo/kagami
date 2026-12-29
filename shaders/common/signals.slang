@@ -97,7 +97,7 @@ float directionalShare(uint emission, uint2 pixel)
 // The ages that dn_dynamic keeps in an R8Unorm texture: how many more frames the direct (x) and the indirect
 // light (y) of a pixel count as dynamic, 0 to kDynamicFrames, four bits each. The texel is 0 when both are.
 static const uint kDynamicFrames = 8; // After the last mark.
-// Direct light that a mover has just uncovered: the history starts over, for this frame alone.
+// Light that a mover has just uncovered, or that has just come on or gone out: the history starts over, for this frame alone.
 static const uint kUncoveredAge = 9;
 // A direct age above both, up to this, falls to 0 past them: only light from a moving emitter changes there,
 // smoothly, and no shadow edge passes.

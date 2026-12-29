@@ -568,7 +568,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
 void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
     frameLighting = lightingKey(frameLightKeys, environment);
     const bool same = frameLighting == historyLighting;
-    dynamicLighting |= !same;
+    dynamicLighting |= !same || emitterTable.powerSwitched;
     // The keys of the previous lights with this environment: whether that is the same.
     const bool glides = lightingKey(historyLightKeys, environment) == historyLighting &&
                         lightsGlide(historyLights, frameLights);

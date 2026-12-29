@@ -34,6 +34,8 @@ constexpr std::uint32_t kColdCacheFrames = 8;
 // While instances move, and for kCacheFadeFrames frames after, a cache cell keeps kCacheFadeKept of
 // its samples per frame, so that its light follows theirs.
 constexpr float kCacheFadeKept = 0.75F;
+// In the frame in which a lamp goes on or off: what a cell holds may be all wrong.
+constexpr float kCacheSwitchKept = 0.1F;
 constexpr std::uint32_t kCacheFadeFrames = 10;
 
 // The first kWarmGiFrames frames after a denoiser reset trace kWarmGiRays rays per pixel instead of
@@ -262,6 +264,21 @@ void Renderer::Impl::declareCacheClear(bool table) {
     ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
 }
 
+float Renderer::Impl::fadeCache(bool cleared) {
+    if (cleared) {
+        cacheFadeFrames = 0; // Nothing old to fade, whether a light changed or instances move.
+        return 1.0F;
+    }
+    if (dynamicLighting) {
+        cacheFadeFrames = kCacheFadeFrames;
+    }
+    if (cacheFadeFrames == 0) {
+        return 1.0F;
+    }
+    --cacheFadeFrames;
+    return emitterTable.powerSwitched ? kCacheSwitchKept : kCacheFadeKept;
+}
+
 void Renderer::Impl::declareRadianceCache() {
     const auto import = [&](rhi::BufferHandle buffer, bool written, std::string_view name) {
         return graph.importBuffer(
@@ -287,13 +304,7 @@ void Renderer::Impl::declareRadianceCache() {
     const std::uint32_t tile =
         coldCacheFrames == 0 || (clearCache && lightingStepped) ? kTrainingTile : kColdTrainingTile;
     coldCacheFrames -= std::min(coldCacheFrames, 1U);
-    if (clearTable) {
-        cacheFadeFrames = 0; // Nothing old to fade, whether a light changed or instances move.
-    } else if (dynamicLighting) {
-        cacheFadeFrames = kCacheFadeFrames;
-    }
-    const float kept = cacheFadeFrames > 0 ? kCacheFadeKept : 1.0F;
-    cacheFadeFrames -= std::min(cacheFadeFrames, 1U);
+    const float kept = fadeCache(clearTable);
     // The sums of one frame share one exposure: that of the deposits they start from, or this
     // frame's (writeScene set previousExposure to it).
     const float stagingExposure = clearStaging || cacheStagedExposure == 0.0F

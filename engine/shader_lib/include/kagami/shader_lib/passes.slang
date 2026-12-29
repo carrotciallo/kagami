@@ -383,6 +383,10 @@ struct DenoiseDynamicParams
     FrameConstants* frame;
     uint motion;
     uint emission;
+    uint direct;
+    uint diffuse;
+    uint directHistory;
+    uint diffuseHistory;
     uint ageIn;
     uint ageOut;
     uint reset;

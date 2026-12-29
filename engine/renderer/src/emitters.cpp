@@ -305,7 +305,13 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
 
     // Rebuilds for emitters that only came or went by index leave it as it was.
     constexpr double kPowerTolerance = 1e-3;
-    emitterTable.powerChanged = std::abs(emitterTable.power - before) > kPowerTolerance * before;
+    const double lastChange =
+        std::exchange(emitterTable.powerChange, std::abs(emitterTable.power - before));
+    emitterTable.powerChanged = emitterTable.powerChange > kPowerTolerance * before;
+    // A lamp that grows or fades changes about as much in every frame.
+    constexpr double kSwitchRatio = 4.0;
+    emitterTable.powerSwitched =
+        emitterTable.powerChanged && emitterTable.powerChange > kSwitchRatio * lastChange;
 
     const auto directional =
         static_cast<std::uint32_t>(std::ranges::count_if(lights, [](const gpu::LightRecord& l) {

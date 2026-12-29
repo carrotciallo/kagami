@@ -712,6 +712,10 @@ struct DenoiseDynamicParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t emission; ///< SignalSlots::emission: w marks lighting that changes through a moving instance (read).
+    std::uint32_t direct; ///< SignalSlots::direct (read).
+    std::uint32_t diffuse; ///< SignalSlots::diffuse (read).
+    std::uint32_t directHistory; ///< The slow history of direct light of the previous frame (read).
+    std::uint32_t diffuseHistory; ///< The slow history of diffuse light of the previous frame (read).
     std::uint32_t ageIn; ///< R8Unorm: the previous frame's ages of dynamic light (shaders/common/signals.slang packAges).
     std::uint32_t ageOut; ///< This frame's dynamic-lighting age (written).
     std::uint32_t reset; ///< 1 when there is no usable history.
@@ -719,14 +723,18 @@ struct DenoiseDynamicParams {
 };
 
 static_assert(kIsGpuPod<DenoiseDynamicParams>);
-static_assert(sizeof(DenoiseDynamicParams) == 32 && alignof(DenoiseDynamicParams) == 8);
+static_assert(sizeof(DenoiseDynamicParams) == 48 && alignof(DenoiseDynamicParams) == 8);
 static_assert(offsetof(DenoiseDynamicParams, frame) == 0);
 static_assert(offsetof(DenoiseDynamicParams, motion) == 8);
 static_assert(offsetof(DenoiseDynamicParams, emission) == 12);
-static_assert(offsetof(DenoiseDynamicParams, ageIn) == 16);
-static_assert(offsetof(DenoiseDynamicParams, ageOut) == 20);
-static_assert(offsetof(DenoiseDynamicParams, reset) == 24);
-static_assert(offsetof(DenoiseDynamicParams, padding) == 28);
+static_assert(offsetof(DenoiseDynamicParams, direct) == 16);
+static_assert(offsetof(DenoiseDynamicParams, diffuse) == 20);
+static_assert(offsetof(DenoiseDynamicParams, directHistory) == 24);
+static_assert(offsetof(DenoiseDynamicParams, diffuseHistory) == 28);
+static_assert(offsetof(DenoiseDynamicParams, ageIn) == 32);
+static_assert(offsetof(DenoiseDynamicParams, ageOut) == 36);
+static_assert(offsetof(DenoiseDynamicParams, reset) == 40);
+static_assert(offsetof(DenoiseDynamicParams, padding) == 44);
 static_assert(sizeof(DenoiseDynamicParams) <= kPushConstantSize);
 
 struct DenoiseAtrousParams {
@@ -1788,16 +1796,20 @@ inline constexpr std::array<reflect::FieldInfo, 27> kDenoiseTemporalParamsFields
 }};
 inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 168, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseDynamicParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kDenoiseDynamicParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
-    {.name = "ageIn", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
-    {.name = "ageOut", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
-    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+    {.name = "direct", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "diffuse", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "directHistory", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "diffuseHistory", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "ageIn", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "ageOut", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDenoiseDynamicParamsInfo{.name = "DenoiseDynamicParams", .size = 32, .alignment = 8, .fields = kDenoiseDynamicParamsFields};
+inline constexpr reflect::TypeInfo kDenoiseDynamicParamsInfo{.name = "DenoiseDynamicParams", .size = 48, .alignment = 8, .fields = kDenoiseDynamicParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 9> kDenoiseAtrousParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

@@ -440,6 +440,14 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         return renderer::FrameDesc{
             .camera = camera, .previousCamera = camera, .instances = instances, .lights = lights};
     };
+    // The key light again, as a glowing surface that comes and goes: no light of the scene changes.
+    const renderer::MaterialId glowing = f.addMaterial({.emissive = {800.0F, 800.0F, 800.0F}});
+    const renderer::Placement lamp = placeAt({-1.0, 2.0, -1.6}, {0.5F, 0.5F, 1.0F},
+                                             quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.5F * kPi));
+    std::vector withLamp(instances.begin(), instances.end());
+    withLamp.push_back({.mesh = quad, .material = glowing, .current = lamp, .previous = lamp});
+    renderer::FrameDesc lampOn = scene(off);
+    lampOn.instances = withLamp;
     const renderer::FrameTarget target{.extent = kGateExtent};
     const renderer::FrameReadback refOn =
         renderConverge(*f.device, *f.renderer, scene(on), target, kGateReferenceFrames);
@@ -447,6 +455,8 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         renderConverge(*f.device, *f.renderer, scene(off), target, kGateReferenceFrames);
     const renderer::FrameReadback refMoved =
         renderConverge(*f.device, *f.renderer, scene(moved), target, kGateReferenceFrames);
+    const renderer::FrameReadback refLamp =
+        renderConverge(*f.device, *f.renderer, lampOn, target, kGateReferenceFrames);
 
     struct Case {
         std::string name;
@@ -456,10 +466,12 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         const renderer::FrameReadback* refAfter = nullptr;
     };
     // docs/rendering.md §6.3: a light switched or moved once also restarts the denoiser (M4b), so
-    // the LLD's 10 % holds in all three cases.
+    // the LLD's 10 % holds. A glowing surface restarts it where it lit the scene.
     const std::array cases{Case{"off", scene(on), scene(off), &refOn, &refOff},
                            Case{"on", scene(off), scene(on), &refOff, &refOn},
-                           Case{"moved", scene(on), scene(moved), &refOn, &refMoved}};
+                           Case{"moved", scene(on), scene(moved), &refOn, &refMoved},
+                           Case{"surface off", lampOn, scene(off), &refLamp, &refOff},
+                           Case{"surface on", scene(off), lampOn, &refOff, &refLamp}};
     // M5: the same bounds hold through TAAU at the High nominal scale.
     const std::array<renderer::Upscaling, 2> upscalings{renderer::NoUpscale{},
                                                         renderer::Taau{.renderScale = 0.75F}};
