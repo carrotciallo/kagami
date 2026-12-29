@@ -396,10 +396,123 @@ void Renderer::Impl::clearInstances() {
     beginPoses();
 }
 
+namespace {
+
+void emitInstanceDraw(Renderer::Impl& impl, std::uint32_t index, const InstanceDesc& desc,
+                      const MeshResource& mesh, const Vec3& boundsCenter,
+                      const InstanceRouting& routing, bool forward, const Vec3d& origin) {
+    if (desc.cameraHidden) {
+        return; // In the TLAS only.
+    }
+    if (forward && routing.translucent) {
+        impl.translucentDraws.push_back(
+            {.instance = index,
+             .meshletCount = mesh.meshletCount,
+             .doubleSided = routing.doubleSided,
+             .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
+             .distance2 = squaredDistance(desc.current, boundsCenter, origin)});
+        return;
+    }
+    const std::uint32_t tasks = taskItems(mesh.meshletCount);
+    impl.scratchBucketItems[routing.bucket].push_back(gpu::CullItem{
+        .instance = index,
+        .slot = addToChunk(impl.scratchBucketChunks[routing.bucket], tasks),
+        .visibility = 1 + tasks}); // prepareCulling replaces the word count with its base.
+}
+
+} // namespace
+
+void Renderer::Impl::resetSolidLightingState() noexcept {
+    scratchParticles.clear();
+    particleOrder = 0;
+    scratchFogVolumes.clear();
+    scratchToonMaterials.clear();
+    scratchLights.clear();
+    scratchRayLights.clear();
+    scratchMirrors.clear();
+    scratchMirrorLights.clear();
+    atmosphere.active = false;
+    fog.active = false;
+    fog.shaftSuns = 0;
+    fog.shaftMirrors = 0;
+}
+
+Result<void> Renderer::Impl::gatherLitSceneData(const FrameDesc& frame, const Vec3d& origin,
+                                                gpu::FrameConstants& constants,
+                                                gpu::SkyRecord& skyRecord, std::uint32_t& toonKey,
+                                                bool& atmosphereMode) {
+    if (auto gathered = gatherParticles(frame, origin); !gathered) {
+        return gathered;
+    }
+    if (auto gathered = gatherFogVolumes(frame, origin); !gathered) {
+        return gathered;
+    }
+    const auto gatheredToon = gatherToon(frame);
+    if (!gatheredToon) {
+        return std::unexpected(gatheredToon.error());
+    }
+    toonKey = *gatheredToon;
+    atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
+    const double viewRadius = atmosphereViewRadius(frame.camera);
+    frameLights.assign(frame.lights.begin(), frame.lights.end());
+    frameLightKeys.clear();
+    std::ranges::transform(frame.lights, std::back_inserter(frameLightKeys), lightKey);
+    const auto built =
+        buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images, frameLightKeys,
+                    historyLightKeys, historyLights, scratchLights, scratchRayLights);
+    if (!built) {
+        return std::unexpected(built.error());
+    }
+    const std::optional<gpu::LightRecord>& sun = *built;
+    if (auto gathered = gatherMirrors(frame, origin, scratchLights, constants); !gathered) {
+        return gathered;
+    }
+    if (auto mapped = writeEnvironment(frame.environment, constants); !mapped) {
+        return mapped;
+    }
+    const bool sky =
+        constants.environmentMap != 0 || (atmosphereMode && sun && sun->intensity > 0.0F);
+    buildEmitters(scratchInstances, frame.instances, scratchLights, sky, constants);
+    const auto skyData = prepareSky(atmosphereMode, sun, viewRadius);
+    if (!skyData) {
+        return std::unexpected(skyData.error());
+    }
+    skyRecord = *skyData;
+    return {};
+}
+
+Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameSlot& slot,
+                                                  bool atmosphereMode,
+                                                  gpu::FrameConstants& constants) {
+    constants.radianceCache = device->bufferAddress(radianceCache);
+    constants.lightMix =
+        constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
+    constants.fogRequests =
+        constants.lightMix + (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
+    if (auto r = writeEmitters(slot, constants); !r) {
+        return r;
+    }
+    constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
+    // Pre-exposed histories hold the previous frame's exposure (Manual EV100 edits, Auto).
+    const float previous = std::exchange(autoExposure.previousExposure, constants.exposure);
+    constants.exposureRatio = previous > 0.0F ? constants.exposure / previous : 1.0F;
+    // Pass TLAS device addresses: Intel Windows driver 32.0.101.9261 misses non-zero AS
+    // descriptor array slots (#231).
+    constants.tlas = device->accelerationStructureAddress(slot.tlas);
+    constants.tlasTransmissive = device->accelerationStructureAddress(slot.tlasTransmissive);
+    trackLighting(frame.environment);
+    constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
+                      (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
+                      (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
+                      (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
+                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
+                      (dynamicLighting ? gpu::kFrameDynamicLighting : 0U);
+    return prepareFog(frame, constants);
+}
+
 Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin,
                                              std::uint32_t slotIndex) {
     auto& instances = scratchInstances;
-    auto& bucketItems = scratchBucketItems;
     auto& tlasInstances = scratchTlasInstances;
     auto& transmissiveTlas = scratchTransmissiveTlasInstances;
     clearInstances();
@@ -408,12 +521,13 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
     lastTriangles = 0;
+    const bool solid = isSolidView(frame.view);
     // The reference traces translucents itself; keeping them in its VisBuffer keeps readbacks
     // (visibility, depth) the same for every material.
-    const bool forward = frame.accumulation != Accumulation::Converge;
+    const bool forward = frame.accumulation != Accumulation::Converge && !solid;
     compactTranslucentSlots(translucentSlots, translucentSlotCount, translucentValid,
                             frame.resetHistory, frame.instances.size());
-    RtView rt = rtView(frame);
+    RtView rt = solid ? RtView{} : rtView(frame);
     std::uint32_t prevEntity = 0;
     std::uint32_t occurrence = 0;
     for (std::size_t i = 0; i < frame.instances.size(); ++i) {
@@ -429,17 +543,19 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
-        const auto geometry = poseInstance(frame, desc, *mesh, slotIndex);
+        const auto geometry = poseInstance(frame, desc, *mesh, slotIndex, solid);
         if (!geometry) {
             return std::unexpected(geometry.error());
         }
         const bool moving = geometry->moving || !sameTransform(transform, previous);
         dynamicLighting |= moving;
         const InstanceRouting routing = routeInstance(material->record.flags, moving);
-        // Skinned meshes have LOD0 only and stay in the TLAS.
         const bool pinned = mesh->skin || rtPinned(desc, material->record, routing);
-        const std::optional<std::uint32_t> blasLod = traceLod(
-            instances.size(), desc, *mesh, pinned, forward && routing.translucent, rt, origin);
+        // Skinned meshes have LOD0 only and stay in the TLAS.
+        const std::optional<std::uint32_t> blasLod =
+            solid ? std::nullopt
+                  : traceLod(instances.size(), desc, *mesh, pinned, forward && routing.translucent,
+                             rt, origin);
         instances.push_back(gpu::InstanceRecord{.objectToWorld = transform,
                                                 .prevObjectToWorld = previous,
                                                 .normalToWorld = normalToWorld(desc.current),
@@ -449,22 +565,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .flags = instanceFlags(desc, moving),
                                                 .blasLod = blasLod.value_or(0),
                                                 .historyId = historyId});
-        if (desc.cameraHidden) {
-            // In the TLAS only.
-        } else if (forward && routing.translucent) {
-            translucentDraws.push_back(
-                {.instance = index,
-                 .meshletCount = mesh->meshletCount,
-                 .doubleSided = routing.doubleSided,
-                 .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
-                 .distance2 = squaredDistance(desc.current, geometry->boundsCenter, origin)});
-        } else {
-            const std::uint32_t tasks = taskItems(mesh->meshletCount);
-            bucketItems[routing.bucket].push_back(gpu::CullItem{
-                .instance = index,
-                .slot = addToChunk(scratchBucketChunks[routing.bucket], tasks),
-                .visibility = 1 + tasks}); // prepareCulling replaces the word count with its base.
-        }
+        emitInstanceDraw(*this, index, desc, *mesh, geometry->boundsCenter, routing, forward,
+                         origin);
         // Transmissive instances go last, so that tlasTransmissive builds from that range.
         if (blasLod) {
             const rhi::AccelerationStructureHandle blas =
@@ -578,6 +680,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                                         std::uint32_t slotIndex) {
     FrameSlot& slot = slots[slotIndex];
     const Vec3d origin = frame.camera.position;
+    const bool solid = isSolidView(frame.view);
 
     gatherMeshes(); // before the instances, which append the records of skinned ones
     if (auto gathered = gatherInstances(frame, origin, slotIndex); !gathered) {
@@ -586,12 +689,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     if (auto posed = preparePoses(frame, slotIndex); !posed) {
         return posed;
     }
-    if (auto gathered = gatherParticles(frame, origin); !gathered) {
-        return gathered;
-    }
-    if (auto gathered =
-            gatherDecals(frame, origin).and_then([&] { return gatherFogVolumes(frame, origin); });
-        !gathered) {
+    if (auto gathered = gatherDecals(frame, origin); !gathered) {
         return gathered;
     }
     auto& instances = scratchInstances;
@@ -599,29 +697,17 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const auto& meshRecords = scratchMeshes;
     auto& materialRecords = scratchMaterials;
     auto& materialExtensions = scratchMaterialExtensions;
-    const auto toonKey = gatherToon(frame);
-    if (!toonKey) {
-        return std::unexpected(toonKey.error());
-    }
-    const bool atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
-    const double viewRadius = atmosphereViewRadius(frame.camera);
     auto& lights = scratchLights;
-    frameLights.assign(frame.lights.begin(), frame.lights.end());
-    frameLightKeys.clear();
-    std::ranges::transform(frame.lights, std::back_inserter(frameLightKeys), lightKey);
-    const auto built =
-        buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images, frameLightKeys,
-                    historyLightKeys, historyLights, lights, scratchRayLights);
-    if (!built) {
-        return std::unexpected(built.error());
-    }
-    const std::optional<gpu::LightRecord>& sun = *built;
     gpu::FrameConstants constants{};
-    if (auto gathered = gatherMirrors(frame, origin, lights, constants); !gathered) {
+    gpu::SkyRecord skyRecord{};
+    std::uint32_t toonKey = gpu::kNoToonKey;
+    bool atmosphereMode = false;
+    if (solid) {
+        resetSolidLightingState();
+    } else if (auto gathered =
+                   gatherLitSceneData(frame, origin, constants, skyRecord, toonKey, atmosphereMode);
+               !gathered) {
         return gathered;
-    }
-    if (auto mapped = writeEnvironment(frame.environment, constants); !mapped) {
-        return mapped;
     }
     const auto wrapped = [](double v) {
         return static_cast<float>(v - (std::floor(v / gpu::kWavePeriod) * gpu::kWavePeriod));
@@ -629,13 +715,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.waveOrigin = {wrapped(origin.x), wrapped(origin.z)};
     constants.waveTime = wrapped(frame.time);
     constants.waveStep = static_cast<float>(frame.timeStep);
-    const bool sky =
-        constants.environmentMap != 0 || (atmosphereMode && sun && sun->intensity > 0.0F);
-    buildEmitters(instances, frame.instances, lights, sky, constants);
-    const auto skyData = prepareSky(atmosphereMode, sun, viewRadius);
-    if (!skyData) {
-        return std::unexpected(skyData.error());
-    }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | ray lights | tasks | sky |
     // particles | decals | fog volumes | toon materials | mirrors | mirror lights. The emitter
@@ -701,8 +780,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     const auto instanceCount32 = static_cast<std::uint32_t>(instances.size());
-    if (auto r = reserveTlas(slot, instanceCount32); !r) {
-        return r;
+    if (!solid) {
+        if (auto r = reserveTlas(slot, instanceCount32); !r) {
+            return r;
+        }
     }
 
     // The native aspect: the internal extent is rounded to 8 px, so its pixels may be non-square.
@@ -720,11 +801,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
     constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
     writeCacheCell(origin, constants);
-    constants.radianceCache = device->bufferAddress(radianceCache);
-    constants.lightMix =
-        constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
-    constants.fogRequests =
-        constants.lightMix + (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     constants.eye = homogeneousEye(frame.camera);
     constants.orthographicDistance = orthographicDistance(frame.camera);
@@ -739,19 +815,12 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.rayLights = base + rayLightsAt;
     constants.rayLightCount = static_cast<std::uint32_t>(scratchRayLights.size());
     constants.tasks = device->bufferAddress(slot.tasks);
-    if (auto r = writeEmitters(slot, constants); !r) {
-        return r;
-    }
     constants.sky = base + layout.sky;
     constants.decals = base + decalsAt;
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
     constants.mirrors = base + mirrorsAt;
     constants.mirrorLights = base + mirrorLightsAt;
     constants.fogVolumes = base + fogVolumesAt;
-    constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
-    // Pre-exposed histories hold the previous frame's exposure (Manual EV100 edits, Auto).
-    const float previous = std::exchange(autoExposure.previousExposure, constants.exposure);
-    constants.exposureRatio = previous > 0.0F ? constants.exposure / previous : 1.0F;
     constants.extent = {extent.width, extent.height};
     constants.jitter = jitter;
     constants.prevJitter = prevJitter;
@@ -760,21 +829,13 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.cameraHeight = static_cast<float>(origin.y);
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
     constants.toonMaterials = base + toonAt;
-    constants.toonKey = *toonKey;
-    toonPass = toonInView(constants);
-    // Pass TLAS device addresses: Intel Windows driver 32.0.101.9261 misses non-zero AS
-    // descriptor array slots (#231).
-    constants.tlas = device->accelerationStructureAddress(slot.tlas);
-    constants.tlasTransmissive = device->accelerationStructureAddress(slot.tlasTransmissive);
+    constants.toonKey = toonKey;
+    toonPass = !solid && toonInView(constants);
     constants.frameIndex = frame.frameIndex;
-    trackLighting(frame.environment);
-    constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
-                      (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
-                      (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
-                      (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
-                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
-                      (dynamicLighting ? gpu::kFrameDynamicLighting : 0U);
-    if (auto r = prepareFog(frame, constants); !r) {
+    if (solid) {
+        constants.exposure = 1.0F;
+        constants.exposureRatio = 1.0F;
+    } else if (auto r = finalizeLitConstants(frame, slot, atmosphereMode, constants); !r) {
         return std::unexpected(r.error());
     }
     constants.linearSampler = device->samplerIndex(sampler);
@@ -793,15 +854,17 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         drawSlotCount,
         gpu::DrawSlot{.groupCountX = 0, .groupCountY = 1, .groupCountZ = 1, .drawCount = 1});
     writeSection(bytes, layout.drawSlots, std::span<const gpu::DrawSlot>(scratchDrawSlots));
-    writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
+    writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&skyRecord, 1));
     writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
     writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));
     writeSection(bytes, fogVolumesAt, std::span<const gpu::FogVolumeRecord>(scratchFogVolumes));
     writeSection(bytes, toonAt, std::span<const gpu::ToonRecord>(scratchToonMaterials));
     writeSection(bytes, mirrorsAt, std::span<const gpu::MirrorRecord>(scratchMirrors));
     writeSection(bytes, mirrorLightsAt, std::span<const gpu::MirrorLight>(scratchMirrorLights));
-    writeSection(device->mappedBytes(slot.instanceStaging), 0,
-                 std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
+    if (!solid) {
+        writeSection(device->mappedBytes(slot.instanceStaging), 0,
+                     std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
+    }
 
     scene = layout;
     instanceCount = instanceCount32;

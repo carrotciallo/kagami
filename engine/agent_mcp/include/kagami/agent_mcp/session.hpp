@@ -8,6 +8,7 @@
 // transaction is bounded in size and time (Charter §21.3).
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
 #include <kagami/platform/window.hpp>
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
@@ -28,6 +29,8 @@
 #include <vector>
 
 namespace kagami::agent_mcp {
+
+struct Tool;
 
 /// What a tool may do. A session lists and accepts only the tools its Policy allows.
 enum class Capability : std::uint8_t {
@@ -63,6 +66,43 @@ struct Policy {
     }
 };
 
+/// Host hook invoked atomically when an MCP single edit or transaction commits. Returning an
+/// error rolls back the edit in `World` and reports the failure to the MCP client.
+struct EditHook {
+    void* context = nullptr;
+    Result<void> (*onSceneChanged)(void* context, std::string_view author,
+                                   std::string_view toolName, const runtime::Registry& before,
+                                   const runtime::Registry& after) = nullptr;
+};
+
+struct AssetImportRequest {
+    std::filesystem::path source;
+    std::string targetRelativePath;
+    bool cook = true;
+};
+
+struct AssetImportResult {
+    Guid guid;
+    std::string relativePath;
+    bool cooked = false;
+    std::string cookMessage;
+};
+
+/// Host hook for the `asset_import` tool (RFC 0006 §3.5, #475). Kept as a callback so
+/// `engine/agent_mcp` never links `tools/cooker`.
+struct AssetImportHook {
+    void* context = nullptr;
+    Result<AssetImportResult> (*importAsset)(void* context,
+                                             const AssetImportRequest& request) = nullptr;
+};
+
+/// Host hook in place of the scene file that `scene_save` writes: saves the document that the world
+/// follows, and returns its path.
+struct SaveHook {
+    void* context = nullptr;
+    Result<std::string> (*save)(void* context) = nullptr;
+};
+
 struct SessionTargets {
     rhi::Device* device = nullptr;
     renderer::Renderer* renderer = nullptr;
@@ -72,6 +112,13 @@ struct SessionTargets {
     runtime::UiRuntime* ui = nullptr;       ///< The live UI document, if the host has one.
     runtime::ActionMapper* input = nullptr; ///< Required with `ui`: the mapper it was loaded for.
     const runtime::AudioPlayer* audio = nullptr; ///< If the host plays sound.
+    EditHook editHook{};
+    AssetImportHook assetImportHook{};
+    SaveHook saveHook{};
+    /// `world` is the scene that an editor shows: it never ticks, its document keeps the history,
+    /// and the tools that need a running game are absent.
+    bool editing = false;
+    std::string clientName;
 };
 
 struct ToolOutput {
@@ -86,7 +133,7 @@ struct ToolOutput {
 
 class Session {
 public:
-    Session(const SessionTargets& targets, Policy policy);
+    Session(SessionTargets targets, Policy policy);
 
     /// Handles one JSON-RPC 2.0 message; returns the response line, or nothing for a
     /// notification.
@@ -96,6 +143,14 @@ public:
     [[nodiscard]] ToolOutput callTool(std::string_view name, std::string_view argumentsJson);
     /// The tools/list array this session's policy allows, as JSON.
     [[nodiscard]] std::string toolsJson() const;
+
+    /// Rolls back the open transaction of this session for the host, for example because the user
+    /// edits the scene. Edits are then refused until the client commits, rolls back or begins.
+    void abortTransaction();
+
+    [[nodiscard]] const Policy& policy() const noexcept { return policy_; }
+    void setPolicy(Policy policy) { policy_ = std::move(policy); }
+    void setClientName(std::string name) { targets_.clientName = std::move(name); }
 
     /// Renders one offscreen frame of the session view at the capture extent.
     [[nodiscard]] Result<renderer::FrameReadback> renderView(renderer::Readback readbacks,
@@ -164,6 +219,9 @@ public:
 private:
     struct ToolCall;
 
+    /// If the policy grants the tool, and the host has what it needs.
+    [[nodiscard]] Result<void> offers(const Tool& tool) const;
+
     // Scene (tools_scene.cpp).
     [[nodiscard]] ToolOutput describe() const;
     [[nodiscard]] ToolOutput getEntity(const ToolCall& call) const;
@@ -181,6 +239,8 @@ private:
     [[nodiscard]] ToolOutput setStruct(std::string_view structName, const ToolCall& call);
     [[nodiscard]] ToolOutput lookAt(const ToolCall& call);
     [[nodiscard]] ToolOutput saveScene(const ToolCall& call) const;
+    // Assets (tools_asset.cpp).
+    [[nodiscard]] ToolOutput importAsset(const ToolCall& call);
     // Layout (tools_layout.cpp).
     [[nodiscard]] ToolOutput place(runtime::Entity entity,
                                    const Result<runtime::Transform>& placed);
@@ -205,6 +265,10 @@ private:
 
     /// Applies `command` within the transaction budget (session.cpp).
     [[nodiscard]] Result<runtime::CommandResult> apply(const runtime::Command& command);
+    /// Commits the open transaction after running `editHook.onSceneChanged` (rolling back if the
+    /// hook fails).
+    [[nodiscard]] Result<void> commitWithHook(std::string_view toolName);
+    [[nodiscard]] std::string_view editAuthor() const noexcept;
 
     SessionTargets targets_;
     Policy policy_;
@@ -224,7 +288,10 @@ private:
     std::optional<ViewPose> pose_;
     std::optional<ViewPose> previousPose_;
     std::size_t transactionCommands_ = 0;
+    bool transactionAborted_ = false;
     std::chrono::steady_clock::time_point transactionStart_;
+    std::optional<runtime::Registry> transactionBefore_;
+    std::string_view activeToolName_;
 };
 
 } // namespace kagami::agent_mcp

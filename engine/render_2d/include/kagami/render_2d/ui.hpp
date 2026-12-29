@@ -68,6 +68,16 @@ struct UiPlot {
     float width = 1.0F; ///< Logical pixels.
 };
 
+/// In logical pixels from the top-left corner of a node.
+struct UiLine {
+    float fromX = 0.0F;
+    float fromY = 0.0F;
+    float toX = 0.0F;
+    float toY = 0.0F;
+    std::uint32_t color = 0xFFFFFFFFU;
+    float width = 1.0F;
+};
+
 /// Overrides of a kind's built-in look. Colors are sRGB 0xRRGGBBAA, lengths logical pixels.
 struct UiPaint {
     std::optional<std::uint32_t> fill;
@@ -120,6 +130,7 @@ struct UiNodeDesc {
     UiShadow shadow;
     UiIcon icon;               ///< In the middle of the node, in the color of textStyle.
     std::vector<UiPlot> plots; ///< Over the fill, the first one at the bottom.
+    std::vector<UiLine> lines; ///< Over the plots.
     float iconSize = kUiIconGrid;
     /// Seconds in which hover, press and a toggle change and the node appears; see advance().
     float transition = 0.0F;
@@ -228,10 +239,15 @@ public:
     bool setPaint(UiNodeId id, const UiPaint& paint);
     bool setShadow(UiNodeId id, const UiShadow& shadow);
     bool setIcon(UiNodeId id, UiIcon icon);
+    /// The name of an image; until the store has it, the node draws nothing.
+    bool setImage(UiNodeId id, std::string image);
     bool setPlots(UiNodeId id, std::vector<UiPlot> plots);
+    bool setLines(UiNodeId id, std::vector<UiLine> lines);
     /// Puts the children of a node into this order. False unless `children` are exactly those.
     bool setOrder(UiNodeId id, std::span<const UiNodeId> children);
     [[nodiscard]] std::optional<FontId> numberFont() const;
+    /// Physical pixels in a logical one, as of the latest layout().
+    [[nodiscard]] float scale() const;
     /// Lays every text out again with another font chain, which is copied.
     void setFallback(std::span<const FontId> fallback);
     bool setValue(UiNodeId id, float value);

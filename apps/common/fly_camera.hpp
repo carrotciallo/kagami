@@ -26,6 +26,8 @@ public:
     void handle(const platform::WindowEvent& event);
     /// Returns to the scene camera, as R does.
     void reset() { resetRequested_ = true; }
+    /// Shows all of this sphere, from the same direction as now.
+    void frame(const Vec3d& center, double radius) { framed_ = {center, radius}; }
     /// Moves the view by the input since the last call. True if it is another one now.
     bool update(const runtime::Camera& scene, std::uint64_t nowNs);
     [[nodiscard]] const renderer::CameraDesc& view() const { return view_; }
@@ -46,6 +48,7 @@ private:
     std::array<double, 2> lookDelta_{0.0, 0.0};
     double evDelta_ = 0.0;
     bool resetRequested_ = false;
+    std::optional<std::pair<Vec3d, double>> framed_; ///< For the next update().
     std::uint64_t lastNs_ = 0;
 };
 

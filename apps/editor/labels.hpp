@@ -14,6 +14,11 @@ namespace kagami::editor {
 
 enum class Language : std::uint8_t { English, Chinese };
 
+[[nodiscard]] inline std::string say(Language language, std::string_view english,
+                                     std::string_view chinese) {
+    return std::string(language == Language::Chinese ? chinese : english);
+}
+
 /// A component, a field or a value of an enum by its name in the schema: "halfExtents" is
 /// "Half extents" and "半尺寸". In English when the table has no Chinese for it.
 [[nodiscard]] std::string labelOf(std::string_view schemaName, Language language);

@@ -10,14 +10,7 @@
 namespace kagami::editor {
 namespace {
 namespace ui = render_2d;
-using ui::UiEventKind;
 
-/// The steps of one drag, or of typing a color, are undone together.
-bool isStep(const ui::UiEvent& event, const widgets::PropertyEdit& change) {
-    return event.kind == UiEventKind::Drag || event.kind == UiEventKind::Point ||
-           (event.kind == UiEventKind::ValueChanged && change.value &&
-            std::holds_alternative<widgets::Color>(*change.value));
-}
 } // namespace
 
 void Shell::buildInspector() {
@@ -110,24 +103,52 @@ bool Shell::handlePickers(const ui::UiEvent& event) {
         return true;
     }
     if (const auto choice = picker_.handle(event)) {
-        if (picked_.component.empty()) {
-            change(inspector_.choose(selection_, picked_.property, *choice));
-        } else {
-            change(inspector_.add(selection_, picked_.component, *choice));
-            reveal(picked_.component);
-        }
+        picked(*choice);
         return true;
     }
     return false;
 }
 
+void Shell::picked(const std::string& choice) {
+    switch (picked_.what) {
+    case Picked::What::Asset:
+        if (picked_.component.empty()) {
+            change(inspector_.choose(selection_, picked_.property, choice));
+        } else {
+            change(inspector_.add(selection_, picked_.component, choice));
+            reveal(picked_.component);
+        }
+        return;
+    case Picked::What::Scene:
+        if (const auto scene = parseGuid(choice)) {
+            actions_.emplace_back(OpenScene{*scene});
+        }
+        return;
+    case Picked::What::Replacement:
+        if (const auto to = parseGuid(choice)) {
+            actions_.emplace_back(ReplaceAsset{.from = picked_.asset, .to = *to});
+        }
+        return;
+    case Picked::What::Document:
+        documents_->choose(choice);
+        return;
+    case Picked::What::Project:
+        if (choice == "other") {
+            ask(Question::ProjectPath, say("Open a project", "打开项目"),
+                say("Its directory. A directory that is dropped into the window opens too.",
+                    "项目目录。也可以把目录拖进窗口。"),
+                "");
+        } else {
+            actions_.emplace_back(OpenProject{project_.recent.at(std::stoul(choice))});
+        }
+        return;
+    }
+}
+
 void Shell::handleInspector(const ui::UiEvent& event) {
     const auto edited = grid_->handle(event);
     if (!edited) {
-        // Whatever comes between them ends a drag.
-        const bool step = event.kind == UiEventKind::Drag || event.kind == UiEventKind::Point ||
-                          event.kind == UiEventKind::ValueChanged;
-        drag_ += step ? 0U : 1U;
+        drag_ += widgets::endsSteps(event) ? 1U : 0U;
         return;
     }
     if (edited->value && std::holds_alternative<widgets::Reference>(*edited->value)) {
@@ -140,7 +161,7 @@ void Shell::handleInspector(const ui::UiEvent& event) {
         showSelection();
         return;
     }
-    edit->info.group = isStep(event, *edited) ? drag_ : 0;
+    edit->info.group = widgets::isStep(event, *edited) ? drag_ : 0;
     change(std::move(*edit));
 }
 

@@ -75,7 +75,7 @@ rg::TextureId Renderer::Impl::createNativeTarget(rhi::Format format, rhi::Textur
 void Renderer::Impl::declareTlas(const FrameSlot& slot) {
     // docs/prototype.md §5.4: instances go up on the logical transfer queue and the TLAS is
     // rebuilt on async compute; the graph derives ownership transfers and cross-queue waits.
-    ids.scene = graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
+    frameBuiltAccelerationStructures = true;
     const std::uint64_t instanceBytes =
         std::uint64_t{std::max(tlasInstanceCount, 1U)} * sizeof(rhi::AccelerationStructureInstance);
     {
@@ -233,7 +233,7 @@ void Renderer::Impl::readShading(rg::PassBuilder& pass) const {
     readSky(pass);
 }
 
-void Renderer::Impl::declareLighting(bool reference) {
+void Renderer::Impl::declareBsdfLuts() {
     // docs/rendering.md §3.1: the BSDF compensation LUTs are generated once, by the first frame.
     ids.bsdfLuts = graph.importBuffer(
         bsdfLuts, rg::ImportDesc{.state = bsdfLutsWritten ? kComputeRead : rg::ResourceState{},
@@ -251,36 +251,71 @@ void Renderer::Impl::declareLighting(bool reference) {
                 c.commands().dispatch((kEntries + 63) / 64, 1, 1);
             });
         ids.bsdfLuts = pass.write(ids.bsdfLuts, rg::Access::StorageWrite, kCompute);
+        graph.exportBuffer(ids.bsdfLuts, kComputeRead);
     }
-    {
-        auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.resolve);
-            c.commands().pushConstants(
-                gpu::ResolveParams{.frame = frameAddress,
-                                   .visibility = storageSlot(c, ids.visibility),
-                                   .gbuffer = gbufferSlots(c),
-                                   .signals = signalSlots(c),
-                                   .motion = storageSlot(c, ids.motion),
-                                   .reactive = storageSlot(c, ids.reactive),
-                                   .padding = 0,
-                                   .feedback = textureFeedbackAddress(c)});
-            c.commands().dispatch(groups[0], groups[1], 1);
-        });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
-        readSky(pass);
-        for (rg::TextureId& t : ids.gbuffer) {
-            t = pass.write(t, rg::Access::StorageWrite, kCompute);
-        }
-        for (rg::TextureId& t : ids.signals) {
-            t = pass.write(t, rg::Access::StorageWrite, kCompute);
-        }
-        // Analytic opaque motion and zero background motion; clear reactive for later passes.
-        ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
-        ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
-        writeTextureFeedback(pass);
+}
+
+void Renderer::Impl::declareResolve() {
+    auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        c.commands().bindPipeline(pipelines.resolve);
+        c.commands().pushConstants(gpu::ResolveParams{.frame = frameAddress,
+                                                      .visibility = storageSlot(c, ids.visibility),
+                                                      .gbuffer = gbufferSlots(c),
+                                                      .signals = signalSlots(c),
+                                                      .motion = storageSlot(c, ids.motion),
+                                                      .reactive = storageSlot(c, ids.reactive),
+                                                      .padding = 0,
+                                                      .feedback = textureFeedbackAddress(c)});
+        c.commands().dispatch(groups[0], groups[1], 1);
+    });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+    pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+    readSky(pass);
+    for (rg::TextureId& t : ids.gbuffer) {
+        t = pass.write(t, rg::Access::StorageWrite, kCompute);
     }
+    for (rg::TextureId& t : ids.signals) {
+        t = pass.write(t, rg::Access::StorageWrite, kCompute);
+    }
+    // Analytic opaque motion and zero background motion; clear reactive for later passes.
+    ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
+    ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
+    writeTextureFeedback(pass);
+}
+
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+void Renderer::Impl::declareSolid(bool entityColor) {
+    // KagamiCheckStrip.cmake looks for "kagami_solid_view_pass" to verify shipping builds strip it.
+    auto pass = graph.addPass("kagami_solid_view_pass", rhi::QueueType::Graphics,
+                              [this, entityColor](rg::PassContext& c) {
+                                  c.commands().bindPipeline(pipelines.solid);
+                                  c.commands().pushConstants(
+                                      gpu::SolidParams{.frame = frameAddress,
+                                                       .visibility = storageSlot(c, ids.visibility),
+                                                       .position = storageSlot(c, ids.gbuffer[0]),
+                                                       .normal = storageSlot(c, ids.gbuffer[1]),
+                                                       .albedo = storageSlot(c, ids.gbuffer[3]),
+                                                       .emission = storageSlot(c, ids.signals[4]),
+                                                       .radiance = storageSlot(c, ids.radiance),
+                                                       .entityColor = entityColor ? 1U : 0U});
+                                  c.commands().dispatch(groups[0], groups[1], 1);
+                              });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+    pass.read(ids.gbuffer[0], rg::Access::StorageRead, kCompute);
+    pass.read(ids.gbuffer[1], rg::Access::StorageRead, kCompute);
+    pass.read(ids.gbuffer[3], rg::Access::StorageRead, kCompute);
+    pass.read(ids.signals[4], rg::Access::StorageRead, kCompute);
+    ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
+}
+#endif
+
+void Renderer::Impl::declareLighting(bool reference) {
+    declareBsdfLuts();
+    declareResolve();
     if (reference) {
+        frameTracedRays = true;
         ids.direct =
             createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "reference");
         auto pass =
@@ -298,6 +333,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
         return;
     }
+    frameTracedRays = true;
     declareDirectLighting();
     declareIndirectLighting();
 }
@@ -359,7 +395,113 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     historyParity = out;
 }
 
+Result<void> Renderer::Impl::prepareLitFrame(const FrameDesc& frame, std::uint32_t slotIndex) {
+    if (wasSolid) {
+        // Returning from solid view restarts every temporal history (RFC 0006 §3.8).
+        denoiserValid = false;
+        diHistoryValid = false;
+        taauValid = false;
+        translucentValid = false;
+        toonValid = false;
+        clearCache = true;
+        fog.historyValid = false;
+    }
+    if (auto r = ensureRadianceCache(); !r) {
+        return r;
+    }
+    updateExposure(frame, slotIndex);
+    updateAcoustics(slotIndex);
+    if (frame.resetHistory) {
+        diHistoryInstances = 0;
+        acoustics.reset();
+    }
+    beginCompaction();
+    return {};
+}
+
+void Renderer::Impl::finishRenderedFrame(const FrameDesc& frame, const FrameTarget& target,
+                                         std::uint32_t slotIndex, bool solid) {
+    releaseUploads(); // resident now; destroy waits for this frame's work
+    if (solid) {
+        posing.stats = {.dispatches = static_cast<std::uint32_t>(posing.instances.size())};
+        slots[slotIndex].cullStatsWritten = true;
+        occlusion.cleared = occlusion.cleared || occlusion.active;
+        bsdfLutsWritten = true;
+        prevJitter = jitter;
+        prevInternalExtent = frameExtent;
+        if (upscaled) {
+            const std::uint32_t out = 1 - historyParity;
+            taauHistory[out].written = taauHistory[out].texture.isValid();
+            historyParity = out;
+        }
+        taauValid = upscaled;
+        menuShown = false;
+        wasSolid = true;
+    } else {
+        commitBlas();
+        commitPoses(slotIndex);
+        slots[slotIndex].cullStatsWritten = true;
+        occlusion.cleared = occlusion.cleared || occlusion.active;
+        commitHistories(frame.accumulation);
+        commitFog();
+        wasSolid = false;
+        heldReference.written =
+            heldReference.written || (target.scene == SceneMode::RenderAndHold &&
+                                      frame.accumulation == Accumulation::Converge);
+    }
+    lastView = frame.view;
+    held.written = held.written || target.scene == SceneMode::RenderAndHold;
+    heldRadiance.written = heldRadiance.written || target.scene == SceneMode::RenderAndHold;
+    lastUsedSolidView = solid;
+    lastBuiltAccelerationStructures = frameBuiltAccelerationStructures;
+    lastTracedRays = frameTracedRays;
+}
+
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+Result<void> Renderer::Impl::drawSolidGraph(const FrameDesc& frame, const FrameTarget& target,
+                                            const OutputSetup& output, FrameSlot& slot,
+                                            std::uint32_t slotIndex) {
+    graph.reset();
+    ids = {};
+    if (auto r = declareUploads(/*buildBlas=*/false); !r) {
+        return r;
+    }
+    ids.scene = graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
+    if (auto r = declareSkinning(slot, slotIndex, /*refitBlas=*/false); !r) {
+        return r;
+    }
+    declareInstanceCull(slot);
+    declareTextureFeedback();
+    declareGeometry(has(target.readbacks, Readback::Depth));
+    declareCullStats(slot);
+    declareBsdfLuts();
+    declareResolve();
+    declareSolid(frame.view == DebugView::SolidEntity);
+    if (auto r = declareTextureFeedbackReadback(slotIndex); !r) {
+        return r;
+    }
+    const bool resetSolidTaau = frame.resetHistory || !wasSolid || frame.view != lastView;
+    declareUpscaler(frame.camera, resetSolidTaau, /*solid=*/true);
+    if (auto r = declareOutput(frame, target, output); !r) {
+        return r;
+    }
+    if (auto r = executeFrame(target, slotIndex, frame.camera.position); !r) {
+        return r;
+    }
+    if (ids.textureFeedback.isValid()) {
+        streaming.feedbackWritten.at(slotIndex) = true;
+    }
+    return {};
+}
+#endif
+
 Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
+    const bool solid = isSolidView(frame.view);
+#if defined(KAGAMI_SHIPPING) && KAGAMI_SHIPPING
+    if (solid) {
+        return makeError(ErrorCode::Unsupported, "solid view is not available in shipping builds");
+    }
+#endif
     const auto output = prepareOutput(frame, target);
     if (!output) {
         return std::unexpected(output.error());
@@ -374,19 +516,14 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (auto r = beginUpscaling(frame, target); !r) {
         return r;
     }
-    if (auto r = ensureRadianceCache(); !r) {
-        return r;
-    }
-    updateExposure(frame, slotIndex);
-    updateAcoustics(slotIndex);
-    if (frame.resetHistory) {
-        diHistoryInstances = 0;
-        acoustics.reset();
+    if (!solid) {
+        if (auto r = prepareLitFrame(frame, slotIndex); !r) {
+            return r;
+        }
     }
     if (auto r = beginCullStats(slots[slotIndex]); !r) {
         return r;
     }
-    beginCompaction();
     updateStreaming(frame, slotIndex);
     const float previousExposure = autoExposure.previousExposure;
     const std::uint32_t savedFramesSinceReset = framesSinceReset;
@@ -423,14 +560,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
                 allocExtent.width, allocExtent.height,
                 overrun.empty() ? "estimated from the last extent's targets" : overrun);
     }
-    releaseUploads(); // resident now; destroy waits for this frame's work
-    commitBlas();
-    commitPoses(slotIndex);
-    slots[slotIndex].cullStatsWritten = true;
-    occlusion.cleared = occlusion.cleared || occlusion.active;
-    commitHistories(frame.accumulation);
-    commitFog();
-    held.written = held.written || target.scene == SceneMode::RenderAndHold;
+    finishRenderedFrame(frame, target, slotIndex, solid);
     return {};
 }
 
@@ -448,6 +578,8 @@ void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
 
 Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget& target,
                                        const OutputSetup& output, std::uint32_t slotIndex) {
+    frameBuiltAccelerationStructures = false;
+    frameTracedRays = false;
     FrameSlot& slot = slots[slotIndex];
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
@@ -455,6 +587,11 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     if (auto result = prepareFrameHistories(frame); !result) {
         return result;
     }
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+    if (isSolidView(frame.view)) {
+        return drawSolidGraph(frame, target, output, slot, slotIndex);
+    }
+#endif
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     const bool converge = frame.accumulation == Accumulation::Converge;
     clearCache = clearCache || frame.resetHistory || frameLightingSteps;
@@ -470,15 +607,18 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
 
     graph.reset();
     ids = {};
-    if (auto r = declareUploads(); !r) {
-        return r;
-    }
-    if (auto r = declareSkinning(slot, slotIndex); !r) {
-        return r;
-    }
-    declareTlas(slot);
-    if (auto r = declareAcoustics(frame, slotIndex); !r) {
-        return r;
+    auto prepared = declareUploads(/*buildBlas=*/true)
+                        .and_then([&] {
+                            ids.scene =
+                                graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
+                            return declareSkinning(slot, slotIndex, /*refitBlas=*/true);
+                        })
+                        .and_then([&] {
+                            declareTlas(slot);
+                            return declareAcoustics(frame, slotIndex);
+                        });
+    if (!prepared) {
+        return prepared;
     }
     declareInstanceCull(slot);
     declareTextureFeedback();

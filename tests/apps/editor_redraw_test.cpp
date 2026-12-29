@@ -61,4 +61,40 @@ TEST_CASE("ED0c: a hidden scene is not drawn, and starts anew when it shows") {
     redraw.drawn(SceneMode::None);
     CHECK(settle(redraw) == Redraw::kSettleFrames);
 }
+
+TEST_CASE("ED5: the reference is made once the scene stands still, and shows after it") {
+    Redraw redraw;
+    redraw.resize(kSize);
+    redraw.setCompare(true);
+    std::uint32_t converged = 0;
+    std::uint32_t others = 0;
+    const auto finish = [&] {
+        while (const auto mode = redraw.next(true)) {
+            ++(redraw.converging() ? converged : others);
+            redraw.drawn(*mode);
+            REQUIRE(converged + others <= 2 * (Redraw::kReferenceFrames + Redraw::kSettleFrames));
+        }
+    };
+    finish();
+    CHECK(converged == Redraw::kReferenceFrames);
+    CHECK(others == 2 * Redraw::kSettleFrames);
+    CHECK(redraw.reference() == 1.0F);
+
+    redraw.sceneNeeded(); // The same scene: the reference stays.
+    finish();
+    CHECK(converged == Redraw::kReferenceFrames);
+    redraw.sceneRefined();
+    CHECK(redraw.reference() == 1.0F);
+    redraw.sceneChanged();
+    CHECK(redraw.reference() == 0.0F);
+    while (!redraw.converging()) {
+        redraw.drawn(SceneMode::RenderAndHold);
+    }
+    redraw.drawn(SceneMode::RenderAndHold);
+    CHECK(redraw.reference() > 0.0F);
+    redraw.sceneNeeded(); // A frame of another kind ends the mean.
+    redraw.drawn(SceneMode::RenderAndHold);
+    CHECK(redraw.reference() == 0.0F);
+    CHECK(redraw.converging());
+}
 } // namespace

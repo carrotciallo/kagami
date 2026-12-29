@@ -37,6 +37,11 @@ struct MToonImport {
 /// Parses the extension's JSON text; `material` is the cooked material index.
 [[nodiscard]] Result<MToonImport> parseMToon(std::string_view json, std::uint32_t material);
 
+/// Parses a standalone toon block (as in a `.material.json` or a single entry of a model meta's
+/// `"toon"` object). `path` is used for error messages.
+[[nodiscard]] Result<runtime::cooked::ToonMaterial> parseToonMaterial(const yyjson_val* value,
+                                                                      const std::string& path);
+
 /// Applies a model meta's "toon" object (glTF material name -> parameters) to `toon`, which stays
 /// sorted by material. Members not given keep their imported or default value. `names` holds the
 /// glTF name of each cooked material (empty when unnamed).

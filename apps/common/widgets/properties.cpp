@@ -45,6 +45,18 @@ std::string shownText(const PropertyValue& value, std::uint32_t mixed) {
 
 } // namespace
 
+bool isStep(const ui::UiEvent& event, const PropertyEdit& edit) {
+    return event.kind == ui::UiEventKind::Drag || event.kind == ui::UiEventKind::Point ||
+           (event.kind == ui::UiEventKind::ValueChanged && edit.value &&
+            std::holds_alternative<Color>(*edit.value));
+}
+
+bool endsSteps(const ui::UiEvent& event) {
+    using Kind = ui::UiEventKind;
+    return event.kind != Kind::Drag && event.kind != Kind::Point &&
+           event.kind != Kind::ValueChanged && event.kind != Kind::Closed;
+}
+
 PropertyGrid::PropertyGrid(ui::UiTree& tree, UiNodeId parent, std::string id)
     : tree_(&tree), id_(std::move(id)),
       list_(Kit(tree).add(parent, {.kind = ui::UiKind::Scroll,
@@ -202,6 +214,7 @@ void PropertyGrid::removeLine(Line& line) {
 }
 
 void PropertyGrid::showValue(Line& line, const PropertyValue& value, std::uint32_t mixed) {
+    const bool same = line.value == value && line.mixed == mixed;
     line.value = value;
     line.mixed = mixed;
     std::visit(
@@ -213,7 +226,8 @@ void PropertyGrid::showValue(Line& line, const PropertyValue& value, std::uint32
               [&](Select& select) { select.set(std::get<Option>(value).selected, mixed != 0); },
               [&](ColorField& color) { color.set(std::get<Color>(value), mixed != 0); },
               [&](Text& text) {
-                  if (tree_->focused() != text.node) { // Else it is being typed.
+                  // Else it is being typed, unless the value changed below it.
+                  if (tree_->focused() != text.node || !same) {
                       tree_->setText(text.node, shownText(value, mixed));
                   }
               },

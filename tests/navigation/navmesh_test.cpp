@@ -108,6 +108,12 @@ TEST_CASE("A straight path crosses the seams of an open floor") {
     // Off the floor by more than the reach of a query.
     CHECK_FALSE(mesh.findPath(at(1.0, 1.0), at(27.0, 1.0)));
     CHECK_FALSE(mesh.findPath(at(1.0, 1.0, 4.0), at(5.0, 1.0)));
+    const auto edges = mesh.edges();
+    CHECK(edges.size() >= 9 * 3);
+    for (const auto& [a, b] : edges) {
+        CHECK(std::abs(a.y) < 0.2);
+        CHECK(lengthOf(a, Path{.points = {b}}) < 12.0);
+    }
     // An agent stays its radius away from the edge.
     const Path edge = walk(mesh, at(5.0, 5.0), at(5.0, 0.0));
     CHECK(edge.points.back().z == doctest::Approx(100.3).epsilon(0.002));

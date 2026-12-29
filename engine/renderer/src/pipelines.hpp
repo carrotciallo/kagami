@@ -108,11 +108,22 @@ struct Pipelines {
     rhi::PipelineHandle motionTiles;
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+    rhi::PipelineHandle solid;
+    rhi::PipelineHandle pickVisBuffer;
+#endif
+    rhi::PipelineHandle probe;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 90> all() const {
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+    static constexpr std::size_t kPipelineCount = 93;
+#else
+    static constexpr std::size_t kPipelineCount = 91;
+#endif
+
+    [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
         // 4 slots are LightingPipelines::giTrace{,Sparse}Glass on base/extended (used only on
         // Impl::lighting, aliased from pipelines.giTrace{,Sparse}Glass).
-        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * (90 + 4),
+        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * (kPipelineCount + 4),
                       "update Pipelines::all() when adding or removing a pipeline");
         return {visbuffer,
                 visbufferMasked,
@@ -203,7 +214,12 @@ struct Pipelines {
                 fsr3.instability,
                 fsr3.accumulate,
                 vendorInputs,
-                vendorOutput};
+                vendorOutput,
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+                solid,
+                pickVisBuffer,
+#endif
+                probe};
     }
 };
 

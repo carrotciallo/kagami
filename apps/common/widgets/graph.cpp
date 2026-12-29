@@ -88,7 +88,7 @@ void Graph::showLines() {
         }
     }
     const float top = roundUp(most);
-    tree_->setText(top_, std::format("0 to {:g} {}", top, desc_.unit));
+    tree_->setText(top_, std::format("0 - {:g} {}", top, desc_.unit));
     std::vector<ui::UiPlot> plots{{.values = {0.5F, 0.5F}, .color = theme::kEdge}};
     for (std::size_t i = 0; i < samples_.size(); ++i) {
         std::vector<float> line = samples_[i];

@@ -150,6 +150,11 @@ Result<UiRuntime> UiRuntime::load(std::string_view json, const UiFonts& fonts,
 }
 
 void UiRuntime::setLocale(std::string_view locale) {
+    // The strings of "zh" serve "zh-CN" when the document has none of its own.
+    const std::string_view language = locale.substr(0, locale.find_first_of("-_"));
+    if (!locales_.contains(locale) && locales_.contains(language)) {
+        locale = language;
+    }
     locale_ = locale;
     tree_.setFallback(fonts_->chain(locale));
     for (const auto& [id, key] : localized_) {

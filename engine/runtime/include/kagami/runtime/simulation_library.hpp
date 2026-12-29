@@ -67,6 +67,9 @@ public:
     [[nodiscard]] Result<const animation::AnimationSet*> animation(const Guid& model);
     [[nodiscard]] Result<const MotionGraph*> motionGraph(const Guid& guid);
     [[nodiscard]] Result<const Timeline*> timeline(const Guid& guid);
+    /// Makes `timeline`, which is valid, stand for this sequence until reload() brings a new one:
+    /// what an editor plays before it saves. No world may tick meanwhile.
+    void editTimeline(const Guid& guid, Timeline timeline);
     /// Those that are resident, or null.
     [[nodiscard]] const animation::AnimationSet* findAnimation(const Guid& model) const noexcept;
     [[nodiscard]] const MotionGraph* findMotionGraph(const Guid& guid) const noexcept;
@@ -88,6 +91,12 @@ public:
     /// Fails, naming the first asset whose content in this library is not that of `versions`.
     [[nodiscard]] Result<void> check(std::span<const AssetVersion> versions) const;
 
+    /// Checks `manifest.bin` on disk and reloads any cached scripts, prefabs, motion graphs,
+    /// timelines, colliders, physics materials, and animations whose content hash changed.
+    /// Returns the number of cached assets reloaded. For editor live-preview and hot-reload only;
+    /// never call during deterministic replay.
+    [[nodiscard]] Result<std::size_t> reload();
+
 private:
     /// Makes the scenes and those they depend on resident, all or none.
     [[nodiscard]] Result<void> loadPrefabs(std::vector<Guid> guids);
@@ -104,6 +113,7 @@ private:
 
     std::filesystem::path directory_;
     Manifest manifest_;
+    Hash128 manifestHash_;
     std::map<Guid, physics::Collider> colliders_;
     std::map<Guid, cooked::PhysicsMaterial> materials_;
     std::map<Guid, Registry> prefabs_;

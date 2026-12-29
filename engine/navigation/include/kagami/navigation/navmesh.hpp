@@ -11,6 +11,7 @@
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -112,6 +113,9 @@ public:
     /// below. Uses scratch memory of the mesh: one thread at a time.
     [[nodiscard]] std::optional<Path> findPath(const Vec3d& from, const Vec3d& to) const;
     static constexpr float kReach = 1.0F;
+
+    /// The sides of all polygons, each once or twice, to look at.
+    [[nodiscard]] std::vector<std::array<Vec3d, 2>> edges() const;
 
     struct Impl;
 

@@ -323,7 +323,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     std::uint32_t phases = 8;
     if (upscaled) {
         const Taau& taau = *upscaling;
-        upscaler = taau.upscaler;
+        upscaler = isSolidView(frame.view) ? Upscaler::Taau : taau.upscaler;
         if (std::isnan(taau.renderScale) || taau.renderScale < kMinScale ||
             taau.renderScale > 1.0F) {
             return makeError(ErrorCode::InvalidArgument, "render scale must be in [0.5, 1]");
@@ -372,7 +372,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     return {};
 }
 
-void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset) {
+void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset, bool solid) {
     if (!upscaled) {
         ids.output = ids.radiance;
         return;
@@ -381,7 +381,7 @@ void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset) {
     ids.output = createNativeTarget(rhi::Format::Rgba32Float,
                                     rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                     "radiance_native");
-    if (vendorOf(upscaler)) {
+    if (!solid && vendorOf(upscaler)) {
         declareVendorUpscale(camera, valid);
         return;
     }
@@ -393,37 +393,42 @@ void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset) {
     ids.taauHistoryOut = graph.importTexture(
         out.texture, rg::ImportDesc{.state = out.written ? kSampled : rg::ResourceState{},
                                     .name = "taau_history"});
-    if (upscaler == Upscaler::Fsr3) {
+    if (!solid && upscaler == Upscaler::Fsr3) {
         declareFsr3(valid);
     } else {
-        declareTaau(valid);
+        declareTaau(valid, solid);
     }
     graph.exportTexture(ids.taauHistoryIn, kSampled);
     graph.exportTexture(ids.taauHistoryOut, kSampled);
 }
 
-void Renderer::Impl::declareTaau(bool valid) {
-    auto pass = graph.addPass("taau", rhi::QueueType::Graphics, [this, valid](rg::PassContext& c) {
-        c.commands().bindPipeline(pipelines.taau);
-        c.commands().pushConstants(
-            gpu::TaauParams{.frame = frameAddress,
-                            .radiance = storageSlot(c, ids.radiance),
-                            .motion = storageSlot(c, ids.motion),
-                            .reactive = storageSlot(c, ids.reactive),
-                            .depth = c.device().sampledIndex(c.texture(ids.depth)),
-                            .dynamic = storageSlot(c, ids.denoiserOut[kDnDynamic]),
-                            .surfaceHistory = storageSlot(c, ids.denoiserOut[kDnSlow]),
-                            .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
-                            .historyOut = storageSlot(c, ids.taauHistoryOut),
-                            .output = storageSlot(c, ids.output),
-                            .historyValid = valid ? 1U : 0U,
-                            .maxHistory = taauMaxHistory});
-        c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-    });
+void Renderer::Impl::declareTaau(bool valid, bool solid) {
+    auto pass =
+        graph.addPass("taau", rhi::QueueType::Graphics, [this, valid, solid](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.taau);
+            c.commands().pushConstants(gpu::TaauParams{
+                .frame = frameAddress,
+                .radiance = storageSlot(c, ids.radiance),
+                .motion = storageSlot(c, ids.motion),
+                .reactive = storageSlot(c, ids.reactive),
+                .depth = c.device().sampledIndex(c.texture(ids.depth)),
+                .dynamic = solid ? 0U : storageSlot(c, ids.denoiserOut[kDnDynamic]),
+                .surfaceHistory = solid ? 0U : storageSlot(c, ids.denoiserOut[kDnSlow]),
+                .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
+                .historyOut = storageSlot(c, ids.taauHistoryOut),
+                .output = storageSlot(c, ids.output),
+                .historyValid = valid ? 1U : 0U,
+                .maxHistory = taauMaxHistory,
+                .solid = solid ? 1U : 0U});
+            c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+        });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-    for (const rg::TextureId t : {ids.radiance, ids.motion, ids.reactive,
-                                  ids.denoiserOut[kDnDynamic], ids.denoiserOut[kDnSlow]}) {
+    for (const rg::TextureId t : {ids.radiance, ids.motion, ids.reactive}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+    if (!solid) {
+        pass.read(ids.denoiserOut[kDnDynamic], rg::Access::StorageRead, kCompute);
+        pass.read(ids.denoiserOut[kDnSlow], rg::Access::StorageRead, kCompute);
     }
     pass.read(ids.depth, rg::Access::SampledRead, kCompute);
     pass.read(ids.taauHistoryIn, rg::Access::SampledRead, kCompute);

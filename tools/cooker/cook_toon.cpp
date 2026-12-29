@@ -230,6 +230,14 @@ Result<MToonImport> parseMToon(std::string_view json, std::uint32_t material) {
     return out;
 }
 
+Result<ToonMaterial> parseToonMaterial(const yyjson_val* value, const std::string& path) {
+    ToonMaterial toon{.material = 0};
+    if (auto applied = applyOverride(value, path, toon); !applied) {
+        return std::unexpected(applied.error());
+    }
+    return toon;
+}
+
 Result<void> applyToonOverrides(const yyjson_val* overrides, std::span<const std::string> names,
                                 std::vector<ToonMaterial>& toon) {
     if (overrides == nullptr) {

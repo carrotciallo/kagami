@@ -9,12 +9,18 @@ kagami_add_slang_spirv(kagami_base_lighting
     LINK common/base.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
+set(_editor_shaders)
+if(NOT KAGAMI_SHIPPING)
+    list(APPEND _editor_shaders solid.slang)
+endif()
+
 kagami_add_slang_spirv(kagami_shaders
     SOURCES
         skin.slang
         instance_cull.slang
         hiz.slang
         resolve.slang
+        ${_editor_shaders}
         ${_lighting}
         subsurface.slang
         toon.slang

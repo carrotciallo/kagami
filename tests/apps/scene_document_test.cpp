@@ -28,7 +28,7 @@ using kagami::editor::SceneDocument;
 // Spaced by hand, with every reference between entities, and numbers that no writer would choose.
 constexpr std::string_view kScene = R"(
 {
-  "schema_version": 32,
+  "schema_version": 33,
   "resources": {
     "Camera": {"position": [9, 13.50, 18]},
     "Fog": { "density" : 1e-2 }
@@ -294,7 +294,7 @@ TEST_CASE("Scene documents: a drag is one edit, and a save ends it") {
 
 TEST_CASE("Scene documents: an older scene gets the current version with its first edit") {
     // Only the version differs since v3.
-    const std::string old = with(kScene, "\"schema_version\": 32", "\"schema_version\": 28");
+    const std::string old = with(kScene, "\"schema_version\": 33", "\"schema_version\": 28");
     Open open(old);
     CHECK(open.document.text() == old);
     open.apply({.components = {put(open.at(8), rt::Transform{})}});

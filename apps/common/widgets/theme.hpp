@@ -8,7 +8,7 @@
 
 namespace kagami::widgets {
 /// What a field shows that stands for several values which differ.
-inline constexpr std::string_view kMixed = "—";
+inline constexpr std::string_view kMixed = "-";
 } // namespace kagami::widgets
 
 /// The tokens of RFC 0006 §6. Every component takes its values from here.

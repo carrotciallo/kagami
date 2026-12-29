@@ -194,4 +194,29 @@ std::optional<Path> Navmesh::findPath(const Vec3d& from, const Vec3d& to) const 
     return path;
 }
 
+std::vector<std::array<Vec3d, 2>> Navmesh::edges() const {
+    std::vector<std::array<Vec3d, 2>> out;
+    const dtNavMesh& mesh = *impl_->mesh;
+    for (int i = 0; i < mesh.getMaxTiles(); ++i) {
+        const dtMeshTile* tile = mesh.getTile(i);
+        if (tile->header == nullptr) {
+            continue;
+        }
+        const std::span vertices(tile->verts,
+                                 static_cast<std::size_t>(tile->header->vertCount) * 3);
+        const auto at = [&](std::uint16_t vertex) {
+            const auto v = vertices.subspan(std::size_t{vertex} * 3, 3);
+            return impl_->settings.min + Vec3d{v[0], v[1], v[2]};
+        };
+        for (const dtPoly& polygon :
+             std::span(tile->polys, static_cast<std::size_t>(tile->header->polyCount))) {
+            const std::span corners(std::begin(polygon.verts), polygon.vertCount);
+            for (std::size_t c = 0; c < corners.size(); ++c) {
+                out.push_back({at(corners[c]), at(corners[(c + 1) % corners.size()])});
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace kagami::navigation

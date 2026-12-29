@@ -20,6 +20,10 @@ constexpr int kInvalidRequest = -32600;
 constexpr int kMethodNotFound = -32601;
 constexpr int kInvalidParams = -32602;
 
+constexpr std::string_view kAborted =
+    "the host has rolled back the transaction, because the user changed the scene; look at the "
+    "scene and begin again";
+
 struct Reply {
     json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
@@ -105,13 +109,28 @@ struct Reply {
 
 } // namespace
 
-Session::Session(const SessionTargets& targets, Policy policy)
-    : targets_(targets), policy_(std::move(policy)) {
+Session::Session(SessionTargets targets, Policy policy)
+    : targets_(std::move(targets)), policy_(std::move(policy)) {
     KAGAMI_ASSERT((targets_.ui == nullptr) == (targets_.input == nullptr),
                   "a session takes a UI together with its action mapper");
-    if (targets_.world != nullptr) {
+    if (targets_.world != nullptr && !targets_.editing) {
         targets_.world->setJournaling(true);
     }
+}
+
+Result<void> Session::offers(const Tool& tool) const {
+    if (!policy_.allows(tool.capability)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{} needs the {} capability, which this session does not "
+                                     "grant",
+                                     tool.name, capabilityName(tool.capability)));
+    }
+    if (targets_.editing && needsGame(tool.handler)) {
+        return makeError(
+            ErrorCode::Unsupported,
+            std::format("{} needs a running game; this is the scene of an editor", tool.name));
+    }
+    return {};
 }
 
 std::string Session::toolsJson() const {
@@ -119,7 +138,7 @@ std::string Session::toolsJson() const {
     yyjson_mut_doc* d = doc.get();
     yyjson_mut_val* list = yyjson_mut_arr(d);
     for (const Tool& tool : tools()) {
-        if (!policy_.allows(tool.capability)) {
+        if (!offers(tool)) {
             continue;
         }
         yyjson_mut_val* item = yyjson_mut_arr_add_obj(d, list);
@@ -193,10 +212,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     if (tool == nullptr) {
         return toolError(std::format("unknown tool: {}", name));
     }
-    if (!policy_.allows(tool->capability)) {
-        return toolError(std::format("{} needs the {} capability, which this session does not "
-                                     "grant",
-                                     tool->name, capabilityName(tool->capability)));
+    if (const auto offered = offers(*tool); !offered) {
+        return toolError(offered.error().message);
     }
     if (argumentsJson.size() > policy_.maxMessageBytes) {
         return toolError(std::format("arguments exceed {} bytes", policy_.maxMessageBytes));
@@ -210,6 +227,18 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return toolError(valid.error().message);
     }
     const ToolCall call{.args = args};
+    struct ActiveToolScope {
+        std::string_view& slot;
+        std::string_view previous;
+        ActiveToolScope(std::string_view& target, std::string_view current) noexcept
+            : slot(target), previous(std::exchange(target, current)) {}
+        ~ActiveToolScope() { slot = previous; }
+        ActiveToolScope(const ActiveToolScope&) = delete;
+        ActiveToolScope& operator=(const ActiveToolScope&) = delete;
+        ActiveToolScope(ActiveToolScope&&) = delete;
+        ActiveToolScope& operator=(ActiveToolScope&&) = delete;
+    };
+    const ActiveToolScope activeTool(activeToolName_, tool->name);
     switch (tool->handler) {
     case Handler::Describe:
         return describe();
@@ -229,6 +258,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return lookAt(call);
     case Handler::SaveScene:
         return saveScene(call);
+    case Handler::ImportAsset:
+        return importAsset(call);
     case Handler::PlaceOn:
         return placeOn(call);
     case Handler::PlaceNextTo:
@@ -277,8 +308,47 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     return toolError("unhandled tool");
 }
 
+std::string_view Session::editAuthor() const noexcept {
+    return targets_.clientName.empty() ? std::string_view("mcp")
+                                       : std::string_view(targets_.clientName);
+}
+
+Result<void> Session::commitWithHook(std::string_view toolName) {
+    runtime::World& world = *targets_.world;
+    if (!world.transactionOpen()) {
+        return world.commit();
+    }
+    if (targets_.editHook.onSceneChanged != nullptr && transactionBefore_.has_value() &&
+        transactionCommands_ > 0) {
+        if (auto hook =
+                targets_.editHook.onSceneChanged(targets_.editHook.context, editAuthor(), toolName,
+                                                 *transactionBefore_, world.registry());
+            !hook) {
+            [[maybe_unused]] const auto rolled = world.rollback();
+            transactionBefore_.reset();
+            transactionCommands_ = 0;
+            return std::unexpected(std::move(hook.error()));
+        }
+    }
+    auto committed = world.commit();
+    transactionBefore_.reset();
+    transactionCommands_ = 0;
+    return committed;
+}
+
+void Session::abortTransaction() {
+    if (targets_.world->rollback()) {
+        transactionBefore_.reset();
+        transactionCommands_ = 0;
+        transactionAborted_ = true;
+    }
+}
+
 Result<runtime::CommandResult> Session::apply(const runtime::Command& command) {
     runtime::World& world = *targets_.world;
+    if (transactionAborted_) {
+        return makeError(ErrorCode::InvalidArgument, std::string(kAborted));
+    }
     if (world.transactionOpen()) {
         if (std::chrono::steady_clock::now() - transactionStart_ > policy_.maxTransactionTime) {
             return makeError(ErrorCode::InvalidArgument,
@@ -290,16 +360,42 @@ Result<runtime::CommandResult> Session::apply(const runtime::Command& command) {
                                          "commit or roll it back",
                                          transactionCommands_));
         }
+        auto result = world.apply(command);
+        if (result) {
+            ++transactionCommands_;
+        }
+        return result;
     }
-    auto result = world.apply(command);
-    if (result && world.transactionOpen()) {
-        ++transactionCommands_;
+    if (targets_.editHook.onSceneChanged != nullptr) {
+        if (auto begun = world.begin(); !begun) {
+            return std::unexpected(begun.error());
+        }
+        const runtime::Registry before = world.registry();
+        auto result = world.apply(command);
+        if (!result) {
+            [[maybe_unused]] const auto rolled = world.rollback();
+            return result;
+        }
+        const std::string_view toolName =
+            activeToolName_.empty() ? std::string_view("edit") : activeToolName_;
+        if (auto hook = targets_.editHook.onSceneChanged(targets_.editHook.context, editAuthor(),
+                                                         toolName, before, world.registry());
+            !hook) {
+            [[maybe_unused]] const auto rolled = world.rollback();
+            return std::unexpected(std::move(hook.error()));
+        }
+        const Result<void> committed = world.commit();
+        KAGAMI_ASSERT(committed.has_value(), "private edit transaction must be open");
+        return result;
     }
-    return result;
+    return world.apply(command);
 }
 
 ToolOutput Session::transaction(std::string_view name) {
     runtime::World& world = *targets_.world;
+    if (std::exchange(transactionAborted_, false) && name != "txn_begin") {
+        return toolError(kAborted);
+    }
     Result<void> result;
     const std::uint64_t before = world.transactions();
     if (name == "txn_begin") {
@@ -307,15 +403,24 @@ ToolOutput Session::transaction(std::string_view name) {
         if (result) { // A refused begin keeps the open transaction's budgets.
             transactionCommands_ = 0;
             transactionStart_ = std::chrono::steady_clock::now();
+            if (targets_.editHook.onSceneChanged != nullptr) {
+                transactionBefore_ = world.registry();
+            } else {
+                transactionBefore_.reset();
+            }
         }
     } else if (name == "txn_commit") {
         if (world.transactionOpen() &&
             std::chrono::steady_clock::now() - transactionStart_ > policy_.maxTransactionTime) {
             return toolError("the transaction exceeded its time budget; roll it back");
         }
-        result = world.commit();
+        result = commitWithHook("txn_commit");
     } else {
         result = world.rollback();
+        if (result) {
+            transactionBefore_.reset();
+            transactionCommands_ = 0;
+        }
     }
     if (!result) {
         return toolError(result.error().message);

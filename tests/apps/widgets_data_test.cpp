@@ -287,11 +287,11 @@ TEST_CASE("color fields pick by saturation, value and hue, and by a hex number")
 
 TEST_CASE("graphs follow their samples and show the ones under the pointer") {
     Fixture f;
-    CHECK(f.node("data-graph-top").text == "0 to 20 ms");
+    CHECK(f.node("data-graph-top").text == "0 - 20 ms");
     f.gallery.push(42.0F);
     CHECK(f.frame());
     CHECK_FALSE(f.frame());
-    CHECK(f.node("data-graph-top").text == "0 to 50 ms");
+    CHECK(f.node("data-graph-top").text == "0 - 50 ms");
     CHECK(f.node("data-graph-0-value").text == "42.0 ms");
     CHECK(f.node("data-graph-1-value").text == "16.8 ms");
     f.over("data-graph-plot");

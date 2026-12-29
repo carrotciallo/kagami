@@ -805,6 +805,19 @@ ToolOutput Session::lookAt(const ToolCall& call) {
 
 ToolOutput Session::saveScene(const ToolCall& call) const {
     const auto path = json::string(call.args, "path");
+    if (targets_.saveHook.save != nullptr) {
+        if (path) {
+            return toolError("scene_save takes no path here: it saves the scene that is open");
+        }
+        const auto saved = targets_.saveHook.save(targets_.saveHook.context);
+        if (!saved) {
+            return toolError(saved.error().message);
+        }
+        const json::MutDoc doc = json::makeDoc();
+        yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+        yyjson_mut_obj_add_strncpy(doc.get(), root, "path", saved->data(), saved->size());
+        return toolResult(doc.get(), root);
+    }
     if (!path) {
         return toolError("scene_save needs a path");
     }

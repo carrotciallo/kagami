@@ -15,7 +15,7 @@ namespace {
 namespace ed = kagami::editor;
 namespace rt = kagami::runtime;
 
-constexpr std::string_view kScene = R"({"schema_version": 32, "entities": [
+constexpr std::string_view kScene = R"({"schema_version": 33, "entities": [
   {"id": 1, "components": {"Name": {"value": "floor"}, "Transform": {}, "RigidBody": {}}},
   {"id": 2, "components": {"Name": {"value": "crate 1"}, "Transform": {"position": [0, 3, 0]},
     "RigidBody": {"motion": "Dynamic"}, "Persistent": {"key": 7},
@@ -75,7 +75,7 @@ TEST_CASE("Entity edits: the clipboard goes to another scene") {
     const Scene from(kScene);
     const std::array both{from.at(2), from.at(3)};
     const std::string text = ed::copyEntities(from.world.registry(), both);
-    Scene to(R"({"schema_version": 32, "entities": [{"id": 9}]})");
+    Scene to(R"({"schema_version": 33, "entities": [{"id": 9}]})");
     for (const std::uint64_t first : {10U, 12U}) {
         const auto edit = ed::pasteEntities(to.world.registry(), text);
         REQUIRE_MESSAGE(edit.has_value(), (edit ? "" : edit.error().message));

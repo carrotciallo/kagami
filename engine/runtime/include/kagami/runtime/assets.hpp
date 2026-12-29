@@ -36,6 +36,8 @@
 
 namespace kagami::runtime {
 
+struct CookedMaterial;
+
 struct CookedMesh;
 
 /// CPU triangle list in object space (counter-clockwise front faces).
@@ -130,6 +132,13 @@ public:
     /// their model). findImage keeps returning it until reload publishes a changed artifact.
     [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
                                                       const Guid& guid);
+    /// Makes a standalone cooked material (.kmat) and its textures resident, caching by GUID.
+    [[nodiscard]] Result<renderer::MaterialId> loadMaterial(renderer::Renderer& renderer,
+                                                            const Guid& guid);
+    /// Gives a resident standalone material other values, until reload() brings a new artifact:
+    /// what an editor shows before it saves.
+    [[nodiscard]] Result<void> editMaterial(renderer::Renderer& renderer, const Guid& guid,
+                                            const CookedMaterial& material);
     /// The bytes of a cooked asset, for who decodes them (fonts and images of the UI).
     [[nodiscard]] Result<std::vector<std::byte>> read(const Guid& guid,
                                                       cooked::AssetType type) const;
@@ -188,9 +197,12 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> find(std::string_view name) const;
     [[nodiscard]] std::optional<std::uint32_t> find(const Guid& guid) const;
     [[nodiscard]] std::span<const Asset> assets() const noexcept { return assets_; }
-    /// Resident IES profiles and textures by GUID.
+    /// Resident IES profiles, textures and standalone materials by GUID.
     [[nodiscard]] const LightProfileAsset* findLightProfile(const Guid& guid) const;
     [[nodiscard]] std::optional<renderer::ImageId> findImage(const Guid& guid) const;
+    [[nodiscard]] std::optional<renderer::MaterialId> findMaterial(const Guid& guid) const;
+    /// Content hash of `guid` in the loaded manifest, or nullopt if absent.
+    [[nodiscard]] std::optional<Hash128> assetHash(const Guid& guid) const;
     [[nodiscard]] const Manifest& manifest() const noexcept { return manifest_; }
 
 private:
@@ -213,6 +225,10 @@ private:
     [[nodiscard]] Result<void> readNow(platform::AsyncReader& reader,
                                        platform::AsyncReader::File file, std::uint64_t offset,
                                        std::span<std::byte> destination);
+    /// Builds a renderer::MaterialDesc from cooked material data, uploading referenced textures.
+    [[nodiscard]] Result<renderer::MaterialDesc>
+    buildMaterialDesc(renderer::Renderer& renderer, const cooked::Material& material,
+                      const cooked::ToonMaterial* toon);
     /// Appends to `uploaded`, also when it fails.
     [[nodiscard]] Result<void> uploadMaterials(renderer::Renderer& renderer,
                                                std::span<const cooked::Material> materials,
@@ -274,6 +290,25 @@ private:
         renderer::ImageId image;
     };
     std::map<Guid, Texture> textures_; ///< Standalone textures, swapped only by reload.
+    struct StandaloneMaterial {
+        Hash128 version; ///< Content hashes of the .kmat and its texture dependencies.
+        renderer::MaterialId id;
+        renderer::MaterialDesc desc; ///< Kept for atomic rollback on reload failure.
+    };
+    struct StagedMaterial {
+        Guid guid;
+        Hash128 version;
+        renderer::MaterialDesc desc;
+    };
+    [[nodiscard]] Result<std::vector<std::pair<Guid, Texture>>>
+    stageReloadTextures(renderer::Renderer& renderer);
+    [[nodiscard]] Result<std::vector<std::pair<std::size_t, Asset>>>
+    stageReloadModels(renderer::Renderer& renderer);
+    [[nodiscard]] Result<std::vector<StagedMaterial>>
+    stageReloadMaterials(renderer::Renderer& renderer);
+    [[nodiscard]] Result<void> applyReloadMaterials(renderer::Renderer& renderer,
+                                                    std::span<const StagedMaterial> staged);
+    std::map<Guid, StandaloneMaterial> materials_; ///< Standalone .kmat materials.
     std::optional<platform::AsyncReader> reader_;
     /// Opened for each read: an open file per streamed asset would use up the descriptors.
     struct StreamedFile {

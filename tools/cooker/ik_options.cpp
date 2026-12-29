@@ -3,6 +3,8 @@
 
 #include "json_members.hpp"
 
+#include <ozz/animation/runtime/skeleton.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

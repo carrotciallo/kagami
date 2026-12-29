@@ -27,5 +27,23 @@ extern const UiIcon kEntity;
 extern const UiIcon kCamera;
 extern const UiIcon kPanelLeft;
 extern const UiIcon kPanelRight;
+extern const UiIcon kMove;
+extern const UiIcon kRotate;
+extern const UiIcon kScale;
+extern const UiIcon kAxes;   ///< Of the selection in place of the world.
+extern const UiIcon kMagnet; ///< Snapping.
+extern const UiIcon kPlay;
+extern const UiIcon kPause;
+extern const UiIcon kStop;
+extern const UiIcon kStep;
+extern const UiIcon kFolder;
+extern const UiIcon kPrefab;
+extern const UiIcon kMaterial;
+extern const UiIcon kImage;
+extern const UiIcon kSound;
+extern const UiIcon kDocument;
+extern const UiIcon kConsole;
+extern const UiIcon kChart;
+extern const UiIcon kAgent;
 
 } // namespace kagami::widgets::icons

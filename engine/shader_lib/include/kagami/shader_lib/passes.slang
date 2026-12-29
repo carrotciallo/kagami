@@ -31,6 +31,9 @@ static const uint kDiReuseSpatial = 2u;
 static const uint kDiReuseBlockers = 4u;
 static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
+static const uint kViewSolid = 2u;
+static const uint kViewSolidEntity = 3u;
+static const uint kViewFalseColor = 4u;
 static const uint kEncodingSrgb = 0u;
 static const uint kEncodingPq = 1u;
 static const uint kEncodingScrgb = 2u;
@@ -472,6 +475,19 @@ struct MotionBlurParams
     uint padding;
 };
 
+struct SolidParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint position;
+    uint normal;
+    uint albedo;
+    uint emission;
+    uint radiance;
+    uint entityColor;
+    uint padding;
+};
+
 struct DrtParams
 {
     FrameConstants* frame;
@@ -486,6 +502,10 @@ struct DrtParams
     uint bloom;
     uint2 bloomExtent;
     float bloomIntensity;
+    float referenceSplitX;
+    uint referenceSlot;
+    float paperWhiteNits;
+    uint padding;
 };
 
 struct TaauParams
@@ -502,7 +522,7 @@ struct TaauParams
     uint output;
     uint historyValid;
     float maxHistory;
-    uint padding;
+    uint solid;
 };
 
 struct Fsr3Params
@@ -664,6 +684,22 @@ struct PickParams
     FrameConstants* frame;
     PickResult* result;
     uint2 pixel;
+    uint visibility;
+    uint useVisBuffer;
+};
+
+struct ProbeResult
+{
+    float3 radiance;
+    float luminance;
+};
+
+struct ProbeParams
+{
+    ProbeResult* result;
+    uint radiance;
+    uint2 pixel;
+    uint padding;
 };
 
 struct ExposureParams

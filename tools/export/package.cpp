@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <map>
@@ -106,7 +107,7 @@ using runtime::cooked::ManifestEntry;
         }
         files.push_back(source->second);
     }
-    return creditsOf(files, inputs.assetLicenses);
+    return creditsOf(files, inputs.assetLicenses, inputs.ownAssets);
 }
 
 [[nodiscard]] Result<void> writeShaders(const std::filesystem::path& from,
@@ -196,9 +197,66 @@ using runtime::cooked::ManifestEntry;
         "\nThe directory licenses has the licenses of the game, of the software in it and of its\n"
         "pictures, fonts, models and sounds.\n\n"
         "It is always safe to delete the compiled shaders. The next start then takes longer.\n\n"
-        "If the game does not start, run it from a terminal with --selftest. It says what is\n"
-        "wrong, and the log has the details.\n";
+        "If the game does not start, run it from a terminal. It says what is wrong, and the\n"
+        "log has the details.\n";
     return text;
+}
+
+/// Copies a file that a package need not have.
+[[nodiscard]] Result<void> copyGiven(const std::filesystem::path& from,
+                                     const std::filesystem::path& to) {
+    return from.empty() ? Result<void>{} : copyFile(from, to);
+}
+
+/// All that the description names, which kagami_player looks for.
+[[nodiscard]] std::vector<std::string> rootsOf(const GameDescription& game) {
+    std::vector<std::string> roots = game.roots;
+    for (const std::string& name : {game.start, game.fonts, game.hud, game.menu}) {
+        if (!name.empty()) {
+            roots.push_back(name);
+        }
+    }
+    return roots;
+}
+
+[[nodiscard]] Result<void> parseGameActions(const yyjson_val* root,
+                                            std::vector<ActionSpec>& actions) {
+    return cooker::eachOf(
+        root, "actions", "game",
+        [&](const yyjson_val* item, const std::string& path) -> Result<void> {
+            if (!yyjson_is_obj(item)) {
+                return cooker::invalid(path, "expected an object");
+            }
+            cooker::Members am(item, path, {"name", "kind", "bindings"});
+            ActionSpec spec{.name = std::string(am.text("name")),
+                            .kind = std::string(am.text("kind")),
+                            .bindings = {}};
+            if (auto valid = am.result(); !valid) {
+                return valid;
+            }
+            if (spec.name.empty()) {
+                return cooker::invalid(path, "needs a non-empty 'name'");
+            }
+            if (yyjson_obj_get(item, "kind") == nullptr) {
+                spec.kind = "button";
+            } else if (spec.kind != "button" && spec.kind != "axis" && spec.kind != "stick") {
+                return cooker::invalid(path + ".kind", "expected 'button', 'axis', or 'stick'");
+            }
+            auto bindingsValid = cooker::eachOf(
+                item, "bindings", path,
+                [&](const yyjson_val* binding, const std::string& bpath) -> Result<void> {
+                    if (!yyjson_is_str(binding) || yyjson_get_len(binding) == 0) {
+                        return cooker::invalid(bpath, "expected a non-empty string");
+                    }
+                    spec.bindings.emplace_back(yyjson_get_str(binding), yyjson_get_len(binding));
+                    return {};
+                });
+            if (!bindingsValid) {
+                return bindingsValid;
+            }
+            actions.push_back(std::move(spec));
+            return {};
+        });
 }
 
 } // namespace
@@ -209,19 +267,46 @@ Result<GameDescription> parseGame(std::string_view json) {
         return std::unexpected(doc.error());
     }
     const yyjson_val* root = yyjson_doc_get_root(doc->get());
-    cooker::Members m(root, "game", {"id", "title", "program", "version", "roots"});
+    cooker::Members m(root, "game",
+                      {"id", "title", "program", "version", "roots", "start", "fonts", "hud",
+                       "menu", "executable", "bloom", "vignette", "actions"});
     GameDescription game{.id = std::string(m.text("id")),
                          .title = std::string(m.text("title")),
                          .program = std::string(m.text("program")),
                          .version = std::string(m.text("version")),
-                         .roots = {}};
+                         .roots = {},
+                         .start = std::string(m.text("start")),
+                         .fonts = std::string(m.text("fonts")),
+                         .hud = std::string(m.text("hud")),
+                         .menu = std::string(m.text("menu")),
+                         .executable = std::string(m.text("executable")),
+                         .bloom = m.number("bloom", 0.04F),
+                         .vignette = m.number("vignette", 0.2F),
+                         .actions = {}};
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());
     }
+    if (!std::isfinite(game.bloom) || game.bloom < 0.0F) {
+        return makeError(ErrorCode::InvalidArgument, "game.bloom: expected a finite number >= 0");
+    }
+    if (!std::isfinite(game.vignette) || game.vignette < 0.0F || game.vignette > 1.0F) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "game.vignette: expected a finite number in [0, 1]");
+    }
     const yyjson_val* roots = yyjson_obj_get(root, "roots");
+    if (roots != nullptr && !yyjson_is_arr(roots)) {
+        return makeError(ErrorCode::InvalidArgument, "game.roots: expected a list");
+    }
     for (std::size_t i = 0; i < yyjson_arr_size(roots); ++i) {
         const yyjson_val* name = yyjson_arr_get(roots, i);
-        game.roots.emplace_back(yyjson_is_str(name) ? yyjson_get_str(name) : "");
+        if (!yyjson_is_str(name) || yyjson_get_len(name) == 0) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("game.roots[{}]: expected a non-empty string", i));
+        }
+        game.roots.emplace_back(yyjson_get_str(name), yyjson_get_len(name));
+    }
+    if (auto actionsValid = parseGameActions(root, game.actions); !actionsValid) {
+        return std::unexpected(actionsValid.error());
     }
     if (game.id.empty() || game.title.empty() || !plainName(game.program) ||
         !plainName(game.version) || game.roots.empty()) {
@@ -230,6 +315,56 @@ Result<GameDescription> parseGame(std::string_view json) {
                          "the names of its root assets");
     }
     return game;
+}
+
+std::string writeGameJson(const GameDescription& game) {
+    const json::MutDoc doc(yyjson_mut_doc_new(nullptr));
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_doc_set_root(doc.get(), root);
+    const auto addStr = [&](yyjson_mut_val* obj, const char* key, std::string_view value) {
+        yyjson_mut_obj_add(obj, yyjson_mut_str(doc.get(), key),
+                           yyjson_mut_strncpy(doc.get(), value.data(), value.size()));
+    };
+    const auto addOptStr = [&](const char* key, std::string_view value) {
+        if (!value.empty()) {
+            addStr(root, key, value);
+        }
+    };
+    addStr(root, "id", game.id);
+    addStr(root, "title", game.title);
+    addStr(root, "program", game.program);
+    addStr(root, "version", game.version);
+    yyjson_mut_val* roots = yyjson_mut_arr(doc.get());
+    for (const std::string& name : game.roots) {
+        yyjson_mut_arr_append(roots, yyjson_mut_strncpy(doc.get(), name.data(), name.size()));
+    }
+    yyjson_mut_obj_add(root, yyjson_mut_str(doc.get(), "roots"), roots);
+    addOptStr("start", game.start);
+    addOptStr("fonts", game.fonts);
+    addOptStr("hud", game.hud);
+    addOptStr("menu", game.menu);
+    addOptStr("executable", game.executable);
+    yyjson_mut_obj_add(root, yyjson_mut_str(doc.get(), "bloom"),
+                       yyjson_mut_float(doc.get(), game.bloom));
+    yyjson_mut_obj_add(root, yyjson_mut_str(doc.get(), "vignette"),
+                       yyjson_mut_float(doc.get(), game.vignette));
+    if (!game.actions.empty()) {
+        yyjson_mut_val* actions = yyjson_mut_arr(doc.get());
+        for (const ActionSpec& spec : game.actions) {
+            yyjson_mut_val* item = yyjson_mut_obj(doc.get());
+            addStr(item, "name", spec.name);
+            addStr(item, "kind", spec.kind.empty() ? std::string_view("button") : spec.kind);
+            yyjson_mut_val* bindings = yyjson_mut_arr(doc.get());
+            for (const std::string& binding : spec.bindings) {
+                yyjson_mut_arr_append(
+                    bindings, yyjson_mut_strncpy(doc.get(), binding.data(), binding.size()));
+            }
+            yyjson_mut_obj_add(item, yyjson_mut_str(doc.get(), "bindings"), bindings);
+            yyjson_mut_arr_append(actions, item);
+        }
+        yyjson_mut_obj_add(root, yyjson_mut_str(doc.get(), "actions"), actions);
+    }
+    return json::write(doc.get(), YYJSON_WRITE_PRETTY | YYJSON_WRITE_NEWLINE_AT_END);
 }
 
 Result<runtime::Manifest> reachable(const runtime::Manifest& manifest,
@@ -309,7 +444,7 @@ Result<void> writePackage(const PackageInputs& inputs, const std::filesystem::pa
     const auto manifest =
         platform::readFile(inputs.assets / "manifest.bin")
             .and_then([](const auto& bytes) { return runtime::readManifest(bytes); })
-            .and_then([&](const auto& all) { return reachable(all, inputs.game.roots); });
+            .and_then([&](const auto& all) { return reachable(all, rootsOf(inputs.game)); });
     if (!manifest) {
         return std::unexpected(manifest.error());
     }
@@ -328,7 +463,13 @@ Result<void> writePackage(const PackageInputs& inputs, const std::filesystem::pa
         .and_then([&] { return writeAssets(inputs, *manifest, data / "assets"); })
         .and_then([&] { return writeShaders(inputs.shaders, data / "shaders"); })
         .and_then([&] { return copyFile(inputs.hrtf, data / "audio" / inputs.hrtf.filename()); })
-        .and_then([&] { return copyFile(inputs.license, licenses / "LICENSE"); })
+        .and_then([&] {
+            GameDescription game = inputs.game;
+            game.executable.clear(); // Of the machine that made the package.
+            return platform::writeFileAtomic(data / "game.json", bytesOf(writeGameJson(game)));
+        })
+        .and_then([&] { return copyGiven(inputs.license, licenses / "LICENSE"); })
+        .and_then([&] { return copyGiven(inputs.engineLicense, licenses / "KAGAMI_LICENSE"); })
         .and_then([&] { return copyFile(inputs.notices, licenses / "THIRD_PARTY_NOTICES.txt"); })
         .and_then([&] {
             return platform::writeFileAtomic(directory / "README.txt",

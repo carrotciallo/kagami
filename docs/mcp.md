@@ -1,13 +1,14 @@
 # MCP control plane
 
 `engine/agent_mcp` (Charter §21) lets an agent inspect and edit a running `runtime::World`
-over the Model Context Protocol. This document describes the v1 surface shipped in Phase 6.
+over the Model Context Protocol. This document describes the v1 surface shipped in Phase 6, and how
+an agent joins the editor (§1.1, Phase 12).
 
 ## 1. Transport and sessions
 
-- JSON-RPC 2.0, protocol version `2025-06-18`, server name `kagami`. Only stdio is
-  implemented: `apps/mirror0 --mcp` reads messages from stdin and writes responses to stdout, and
-  logs go to stderr. No network listener exists (Charter §21.3).
+- JSON-RPC 2.0, protocol version `2025-06-18`, server name `kagami`. `apps/mirror0 --mcp` reads
+  messages from stdin and writes responses to stdout, and logs go to stderr. The editor listens on a
+  local socket (§1.1). No network listener exists (Charter §21.3).
 - The host queues messages and applies them at frame boundaries, so every edit lands between
   simulation ticks.
 - `agent_mcp::Session(targets, Policy)` serves one client. `Policy` fixes the session's
@@ -17,11 +18,11 @@ over the Model Context Protocol. This document describes the v1 surface shipped 
 | :--- | :--- | :--- |
 | `perception` | on | Read-only tools |
 | `sceneEdit` | on | Tools that apply `World` commands or transactions |
-| `assetWrite` | off | Tools that write files (`scene_save`) |
+| `assetWrite` | off | Tools that write files (`scene_save`, `asset_import`) |
 | `maxTransactionCommands` | 256 | Commands in one transaction |
 | `maxTransactionTime` | 300 s | Wall time from `txn_begin`; later edits and the commit are refused |
 | `maxMessageBytes` | 64 KiB | Size of one JSON-RPC message, and of one tool's arguments |
-| `projectRoot` | empty | Root for relative `scene_save` paths |
+| `projectRoot` | empty | Root for relative `scene_save` paths and for `asset_import` |
 
 `tools/list` shows only the tools the policy allows, and `tools/call` refuses any other tool with
 the missing capability named. Mirror-0 runs with the default policy; `--project DIR` turns on
@@ -30,6 +31,23 @@ directory of `kagami_cook`, a scene saved there as `<name>.scene.json` can be co
 with `--scene <name>`. The cooker skips a new scene until it has a sidecar
 `<name>.scene.json.meta.json` with a GUID ([data_model.md §4](./data_model.md)), which
 `scene_save` does not write; saving over a scene that has one needs nothing more.
+
+### 1.1 Joining the editor
+
+`kagami_editor` binds an `agent_mcp::LocalMcpServer` for the project that it has open: a Unix socket in the
+cache directory of the user, a named pipe on Windows. `kagami_editor --agent [--project PATH] [--user-dir DIR]`
+relays stdio to it, so any MCP client can start it as a server ([editor.md §10](./editor.md#10-agents)).
+
+- **Permission**: a client waits until the user approves it, and gets a `Policy` of its own. It can be changed or
+  withdrawn at any time. Closing the connection, or a permission that no longer allows edits, rolls back an open transaction.
+- **Turns**: the server runs messages at frame boundaries. Edits wait while the user drags, and while another client has a
+  transaction open. When the user edits the scene, `abortTransaction()` rolls back the open one, and later edits of
+  that client fail until it begins, commits or rolls back.
+- **Edits** go through `SessionTargets`: with an edit hook the session is *editing*. Each edit or committed
+  transaction reaches the document as one step of its history with the name of the client, and the journal of the world stays
+  empty. Tools that need a running game are not offered.
+- **`scene_save`** calls the save hook, takes no path and writes the open document. **`asset_import`** calls the import hook. Without
+  that hook, as in Mirror-0, it fails.
 
 ## 2. Tool catalog
 
@@ -62,7 +80,8 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `ui_activate` | SceneEdit | Press a visible button, toggle or text field by node id; applies at the next tick; refused inside a transaction |
 | `script_errors` | Perception | Recent script failures |
 | `sim_step` | SceneEdit | Run 1-600 ticks now, for hosts that do not advance the simulation themselves (the offscreen viewer). On physics failure the tool returns an error with the current `tick` and `ticks_done` including the failing tick. The next call steps again, so fix the scene first. |
-| `scene_save` | AssetWrite | Write the scene as source JSON (§4) |
+| `asset_import` | AssetWrite | Copy a file into the project and write its meta with a new GUID; returns the GUID. Only in the editor, which cooks it in the background |
+| `scene_save` | AssetWrite | Write the scene as source JSON (§4). In the editor, save the open scene |
 
 Lengths are meters, rotations are unit quaternions `[x, y, z, w]`, and light intensities use the
 unit of their kind: lx for directional lights, cd for spot lights, nits for rect lights.
@@ -114,7 +133,7 @@ queries (`castRay`, `overlapShape`; characters do not count, since they move) be
   Entity creation, the scene reader and the Luau field reader reject embedded NUL before storing
   the value. The Luau writable-component list is unchanged. Script names keep their own rule,
   `[A-Za-z0-9_.-]{1,63}`.
-- **File writes.** `scene_save` writes only `.json` paths made of `[A-Za-z0-9._/-]` and without
+- **File writes.** Outside the editor, `scene_save` writes only `.json` paths made of `[A-Za-z0-9._/-]` and without
   `..`. A relative path resolves against `projectRoot`; an absolute path must lie under
   `/tmp/kagami-<name>/`, and that directory must be a real directory in `/tmp`, not a link. The
   parent directory must exist and must still lie inside its root after symbolic links are

@@ -39,6 +39,40 @@ float3 agxDisplay(float3 scene, AcesParams* p)
     return mul(p.workingToEncoding, agxHdr(scene, p.peakLuminance, p));
 }
 
+// Exact 8 false-color bands of engine/agent_mcp/src/perception.cpp (stops relative to 0.18 mid grey).
+float3 falseColorSrgb(float relative)
+{
+    if (relative < 0.18 / 64.0)
+    {
+        return float3(16.0, 0.0, 96.0) / 255.0;
+    }
+    if (relative < 0.18 / 8.0)
+    {
+        return float3(0.0, 64.0, 255.0) / 255.0;
+    }
+    if (relative < 0.18 / 2.0)
+    {
+        return float3(0.0, 192.0, 192.0) / 255.0;
+    }
+    if (relative < 0.18 * 2.0)
+    {
+        return float3(128.0, 128.0, 128.0) / 255.0;
+    }
+    if (relative < 1.0)
+    {
+        return float3(0.0, 192.0, 0.0) / 255.0;
+    }
+    if (relative < 4.0)
+    {
+        return float3(230.0, 230.0, 0.0) / 255.0;
+    }
+    if (relative < 32.0)
+    {
+        return float3(255.0, 128.0, 0.0) / 255.0;
+    }
+    return float3(255.0, 0.0, 0.0) / 255.0; // >= 32.0 (kOverdrivenRelative), +Inf, or NaN.
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void drtMain(uint3 id : SV_DispatchThreadID)
@@ -48,6 +82,11 @@ void drtMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+    bool hasSplit = gDrt.referenceSplitX >= 0.0 && gDrt.referenceSlot != 0;
+    uint splitPx = hasSplit ? uint(round(saturate(gDrt.referenceSplitX) * float(frame.nativeExtent.x))) : 0u;
+    bool onDivider = hasSplit && splitPx > 0u && splitPx < frame.nativeExtent.x && id.x == splitPx;
+    bool useReference = hasSplit && id.x >= splitPx;
+
     float3 display;
     if (gDrt.view == kViewInstanceIds)
     {
@@ -60,10 +99,31 @@ void drtMain(uint3 id : SV_DispatchThreadID)
                       : float3(float(hash & 0xFFu), float((hash >> 8) & 0xFFu), float((hash >> 16) & 0xFFu)) *
                             (kAcesRefLuminance / 255.0);
     }
+    else if (gDrt.view == kViewSolid || gDrt.view == kViewSolidEntity)
+    {
+        // Solid view is display-relative linear Rec.2020 without scene exposure or DRT.
+        float3 scene = gStorageTextures[gDrt.radiance][id.xy].rgb;
+        display = clamp(mul(gDrt.aces.workingToEncoding, scene), 0.0, 1.0) * gDrt.paperWhiteNits;
+    }
+    else if (onDivider)
+    {
+        // Neutral 1px split divider (#A4A4A4 sRGB, RFC 0006 §6) at paper white.
+        float dividerLinear = srgbDecode(float3(164.0 / 255.0)).x;
+        display = float3(dividerLinear * gDrt.paperWhiteNits);
+    }
+    else if (gDrt.view == kViewFalseColor)
+    {
+        float3 scene = useReference ? gStorageTextures[gDrt.referenceSlot][id.xy].rgb
+                                    : gStorageTextures[gDrt.radiance][id.xy].rgb;
+        float relative = luminance(scene) * frame.exposure;
+        float3 linear709 = srgbDecode(falseColorSrgb(relative));
+        display = mul(gDrt.aces.workingToEncoding, rec709ToRec2020(linear709)) * gDrt.paperWhiteNits;
+    }
     else
     {
-        float3 scene = gStorageTextures[gDrt.radiance][id.xy].rgb;
-        if (gDrt.bloomIntensity > 0.0)
+        float3 scene = useReference ? gStorageTextures[gDrt.referenceSlot][id.xy].rgb
+                                    : gStorageTextures[gDrt.radiance][id.xy].rgb;
+        if (!useReference && gDrt.bloomIntensity > 0.0)
         {
             scene = withBloom(scene, id.xy, gDrt.bloom, gDrt.bloomExtent, gDrt.bloomIntensity);
         }

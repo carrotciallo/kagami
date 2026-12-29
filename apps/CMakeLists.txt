@@ -26,7 +26,8 @@ target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
     KAGAMI_DEBUG_OVERLAY=$<BOOL:${KAGAMI_DEBUG_OVERLAY}>)
 if(KAGAMI_DEBUG_OVERLAY)
-    target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp common/ui_overlay.cpp)
+    target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp
+        common/frame_statistics.cpp common/ui_overlay.cpp)
     target_link_libraries(kagami_mirror0 PRIVATE kagami_widgets)
     target_compile_definitions(kagami_mirror0 PRIVATE
         KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
@@ -90,25 +91,77 @@ endif()
 kagami_configure_target(kagami_diorama)
 add_dependencies(kagami_diorama kagami_shaders)
 
+# Generic game host and standalone player (RFC 0006 §3.6, F9).
+add_library(kagami_player_host STATIC
+    player/config.cpp player/host.cpp player/input_track.cpp player/menu.cpp
+    player/menu_controls.cpp player/play_session.cpp player/runner.cpp
+    common/loading_screen.cpp common/sound.cpp)
+target_include_directories(kagami_player_host PUBLIC player common)
+target_link_libraries(kagami_player_host PUBLIC kagami_exporter kagami::runtime
+    PRIVATE kagami::platform kagami::render_2d kagami::renderer kagami::rhi kagami::audio)
+kagami_configure_target(kagami_player_host)
+
+add_executable(kagami_player)
+target_include_directories(kagami_player PRIVATE common)
+target_link_libraries(kagami_player PRIVATE kagami_player_host kagami_exporter kagami::runtime)
+if(KAGAMI_SHIPPING)
+    target_sources(kagami_player PRIVATE player/main_shipping.cpp)
+    kagami_player_kit(kagami_player)
+else()
+    target_sources(kagami_player PRIVATE player/main.cpp)
+    target_compile_definitions(kagami_player PRIVATE
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
+endif()
+kagami_configure_target(kagami_player)
+add_dependencies(kagami_player kagami_shaders)
+
 # The editor (RFC 0006). Games never ship it.
 if(NOT KAGAMI_SHIPPING)
     # Without GUI and GPU, so that tests cover it everywhere (§3.1).
-    add_library(kagami_editor_core STATIC editor/core/component_rules.cpp
-        editor/core/entity_edits.cpp editor/core/json_text.cpp editor/core/scene_document.cpp editor/core/scene_file.cpp)
-    target_include_directories(kagami_editor_core PUBLIC editor/core)
-    target_link_libraries(kagami_editor_core PUBLIC kagami::runtime PRIVATE kagami::platform)
+    add_library(kagami_editor_core STATIC
+        editor/core/asset_browser.cpp editor/core/component_rules.cpp
+        editor/core/cook_service.cpp editor/core/entity_edits.cpp
+        editor/core/gizmo.cpp editor/core/journal.cpp editor/core/json_document.cpp
+        editor/core/json_text.cpp editor/core/doc_schema.cpp editor/core/doc_types.cpp
+        editor/core/packager.cpp editor/core/prefab_edits.cpp editor/core/project.cpp
+        editor/core/project_templates.cpp
+        editor/core/scene_document.cpp editor/core/scene_file.cpp
+        editor/core/scene_structs.cpp editor/core/view_lines.cpp
+        editor/core/source_document.cpp editor/core/workspace.cpp)
+    target_include_directories(kagami_editor_core PUBLIC editor/core common)
+    target_link_libraries(kagami_editor_core PUBLIC kagami::runtime kagami_cooker kagami_exporter
+        PRIVATE kagami::platform)
     kagami_configure_target(kagami_editor_core)
 
-    add_executable(kagami_editor editor/main.cpp editor/actions.cpp
+    # The panels, without a window or a device.
+    add_library(kagami_editor_ui STATIC
+        common/frame_statistics.cpp editor/agents_panel.cpp editor/assets_panel.cpp
+        editor/console_panel.cpp
+        editor/document_panel.cpp editor/document_view.cpp editor/sequence_view.cpp editor/graph_view.cpp
         editor/field_values.cpp editor/inspector.cpp editor/labels.cpp editor/shell.cpp
-        editor/shell_commands.cpp editor/shell_inspector.cpp editor/shell_outliner.cpp
-        editor/shell_panels.cpp common/fly_camera.cpp common/ui_overlay.cpp)
+        editor/shell_commands.cpp editor/command_table.cpp editor/light_meter.cpp editor/shell_inspector.cpp editor/shell_outliner.cpp
+        editor/shell_panels.cpp editor/viewport.cpp)
+    target_include_directories(kagami_editor_ui PUBLIC editor common)
+    target_link_libraries(kagami_editor_ui PUBLIC kagami_editor_core kagami_widgets
+        kagami::renderer kagami::runtime)
+    kagami_configure_target(kagami_editor_ui)
+
+    add_executable(kagami_editor editor/main.cpp editor/actions.cpp editor/agents.cpp editor/asset_actions.cpp editor/asset_pictures.cpp
+        editor/documents.cpp editor/packages.cpp editor/preview.cpp editor/play.cpp editor/rehearsal.cpp editor/ui_preview.cpp editor/audition.cpp editor/frame.cpp editor/session.cpp
+        common/fly_camera.cpp common/ui_overlay.cpp)
     target_include_directories(kagami_editor PRIVATE common)
-    target_link_libraries(kagami_editor PRIVATE kagami_editor_core kagami_widgets kagami_cooker
-        kagami::runtime)
+    target_link_libraries(kagami_editor PRIVATE kagami_editor_ui kagami_cooker
+        kagami_exporter kagami_player_host kagami::agent_mcp kagami::runtime)
     target_compile_definitions(kagami_editor PRIVATE
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
+        KAGAMI_ENGINE_LICENSES="${PROJECT_SOURCE_DIR}/assets/licenses.json"
+        KAGAMI_PLAYER_KITS="${PROJECT_SOURCE_DIR}/build/ship/players"
+        KAGAMI_WINDOWS_PLAYER_KITS="${PROJECT_SOURCE_DIR}/build/msvc-ship/players"
+        KAGAMI_EDITOR_SAMPLE="${PROJECT_SOURCE_DIR}/assets/diorama"
         KAGAMI_EDITOR_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
+        KAGAMI_EDITOR_SEARCH_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
         KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
         KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
     kagami_configure_target(kagami_editor)

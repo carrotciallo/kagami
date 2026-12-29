@@ -47,6 +47,7 @@ add_library(kagami_cooker STATIC
     cooker/cook_environment.cpp
     cooker/cook_font_set.cpp
     cooker/cook_ies.cpp
+    cooker/cook_material.cpp
     cooker/cook_mesh.cpp
     cooker/cook_model.cpp
     cooker/cook_motion_graph.cpp

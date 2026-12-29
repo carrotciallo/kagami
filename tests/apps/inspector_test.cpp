@@ -3,12 +3,20 @@
 #include "inspector.hpp"
 #include "shell_fixture.hpp"
 
+#include <kagami/render_2d/text.hpp>
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -183,6 +191,62 @@ TEST_CASE("ED1: every name that the inspector shows has one in Chinese") {
         }
     }
     CHECK(ed::labelOf("halfExtents", ed::Language::English) == "Half extents");
+}
+
+std::string bytesOf(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+/// The characters of UTF-8 `text` beyond ASCII.
+std::u32string beyondAscii(std::string_view text) {
+    std::u32string found;
+    for (const char c : text) {
+        const std::uint32_t byte = static_cast<unsigned char>(c);
+        if (byte >= 0xC0U) { // The first byte: as many ones as the character has bytes.
+            found += static_cast<char32_t>(byte & (0x7FU >> static_cast<unsigned>(std::countl_one(
+                                                                static_cast<std::uint8_t>(byte)))));
+        } else if (byte >= 0x80U) {
+            found.back() = (found.back() << 6U) | (byte & 0x3FU);
+        }
+    }
+    return found;
+}
+
+/// What the literals of a source file write beyond ASCII; its comments are left out.
+std::u32string writtenBy(const std::filesystem::path& path) {
+    std::u32string written;
+    std::istringstream source(bytesOf(path));
+    for (std::string line; std::getline(source, line);) {
+        written += beyondAscii(std::string_view(line).substr(0, line.find("//")));
+    }
+    return written;
+}
+
+TEST_CASE("The font of the tools has every character that the editor writes") {
+    // It is a part of Noto Sans SC, and draws nothing for what it does not have.
+    kagami::render_2d::FontLibrary fonts;
+    const std::string font = bytesOf(KAGAMI_EDITOR_FONT);
+    const auto tool = fonts.addFont(std::as_bytes(std::span(font)));
+    REQUIRE(tool.has_value());
+
+    std::size_t checked = 0;
+    for (const char* folder : {"apps/editor", "apps/common"}) {
+        const auto root = std::filesystem::path(KAGAMI_SOURCE_ROOT) / folder;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            for (const char32_t character : writtenBy(entry.path())) {
+                ++checked;
+                // The light meter writes cd/m\u00B2 in the font of the numbers.
+                CHECK_MESSAGE((character == U'\u00B2' || fonts.hasGlyph(*tool, character)),
+                              entry.path().filename().string(), ": U+",
+                              std::format("{:04X}", static_cast<std::uint32_t>(character)));
+            }
+        }
+    }
+    CHECK(checked > 1000);
 }
 
 TEST_CASE("ED1: several entities show where they differ, take a typed number, and move together") {

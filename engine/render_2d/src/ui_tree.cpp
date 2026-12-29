@@ -233,6 +233,15 @@ bool UiTree::setIcon(UiNodeId id, UiIcon icon) {
     return true;
 }
 
+bool UiTree::setImage(UiNodeId id, std::string image) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.image = std::move(image);
+    return true;
+}
+
 bool UiTree::setPlots(UiNodeId id, std::vector<UiPlot> plots) {
     auto* node = impl_->nodes.get(id);
     if (node == nullptr) {
@@ -240,6 +249,19 @@ bool UiTree::setPlots(UiNodeId id, std::vector<UiPlot> plots) {
     }
     node->desc.plots = std::move(plots);
     return true;
+}
+
+bool UiTree::setLines(UiNodeId id, std::vector<UiLine> lines) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.lines = std::move(lines);
+    return true;
+}
+
+float UiTree::scale() const {
+    return static_cast<float>(impl_->viewport.scale);
 }
 
 std::optional<FontId> UiTree::numberFont() const {

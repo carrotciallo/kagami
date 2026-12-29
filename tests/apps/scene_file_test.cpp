@@ -17,7 +17,7 @@ namespace rt = kagami::runtime;
 using kagami::editor::SceneFile;
 
 constexpr std::string_view kScene =
-    "{\"schema_version\": 32, \"entities\": [ {\"id\": 1,\r\n \"components\": {}} ]}\n\n";
+    "{\"schema_version\": 33, \"entities\": [ {\"id\": 1,\r\n \"components\": {}} ]}\n\n";
 
 void write(const std::filesystem::path& path, std::string_view text) {
     REQUIRE(kagami::platform::writeFileAtomic(path, std::as_bytes(std::span(text))).has_value());
@@ -37,14 +37,14 @@ TEST_CASE("Scene files: saving writes the document, and notices the work of othe
                            std::to_string(kagami::platform::monotonicNanoseconds());
     std::filesystem::create_directories(directory);
     const auto path = directory / "a.scene.json";
-    CHECK_FALSE(SceneFile::open(path).has_value());
+    CHECK_FALSE(SceneFile::open(path, {}).has_value());
     write(path, "{}");
-    const auto broken = SceneFile::open(path);
+    const auto broken = SceneFile::open(path, {});
     REQUIRE_FALSE(broken.has_value());
     CHECK(broken.error().message.contains("a.scene.json"));
 
     write(path, kScene);
-    auto file = SceneFile::open(path);
+    auto file = SceneFile::open(path, {});
     REQUIRE(file.has_value());
     REQUIRE(file->save().has_value());
     CHECK(read(path) == kScene);
@@ -66,6 +66,14 @@ TEST_CASE("Scene files: saving writes the document, and notices the work of othe
     CHECK(file->changedOutside());
     REQUIRE(file->save().has_value()); // The owner may still want it.
     CHECK_FALSE(file->changedOutside());
+
+    CHECK_FALSE(file->restore("{}").has_value());
+    const std::string newer = file->document().text();
+    REQUIRE(file->restore(std::string(kScene)).has_value());
+    CHECK(file->document().text() == kScene);
+    CHECK(file->document().modified());
+    CHECK_FALSE(file->changedOutside());
+    CHECK(read(path) == newer);
     std::filesystem::remove_all(directory);
 }
 
