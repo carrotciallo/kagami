@@ -440,6 +440,43 @@ std::vector<bool> shadowRegion(double center) {
     return mask;
 }
 
+/// makeBox() with every face split into kBoardCells² quads. On the boards below these are 1.2 cm
+/// wide, less than the sun's disk spreads its rays there: two rays of one pixel seldom meet the
+/// same triangle.
+MeshBuffers makeFineBox() {
+    constexpr std::uint32_t kBoardCells = 128;
+    const MeshBuffers box = makeBox();
+    MeshBuffers fine;
+    for (std::size_t face = 0; face < box.vertices.size(); face += 4) {
+        const gpu::MeshVertex& corner = box.vertices[face];
+        const auto along = [&](std::size_t other, float t) {
+            const gpu::Float3& p = box.vertices[face + other].position;
+            return Vec3{p.x - corner.position.x, p.y - corner.position.y, p.z - corner.position.z} *
+                   t;
+        };
+        const auto base = static_cast<std::uint32_t>(fine.vertices.size());
+        for (std::uint32_t y = 0; y <= kBoardCells; ++y) {
+            for (std::uint32_t x = 0; x <= kBoardCells; ++x) {
+                const Vec3 offset = along(1, static_cast<float>(x) / kBoardCells) +
+                                    along(3, static_cast<float>(y) / kBoardCells);
+                gpu::MeshVertex vertex = corner;
+                vertex.position = {corner.position.x + offset.x, corner.position.y + offset.y,
+                                   corner.position.z + offset.z};
+                fine.vertices.push_back(vertex);
+            }
+        }
+        constexpr std::uint32_t kRow = kBoardCells + 1;
+        for (std::uint32_t y = 0; y < kBoardCells; ++y) {
+            for (std::uint32_t x = 0; x < kBoardCells; ++x) {
+                const std::uint32_t i = base + (y * kRow) + x;
+                fine.indices.insert(fine.indices.end(),
+                                    {i, i + 1, i + kRow + 1, i, i + kRow + 1, i + kRow});
+            }
+        }
+    }
+    return fine;
+}
+
 void checkDirectionalRecovery(const RendererFixture& f,
                               const std::function<renderer::FrameDesc(std::uint32_t)>& at,
                               renderer::Upscaling upscaling) {
@@ -448,7 +485,7 @@ void checkDirectionalRecovery(const RendererFixture& f,
     const auto lit = shadowRegion(0.0);
     const auto shadow = shadowRegion(2.0);
     const auto reference = [&](std::uint32_t i) {
-        return radianceLuminance(renderConverge(*f.device, *f.renderer, at(i), target, 16));
+        return radianceLuminance(renderConverge(*f.device, *f.renderer, at(i), target, 64));
     };
     const auto before = reference(kShadowWarmup - 1);
     // At both final poses all three regions have the same visibility as at frame 4.
@@ -503,25 +540,37 @@ void checkDirectionalRecovery(const RendererFixture& f,
 TEST_CASE("D-d: a moving blocker uncovers a stationary sun") {
     const RendererFixture f;
     const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::MeshId fine = f.addMesh(makeFineBox());
     const renderer::MaterialId matte = f.addMaterial({.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F},
                                                       .metallic = 0.0F,
                                                       .roughness = 1.0F,
                                                       .specular = 0.0F});
     const renderer::Placement floor = placeAt({0.0, -0.1, 0.0}, {12.0F, 0.2F, 8.0F});
+    const renderer::Placement wall = placeAt({5.0, 2.0, 0.0}, {0.2F, 4.0F, 8.0F});
     const auto board = [](double x) { return placeAt({x, 4.0, 4.0}, {1.5F, 0.1F, 1.5F}); };
     std::array instances{
         renderer::InstanceDesc{.mesh = box, .material = matte, .current = floor, .previous = floor},
-        renderer::InstanceDesc{.mesh = box, .material = matte},
+        renderer::InstanceDesc{.mesh = fine, .material = matte},
         renderer::InstanceDesc{
-            .mesh = box, .material = matte, .current = board(2.0), .previous = board(2.0)},
-        renderer::InstanceDesc{.mesh = box, .material = matte}};
+            .mesh = fine, .material = matte, .current = board(2.0), .previous = board(2.0)},
+        renderer::InstanceDesc{.mesh = box, .material = matte},
+        renderer::InstanceDesc{.mesh = box, .material = matte, .current = wall, .previous = wall}};
     const Vec3 xAxis{1.0F, 0.0F, 0.0F};
-    const std::array lights{renderer::LightDesc{
-        .type = renderer::LightType::Directional,
-        .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle(xAxis, -0.25F * kPi)),
-        .intensity = 100000.0F,
-        .angularRadius = 0.004654F,
-        .sun = true}};
+    // The still wall keeps the first light, which shines from +X, off the whole view: its blocker
+    // must not hide that of the sun.
+    const std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional,
+                            .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                                                 quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.5F * kPi) *
+                                                     quatFromAxisAngle(xAxis, -0.25F)),
+                            .intensity = 20000.0F,
+                            .angularRadius = 0.004654F},
+        renderer::LightDesc{
+            .type = renderer::LightType::Directional,
+            .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle(xAxis, -0.25F * kPi)),
+            .intensity = 100000.0F,
+            .angularRadius = 0.004654F,
+            .sun = true}};
     renderer::CameraDesc camera = cameraAt({0.0, 3.0, 0.0});
     camera.rotation = quatFromAxisAngle(xAxis, -0.5F * kPi);
     camera.orthographicHeight = kShadowViewHeight;

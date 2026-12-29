@@ -443,6 +443,7 @@ void Renderer::Impl::finishRenderedFrame(const FrameDesc& frame, const FrameTarg
         slots[slotIndex].cullStatsWritten = true;
         occlusion.cleared = occlusion.cleared || occlusion.active;
         commitHistories(frame.accumulation);
+        diHistoryFrame = frame.frameIndex;
         commitFog();
         wasSolid = false;
         heldReference.written =

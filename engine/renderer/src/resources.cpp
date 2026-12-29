@@ -582,12 +582,12 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     diHistoryValid = false;
     decltype(diHistory) next{};
     for (HistoryBuffer& entry : next) {
-        auto buffer = device->createBuffer(rhi::BufferDesc{
-            .size = std::uint64_t{extent.width} * extent.height *
-                    (sizeof(gpu::DiHistory) + sizeof(std::uint32_t) + sizeof(gpu::DiShadowHit)),
-            .usage = rhi::BufferUsage::Storage,
-            .category = rhi::MemoryCategory::TransientTargets,
-            .debugName = "di_history"});
+        auto buffer = device->createBuffer(
+            rhi::BufferDesc{.size = std::uint64_t{extent.width} * extent.height *
+                                    (sizeof(gpu::DiHistory) + sizeof(gpu::DiBlockers)),
+                            .usage = rhi::BufferUsage::Storage,
+                            .category = rhi::MemoryCategory::TransientTargets,
+                            .debugName = "di_history"});
         if (!buffer) {
             retireReservoirs(*device, next);
             return std::unexpected(buffer.error());

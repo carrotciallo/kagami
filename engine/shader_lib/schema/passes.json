@@ -116,6 +116,12 @@
       "doc": "DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors."
     },
     {
+      "name": "kDiBlockerLights",
+      "type": "uint32",
+      "value": 3,
+      "doc": "Directional lights whose blockers DiBlockers keeps, the first of the frame."
+    },
+    {
       "name": "kDiReuseBlockers",
       "type": "uint32",
       "value": 4,
@@ -205,7 +211,7 @@
        {"name": "TranslucentResolve"}, {"name": "Subsurface"}, {"name": "CacheResolve"},
        {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
        {"name": "DenoisePreBlur"}, {"name": "GiUpsample"}, {"name": "ToonTemporal"},
-       {"name": "FogCells"}
+       {"name": "FogCells"}, {"name": "DiDirectional"}
      ]}
   ],
   "structs": [
@@ -638,12 +644,11 @@
       ]
     },
     {
-      "name": "DiShadowHit",
+      "name": "DiBlockers",
       "gpu": true,
-      "doc": "Triangle evidence in the DI history buffer tail, after the packed light and blocker array.",
+      "doc": "What blocked the directional lights at a pixel, kept for the next frame behind the DiHistory array.",
       "fields": [
-        {"name": "primitive", "type": "uint32", "doc": "Blocker's BLAS LOD (high 2 bits) and hit triangle (low 30 bits)."},
-        {"name": "mesh", "type": "uint32", "doc": "Blocker's mesh record, checked before reading the stored triangle."}
+        {"name": "instance", "type": "uint32", "count": "kDiBlockerLights", "doc": "Opaque instance that blocked the first shadow ray to directional light i, or kInvalidInstance."}
       ]
     },
     {
@@ -750,10 +755,8 @@
           "doc": "1: resample neighbors; 0: shade each pixel's own reservoir."
         },
         {"name": "motion", "type": "uint32", "doc": "Rg32Float, pixels."},
-        {"name": "previousBlockers", "type": "address", "pointee": "uint", "doc": "Previous directional blockers, null when invalid."},
-        {"name": "previousHits", "type": "address", "pointee": "DiShadowHit", "doc": "Triangle evidence for previousBlockers."},
-        {"name": "blockers", "type": "address", "pointee": "uint", "doc": "Directional light (high 8 bits) and its opaque blocker (low 24), or kInvalidInstance."},
-        {"name": "hits", "type": "address", "pointee": "DiShadowHit", "doc": "Triangle evidence for blockers."},
+        {"name": "previousBlockers", "type": "address", "pointee": "DiBlockers", "doc": "DiBlockers[] of the previous frame's extent, null when invalid."},
+        {"name": "blockers", "type": "address", "pointee": "DiBlockers", "doc": "DiBlockers[extent.x * extent.y] for the next frame (written)."},
         {
           "name": "reservoirs",
           "type": "address",
@@ -765,7 +768,9 @@
           "type": "address",
           "pointee": "DiHistory",
           "doc": "DiHistory[extent.x * extent.y] for the next frame (written)."
-        }
+        },
+        {"name": "previousFrame", "type": "uint32", "doc": "FrameConstants::frameIndex that previousBlockers was written with."},
+        {"name": "padding", "type": "uint32"}
       ]
     },
     {

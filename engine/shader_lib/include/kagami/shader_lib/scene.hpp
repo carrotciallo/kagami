@@ -298,14 +298,13 @@ struct MeshRecord {
     std::uint32_t lodLevelCount;
     float lodRadius; ///< Radius around boundsCenter containing every ClusterLod sphere and parent sphere.
     std::array<DeviceAddress, kBlasLods> blasIndices; ///< uint[] triangle list of each BLAS LOD (docs/geometry.md §3.2), in BLAS primitive order; [0] is LOD0 (3 * triangleCount indices). Entries past the mesh's last LOD repeat LOD0.
-    std::array<std::uint32_t, kBlasLods> blasTriangleCounts; ///< Number of resident triangles at each BLAS LOD; zero for absent lists.
     std::array<float, kBlasLods> blasErrors; ///< Absolute object-space error of each BLAS LOD; [0] is 0.
     Float3 headUp; ///< Object-space axes of the character's head in the current pose, for the Face and Hair models (docs/rendering.md §4.6): +Y and +Z for a rigid mesh.
     Float3 headForward;
 };
 
 static_assert(kIsGpuPod<MeshRecord>);
-static_assert(sizeof(MeshRecord) == 184 && alignof(MeshRecord) == 8);
+static_assert(sizeof(MeshRecord) == 168 && alignof(MeshRecord) == 8);
 static_assert(offsetof(MeshRecord, vertices) == 0);
 static_assert(offsetof(MeshRecord, prevPositions) == 8);
 static_assert(offsetof(MeshRecord, meshlets) == 16);
@@ -322,10 +321,9 @@ static_assert(offsetof(MeshRecord, lodLevels) == 80);
 static_assert(offsetof(MeshRecord, lodLevelCount) == 88);
 static_assert(offsetof(MeshRecord, lodRadius) == 92);
 static_assert(offsetof(MeshRecord, blasIndices) == 96);
-static_assert(offsetof(MeshRecord, blasTriangleCounts) == 128);
-static_assert(offsetof(MeshRecord, blasErrors) == 144);
-static_assert(offsetof(MeshRecord, headUp) == 160);
-static_assert(offsetof(MeshRecord, headForward) == 172);
+static_assert(offsetof(MeshRecord, blasErrors) == 128);
+static_assert(offsetof(MeshRecord, headUp) == 144);
+static_assert(offsetof(MeshRecord, headForward) == 156);
 
 struct InstanceRecord {
     Float3x4 objectToWorld; ///< To camera-relative world space.
@@ -1033,7 +1031,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kLodLevelFields{{
 }};
 inline constexpr reflect::TypeInfo kLodLevelInfo{.name = "LodLevel", .size = 16, .alignment = 4, .fields = kLodLevelFields};
 
-inline constexpr std::array<reflect::FieldInfo, 20> kMeshRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 19> kMeshRecordFields{{
     {.name = "vertices", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "prevPositions", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "meshlets", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
@@ -1050,12 +1048,11 @@ inline constexpr std::array<reflect::FieldInfo, 20> kMeshRecordFields{{
     {.name = "lodLevelCount", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
     {.name = "lodRadius", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
     {.name = "blasIndices", .kind = reflect::FieldKind::Address, .offset = 96, .size = 32, .count = 4},
-    {.name = "blasTriangleCounts", .kind = reflect::FieldKind::UInt32, .offset = 128, .size = 16, .count = 4},
-    {.name = "blasErrors", .kind = reflect::FieldKind::Float, .offset = 144, .size = 16, .count = 4},
-    {.name = "headUp", .kind = reflect::FieldKind::Float3, .offset = 160, .size = 12, .count = 0},
-    {.name = "headForward", .kind = reflect::FieldKind::Float3, .offset = 172, .size = 12, .count = 0},
+    {.name = "blasErrors", .kind = reflect::FieldKind::Float, .offset = 128, .size = 16, .count = 4},
+    {.name = "headUp", .kind = reflect::FieldKind::Float3, .offset = 144, .size = 12, .count = 0},
+    {.name = "headForward", .kind = reflect::FieldKind::Float3, .offset = 156, .size = 12, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 184, .alignment = 8, .fields = kMeshRecordFields};
+inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 168, .alignment = 8, .fields = kMeshRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 10> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},

@@ -97,21 +97,19 @@ void Renderer::Impl::declareDirectLighting() {
             [this, checkUncovered, pixels](rg::PassContext& c) {
                 const auto historyOut = device->bufferAddress(c.buffer(ids.diHistoryOut));
                 const auto blockerOffset = pixels * sizeof(gpu::DiHistory);
-                const auto hitOffset = blockerOffset + (pixels * sizeof(std::uint32_t));
                 gpu::DiReuseParams params{.frame = frameAddress,
                                           .gbuffer = gbufferSlots(c),
                                           .signals = signalSlots(c),
                                           .spatial = diSpatial,
                                           .blockers = historyOut + blockerOffset,
-                                          .hits = historyOut + hitOffset,
                                           .reservoirs =
                                               device->bufferAddress(c.buffer(ids.diReservoirs)),
-                                          .history = historyOut};
+                                          .history = historyOut,
+                                          .previousFrame = diHistoryFrame};
                 if (checkUncovered) {
-                    const auto previous = device->bufferAddress(c.buffer(ids.diHistoryIn));
                     params.motion = storageSlot(c, ids.motion);
-                    params.previousBlockers = previous + blockerOffset;
-                    params.previousHits = previous + hitOffset;
+                    params.previousBlockers =
+                        device->bufferAddress(c.buffer(ids.diHistoryIn)) + blockerOffset;
                 }
                 c.commands().bindPipeline(lighting.diReuse);
                 c.commands().pushConstants(params);

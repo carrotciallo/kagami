@@ -374,8 +374,9 @@ struct Renderer::Impl {
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
-    std::uint32_t diTemporal = 0; ///< DiCandidatesParams::temporal.
-    std::uint32_t diSpatial = 0;  ///< DiReuseParams::spatial.
+    std::uint32_t diTemporal = 0;     ///< DiCandidatesParams::temporal.
+    std::uint32_t diSpatial = 0;      ///< DiReuseParams::spatial.
+    std::uint32_t diHistoryFrame = 0; ///< FrameDesc::frameIndex when diHistory was written.
     std::uint32_t diHistoryInstances =
         0; ///< instanceCount when diHistory was written; 0 after a reset.
     /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.

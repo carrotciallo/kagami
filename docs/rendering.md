@@ -525,6 +525,10 @@ lights and the sky are sampled apart from them (step 6).
      pattern of 0.6–0.8 % between 4 and 16 pixels in the diorama's garden at 4K; now it is 0.03–0.12 %.
      Two approximations: penumbrae lose the difference of the darkening between the channels, and a disk
      of radius `R` is dimmed by `0.22 R²`, which is 5e-6 for the sun.
+   - **What the first rays met** (2026-12-29, #538): the opaque instances that blocked the first ray to each
+     of the first 3 directional lights are kept for the next frame (`DiBlockers`, 12 B per pixel, behind the
+     `DiHistory` array of the same buffer), for the restart in §6.2. These rays draw from a stream of their
+     own (`kRandomDiDirectional`), so that the next frame can repeat them from their seed.
    - **Penumbrae** (2026-12-26, #494): one ray per frame is noise of 0 or 1 there. Light thrown by mirrors
      (§4.7) has the penumbra of its whole way, several pixels wide, and its edge was ragged while a mirror
      turned and shimmered at rest. So the first rays of each 8×8 group vote. Where one of the first 8
@@ -1762,6 +1766,12 @@ from cancelling two rounded values.
        frame now, and its noise from one frame to the next halves. With reuse (§4.2 step 3) blocked samples
        are dropped earlier and mark nothing. The look at the previous blocker costs `di_candidates` 0.1 ms
        on an L4 at 2304×1296.
+       Directional lights have no reservoir, so `di_reuse` marks their pixels itself (2026-12-29, #538):
+       where the instance that blocked a light in the previous frame moves, and the light, unchanged,
+       shines on the pixel now, one more ray repeats the direction of the previous frame's ray. If it is
+       clear, the light is new here. Any other direction would also pass a still penumbra by chance, and a
+       test against the triangle that was hit fails on fine meshes, whose neighboring triangles block the
+       rays of the next frame. The first 3 directional lights are covered, not the images in mirrors.
        Where the age is above 0:
        - *Direct* light, with an age of at most 8, follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
@@ -2019,6 +2029,7 @@ reuse or the residual warm-up lag in indirect light.
 | **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
 | **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |
 | **D-d** Uncovered lamp | A lamp whose cover shrinks in one frame, after 40 frames in the dark, direct light only | Radiance in the 4th frame over the reference within 5 % (0.995; 0.15 before the restart) |
+| **D-d** Uncovered sun | A finely tessellated board that moves off the floor after 64 frames, in one step and going on, beside a second light that a wall keeps off; native and TAAU from scale 0.65 | Radiance of the uncovered floor in the 4th frame over the reference within 5 % (0.99; 0.22 before the restart). Floor always lit within 5 %, always in shadow below 2 % |
 | **D-d** Shade before a mirror | A floor in the shade of a mirror, seen flat, beside a sphere that turns on the spot | Mean radiance of frames 49 to 64 over the reference within 2.5 % (0.997; 0.951 with the clamp on specular light) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
