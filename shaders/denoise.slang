@@ -55,6 +55,10 @@ static const float kOutlierCap = 3.0;
 // Marks in the 3x3 pixels that make direct light dynamic. Where a dim emitter moves, few of the samples pick
 // it: with one mark enough, the glowing rim of a turning mirror kept the light of a still lamp grainy.
 static const uint kDirectMarks = 3;
+// The marks of kSignalBrightened that do so, of the pixels drawn from a disk around it.
+static const uint kBrightenedMarks = 2;
+static const uint kBrightenedTaps = 24;
+static const float kBrightenedRadius = 10.0; // Pixels.
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -352,6 +356,44 @@ float4 fetchMoments(uint texture, DnTaps t)
     return sum;
 }
 
+// The direct light of `pixel`, where what outshines the third brightest pixel around a pixel is spread over its
+// `neighbors` (instanceNeighbors). A lamp of many whose light mostly does not arrive leaves rare samples that stand
+// for all of them, and a history of a few frames shows each as a dot that is gone in the next frame. The pixels
+// exchange that light and lose none of it. A lit pixel at the corner of a hard shadow has three lit ones around it.
+float3 spreadOutliers(DenoiseTemporalParams p, int2 pixel, uint neighbors)
+{
+    int2 last = int2(p.frame.extent) - 1;
+    float light[25];
+    for (uint i = 0; i < 25; ++i)
+    {
+        int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
+        light[i] = luminance(gStorageTextures[p.input.direct][uint2(q)].rgb);
+    }
+    float3 sum = float3(0.0);
+    float share = 0.125 * float(countbits(neighbors));
+    for (uint i = 0; i < 9; ++i)
+    {
+        bool center = i == 4;
+        if (!center && (neighbors & (1u << i)) == 0)
+        {
+            continue;
+        }
+        uint at = (i / 3 + 1) * 5 + i % 3 + 1;
+        float3 brightest = float3(0.0); // In descending order.
+        for (uint k = 0; k < 9; ++k)
+        {
+            float l = k == 4 ? 0.0 : light[at + (k / 3) * 5 + k % 3 - 6];
+            brightest = l > brightest.x   ? float3(l, brightest.xy)
+                        : l > brightest.y ? float3(brightest.x, l, brightest.y)
+                                          : float3(brightest.xy, max(brightest.z, l));
+        }
+        float excess = light[at] > brightest.z ? 1.0 - brightest.z / light[at] : 0.0;
+        float3 x = gStorageTextures[p.input.direct][uint2(pixel + int2(i % 3, i / 3) - 1)].rgb;
+        sum += center ? x * (1.0 - excess * share) : isfinite(light[at]) ? x * (0.125 * excess) : float3(0.0);
+    }
+    return sum;
+}
+
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
 // occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
 // direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
@@ -576,6 +618,10 @@ float4 temporalPixel(uint3 id)
             directIn += float4(a.xyz * r, (a.w * a.w + a.z * a.z) * r * r) * diffuseTaps.weight[i];
         }
     }
+    if (ages.x > 0 && !directInput.restart)
+    {
+        directInput.value.rgb = spreadOutliers(p, int2(id.xy), neighbors);
+    }
     TemporalOut t = temporalSignal(kDirect, directInput, p.slowIn.direct, directIn.xy, directIn.zw, diffuseTaps,
                                    directLength, directScale, dynamicDirect, r, random);
     // Only with jitter: the upscaler then averages the raw samples.
@@ -673,6 +719,15 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
             }
         }
     }
+    // Few pixels draw an emitter that lights up while it is small, and those that do not would stay dark dots
+    // under their long histories: the marks of the brightened ones reach further.
+    uint brightened = 0;
+    for (uint i = 0; i < kBrightenedTaps && (frame.flags & kFrameLampsChanged) != 0; ++i)
+    {
+        float angle = 2.39996323 * float(i);
+        int2 q = int2(id.xy) + int2(round(kBrightenedRadius * sqrt(float(i) / float(kBrightenedTaps)) * float2(cos(angle), sin(angle))));
+        brightened += all(q >= 0) && all(q < extent) && signalMarked(p.emission, uint2(q), kSignalBrightened) ? 1 : 0;
+    }
     uint2 ages = uint2(0);
     int2 previous = int2(floor(previousUnjitteredPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy)));
     if (p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent)))
@@ -685,7 +740,7 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
     bool2 marked = bool2(edges >= kDirectMarks && 3 * edges >= smooth, indirect);
     // A restarted filter holds no light from before the motion.
     ages = select(marked && p.reset == 0, uint2(kDynamicFrames), ages);
-    if (smooth >= kDirectMarks && p.reset == 0 && !shadowsMove(ages.x))
+    if ((smooth >= kDirectMarks || brightened >= kBrightenedMarks) && p.reset == 0 && !shadowsMove(ages.x))
     {
         ages.x = kSmoothFrames;
     }

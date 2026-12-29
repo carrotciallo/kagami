@@ -30,6 +30,7 @@ static const uint kFrameTransmissive = 1u << 3;
 static const uint kFrameFroxelFog = 1u << 4;
 static const uint kFrameLightShafts = 1u << 6;
 static const uint kFrameDynamicLighting = 1u << 7;
+static const uint kFrameLampsChanged = 1u << 8;
 static const uint kMaxShaftSuns = 2u;
 static const uint kShaftSunTexels = 1024u;
 static const uint kShaftMirrorTexels = 256u;

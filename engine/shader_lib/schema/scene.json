@@ -56,6 +56,7 @@
     {"name": "kFrameFroxelFog", "type": "uint32", "bit": 4, "doc": "The froxel fog volume (fogScattering, fogSource, fogSourceDirection, fogSourceIndirect) holds this frame's fog (docs/rendering.md §4.5)."},
     {"name": "kFrameLightShafts", "type": "uint32", "bit": 6, "doc": "The light of directional lights and their mirror images in the fog comes from the shaft maps (common/light_shafts.slang) and not from the froxels."},
     {"name": "kFrameDynamicLighting", "type": "uint32", "bit": 7, "doc": "An instance moves or the lights changed since the previous frame: histories that average many frames shorten."},
+    {"name": "kFrameLampsChanged", "type": "uint32", "bit": 8, "doc": "The finite emitters shine more or less than in the previous frame, all together."},
     {"name": "kMaxShaftSuns", "type": "uint32", "value": 2, "doc": "Directional lights with a shaft map; the froxels hold the light of others."},
     {"name": "kShaftSunTexels", "type": "uint32", "value": 1024, "doc": "Edge of the shaft map of a directional light."},
     {"name": "kShaftMirrorTexels", "type": "uint32", "value": 256, "doc": "Edge of the shaft map of a mirror light."},

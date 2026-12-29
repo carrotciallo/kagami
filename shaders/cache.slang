@@ -163,7 +163,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         float share = k + 1 < kTrainingBounces
                           ? (x.cacheable ? trainingSpecularShare(x) : 0.0)
                           : (x.lobes.dielectric <= 0.0 ? continuationSpecularShare(x) : 0.0);
-        float3 direct = vertexDirect(frame, x, random, share);
+        float3 direct = vertexDirect(frame, x, random, share, kIndirectLightAlpha);
         if (training)
         {
             lit[k] = emitters + light + path[k].throughput * direct;

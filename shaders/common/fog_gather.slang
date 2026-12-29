@@ -11,6 +11,8 @@ import "common/sampling.slang";
 import "common/trace.slang";
 
 static const uint kFogLampDraws = 8;
+// Of a froxel with a short history, as when a lamp lights up: nothing averages what few draws miss.
+static const uint kFogYoungLampDraws = 32;
 
 // The light that a froxel gathers (fogInjectMain).
 struct FogGather
@@ -36,16 +38,16 @@ struct FogGather
     }
 };
 
-// One of kFogLampDraws samples of the lamps and the sky, in proportion to its light at `p` (resampled importance
+// One of `draws` samples of the lamps and the sky, in proportion to its light at `p` (resampled importance
 // sampling, Talbot 2005): its value stands for all, with one shadow ray. Half of a glowing mesh faces away and
 // its light near by varies with 1/d^2: with one draw, a bright one lit the fog around a lamp for a second.
-LightSample sampleLamps(FrameConstants* frame, EmitterMix mix, float3 p, inout Random random)
+LightSample sampleLamps(FrameConstants* frame, EmitterMix mix, float3 p, uint draws, inout Random random)
 {
     LightSample chosen = noLightSample();
     float sum = 0.0;
     float kept = 0.0;
     [loop]
-    for (uint i = 0; i < kFogLampDraws; ++i)
+    for (uint i = 0; i < draws; ++i)
     {
         uint kind;
         LightSample ls = sampleEmitters(frame, mix, p, float3(random.next(), random.next2()), kind);
@@ -57,6 +59,6 @@ LightSample sampleLamps(FrameConstants* frame, EmitterMix mix, float3 p, inout R
             kept = weight;
         }
     }
-    chosen.value *= sum / (float(kFogLampDraws) * max(kept, 1e-30));
+    chosen.value *= sum / (float(draws) * max(kept, 1e-30));
     return chosen;
 }

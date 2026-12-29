@@ -74,6 +74,8 @@ inline constexpr std::uint32_t kFrameFroxelFog = 1U << 4U;
 inline constexpr std::uint32_t kFrameLightShafts = 1U << 6U;
 /// An instance moves or the lights changed since the previous frame: histories that average many frames shorten.
 inline constexpr std::uint32_t kFrameDynamicLighting = 1U << 7U;
+/// The finite emitters shine more or less than in the previous frame, all together.
+inline constexpr std::uint32_t kFrameLampsChanged = 1U << 8U;
 /// Directional lights with a shaft map; the froxels hold the light of others.
 inline constexpr std::uint32_t kMaxShaftSuns = 2U;
 /// Edge of the shaft map of a directional light.
