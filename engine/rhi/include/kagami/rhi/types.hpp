@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -383,6 +384,14 @@ struct DepthAttachment {
     bool readOnly = false;
 };
 
+/// Rectangle in framebuffer pixels.
+struct RenderingArea {
+    std::uint32_t x = 0;
+    std::uint32_t y = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
 /// Attachments must already be in ColorAttachment / DepthAttachment (DepthReadOnly for a
 /// read-only depth attachment) layout. The viewport is the standard Vulkan one over the render
 /// area (NDC +Y down); projection matrices fold in the flip from +Y-up view space (Charter §4).
@@ -391,6 +400,8 @@ struct RenderingDesc {
     const DepthAttachment* depth = nullptr;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    /// Restricts load, draw and store to this rectangle. The viewport still spans width × height.
+    std::optional<RenderingArea> area;
 };
 
 // --- Pipelines ----------------------------------------------------------------------------------

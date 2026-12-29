@@ -174,6 +174,13 @@ void followComparison(Editor& e) {
         });
 }
 
+[[nodiscard]] Result<rg::TextureId> recordPanelArea(void* context, rg::RenderGraph& graph,
+                                                    rg::TextureId target, platform::Extent extent,
+                                                    rhi::RenderingArea area) {
+    auto& e = *static_cast<Editor*>(context);
+    return e.ui->quads().record(graph, target, extent, {.area = area});
+}
+
 [[nodiscard]] Result<void> renderScene(Editor& e, renderer::FrameTarget& target,
                                        std::uint64_t now) {
     auto frame = e.play ? buildPlayFrame(e, now - e.lastDrawn)
@@ -251,14 +258,33 @@ void followComparison(Editor& e) {
     if (mode == renderer::SceneMode::ShowHeld) {
         target.probePixel = meteredPixel(e);
     }
+    auto& panels = e.ui->quads();
+    // The retained panel path is measured at 4K. Overlay layers owned by the game or the
+    // document preview need independent damage tracking.
+    constexpr std::uint64_t k4kPixels = std::uint64_t{3840} * 2160;
+    const auto pixels = std::uint64_t{info.extent.width} * info.extent.height;
+    if (mode == renderer::SceneMode::ShowHeld && !e.play && !e.uiPreview && !e.resized &&
+        pixels >= k4kPixels) {
+        const auto damage = panels.damage(info.extent);
+        // A large repaint is already close to the cost of encoding the whole window. Let
+        // it write directly to the swapchain so it does not also pay for the full copy.
+        if (damage && std::uint64_t{damage->width} * damage->height <= pixels / 2) {
+            target.overlay->recordArea = recordPanelArea;
+            target.overlayDamage = damage;
+        }
+    } else {
+        panels.forgetDamage();
+    }
     const auto rendered = mode == renderer::SceneMode::RenderAndHold
                               ? renderScene(e, target, now)
                               : e.renderer->renderFrame({}, target);
     if (!rendered) {
+        panels.forgetDamage();
         e.device->abandonAcquiredImage(e.swapchain);
         return std::unexpected(rendered.error());
     }
     if (auto presented = e.device->present(e.swapchain); !presented) {
+        panels.forgetDamage();
         return std::unexpected(presented.error());
     }
     if (target.probePixel) {

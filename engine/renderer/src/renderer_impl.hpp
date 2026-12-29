@@ -360,6 +360,18 @@ struct Renderer::Impl {
         bool written = false;
     };
     HeldScene held;
+    struct HeldDisplay {
+        rhi::TextureHandle texture;
+        platform::Extent extent;
+        rhi::Format format{};
+        rhi::DisplayEncoding encoding{};
+        TargetRect viewport;
+        float paperWhite = 0;
+        bool testPattern = false;
+        bool written = false;
+    };
+    HeldDisplay heldDisplay;
+    rg::TextureId heldDisplayFrame;
     HeldScene heldRadiance;  ///< Linear Rec.2020 nits of the last RenderAndHold frame.
     HeldScene heldReference; ///< Linear Rec.2020 nits of the last Converge frame (ED5 split).
     rhi::BufferHandle denoiserReadback; ///< Shared by the frame slots (Readback::Denoiser).

@@ -679,6 +679,9 @@ struct OverlayRecorder {
     Result<rg::TextureId> (*record)(void* context, rg::RenderGraph& graph, rg::TextureId target,
                                     platform::Extent extent) = nullptr;
     void* context = nullptr;
+    /// Same output as record(), restricted to a rectangle in the full extent.
+    Result<rg::TextureId> (*recordArea)(void* context, rg::RenderGraph& graph, rg::TextureId target,
+                                        platform::Extent extent, rhi::RenderingArea area) = nullptr;
 };
 
 /// What a frame does about the scene.
@@ -728,6 +731,9 @@ struct FrameTarget {
     /// Accumulation::Converge frame with SceneMode::RenderAndHold, left of it the live one; null:
     /// no split.
     std::optional<float> referenceSplit;
+    /// Changes since the previous submitted held overlay. Empty means nothing has changed.
+    /// nullopt refreshes the whole image. Used by ShowHeld with an area recorder.
+    std::optional<rhi::RenderingArea> overlayDamage;
 };
 
 struct PickHit {

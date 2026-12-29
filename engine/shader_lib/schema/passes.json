@@ -1940,6 +1940,11 @@
           "type": "uint2"
         },
         {
+          "name": "origin",
+          "type": "uint2",
+          "doc": "Origin of the encoded rectangle in the output."
+        },
+        {
           "name": "sceneOrigin",
           "type": "uint2",
           "doc": "Of the viewport, which `hudless` fills."

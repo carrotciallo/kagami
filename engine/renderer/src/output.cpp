@@ -6,6 +6,7 @@
 
 #include <kagami/core/error.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -15,6 +16,24 @@ namespace {
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kHeldState{.access = rg::Access::StorageRead, .stages = kCompute};
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
+constexpr rg::ResourceState kDisplayRead{.access = rg::Access::TransferSrc};
+
+/// Dispatch groups extend to the next boundary. Draw UI in all pixels read by those groups.
+[[nodiscard]] rhi::RenderingArea encodeArea(platform::Extent extent,
+                                            std::optional<rhi::RenderingArea> damage) {
+    if (!damage || damage->x > extent.width || damage->y > extent.height ||
+        damage->width > extent.width - damage->x || damage->height > extent.height - damage->y) {
+        return {0, 0, extent.width, extent.height};
+    }
+    if (damage->width == 0 || damage->height == 0) {
+        return {};
+    }
+    const auto x = damage->x / 8 * 8;
+    const auto y = damage->y / 8 * 8;
+    const auto right = std::min((damage->x + damage->width + 7) / 8 * 8, extent.width);
+    const auto bottom = std::min((damage->y + damage->height + 7) / 8 * 8, extent.height);
+    return {x, y, right - x, bottom - y};
+}
 
 [[nodiscard]] rhi::Format displayFormat(rhi::DisplayEncoding encoding) {
     switch (encoding) {
@@ -320,7 +339,50 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
     };
     // The UI of such a target joins in Device::present(), over the generated frame as well.
     const bool generates = generatesFrames(target);
-    if (target.overlay) {
+    const bool toSwapchain = target.swapchain.isValid();
+    const TargetRect viewport = sceneRect(target);
+    const float paperWhite =
+        target.encoding == rhi::DisplayEncoding::Sdr ? 100.0F : target.paperWhiteNits;
+    heldDisplayFrame = {};
+    if (!KAGAMI_SHIPPING && target.scene == SceneMode::ShowHeld && !generates && target.overlay &&
+        target.overlay->recordArea != nullptr) {
+        const auto format = toSwapchain ? device->swapchainInfo(target.swapchain).format
+                                        : displayFormat(target.encoding);
+        if (heldDisplay.extent != outputExtent || heldDisplay.format != format) {
+            device->destroyTexture(heldDisplay.texture);
+            heldDisplay = {};
+            auto texture = device->createTexture({.width = outputExtent.width,
+                                                  .height = outputExtent.height,
+                                                  .format = format,
+                                                  .usage = kReadable,
+                                                  .category = rhi::MemoryCategory::TransientTargets,
+                                                  .debugName = "held_display"});
+            if (texture) {
+                heldDisplay = {.texture = *texture, .extent = outputExtent, .format = format};
+            }
+        }
+        if (heldDisplay.texture.isValid()) {
+            heldDisplayFrame = graph.importTexture(
+                heldDisplay.texture,
+                {.state = heldDisplay.written ? kDisplayRead : rg::ResourceState{},
+                 .name = "held_display"});
+        }
+    } else if (heldDisplay.texture.isValid()) {
+        device->destroyTexture(heldDisplay.texture);
+        heldDisplay = {};
+    }
+    const bool cached = heldDisplayFrame.isValid();
+    const bool reuse = cached && heldDisplay.written && heldDisplay.encoding == target.encoding &&
+                       heldDisplay.viewport == viewport && heldDisplay.paperWhite == paperWhite &&
+                       heldDisplay.testPattern == target.testPattern;
+    const auto area = encodeArea(outputExtent, reuse ? target.overlayDamage : std::nullopt);
+    const bool full = area.width == outputExtent.width && area.height == outputExtent.height;
+    heldDisplay.written = false; // Publish only after graph execution succeeds.
+    heldDisplay.encoding = target.encoding;
+    heldDisplay.viewport = viewport;
+    heldDisplay.paperWhite = paperWhite;
+    heldDisplay.testPattern = target.testPattern;
+    if (target.overlay && area.width != 0) {
         const auto ui =
             generates ? importPresentUi()
                       : create(rhi::Format::Rgba16Float,
@@ -329,8 +391,10 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
         if (!ui) {
             return std::unexpected(ui.error());
         }
+        const auto& overlay = *target.overlay;
         const auto drawn =
-            target.overlay->record(target.overlay->context, graph, *ui, outputExtent);
+            full ? overlay.record(overlay.context, graph, *ui, outputExtent)
+                 : overlay.recordArea(overlay.context, graph, *ui, outputExtent, area);
         if (!drawn) {
             return std::unexpected(drawn.error());
         }
@@ -338,48 +402,62 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
             ids.ui = *drawn;
         }
     }
-    const bool toSwapchain = target.swapchain.isValid();
-    ids.target = toSwapchain ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
-                             : create(displayFormat(target.encoding), kReadable, "display");
-    const TargetRect viewport = sceneRect(target);
-    encode = gpu::EncodeParams{.extent = {outputExtent.width, outputExtent.height},
-                               .sceneOrigin = {viewport.x, viewport.y},
-                               .sceneExtent = {viewport.extent.width, viewport.extent.height},
-                               .hudless = 0,
-                               .target = 0,
-                               .encoding = encodingConstant(target.encoding),
-                               .testPattern = target.testPattern ? 1U : 0U,
-                               .ui = 0,
-                               // UI white is the SDR reference white: code value 255.
-                               .paperWhiteNits = target.encoding == rhi::DisplayEncoding::Sdr
-                                                     ? 100.0F
-                                                     : target.paperWhiteNits};
-    auto pass =
-        graph.addPass("encode", rhi::QueueType::Graphics, [this, generates](rg::PassContext& c) {
-            gpu::EncodeParams p = encode;
-            p.hudless = ids.hudless.isValid() ? storageSlot(c, ids.hudless) : 0;
-            p.ui = ids.ui.isValid() && !generates ? storageSlot(c, ids.ui) : 0;
-            p.target = storageSlot(c, ids.target);
-            c.commands().bindPipeline(pipelines.encode);
-            c.commands().pushConstants(p);
-            c.commands().dispatch((p.extent.x + 7) / 8, (p.extent.y + 7) / 8, 1);
-        });
-    if (ids.hudless.isValid()) {
-        pass.read(ids.hudless, rg::Access::StorageRead, kCompute);
-    }
-    if (ids.ui.isValid()) {
-        const rg::ResourceState read{.access = rg::Access::StorageRead, .stages = kCompute};
-        if (generates) {
-            graph.exportTexture(ids.ui, read);
-        } else {
-            pass.read(ids.ui, read.access, read.stages);
+    const auto present = toSwapchain
+                             ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
+                             : rg::TextureId{};
+    ids.target = cached        ? heldDisplayFrame
+                 : toSwapchain ? present
+                               : create(displayFormat(target.encoding), kReadable, "display");
+    if (area.width != 0) {
+        encode = gpu::EncodeParams{.extent = {outputExtent.width, outputExtent.height},
+                                   .origin = {area.x, area.y},
+                                   .sceneOrigin = {viewport.x, viewport.y},
+                                   .sceneExtent = {viewport.extent.width, viewport.extent.height},
+                                   .hudless = 0,
+                                   .target = 0,
+                                   .encoding = encodingConstant(target.encoding),
+                                   .testPattern = target.testPattern ? 1U : 0U,
+                                   .ui = 0,
+                                   .paperWhiteNits = paperWhite};
+        auto pass = graph.addPass(
+            "encode", rhi::QueueType::Graphics, [this, generates, area](rg::PassContext& c) {
+                gpu::EncodeParams p = encode;
+                p.hudless = ids.hudless.isValid() ? storageSlot(c, ids.hudless) : 0;
+                p.ui = ids.ui.isValid() && !generates ? storageSlot(c, ids.ui) : 0;
+                p.target = storageSlot(c, ids.target);
+                c.commands().bindPipeline(pipelines.encode);
+                c.commands().pushConstants(p);
+                c.commands().dispatch((area.width + 7) / 8, (area.height + 7) / 8, 1);
+            });
+        if (ids.hudless.isValid()) {
+            pass.read(ids.hudless, rg::Access::StorageRead, kCompute);
+        }
+        if (ids.ui.isValid()) {
+            const rg::ResourceState read{.access = rg::Access::StorageRead, .stages = kCompute};
+            if (generates) {
+                graph.exportTexture(ids.ui, read);
+            } else {
+                pass.read(ids.ui, read.access, read.stages);
+            }
+        }
+        ids.target = pass.write(ids.target, rg::Access::StorageWrite, kCompute);
+        if (!toSwapchain && !cached) {
+            pass.sideEffect();
         }
     }
-    ids.target = pass.write(ids.target, rg::Access::StorageWrite, kCompute);
-    if (toSwapchain) {
+    if (cached) {
+        graph.exportTexture(ids.target, kDisplayRead);
+        if (toSwapchain) {
+            auto copy = graph.addPass(
+                "held_present_copy", rhi::QueueType::Graphics, [this, present](rg::PassContext& c) {
+                    c.commands().copyTexture(c.texture(ids.target), 0, c.texture(present), 0);
+                });
+            copy.read(ids.target, rg::Access::TransferSrc);
+            const auto written = copy.write(present, rg::Access::TransferDst);
+            graph.exportTexture(written, rg::ResourceState{.access = rg::Access::Present});
+        }
+    } else if (toSwapchain) {
         graph.exportTexture(ids.target, rg::ResourceState{.access = rg::Access::Present});
-    } else {
-        pass.sideEffect();
     }
     return {};
 }
@@ -396,8 +474,10 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
         layout = *declared;
     }
     if (auto r = graph.execute(); !r) {
+        heldDisplay.written = false;
         return r;
     }
+    heldDisplay.written = heldDisplayFrame.isValid();
     commitPresentUi(target);
     if (wantsReadback) {
         readback = {.valid = true,

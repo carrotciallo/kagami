@@ -287,9 +287,16 @@ void CommandList::beginRendering(const RenderingDesc& desc) {
     }
     KAGAMI_ASSERT(width > 0 && height > 0, "rendering needs an attachment or an explicit size");
 
+    const auto area = desc.area.value_or(RenderingArea{0, 0, width, height});
+    KAGAMI_ASSERT(area.width > 0 && area.height > 0 && area.width <= width &&
+                      area.height <= height && area.x <= width - area.width &&
+                      area.y <= height - area.height,
+                  "render area outside the viewport");
+    const VkRect2D scissor{{static_cast<std::int32_t>(area.x), static_cast<std::int32_t>(area.y)},
+                           {area.width, area.height}};
     const VkRenderingInfo info{
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-        .renderArea = {{0, 0}, {width, height}},
+        .renderArea = scissor,
         .layerCount = 1,
         .colorAttachmentCount = static_cast<std::uint32_t>(desc.colors.size()),
         .pColorAttachments = colors.data(),
@@ -306,7 +313,6 @@ void CommandList::beginRendering(const RenderingDesc& desc) {
         .minDepth = 0.0F,
         .maxDepth = 1.0F,
     };
-    const VkRect2D scissor{{0, 0}, {width, height}};
     vkCmdSetViewport(s.commandBuffer, 0, 1, &viewport);
     vkCmdSetScissor(s.commandBuffer, 0, 1, &scissor);
     s.inRendering = true;

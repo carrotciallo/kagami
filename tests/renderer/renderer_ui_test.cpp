@@ -306,6 +306,54 @@ TEST_CASE("G-compose: UI composites over the scene in linear light (HDR10, scRGB
     }
 }
 
+TEST_CASE("G-compose: held overlay damage preserves the full output") {
+    const RendererFixture f;
+    const auto batcher = makeBatcher(f);
+    renderer::FrameTarget target{.extent = {103, 101},
+                                 .viewport = renderer::TargetRect{3, 2, kExtent},
+                                 .readbacks = renderer::Readback::Display,
+                                 .scene = renderer::SceneMode::RenderAndHold};
+    (void)f.render({.view = renderer::DebugView::Solid}, target);
+
+    target.scene = renderer::SceneMode::ShowHeld;
+    target.overlay = overlayOf(*batcher);
+    target.overlay->recordArea = [](void* context, rg::RenderGraph& graph, rg::TextureId image,
+                                    platform::Extent extent, rhi::RenderingArea area) {
+        return static_cast<QuadBatcher*>(context)->record(graph, image, extent, {.area = area});
+    };
+    const auto compare = [&] {
+        target.overlayDamage = batcher->damage(target.extent);
+        const auto partial = f.render({}, target);
+        target.overlayDamage.reset();
+        const auto full = f.render({}, target);
+        CHECK(partial.display == full.display);
+        return partial.display;
+    };
+
+    batcher->solid({0, 0, 103, 101}, 0x40608080U);
+    batcher->rounded({95.25F, 93.25F, 10.0F, 10.0F}, 3.0F, 0xEEEE5570U);
+    const auto first = compare();
+
+    batcher->clear();
+    batcher->solid({0, 0, 103, 101}, 0x40608080U);
+    batcher->rounded({95.25F, 93.25F, 10.0F, 10.0F}, 3.0F, 0x55EEEE70U);
+    const auto changed = compare();
+    CHECK(first != changed);
+    CHECK(compare() == changed);
+
+    batcher->clear();
+    CHECK(compare() != changed);
+    target.encoding = rhi::DisplayEncoding::Hdr10;
+    CHECK(compare().size() == 103U * 101U);
+    batcher->solid({70, 10, 6, 6}, kWhite);
+    const auto beforePaperWhite = compare();
+    target.paperWhiteNits = 400.0F;
+    CHECK(compare() != beforePaperWhite);
+
+    target.extent = {109, 107};
+    CHECK(compare().size() == 109U * 107U);
+}
+
 TEST_CASE("UI quads: fractional edges, clips and rounded corners cover their exact area") {
     const RendererFixture f;
     const auto batcher = makeBatcher(f);

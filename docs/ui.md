@@ -120,6 +120,12 @@ composites the overlay over that image without any 3D pass, so a panel changes w
 next 3D frame goes on from the histories, the exposure and the jitter that are there. A frame that reallocates the targets of another
 size drops the image. The caller decides when the scene has to be rendered again; the renderer does not look for changes.
 
+For 4K held frames with only editor panels, a second texture caches the encoded display. The editor compares
+successive quad lists and includes the old and new bounds of changed draws. The renderer clips the UI draw
+and output encoding to that rectangle, then copies the whole cached display to the acquired swapchain image.
+A new held scene, output size or encoding refreshes the cache. Large changes and batches containing images or
+pending glyph uploads go directly to the swapchain. Sampled pixels can change independently of the quads.
+
 Neither works on a swapchain with generated frames, which need the whole image of each frame.
 
 ## 3. Quad Batcher (`render_2d`)
