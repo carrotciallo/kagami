@@ -7,10 +7,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -309,17 +309,27 @@ std::optional<rhi::RenderingArea> QuadBatcher::damage(platform::Extent extent) {
         return std::nullopt;
     }
 
-    const auto same = [](const Draw& a, const Draw& b) {
-        return std::memcmp(&a.quad, &b.quad, sizeof(a.quad)) == 0 &&
-               std::memcmp(&a.clip, &b.clip, sizeof(a.clip)) == 0;
+    // Compare the submitted float bits, including signed zero, without comparing object padding.
+    const auto sameFloat = [](float a, float b) {
+        return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+    };
+    const auto samePoint = [&](gpu::Float2 a, gpu::Float2 b) {
+        return sameFloat(a.x, b.x) && sameFloat(a.y, b.y);
+    };
+    const auto same = [&](const Draw& a, const Draw& b) {
+        return samePoint(a.quad.position, b.quad.position) && samePoint(a.quad.size, b.quad.size) &&
+               samePoint(a.quad.uv0, b.quad.uv0) && samePoint(a.quad.uv1, b.quad.uv1) &&
+               a.quad.color == b.quad.color && a.quad.texture == b.quad.texture &&
+               a.quad.kindClip == b.quad.kindClip && sameFloat(a.quad.param, b.quad.param) &&
+               samePoint(a.clip.min, b.clip.min) && samePoint(a.clip.max, b.clip.max);
     };
     const auto [oldStart, newStart] = std::ranges::mismatch(currentDraw_, previousDraw_, same);
     const auto oldBack = std::ranges::subrange(oldStart, currentDraw_.end()) | std::views::reverse;
     const auto newBack = std::ranges::subrange(newStart, previousDraw_.end()) | std::views::reverse;
     const auto [oldEnd, newEnd] = std::ranges::mismatch(oldBack, newBack, same);
 
-    float left = static_cast<float>(extent.width);
-    float top = static_cast<float>(extent.height);
+    auto left = static_cast<float>(extent.width);
+    auto top = static_cast<float>(extent.height);
     float right = 0.0F;
     float bottom = 0.0F;
     const auto include = [&](const Draw& draw) {
