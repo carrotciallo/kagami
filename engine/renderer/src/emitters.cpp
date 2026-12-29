@@ -312,6 +312,13 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
     constexpr double kSwitchRatio = 4.0;
     emitterTable.powerSwitched =
         emitterTable.powerChanged && emitterTable.powerChange > kSwitchRatio * lastChange;
+    double changed = 0.0;
+    for (const gpu::LightRecord& light : lights) {
+        changed += light.changed != 0 ? double{lightPower(light)} : 0.0;
+    }
+    const double most = std::max(emitterTable.power, before);
+    emitterTable.changedShare =
+        most > 0.0 ? std::max(emitterTable.powerChange, changed) / most : 0.0;
 
     const auto directional =
         static_cast<std::uint32_t>(std::ranges::count_if(lights, [](const gpu::LightRecord& l) {

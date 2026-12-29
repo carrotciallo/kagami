@@ -1631,18 +1631,26 @@ What else happens depends on how far the lights changed (2026-12-27):
   the radiance cache, whose cells kept a removed light's contribution far beyond the D-b window.
   Since M4b it also restarts the denoiser histories, and since M6 (#58) the TAAU history too, unless
   the previous frame was a step as well: a light that steps in every frame keeps them.
+- **A step of a lamp among many** (2026-12-30): the finite lights that changed, came or went hold less than
+  half of the power of all lamps, and the sun and the sky are the same. Only what it lights starts over, as
+  for a glowing surface below. Before, the headlight of a scooter restarted a street of thousands of lamps,
+  and the noise of the whole view rose from 11.5 to 38 %; it is 17 % now, on the walls that the headlight reaches.
 - **A glide**, any smaller movement: nothing starts over. The cache fades as for moving instances
   (§5.1), and the marks of dynamic light shorten the histories where the light really changes.
 
 - **A glowing surface** that goes on or off (2026-12-30) is no light of the scene, and starts nothing over
   everywhere: with thousands of lamps in view, one more or less is a small thing. `EmitterTable::powerSwitched`
   tells it from a lamp that grows or fades: the power changes by more than 4 times what it did in the frame
-  before. In that frame (`kFrameLampsSwitched`) `dn_dynamic` compares the samples of 24 pixels within 10 px
-  with their histories. Where the histories hold 1.5 times the light or half of it, or differ by a tenth and
-  by 4 standard errors, they start over. The cache keeps a tenth of its samples then, and fades for 10 frames.
+  before. In that frame (`kFrameLampsSwitched`) `dn_dynamic` compares, for each 8×8 pixels, 512 samples from the
+  40×40 around them with their histories. One sample says little among thousands of lamps: with 24 per pixel, 40 %
+  of the pixels started over by mistake. Where one of the two is twice the other, or they differ by a tenth and
+  by 4 standard errors, and that is an eighth of all the light there, the change counts. Light that is gone goes
+  at once: the histories start over. They do so too for light that has come if it is over half of all the light;
+  less than that fades in over 8 frames, since the grain of new histories showed more than the fade. The cache
+  keeps a tenth of its samples then, and fades for 10 frames.
   Before, nothing noticed. A room of a realistic scene whose lamps went out stood in 5 times its light
-  and took 50 frames to darken; when they came back, a quarter of the light was still missing after 50. Both are there in the
-  first frame now, and the grain of the new histories is gone after about 9.
+  and took 50 frames to darken; when they came back, a quarter of the light was still missing after 50. The dark is
+  there in the first frame now, and of the light 86 % is.
 
 Before, a glide was treated as a step. In a room lit by a lamp and a moon that turned by 1.25° per
 frame, the light of the whole room shook when the moon set off: the noise from one frame to the next
@@ -1700,6 +1708,9 @@ from cancelling two rounded values.
        - `n·n_prev > cos 25°`;
        - the instance id matches;
        - `history_reset` is clear.
+     - For these tests the surface goes back by the motion of its instance (`beforeMotion`, 2026-12-30). Before,
+       one that came towards the camera by more than 1 % of its distance per frame had no history: a board under
+       sky light showed 6 times the noise of the same board at rest (now 0.93 times).
      - Weights are renormalized over the valid taps.
      - Slow history is capped at 128, and shorter where the light changes (2026-12-27; 32 before, and 6 wherever
        a ray met something that moves). One texel per 8×8 pixels (`dn_change`) averages over 12 frames the
@@ -2087,6 +2098,7 @@ reuse or the residual warm-up lag in indirect light.
 | **D-d** Uncovered lamp | A lamp whose cover shrinks in one frame, after 40 frames in the dark, direct light only | Radiance in the 4th frame over the reference within 5 % (0.995; 0.15 before the restart) |
 | **D-d** Uncovered sun | A finely tessellated board that moves off the floor after 64 frames, in one step and going on, beside a second light that a wall keeps off; native and TAAU from scale 0.65 | Radiance of the uncovered floor in the 4th frame over the reference within 5 % (0.99; 0.22 before the restart). Floor always lit within 5 %, always in shadow below 2 % |
 | **D-d** Shade before a mirror | A floor in the shade of a mirror, seen flat, beside a sphere that turns on the spot | Mean radiance of frames 49 to 64 over the reference within 2.5 % (0.997; 0.951 with the clamp on specular light) |
+| **D-d** Approaching board | A board under sky light that comes 6 cm closer per frame, from 4.3 to 2 m | RMS variation over the view, against the board at rest: ≤ 2 times (0.93; 6.1 without the motion of the instance) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and

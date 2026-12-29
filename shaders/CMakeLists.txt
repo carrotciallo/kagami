@@ -26,6 +26,7 @@ kagami_add_slang_spirv(kagami_shaders
         toon.slang
         di_presample.slang
         denoise.slang
+        denoise_dynamic.slang
         denoise_filter.slang
         accumulate.slang
         translucent.slang

@@ -276,7 +276,7 @@ float Renderer::Impl::fadeCache(bool cleared) {
         return 1.0F;
     }
     --cacheFadeFrames;
-    return emitterTable.powerSwitched ? kCacheSwitchKept : kCacheFadeKept;
+    return lampsSwitch ? kCacheSwitchKept : kCacheFadeKept;
 }
 
 void Renderer::Impl::declareRadianceCache() {

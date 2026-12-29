@@ -742,4 +742,58 @@ TEST_CASE("D-d: a shade in front of a mirror keeps its light beside something th
     CHECK(ratio <= 1.025);
 }
 
+TEST_CASE("D-d: a board that comes towards the camera keeps its history") {
+    // By 1.5 to 3 % of its distance per frame, which is over the tolerance of the plane test.
+    const RendererFixture f;
+    const renderer::MaterialId matte = f.addMaterial(
+        {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F});
+    std::array instances{renderer::InstanceDesc{.mesh = f.addMesh(makeBox()), .material = matte}};
+    // From behind the board.
+    const std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional,
+                            .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                                                 quatFromAxisAngle({0.0F, 1.0F, 0.0F}, kPi) *
+                                                     quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.7F)),
+                            .intensity = 100000.0F,
+                            .sun = true}};
+    renderer::CameraDesc camera = cameraAt({0.0, 2.0, 0.0}, 0.6F);
+    camera.ev100 = 12.0F;
+    constexpr std::uint32_t kApproach = 40;
+    const renderer::FrameTarget target{.extent = {.width = 128, .height = 64},
+                                       .readbacks = renderer::Readback::Radiance};
+    // Sky light alone falls evenly on it, so what varies over the view is noise.
+    const auto noise = [&](double step) {
+        const auto at = [&](std::uint32_t i) {
+            const auto pose = [&](std::uint32_t frame) {
+                return placeAt({0.0, 2.0, -2.0 - (step * (kApproach - 1 - frame))},
+                               {12.0F, 12.0F, 0.1F});
+            };
+            instances[0].current = pose(i);
+            instances[0].previous = pose(i == 0 ? 0 : i - 1);
+            return renderer::FrameDesc{
+                .camera = camera,
+                .previousCamera = camera,
+                .instances = instances,
+                .lights = lights,
+                .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+        };
+        std::vector<double> light;
+        runTemporal(
+            *f.device, *f.renderer, target, kApproach, at,
+            [](std::uint32_t i) {
+                return i + 1 == kApproach ? renderer::Readback::Radiance : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { light = radianceLuminance(r); });
+        const double mean =
+            std::accumulate(light.begin(), light.end(), 0.0) / static_cast<double>(light.size());
+        REQUIRE(mean > 0.0);
+        std::ranges::for_each(light, [&](double& v) { v = (v / mean) - 1.0; });
+        return rootMeanSquare(light);
+    };
+    const double still = noise(0.0);
+    const double moving = noise(0.06);
+    MESSAGE("D-d: noise of a board that comes closer " << moving << ", at rest " << still);
+    CHECK(moving <= 2.0 * still);
+}
+
 } // namespace kagami::test

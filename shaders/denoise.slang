@@ -15,7 +15,6 @@ import "common/random.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseTemporalParams> gTemporal;
-[[vk::push_constant]] ConstantBuffer<DenoiseDynamicParams> gDynamic;
 
 static const float kDiffuseMaxLength = 32.0;
 // Diffuse light keeps this many frames where it does not change: 32 left slow patches in evenly lit rooms.
@@ -52,20 +51,6 @@ static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
 static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
-// Marks in the 3x3 pixels that make direct light dynamic. Where a dim emitter moves, few of the samples pick
-// it: with one mark enough, the glowing rim of a turning mirror kept the light of a still lamp grainy.
-static const uint kDirectMarks = 3;
-// The marks of kSignalBrightened that do so, of the pixels drawn from a disk around it.
-static const uint kBrightenedMarks = 2;
-static const uint kBrightenedTaps = 24;
-static const float kBrightenedRadius = 10.0; // Pixels.
-// By how much the histories of those pixels outshine their samples where a lamp has gone out, and the samples
-// the histories where one has come on.
-static const float kDimmed = 1.5;
-static const float kLit = 2.0;
-// Or, where they are quiet, a difference of this share that is so many times its standard error.
-static const float kSwitchedShare = 0.1;
-static const float kSwitchedSigmas = 4.0;
 // How much the noise of lamps counts against the raw signal at the edge of a shadow of a directional light.
 static const float kLampNoise = 16.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
@@ -706,98 +691,4 @@ void dnGuideMain(uint3 id : SV_DispatchThreadID)
         gStorageTexturesUint[gTemporal.guideOut][id.xy] =
             uint4(gStorageTexturesUint[gTemporal.gbuffer.visibility][id.xy].x, 0, 0, 0);
     }
-}
-
-// dn_dynamic (§6.2): the ages of dynamic light (common/signals.slang), kDynamicFrames where a ray of this frame
-// met a moving instance or a changed emitter in the 3×3 neighborhood (GI rays find them sparsely, so one is
-// enough; shadow rays need kDirectMarks), otherwise
-// those of the reprojected pixel minus 1. A shadow ray and a GI ray mark their own light alone: beside
-// something that moves, still shadows keep their long history. Unblocked light from a moving emitter has ages
-// of its own (kSmoothFrames), under which it averages more frames.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void dnDynamicMain(uint3 id : SV_DispatchThreadID)
-{
-    FrameConstants* frame = gDynamic.frame;
-    if (any(id.xy >= frame.extent))
-    {
-        return;
-    }
-    DenoiseDynamicParams p = gDynamic;
-    int2 extent = int2(frame.extent);
-    bool indirect = false;
-    uint edges = 0;
-    uint smooth = 0;
-    uint uncovered = 0;
-    for (int dy = -1; dy <= 1; ++dy)
-    {
-        for (int dx = -1; dx <= 1; ++dx)
-        {
-            int2 q = int2(id.xy) + int2(dx, dy);
-            if (all(q >= 0) && all(q < extent))
-            {
-                uint marks = uint(gStorageTextures[p.emission][uint2(q)].a);
-                edges += (marks & kSignalDynamicDirect) != 0 ? 1 : 0;
-                smooth += (marks & kSignalMovingEmitter) != 0 ? 1 : 0;
-                uncovered += (marks & kSignalUncovered) != 0 ? 1 : 0;
-                indirect = indirect || (marks & kSignalDynamicIndirect) != 0;
-            }
-        }
-    }
-    int2 previous = int2(floor(previousUnjitteredPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy)));
-    bool seen = p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent));
-    // Few pixels draw an emitter that lights up while it is small, and those that do not would stay dark dots
-    // under their long histories: the marks of the brightened ones reach further.
-    // Where a large one goes on or off, the mean of their samples tells.
-    bool switched = seen && (frame.flags & kFrameLampsSwitched) != 0 && p.directHistory != kNoDirectHistory;
-    uint brightened = 0;
-    float2 light = float2(0.0);
-    float2 held = float2(0.0);
-    float3 squares = float3(0.0); // Of the differences between the two, and their count.
-    for (uint i = 0; i < kBrightenedTaps && (frame.flags & kFrameLampsChanged) != 0; ++i)
-    {
-        float angle = 2.39996323 * float(i);
-        int2 q = int2(id.xy) + int2(round(kBrightenedRadius * sqrt(float(i) / float(kBrightenedTaps)) * float2(cos(angle), sin(angle))));
-        brightened += all(q >= 0) && all(q < extent) && signalMarked(p.emission, uint2(q), kSignalBrightened) ? 1 : 0;
-        int2 there = previous + q - int2(id.xy);
-        if (switched && all(min(q, there) >= 0) && all(q < extent) &&
-            all(there < int2(frame.prevInternalExtent)))
-        {
-            float2 now = float2(luminance(gStorageTextures[p.direct][uint2(q)].rgb),
-                                luminance(gStorageTextures[p.diffuse][uint2(q)].rgb));
-            float2 before = frame.exposureRatio *
-                            float2(luminance(gStorageTextures[p.directHistory][uint2(there)].rgb),
-                                   luminance(gStorageTextures[p.diffuseHistory][uint2(there)].rgb));
-            light += now;
-            held += before;
-            squares += float3((now - before) * (now - before), 1.0);
-        }
-    }
-    uint2 ages = uint2(0);
-    if (seen)
-    {
-        ages = unpackAges(gStorageTextures[p.ageIn][uint2(previous)].x);
-        ages.x = ages.x == kUncoveredAge || ages.x == kUncoveredAge + 1 ? 0 : max(ages.x, 1) - 1;
-        ages.y = ages.y == kUncoveredAge ? 0 : max(ages.y, 1) - 1;
-    }
-    // What moves also shades the light of other, dimmer emitters: a few such rays do not make an edge.
-    bool2 marked = bool2(edges >= kDirectMarks && 3 * edges >= smooth, indirect);
-    // A restarted filter holds no light from before the motion.
-    ages = select(marked && p.reset == 0, uint2(kDynamicFrames), ages);
-    if ((smooth >= kDirectMarks || brightened >= kBrightenedMarks) && p.reset == 0 && !shadowsMove(ages.x))
-    {
-        ages.x = kSmoothFrames;
-    }
-    // The light is new here, and still from now on: its history starts over instead of growing out of the
-    // dark one, which took 100 frames. The light that it reflects follows over some frames.
-    if (uncovered >= kDirectMarks && p.reset == 0 && !shadowsMove(ages.x))
-    {
-        ages = uint2(kUncoveredAge, kDynamicFrames);
-    }
-    // Histories that are far off start over, too.
-    float2 difference = abs(held - light);
-    float2 noise = sqrt(max(squares.xy - difference * difference / max(squares.z, 1.0), 0.0));
-    bool2 clear = difference > kSwitchedSigmas * noise && difference > kSwitchedShare * held;
-    ages = select(clear || held > kDimmed * light || light > kLit * held, uint2(kUncoveredAge), ages);
-    gStorageTextures[p.ageOut][id.xy] = float4(packAges(ages), 0.0, 0.0, 0.0);
 }

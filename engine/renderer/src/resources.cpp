@@ -292,7 +292,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"toon", "toonVisibilityMain", &pipelines.toonVisibility},
         ComputeEntry{"toon", "toonTemporalMain", &pipelines.toonTemporal},
         ComputeEntry{"toon", "toonShadeMain", &pipelines.toonShade},
-        ComputeEntry{"denoise", "dnDynamicMain", &pipelines.dnDynamic},
+        ComputeEntry{"denoise_dynamic", "dnDynamicMain", &pipelines.dnDynamic},
         ComputeEntry{"denoise", "dnGuideMain", &pipelines.dnGuide},
         ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},

@@ -508,7 +508,7 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
                       (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
                       (dynamicLighting ? gpu::kFrameDynamicLighting : 0U) |
                       (emitterTable.powerChanged ? gpu::kFrameLampsChanged : 0U) |
-                      (emitterTable.powerSwitched ? gpu::kFrameLampsSwitched : 0U);
+                      (lampsSwitch ? gpu::kFrameLampsSwitched : 0U);
     return prepareFog(frame, constants);
 }
 
