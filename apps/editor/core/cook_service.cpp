@@ -99,6 +99,8 @@ void CookService::runLoop() {
 
         {
             const std::scoped_lock lock(mutex_);
+            // The pass before may be one that nobody has taken yet.
+            summary.manifestUpdated |= latest_ && latest_->manifestUpdated;
             latest_ = std::move(summary);
             if (stopping_ || !dirty_) {
                 running_ = false;

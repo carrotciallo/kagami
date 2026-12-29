@@ -365,6 +365,8 @@ TEST_CASE("AssetBrowser: import, meta editing, findUses, missing refs, replaceGu
     service.requestCook();
     service.requestCook(); // Coalesced while running or queued.
     service.waitIdle();
+    service.requestCook(); // Finds nothing new, and must not hide what the first pass made.
+    service.waitIdle();
     CHECK(service.busy()); // Until somebody has seen what failed.
 
     const auto summary = service.pollCompletion();
@@ -374,7 +376,7 @@ TEST_CASE("AssetBrowser: import, meta editing, findUses, missing refs, replaceGu
         return;
     }
     CHECK_FALSE(summary->fatalError.has_value());
-    CHECK(summary->stats.misses >= 3);
+    CHECK(summary->manifestUpdated);
     CHECK(summary->stats.failed == 1);
     REQUIRE(summary->stats.failures.size() == 1);
     CHECK(summary->stats.failures.front().meta == "broken.sound.json.meta.json");

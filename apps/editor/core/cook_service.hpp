@@ -26,7 +26,7 @@ struct CookSummary {
     /// All of the source root. One that failed to cook has the error.
     std::vector<SourceAsset> sources;
     std::optional<Error> fatalError;
-    bool manifestUpdated = false;
+    bool manifestUpdated = false; ///< Since the summary that was taken last.
 };
 
 class CookService {
