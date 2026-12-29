@@ -336,18 +336,23 @@ static_assert(offsetof(DiSurface, material) == 20);
 struct DiHistory {
     DiReservoir reservoir;
     DiSurface surface;
-    std::uint32_t shadowInstance; ///< Directional light (high 8 bits) and its previous opaque blocker (low 24), or kInvalidInstance.
-    std::uint32_t shadowPrimitive; ///< Blocker's BLAS LOD (high 2 bits) and its hit triangle (low 30 bits).
-    std::uint32_t shadowMesh; ///< Blocker's mesh record; checked before reading the stored BLAS triangle.
 };
 
 static_assert(kIsGpuPod<DiHistory>);
-static_assert(sizeof(DiHistory) == 76 && alignof(DiHistory) == 4);
+static_assert(sizeof(DiHistory) == 64 && alignof(DiHistory) == 4);
 static_assert(offsetof(DiHistory, reservoir) == 0);
 static_assert(offsetof(DiHistory, surface) == 40);
-static_assert(offsetof(DiHistory, shadowInstance) == 64);
-static_assert(offsetof(DiHistory, shadowPrimitive) == 68);
-static_assert(offsetof(DiHistory, shadowMesh) == 72);
+
+/// Triangle evidence in the DI history buffer tail, after the packed light and blocker array.
+struct DiShadowHit {
+    std::uint32_t primitive; ///< Blocker's BLAS LOD (high 2 bits) and hit triangle (low 30 bits).
+    std::uint32_t mesh; ///< Blocker's mesh record, checked before reading the stored triangle.
+};
+
+static_assert(kIsGpuPod<DiShadowHit>);
+static_assert(sizeof(DiShadowHit) == 8 && alignof(DiShadowHit) == 4);
+static_assert(offsetof(DiShadowHit, primitive) == 0);
+static_assert(offsetof(DiShadowHit, mesh) == 4);
 
 struct DiCandidatesParams {
     DeviceAddress frame; ///< FrameConstants
@@ -395,21 +400,27 @@ struct DiReuseParams {
     SignalSlots signals;
     std::uint32_t spatial; ///< 1: resample neighbors; 0: shade each pixel's own reservoir.
     std::uint32_t motion; ///< Rg32Float, pixels.
-    DeviceAddress previous; ///< Reprojected directional shadow evidence, null when invalid.
+    DeviceAddress previousBlockers; ///< Previous directional blockers, null when invalid.
+    DeviceAddress previousHits; ///< Triangle evidence for previousBlockers.
+    DeviceAddress blockers; ///< Directional light (high 8 bits) and its opaque blocker (low 24), or kInvalidInstance.
+    DeviceAddress hits; ///< Triangle evidence for blockers.
     DeviceAddress reservoirs; ///< DiCandidatesParams::reservoirs (read).
     DeviceAddress history; ///< DiHistory[extent.x * extent.y] for the next frame (written).
 };
 
 static_assert(kIsGpuPod<DiReuseParams>);
-static_assert(sizeof(DiReuseParams) == 88 && alignof(DiReuseParams) == 8);
+static_assert(sizeof(DiReuseParams) == 112 && alignof(DiReuseParams) == 8);
 static_assert(offsetof(DiReuseParams, frame) == 0);
 static_assert(offsetof(DiReuseParams, gbuffer) == 8);
 static_assert(offsetof(DiReuseParams, signals) == 32);
 static_assert(offsetof(DiReuseParams, spatial) == 56);
 static_assert(offsetof(DiReuseParams, motion) == 60);
-static_assert(offsetof(DiReuseParams, previous) == 64);
-static_assert(offsetof(DiReuseParams, reservoirs) == 72);
-static_assert(offsetof(DiReuseParams, history) == 80);
+static_assert(offsetof(DiReuseParams, previousBlockers) == 64);
+static_assert(offsetof(DiReuseParams, previousHits) == 72);
+static_assert(offsetof(DiReuseParams, blockers) == 80);
+static_assert(offsetof(DiReuseParams, hits) == 88);
+static_assert(offsetof(DiReuseParams, reservoirs) == 96);
+static_assert(offsetof(DiReuseParams, history) == 104);
 static_assert(sizeof(DiReuseParams) <= kPushConstantSize);
 
 /// Radiance cache training sums of one slot for this frame (docs/rendering.md §5.1): exposed radiance in 19.13 fixed point.
@@ -1512,14 +1523,17 @@ inline constexpr std::array<reflect::FieldInfo, 4> kDiSurfaceFields{{
 }};
 inline constexpr reflect::TypeInfo kDiSurfaceInfo{.name = "DiSurface", .size = 24, .alignment = 4, .fields = kDiSurfaceFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kDiHistoryFields{{
+inline constexpr std::array<reflect::FieldInfo, 2> kDiHistoryFields{{
     {.name = "reservoir", .kind = reflect::FieldKind::Struct, .offset = 0, .size = 40, .count = 0, .type = &kDiReservoirInfo},
     {.name = "surface", .kind = reflect::FieldKind::Struct, .offset = 40, .size = 24, .count = 0, .type = &kDiSurfaceInfo},
-    {.name = "shadowInstance", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
-    {.name = "shadowPrimitive", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
-    {.name = "shadowMesh", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDiHistoryInfo{.name = "DiHistory", .size = 76, .alignment = 4, .fields = kDiHistoryFields};
+inline constexpr reflect::TypeInfo kDiHistoryInfo{.name = "DiHistory", .size = 64, .alignment = 4, .fields = kDiHistoryFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kDiShadowHitFields{{
+    {.name = "primitive", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "mesh", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiShadowHitInfo{.name = "DiShadowHit", .size = 8, .alignment = 4, .fields = kDiShadowHitFields};
 
 inline constexpr std::array<reflect::FieldInfo, 11> kDiCandidatesParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1542,17 +1556,20 @@ inline constexpr std::array<reflect::FieldInfo, 2> kDiPresampleParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDiPresampleParamsInfo{.name = "DiPresampleParams", .size = 16, .alignment = 8, .fields = kDiPresampleParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 8> kDiReuseParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kDiReuseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
-    {.name = "previous", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
-    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
-    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
+    {.name = "previousBlockers", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "previousHits", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
+    {.name = "blockers", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
+    {.name = "hits", .kind = reflect::FieldKind::Address, .offset = 88, .size = 8, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 96, .size = 8, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 104, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 88, .alignment = 8, .fields = kDiReuseParamsFields};
+inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 112, .alignment = 8, .fields = kDiReuseParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kCacheStagingFields{{
     {.name = "red", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -2044,7 +2061,7 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
 inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 57> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 58> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kSkinParamsInfo,
@@ -2059,6 +2076,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 57> kPassesTypes{{
     &kDiReservoirInfo,
     &kDiSurfaceInfo,
     &kDiHistoryInfo,
+    &kDiShadowHitInfo,
     &kDiCandidatesParamsInfo,
     &kDiPresampleParamsInfo,
     &kDiReuseParamsInfo,

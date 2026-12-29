@@ -616,10 +616,16 @@
         {
           "name": "surface",
           "type": "DiSurface"
-        },
-        {"name": "shadowInstance", "type": "uint32", "doc": "Directional light (high 8 bits) and its previous opaque blocker (low 24), or kInvalidInstance."},
-        {"name": "shadowPrimitive", "type": "uint32", "doc": "Blocker's BLAS LOD (high 2 bits) and its hit triangle (low 30 bits)."},
-        {"name": "shadowMesh", "type": "uint32", "doc": "Blocker's mesh record; checked before reading the stored BLAS triangle."}
+        }
+      ]
+    },
+    {
+      "name": "DiShadowHit",
+      "gpu": true,
+      "doc": "Triangle evidence in the DI history buffer tail, after the packed light and blocker array.",
+      "fields": [
+        {"name": "primitive", "type": "uint32", "doc": "Blocker's BLAS LOD (high 2 bits) and hit triangle (low 30 bits)."},
+        {"name": "mesh", "type": "uint32", "doc": "Blocker's mesh record, checked before reading the stored triangle."}
       ]
     },
     {
@@ -726,7 +732,10 @@
           "doc": "1: resample neighbors; 0: shade each pixel's own reservoir."
         },
         {"name": "motion", "type": "uint32", "doc": "Rg32Float, pixels."},
-        {"name": "previous", "type": "address", "pointee": "DiHistory", "doc": "Reprojected directional shadow evidence, null when invalid."},
+        {"name": "previousBlockers", "type": "address", "pointee": "uint", "doc": "Previous directional blockers, null when invalid."},
+        {"name": "previousHits", "type": "address", "pointee": "DiShadowHit", "doc": "Triangle evidence for previousBlockers."},
+        {"name": "blockers", "type": "address", "pointee": "uint", "doc": "Directional light (high 8 bits) and its opaque blocker (low 24), or kInvalidInstance."},
+        {"name": "hits", "type": "address", "pointee": "DiShadowHit", "doc": "Triangle evidence for blockers."},
         {
           "name": "reservoirs",
           "type": "address",

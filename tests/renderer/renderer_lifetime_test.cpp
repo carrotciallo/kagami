@@ -148,9 +148,11 @@ TEST_CASE("A13: accumulation retries after the second history texture fails" *
         for (std::uint32_t i = 0; i < 2; ++i) {
             if (reservoirs) {
                 buffers.push_back(
-                    value(f.device->createBuffer({.size = pixels * sizeof(gpu::DiHistory),
-                                                  .usage = rhi::BufferUsage::Storage,
-                                                  .category = kCategory}),
+                    value(f.device->createBuffer(
+                              {.size = pixels * (sizeof(gpu::DiHistory) + sizeof(std::uint32_t) +
+                                                 sizeof(gpu::DiShadowHit)),
+                               .usage = rhi::BufferUsage::Storage,
+                               .category = kCategory}),
                           "probe a reservoir buffer"));
             } else {
                 textures.push_back(
@@ -260,10 +262,11 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     std::uint64_t firstBytes = 0;
     if (group == Group::Reservoirs) {
         const auto probe =
-            value(f.device->createBuffer(
-                      {.size = std::uint64_t{kLarge.width} * kLarge.height * sizeof(gpu::DiHistory),
-                       .usage = rhi::BufferUsage::Storage,
-                       .category = category}),
+            value(f.device->createBuffer({.size = std::uint64_t{kLarge.width} * kLarge.height *
+                                                  (sizeof(gpu::DiHistory) + sizeof(std::uint32_t) +
+                                                   sizeof(gpu::DiShadowHit)),
+                                          .usage = rhi::BufferUsage::Storage,
+                                          .category = category}),
                   "measure a DI replacement");
         firstBytes = used(*f.device, category) - baseline;
         f.device->destroyBuffer(probe);

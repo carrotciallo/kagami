@@ -572,7 +572,8 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     decltype(diHistory) next{};
     for (HistoryBuffer& entry : next) {
         auto buffer = device->createBuffer(rhi::BufferDesc{
-            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::DiHistory),
+            .size = std::uint64_t{extent.width} * extent.height *
+                    (sizeof(gpu::DiHistory) + sizeof(std::uint32_t) + sizeof(gpu::DiShadowHit)),
             .usage = rhi::BufferUsage::Storage,
             .category = rhi::MemoryCategory::TransientTargets,
             .debugName = "di_history"});

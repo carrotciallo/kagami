@@ -93,18 +93,28 @@ void Renderer::Impl::declareDirectLighting() {
     {
         const bool checkUncovered = blockersKnown && dynamicLighting;
         auto pass = graph.addPass(
-            "di_reuse", rhi::QueueType::Graphics, [this, checkUncovered](rg::PassContext& c) {
+            "di_reuse", rhi::QueueType::Graphics,
+            [this, checkUncovered, pixels](rg::PassContext& c) {
+                const auto historyOut = device->bufferAddress(c.buffer(ids.diHistoryOut));
+                const auto blockerOffset = pixels * sizeof(gpu::DiHistory);
+                const auto hitOffset = blockerOffset + (pixels * sizeof(std::uint32_t));
+                gpu::DiReuseParams params{.frame = frameAddress,
+                                          .gbuffer = gbufferSlots(c),
+                                          .signals = signalSlots(c),
+                                          .spatial = diSpatial,
+                                          .blockers = historyOut + blockerOffset,
+                                          .hits = historyOut + hitOffset,
+                                          .reservoirs =
+                                              device->bufferAddress(c.buffer(ids.diReservoirs)),
+                                          .history = historyOut};
+                if (checkUncovered) {
+                    const auto previous = device->bufferAddress(c.buffer(ids.diHistoryIn));
+                    params.motion = storageSlot(c, ids.motion);
+                    params.previousBlockers = previous + blockerOffset;
+                    params.previousHits = previous + hitOffset;
+                }
                 c.commands().bindPipeline(lighting.diReuse);
-                c.commands().pushConstants(gpu::DiReuseParams{
-                    .frame = frameAddress,
-                    .gbuffer = gbufferSlots(c),
-                    .signals = signalSlots(c),
-                    .spatial = diSpatial,
-                    .motion = checkUncovered ? storageSlot(c, ids.motion) : 0,
-                    .previous = checkUncovered ? device->bufferAddress(c.buffer(ids.diHistoryIn))
-                                               : gpu::DeviceAddress{},
-                    .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
-                    .history = device->bufferAddress(c.buffer(ids.diHistoryOut))});
+                c.commands().pushConstants(params);
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
