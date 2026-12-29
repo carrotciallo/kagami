@@ -220,15 +220,17 @@ void Shell::showPicked(runtime::Entity entity, bool extend) {
     if (scene_->alive(entity)) {
         hit.push_back(entity);
         // The whole instance at first; within it, a second click takes the part.
-        const auto member = document_ != nullptr ? document_->memberOf(entity) : std::nullopt;
+        const auto instanceOf = [&](runtime::Entity of) { // 0 for one of the scene itself
+            return document_ == nullptr
+                       ? 0
+                       : document_->memberOf(of).value_or(SceneDocument::Member{}).instance;
+        };
+        const std::uint64_t instance = instanceOf(entity);
         const auto* chosen = selectedInstance();
-        const bool within = chosen != nullptr && member && chosen->id == member->instance;
-        const bool part =
-            selection_.size() == 1 && member &&
-            document_->memberOf(selection_.front()).value_or(SceneDocument::Member{}).instance ==
-                member->instance;
-        if (member && !within && !part) {
-            const auto whole = document_->entitiesOf(member->instance);
+        const bool within = chosen != nullptr && chosen->id == instance;
+        const bool part = selection_.size() == 1 && instanceOf(selection_.front()) == instance;
+        if (instance != 0 && !within && !part) {
+            const auto whole = document_->entitiesOf(instance);
             hit.assign(whole.begin(), whole.end());
         }
     }

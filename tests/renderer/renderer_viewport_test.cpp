@@ -127,12 +127,12 @@ TEST_CASE("Viewport: a second batcher draws over the first, which is placed and 
     to.overlay = renderer::OverlayRecorder{
         .record = [](void* context, rg::RenderGraph& graph, rg::TextureId texture,
                      platform::Extent extent) -> Result<rg::TextureId> {
-            const Both& to = *static_cast<Both*>(context);
-            return to.below
+            const Both& batchers = *static_cast<Both*>(context);
+            return batchers.below
                 ->record(graph, texture, extent,
                          {.x = 10, .y = 8, .clip = platform::Extent{.width = 6, .height = 5}})
                 .and_then([&](rg::TextureId drawn) {
-                    return to.above->record(graph, drawn, extent, {.over = true});
+                    return batchers.above->record(graph, drawn, extent, {.over = true});
                 });
         },
         .context = &both};

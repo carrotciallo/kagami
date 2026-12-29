@@ -169,7 +169,7 @@ void DocumentPanel::showTabs() {
         tabs_.reset();
     }
     if (!items.empty()) {
-        tabs_.emplace(*tree_, "document-tab-list", items);
+        tabs_ = std::make_unique<widgets::Menu>(*tree_, "document-tab-list", items);
     }
 }
 

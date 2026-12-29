@@ -118,7 +118,7 @@ private:
     std::unique_ptr<widgets::PropertyGrid> grid_;
     std::unique_ptr<SequenceView> sequence_;
     std::unique_ptr<GraphView> graph_;
-    std::optional<widgets::Menu> tabs_; ///< Of the open documents.
+    std::unique_ptr<widgets::Menu> tabs_; ///< Of the open documents.
     std::vector<DocumentRow> rows_;
     std::string place_; ///< Of the selected part.
     std::string locale_;
