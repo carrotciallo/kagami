@@ -34,6 +34,11 @@ namespace kagami::renderer {
     return camera.orthographicHeight > 0.0F ? 1.0F : camera.verticalFov;
 }
 
+/// Whether `view` uses the ray-free editor solid shading path (RFC 0006 §3.8).
+[[nodiscard]] constexpr bool isSolidView(DebugView view) noexcept {
+    return view == DebugView::Solid || view == DebugView::SolidEntity;
+}
+
 /// Where the scene goes in the target.
 [[nodiscard]] inline TargetRect sceneRect(const FrameTarget& target) {
     return target.viewport.value_or(TargetRect{.extent = target.extent});
@@ -355,8 +360,17 @@ struct Renderer::Impl {
         bool written = false;
     };
     HeldScene held;
+    HeldScene heldRadiance;  ///< Linear Rec.2020 nits of the last RenderAndHold frame.
+    HeldScene heldReference; ///< Linear Rec.2020 nits of the last Converge frame (ED5 split).
     rhi::BufferHandle denoiserReadback; ///< Shared by the frame slots (Readback::Denoiser).
     std::uint64_t denoiserReadbackCapacity = 0;
+    bool wasSolid = false; ///< Last submitted 3D frame used the editor solid view.
+    DebugView lastView = DebugView::Lit;
+    bool lastUsedSolidView = false;
+    bool lastBuiltAccelerationStructures = false;
+    bool lastTracedRays = false;
+    bool frameBuiltAccelerationStructures = false;
+    bool frameTracedRays = false;
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
@@ -373,6 +387,7 @@ struct Renderer::Impl {
     gpu::DofParams dof{};               ///< Slots filled per pass.
     gpu::MotionBlurParams motionBlur{}; ///< Slots filled per pass.
     std::array<std::uint32_t, 2> pickPixel{};
+    std::array<std::uint32_t, 2> probePixel{};
 
     ~Impl();
     Impl(const Impl&) = delete;
@@ -427,13 +442,14 @@ struct Renderer::Impl {
     /// Adds an instance of a skinned mesh to posing.instances, with its MeshRecord and its BLAS.
     [[nodiscard]] Result<InstanceGeometry> poseInstance(const FrameDesc& frame,
                                                         const InstanceDesc& desc,
-                                                        MeshResource& mesh,
-                                                        std::uint32_t slotIndex);
+                                                        MeshResource& mesh, std::uint32_t slotIndex,
+                                                        bool solid = false);
     /// After gatherInstances: sizes the slot's PosedVertices, points the records at them, writes
     /// the palettes and drops the BLAS that no instance uses any more.
     [[nodiscard]] Result<void> preparePoses(const FrameDesc& frame, std::uint32_t slotIndex);
-    /// Declares skin and refit_blas and appends the posed BLAS to scratchBlas.
-    [[nodiscard]] Result<void> declareSkinning(const FrameSlot& slot, std::uint32_t slotIndex);
+    /// Declares skin and (when `refitBlas`) refit_blas and appends the posed BLAS to scratchBlas.
+    [[nodiscard]] Result<void> declareSkinning(const FrameSlot& slot, std::uint32_t slotIndex,
+                                               bool refitBlas = true);
     void recordSkin(rg::PassContext& c);
     [[nodiscard]] Result<void> declareRefits(std::uint32_t slotIndex);
     /// Builds or refits the BLAS of posing.instances [begin, end).
@@ -580,9 +596,9 @@ struct Renderer::Impl {
     [[nodiscard]] bool provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt);
     /// Creates BLAS LOD `lod` of `mesh` (BlasState::Pending); the caller queues it.
     [[nodiscard]] Result<void> createBlas(MeshResource& mesh, std::uint32_t lod) const;
-    /// Declares the upload and BLAS passes for pending resources and imports every BLAS of a mesh
-    /// into scratchBlas, which the TLAS build reads.
-    [[nodiscard]] Result<void> declareUploads();
+    /// Declares the upload and (when `buildBlas`) BLAS passes for pending resources and imports
+    /// every BLAS of a mesh into scratchBlas, which the TLAS build reads.
+    [[nodiscard]] Result<void> declareUploads(bool buildBlas = true);
     /// Retires the graph's transients and every history of targetExtents, and drains them, before
     /// anything is allocated for the new extents: a resize then needs one extent's targets (#278).
     [[nodiscard]] Result<void> releaseExtentTargets();
@@ -634,6 +650,14 @@ private:
     /// Copies the drawn-meshlet counter into the slot's host-visible buffer.
     void declareCullStats(FrameSlot& slot);
     void declareGeometry(bool readbackDepth);
+    /// Generates the BSDF compensation LUTs on the first frame.
+    void declareBsdfLuts();
+    /// Compute material resolve over the Visibility Buffer.
+    void declareResolve();
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+    /// Ray-free headlight shading of the resolved G-buffer (RFC 0006 §3.8).
+    void declareSolid(bool entityColor);
+#endif
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
     void declareLighting(bool reference);
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
@@ -696,8 +720,8 @@ private:
     /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its native upscale.
-    void declareUpscaler(const CameraDesc& camera, bool reset);
-    void declareTaau(bool valid);
+    void declareUpscaler(const CameraDesc& camera, bool reset, bool solid = false);
+    void declareTaau(bool valid, bool solid);
     /// FSR 3.1 (fsr3.cpp): `ids.radiance` to `ids.output`, with TAAU's colour histories.
     void declareFsr3(bool valid);
     /// An upscaler of rhi::CommandList (vendor_upscale.cpp): `ids.radiance` to `ids.output`.
@@ -740,6 +764,22 @@ private:
         DisplayTransform transform;
         std::uint64_t acesAddress = 0;
     };
+    [[nodiscard]] Result<void> prepareLitFrame(const FrameDesc& frame, std::uint32_t slotIndex);
+    void finishRenderedFrame(const FrameDesc& frame, const FrameTarget& target,
+                             std::uint32_t slotIndex, bool solid);
+#if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
+    [[nodiscard]] Result<void> drawSolidGraph(const FrameDesc& frame, const FrameTarget& target,
+                                              const OutputSetup& output, FrameSlot& slot,
+                                              std::uint32_t slotIndex);
+#endif
+    void resetSolidLightingState() noexcept;
+    [[nodiscard]] Result<void> gatherLitSceneData(const FrameDesc& frame, const Vec3d& origin,
+                                                  gpu::FrameConstants& constants,
+                                                  gpu::SkyRecord& skyRecord, std::uint32_t& toonKey,
+                                                  bool& atmosphereMode);
+    [[nodiscard]] Result<void> finalizeLitConstants(const FrameDesc& frame, FrameSlot& slot,
+                                                    bool atmosphereMode,
+                                                    gpu::FrameConstants& constants);
     /// Allocates, declares and submits the frame at the extents beginUpscaling() picked. A failure
     /// before the submission leaves nothing that a second call in the same device frame repeats.
     [[nodiscard]] Result<void> drawFrame(const FrameDesc& frame, const FrameTarget& target,
@@ -753,6 +793,12 @@ private:
                                              const OutputSetup& output);
     /// `held`, made anew when it has another extent than the scene.
     [[nodiscard]] Result<rg::TextureId> importHeld();
+    /// An Rgba32Float native radiance copy (`heldRadiance` or `heldReference`), resized on demand.
+    [[nodiscard]] Result<rg::TextureId> importHeldRadiance(HeldScene& slot, std::string_view name);
+    /// Copies `ids.output` into `slot` and exports it in Compute StorageRead state.
+    [[nodiscard]] Result<void> declareHoldRadiance(HeldScene& slot, std::string_view passName,
+                                                   std::string_view texName,
+                                                   rg::TextureId existing);
     [[nodiscard]] Result<void> declareDrt(const FrameDesc& frame, const FrameTarget& target,
                                           const OutputSetup& output);
     /// Stages 7 and 8: the overlay, then the output encoding of `ids.hudless`, or of black when

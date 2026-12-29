@@ -282,6 +282,11 @@ public:
         for (const UiPlot& plot : node.desc.plots) {
             this->plot(rect, plot);
         }
+        for (const UiLine& line : node.desc.lines) {
+            batcher_->line(rect.x + (line.fromX * scale_), rect.y + (line.fromY * scale_),
+                           rect.x + (line.toX * scale_), rect.y + (line.toY * scale_),
+                           line.width * scale_, line.color);
+        }
     }
     /// What the kind of a node looks like.
     void kind(const UiRect& rect, const UiNodeRecord& node, const Look& look, std::uint32_t fill) {

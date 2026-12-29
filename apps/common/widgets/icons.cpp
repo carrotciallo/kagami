@@ -15,6 +15,10 @@ constexpr UiIconPart frame(float x, float y, float width, float height, float ra
     return {.shape = UiIconPart::Shape::Frame, .rect = {x, y, width, height}, .radius = radius};
 }
 
+constexpr UiIconPart fill(float x, float y, float width, float height, float radius) {
+    return {.shape = UiIconPart::Shape::Fill, .rect = {x, y, width, height}, .radius = radius};
+}
+
 constexpr std::array kSearchParts{frame(2, 2, 9.5F, 9.5F, 4.75F), line(10.3F, 10.3F, 13.5F, 13.5F)};
 constexpr std::array kOpenParts{line(4.5F, 6.5F, 8, 10), line(8, 10, 11.5F, 6.5F)};
 constexpr std::array kUpParts{line(4.5F, 9.5F, 8, 6), line(8, 6, 11.5F, 9.5F)};
@@ -68,6 +72,50 @@ constexpr std::array kCameraParts{frame(1.5F, 4.5F, 9, 7, 1.5F), line(10.5F, 7, 
                                   line(14, 5, 14, 11), line(14, 11, 10.5F, 9)};
 constexpr std::array kPanelLeftParts{frame(2, 3, 12, 10, 1.5F), line(6, 3.5F, 6, 12.5F)};
 constexpr std::array kPanelRightParts{frame(2, 3, 12, 10, 1.5F), line(10, 3.5F, 10, 12.5F)};
+constexpr std::array kMoveParts{line(8, 1.5F, 8, 14.5F),     line(1.5F, 8, 14.5F, 8),
+                                line(8, 1.5F, 6.2F, 3.3F),   line(8, 1.5F, 9.8F, 3.3F),
+                                line(8, 14.5F, 6.2F, 12.7F), line(8, 14.5F, 9.8F, 12.7F),
+                                line(1.5F, 8, 3.3F, 6.2F),   line(1.5F, 8, 3.3F, 9.8F),
+                                line(14.5F, 8, 12.7F, 6.2F), line(14.5F, 8, 12.7F, 9.8F)};
+constexpr std::array kRotateParts{
+    line(13, 8, 11.8F, 11.4F), line(11.8F, 11.4F, 8, 13),      line(8, 13, 4.4F, 11.5F),
+    line(4.4F, 11.5F, 3, 8),   line(3, 8, 4.4F, 4.5F),         line(4.4F, 4.5F, 8, 3),
+    line(8, 3, 11.4F, 4.6F),   line(11.4F, 4.6F, 11.6F, 1.8F), line(11.4F, 4.6F, 8.6F, 5.2F)};
+constexpr std::array kScaleParts{frame(2, 8, 6, 6, 1), line(8.5F, 7.5F, 13.5F, 2.5F),
+                                 line(13.5F, 2.5F, 10, 2.5F), line(13.5F, 2.5F, 13.5F, 6)};
+constexpr std::array kAxesParts{line(5, 11, 5, 2.5F),      line(5, 11, 13.5F, 11),
+                                line(5, 11, 2, 14),        line(5, 2.5F, 3.6F, 4),
+                                line(5, 2.5F, 6.4F, 4),    line(13.5F, 11, 12, 9.6F),
+                                line(13.5F, 11, 12, 12.4F)};
+constexpr std::array kMagnetParts{line(3.5F, 2.5F, 3.5F, 8.5F), line(3.5F, 8.5F, 5, 12),
+                                  line(5, 12, 8, 13.3F),        line(8, 13.3F, 11, 12),
+                                  line(11, 12, 12.5F, 8.5F),    line(12.5F, 8.5F, 12.5F, 2.5F),
+                                  line(1.8F, 5, 5.2F, 5),       line(10.8F, 5, 14.2F, 5)};
+constexpr std::array kPlayParts{line(5, 3, 13, 8), line(13, 8, 5, 13), line(5, 13, 5, 3)};
+constexpr std::array kPauseParts{fill(4, 3, 3, 10, 1), fill(9, 3, 3, 10, 1)};
+constexpr std::array kStopParts{fill(4, 4, 8, 8, 1)};
+constexpr std::array kStepParts{line(4, 3.5F, 10, 8), line(10, 8, 4, 12.5F),
+                                line(4, 12.5F, 4, 3.5F), line(12, 3.5F, 12, 12.5F)};
+constexpr std::array kFolderParts{line(2, 4, 6, 4),           line(6, 4, 7.5F, 5.5F),
+                                  line(7.5F, 5.5F, 14, 5.5F), line(14, 5.5F, 14, 12.5F),
+                                  line(14, 12.5F, 2, 12.5F),  line(2, 12.5F, 2, 4)};
+constexpr std::array kPrefabParts{frame(2, 2, 12, 12, 2), frame(5, 5, 6, 6, 1)};
+constexpr std::array kMaterialParts{frame(2, 2, 12, 12, 6), line(5, 6.5F, 6.5F, 5)};
+constexpr std::array kImageParts{frame(2, 3, 12, 10, 1),    line(3, 12, 6.5F, 8),
+                                 line(6.5F, 8, 9, 10.5F),   line(9, 10.5F, 10.5F, 9),
+                                 line(10.5F, 9, 13, 11.5F), fill(10, 5, 2, 2, 1)};
+constexpr std::array kSoundParts{line(2.5F, 6, 5, 6),     line(5, 6, 8.5F, 3),
+                                 line(8.5F, 3, 8.5F, 13), line(8.5F, 13, 5, 10),
+                                 line(5, 10, 2.5F, 10),   line(2.5F, 10, 2.5F, 6),
+                                 line(11, 6, 11, 10),     line(13.5F, 4.5F, 13.5F, 11.5F)};
+constexpr std::array kDocumentParts{frame(3, 2, 10, 12, 1), line(5.5F, 5.5F, 10.5F, 5.5F),
+                                    line(5.5F, 8, 10.5F, 8), line(5.5F, 10.5F, 8.5F, 10.5F)};
+constexpr std::array kConsoleParts{frame(2, 3, 12, 10, 1.5F), line(4.5F, 6, 6.5F, 8),
+                                   line(6.5F, 8, 4.5F, 10), line(8, 10, 11.5F, 10)};
+constexpr std::array kChartParts{line(2.5F, 13, 13.5F, 13), line(4.5F, 13, 4.5F, 9),
+                                 line(8, 13, 8, 4), line(11.5F, 13, 11.5F, 7)};
+constexpr std::array kAgentParts{frame(3, 5, 10, 8, 2), line(8, 5, 8, 2.5F),
+                                 fill(5.3F, 8, 1.6F, 1.6F, 0.8F), fill(9.1F, 8, 1.6F, 1.6F, 0.8F)};
 } // namespace
 
 const UiIcon kSearch = kSearchParts;
@@ -91,5 +139,23 @@ const UiIcon kEntity = kEntityParts;
 const UiIcon kCamera = kCameraParts;
 const UiIcon kPanelLeft = kPanelLeftParts;
 const UiIcon kPanelRight = kPanelRightParts;
+const UiIcon kMove = kMoveParts;
+const UiIcon kRotate = kRotateParts;
+const UiIcon kScale = kScaleParts;
+const UiIcon kAxes = kAxesParts;
+const UiIcon kMagnet = kMagnetParts;
+const UiIcon kPlay = kPlayParts;
+const UiIcon kPause = kPauseParts;
+const UiIcon kStop = kStopParts;
+const UiIcon kStep = kStepParts;
+const UiIcon kFolder = kFolderParts;
+const UiIcon kPrefab = kPrefabParts;
+const UiIcon kMaterial = kMaterialParts;
+const UiIcon kImage = kImageParts;
+const UiIcon kSound = kSoundParts;
+const UiIcon kDocument = kDocumentParts;
+const UiIcon kConsole = kConsoleParts;
+const UiIcon kChart = kChartParts;
+const UiIcon kAgent = kAgentParts;
 
 } // namespace kagami::widgets::icons

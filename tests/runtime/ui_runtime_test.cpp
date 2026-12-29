@@ -166,6 +166,9 @@ TEST_CASE("UI model refresh and locale changes only affect display") {
     CHECK(get("missing")->text == "not.translated");
     ui->setLocale("unavailable");
     CHECK(get("go")->text == "Play");
+    ui->setLocale("zh-CN");
+    CHECK(get("go")->text == "Start in Chinese");
+    ui->setLocale("en");
     REQUIRE(world.writeUiValue(UiBindingSource::Ecs, "menu", "Spin.radiansPerSecond", 0.75F)
                 .has_value());
     REQUIRE(ui->syncBindings(world).has_value());

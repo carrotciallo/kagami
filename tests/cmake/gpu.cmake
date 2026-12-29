@@ -361,8 +361,9 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         KAGAMI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/goldens")
     if(KAGAMI_DEBUG_OVERLAY)
         target_sources(kagami_agent_mcp_gpu_tests PRIVATE apps/debug_panel_gpu_test.cpp
-            ../apps/mirror0/debug_panel.cpp)
-        target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
+            ../apps/mirror0/debug_panel.cpp ../apps/common/frame_statistics.cpp)
+        target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE
+            "${PROJECT_SOURCE_DIR}/apps/common" "${PROJECT_SOURCE_DIR}/apps/mirror0")
     endif()
     kagami_configure_target(kagami_agent_mcp_gpu_tests)
     target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE

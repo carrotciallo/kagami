@@ -211,7 +211,8 @@ runtime::EditScene duplicateEntities(const Registry& scene, std::span<const Enti
     return insert(scene, scene, entities);
 }
 
-std::string copyEntities(const Registry& scene, std::span<const Entity> entities) {
+std::string copyEntities(const Registry& scene, std::span<const Entity> entities,
+                         const Vec3d& origin) {
     Registry copy;
     std::map<Entity, Entity, ByIndex> copies;
     for (const Entity entity : entities) {
@@ -220,6 +221,11 @@ std::string copyEntities(const Registry& scene, std::span<const Entity> entities
     for (const runtime::ComponentEdit& component : copyComponents(scene, copies, Outside::Clear)) {
         std::memcpy(copy.add(component.entity, component.component), component.value.data(),
                     component.value.size());
+    }
+    for (const Entity entity : copy.entities()) {
+        if (auto* transform = copy.get<runtime::Transform>(entity)) {
+            transform->position = transform->position - origin;
+        }
     }
     return runtime::writeSceneJson(copy);
 }

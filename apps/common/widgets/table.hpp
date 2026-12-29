@@ -66,6 +66,8 @@ public:
     void select(Key key);
     /// Selects these rows, where they are; the last one is the current one. Others may be gone.
     void mark(std::span<const Key> keys);
+    /// Scrolls to a row at the next update().
+    void reveal(Key key) { reveal_ = key; }
     [[nodiscard]] bool has(Key key) const;
     [[nodiscard]] const std::unordered_set<Key>& selection() const { return selection_; }
     /// The row that was selected last and that the keys start from.

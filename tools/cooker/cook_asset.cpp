@@ -6,6 +6,7 @@
 #include "cook_environment.hpp"
 #include "cook_font_set.hpp"
 #include "cook_ies.hpp"
+#include "cook_material.hpp"
 #include "cook_model.hpp"
 #include "cook_motion_graph.hpp"
 #include "cook_scene.hpp"
@@ -59,7 +60,8 @@ enum class SourceKind : std::uint8_t {
     Music,
     Font,
     FontSet,
-    UiDocument
+    UiDocument,
+    Material
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -111,6 +113,9 @@ enum class SourceKind : std::uint8_t {
     }
     if (name.ends_with(".ui.json")) {
         return SourceKind::UiDocument;
+    }
+    if (name.ends_with(".material.json")) {
+        return SourceKind::Material;
     }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
@@ -169,8 +174,43 @@ resolve(const CookOptions& options, const std::filesystem::path& metaDir, std::s
         });
 }
 
-[[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
-    auto registry = runtime::parseSceneJson(asText(source.bytes));
+/// Collects all prefab GUIDs transitively referenced by `sceneJson` (cycle-safe, depth-bounded).
+[[nodiscard]] std::vector<Guid> collectReferencedPrefabs(std::string_view sceneJson,
+                                                         const runtime::PrefabResolver& resolver) {
+    std::vector<Guid> out;
+    std::set<Guid> seen;
+    struct Frame {
+        std::string text;
+        std::size_t depth = 0;
+    };
+    std::vector<Frame> queue;
+    queue.push_back({.text = std::string(sceneJson), .depth = 0});
+    while (!queue.empty()) {
+        const Frame current = std::move(queue.back());
+        queue.pop_back();
+        const auto metadata = runtime::parseSceneMetadata(current.text);
+        if (!metadata) {
+            continue;
+        }
+        for (const runtime::PrefabInstance& inst : metadata->prefabs) {
+            if (!seen.insert(inst.prefab).second) {
+                continue;
+            }
+            out.push_back(inst.prefab);
+            if (resolver && current.depth + 1 < 8) {
+                if (auto text = resolver(inst.prefab); text) {
+                    queue.push_back({.text = std::move(*text), .depth = current.depth + 1});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] Result<void> cookScene(Output& out, const Source& source,
+                                     const runtime::PrefabResolver& prefabs) {
+    const std::string_view text = asText(source.bytes);
+    auto registry = runtime::parseSceneJson(text, prefabs);
     if (!registry) {
         return std::unexpected(registry.error());
     }
@@ -179,8 +219,9 @@ resolve(const CookOptions& options, const std::filesystem::path& metaDir, std::s
     if (!meta) {
         return std::unexpected(meta.error());
     }
-    auto dependencies =
-        sceneDependencies(*registry, yyjson_doc_get_root(meta->get()), source.path.string());
+    const std::vector<Guid> referencedPrefabs = collectReferencedPrefabs(text, prefabs);
+    auto dependencies = sceneDependencies(*registry, yyjson_doc_get_root(meta->get()),
+                                          source.path.string(), referencedPrefabs);
     if (!dependencies) {
         return std::unexpected(dependencies.error());
     }
@@ -347,7 +388,8 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
                   .key = key};
 }
 
-Result<CookRecord> cookSource(const CookOptions& options, const Source& source, CookStats& stats) {
+Result<CookRecord> cookSource(const CookOptions& options, const Source& source, CookStats& stats,
+                              const runtime::PrefabResolver& prefabs) {
     auto kind = kindOf(source.path);
     if (!kind) {
         return std::unexpected(kind.error());
@@ -363,7 +405,7 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
         cooked = cookProcMesh(out, source);
         break;
     case SourceKind::Scene:
-        cooked = cookScene(out, source);
+        cooked = cookScene(out, source, prefabs);
         break;
     case SourceKind::Texture: {
         if (source.environment) {
@@ -444,6 +486,9 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
                          return out.add(source.guid, {}, AssetType::UiDocument, source.bytes,
                                         std::move(images));
                      });
+        break;
+    case SourceKind::Material:
+        cooked = cookMaterial(out, source);
         break;
     }
     if (!cooked) {

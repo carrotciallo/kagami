@@ -73,6 +73,25 @@ struct ViewportFixture : RendererFixture {
                "renderFrame");
         return value(renderer->readback(), "readback");
     }
+    /// In another view or mode; frame 0 resets the histories.
+    [[nodiscard]] renderer::FrameReadback
+    drawAs(const renderer::FrameTarget& to, renderer::DebugView view, std::uint32_t frame,
+           renderer::Accumulation mode = renderer::Accumulation::Temporal) {
+        const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+        unwrap(device->beginFrame(), "beginFrame");
+        unwrap(renderer->renderFrame({.camera = camera,
+                                      .previousCamera = camera,
+                                      .instances = instances,
+                                      .lights = lights,
+                                      .indirectLighting = false,
+                                      .accumulation = mode,
+                                      .resetHistory = frame == 0,
+                                      .view = view,
+                                      .frameIndex = frame},
+                                     to),
+               "renderFrame");
+        return value(renderer->readback(), "readback");
+    }
     /// The last of `frames` frames after a reset.
     [[nodiscard]] renderer::FrameReadback restart(const renderer::FrameTarget& to,
                                                   std::uint32_t frames) {
@@ -90,6 +109,43 @@ struct ViewportFixture : RendererFixture {
 }
 
 } // namespace
+
+TEST_CASE("Viewport: a second batcher draws over the first, which is placed and clipped") {
+    ViewportFixture f;
+    const std::unique_ptr<QuadBatcher> below =
+        value(QuadBatcher::create(*f.device, KAGAMI_SHADER_DIR), "QuadBatcher::create");
+    below->clear();
+    below->solid({0, 0, 100, 100}, 0xFF0000FFU); // More than the clip.
+    f.overlay->clear();
+    f.overlay->solid({12, 10, 2, 2}, 0x0000FFFFU);
+    struct Both {
+        QuadBatcher* below;
+        QuadBatcher* above;
+    } both{.below = below.get(), .above = f.overlay.get()};
+    renderer::FrameTarget to = f.target(SceneMode::None);
+    to.viewport.reset();
+    to.overlay = renderer::OverlayRecorder{
+        .record = [](void* context, rg::RenderGraph& graph, rg::TextureId texture,
+                     platform::Extent extent) -> Result<rg::TextureId> {
+            const Both& to = *static_cast<Both*>(context);
+            return to.below
+                ->record(graph, texture, extent,
+                         {.x = 10, .y = 8, .clip = platform::Extent{.width = 6, .height = 5}})
+                .and_then([&](rg::TextureId drawn) {
+                    return to.above->record(graph, drawn, extent, {.over = true});
+                });
+        },
+        .context = &both};
+    unwrap(f.device->beginFrame(), "beginFrame");
+    unwrap(f.renderer->renderFrame({}, to), "renderFrame");
+    const renderer::FrameReadback read = value(f.renderer->readback(), "readback");
+    CHECK((displayAt(read, 9, 9) & 0xFFFFFFU) == 0U);
+    CHECK((displayAt(read, 10, 8) & 0xFFFFFFU) == 0x0000FFU);
+    CHECK((displayAt(read, 15, 12) & 0xFFFFFFU) == 0x0000FFU);
+    CHECK((displayAt(read, 12, 10) & 0xFFFFFFU) == 0xFF0000U);
+    CHECK((displayAt(read, 16, 12) & 0xFFFFFFU) == 0U);
+    CHECK((displayAt(read, 15, 13) & 0xFFFFFFU) == 0U);
+}
 
 TEST_CASE("Viewport: a scene in a part of the target is the one that has a target of its own") {
     ViewportFixture f;
@@ -123,6 +179,40 @@ TEST_CASE("Viewport: a scene in a part of the target is the one that has a targe
     }
     CHECK(different == 0);
     CHECK(lit > 200);
+}
+
+TEST_CASE("Viewport: the solid view traces no ray, and the lit one after it starts anew" *
+          doctest::test_suite("gpu-smoke")) {
+    ViewportFixture f;
+    renderer::FrameTarget to = f.target(SceneMode::RenderAndHold);
+    to.readbacks = renderer::Readback::Display | renderer::Readback::Pick;
+    to.pickPixel = {36, 28};
+    // The first frame would build the structures of the mesh.
+    std::array<std::uint32_t, 2> colors{};
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        const auto view = i < 2 ? renderer::DebugView::Solid : renderer::DebugView::SolidEntity;
+        const renderer::FrameReadback read = f.drawAs(to, view, i);
+        const renderer::GpuStats stats = f.renderer->stats();
+        CHECK(stats.usedSolidView);
+        CHECK_FALSE(stats.builtAccelerationStructures);
+        CHECK_FALSE(stats.tracedRays);
+        CHECK(read.pick.value_or(renderer::PickHit{}).entity == 7);
+        colors.at(i / 2) = displayAt(read, kViewport.x + 36, kViewport.y + 28);
+        CHECK(displayAt(read, kViewport.x + 1, kViewport.y + 1) != colors.at(i / 2));
+    }
+    CHECK(colors[0] != colors[1]);
+    CHECK(displayAt(f.draw(f.target(SceneMode::ShowHeld)), kViewport.x + 36, kViewport.y + 28) ==
+          colors[1]);
+    CHECK(f.renderer->stats().blasLods.empty());
+
+    std::vector<std::uint32_t> after;
+    for (std::uint32_t i = 4; i < 8; ++i) {
+        after = f.drawAs(to, renderer::DebugView::Lit, i).display;
+    }
+    CHECK(f.renderer->stats().tracedRays);
+    CHECK_FALSE(f.renderer->stats().usedSolidView);
+    CHECK(displayAt({.displayExtent = kWindow, .display = after}, kViewport.x + 36,
+                    kViewport.y + 28) != colors[0]);
 }
 
 TEST_CASE("Viewport: a held image stays under a new overlay, and its histories go on" *
@@ -159,6 +249,70 @@ TEST_CASE("Viewport: a held image stays under a new overlay, and its histories g
 
     f.overlay->clear();
     CHECK(f.draw(next).radiance == steady);
+}
+
+TEST_CASE("Viewport: the probe measures a pixel, and false color shows its band") {
+    ViewportFixture f;
+    renderer::FrameTarget to = f.target(SceneMode::RenderAndHold);
+    to.readbacks = renderer::Readback::Display | renderer::Readback::Radiance;
+    constexpr std::array<std::uint32_t, 2> kPixel{36, 28};
+    to.probePixel = kPixel;
+    renderer::FrameReadback read;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        read = f.drawAs(to, renderer::DebugView::FalseColor, i);
+    }
+    const std::size_t at = ((std::size_t{kPixel[1]} * read.width) + kPixel[0]) * 4;
+    const Vec3 radiance{read.radiance.at(at), read.radiance.at(at + 1), read.radiance.at(at + 2)};
+    REQUIRE(read.probeRadiance.has_value());
+    const Vec3 probed = read.probeRadiance.value_or(Vec3{});
+    CHECK(probed.x == radiance.x);
+    CHECK(probed.y == radiance.y);
+    CHECK(probed.z == radiance.z);
+    const float nits = read.probeNits.value_or(0.0F);
+    CHECK(nits ==
+          doctest::Approx((0.2627F * radiance.x) + (0.678F * radiance.y) + (0.0593F * radiance.z))
+              .epsilon(0.001));
+    CHECK(nits > 0.0F);
+    // The background is black, in the lowest band.
+    CHECK((displayAt(read, kViewport.x + 1, kViewport.y + 1) & 0xFFFFFFU) == 0x600010U);
+    CHECK(displayAt(read, kViewport.x + 36, kViewport.y + 28) !=
+          displayAt(read, kViewport.x + 1, kViewport.y + 1));
+
+    // The held image can be measured too.
+    renderer::FrameTarget held = f.target(SceneMode::ShowHeld);
+    held.probePixel = kPixel;
+    CHECK(f.draw(held).probeNits.value_or(0.0F) == nits);
+}
+
+TEST_CASE("Viewport: the held reference stands right of the border, the live image left of it") {
+    ViewportFixture f;
+    renderer::FrameTarget to = f.target(SceneMode::RenderAndHold);
+    const auto last = [&](renderer::Accumulation mode) {
+        renderer::FrameReadback read;
+        for (std::uint32_t i = 0; i < 8; ++i) {
+            read = f.drawAs(to, renderer::DebugView::Lit, i, mode);
+        }
+        return read;
+    };
+    const renderer::FrameReadback reference = last(renderer::Accumulation::Converge);
+    const renderer::FrameReadback live = last(renderer::Accumulation::Temporal);
+    to.referenceSplit = 0.5F;
+    const renderer::FrameReadback split = last(renderer::Accumulation::Temporal);
+    constexpr std::uint32_t kBorder = kViewport.extent.width / 2;
+    std::uint32_t wrong = 0;
+    std::uint32_t apart = 0;
+    for (std::uint32_t y = kViewport.y; y < kViewport.y + kViewport.extent.height; ++y) {
+        for (std::uint32_t x = 0; x < kViewport.extent.width; ++x) {
+            const std::uint32_t a = displayAt(live, kViewport.x + x, y);
+            const std::uint32_t b = displayAt(reference, kViewport.x + x, y);
+            apart += a != b ? 1U : 0U;
+            const std::uint32_t expected = x < kBorder ? a : b;
+            wrong += x != kBorder && displayAt(split, kViewport.x + x, y) != expected ? 1U : 0U;
+        }
+    }
+    CHECK(apart > 100); // Else the test shows nothing.
+    CHECK(wrong == 0);
+    CHECK((displayAt(split, kViewport.x + kBorder, kViewport.y + 5) & 0xFFFFFFU) == 0xA4A4A4U);
 }
 
 TEST_CASE("Viewport: a rectangle outside the target and a missing image are errors") {

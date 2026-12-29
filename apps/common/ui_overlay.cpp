@@ -35,10 +35,14 @@ Result<std::unique_ptr<UiOverlay>> UiOverlay::create(JobSystem& jobs, rhi::Devic
     return out;
 }
 
-void UiOverlay::draw(const render_2d::UiTree& tree) {
+void UiOverlay::draw(const render_2d::UiTree& tree,
+                     const std::function<void(render_2d::QuadBatcher&)>& below) {
     // The first pass asks for the glyphs that are new.
     for (int pass = 0; pass < 2; ++pass) {
         batch_->clear();
+        if (below) {
+            below(*batch_);
+        }
         tree.draw(*batch_);
         atlas_.waitForGlyphs();
     }

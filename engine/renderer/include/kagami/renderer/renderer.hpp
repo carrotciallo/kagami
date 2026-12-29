@@ -444,6 +444,7 @@ struct CameraDesc {
     float shutterAngle = 0.0F;    ///< Radians of the frame period, [0, 2pi]; 0: no motion blur.
     std::uint32_t bladeCount = 0; ///< 0 (round) or 3..16.
     std::array<float, 2> tiltShift{0.0F, 0.0F}; ///< Focus-plane pitch and yaw, radians.
+    bool operator==(const CameraDesc&) const = default;
 };
 
 enum class Accumulation : std::uint8_t {
@@ -458,7 +459,16 @@ enum class Accumulation : std::uint8_t {
     Mean,
 };
 
-enum class DebugView : std::uint8_t { Lit, InstanceIds };
+enum class DebugView : std::uint8_t {
+    Lit,
+    InstanceIds,
+    Solid,
+    SolidEntity,
+    FalseColor,
+};
+
+/// Whether this build includes the editor solid view (RFC 0006 §3.8); false in shipping builds.
+[[nodiscard]] bool solidViewSupported() noexcept;
 
 /// Sampling rate of GI (docs/rendering.md §5.2.1): one GI path per pixel, or one per 2 x 1 or
 /// 2 x 2 cell of internal pixels at a pixel that rotates every frame, which gi_upsample then
@@ -690,6 +700,7 @@ struct TargetRect {
     std::uint32_t x = 0;
     std::uint32_t y = 0;
     platform::Extent extent;
+    bool operator==(const TargetRect&) const = default;
 };
 
 /// Where a frame goes. Without a swapchain, an offscreen target of `extent` is used.
@@ -711,6 +722,12 @@ struct FrameTarget {
     /// Luminance of UI white on HDR10 and scRGB, cd/m². SDR UI white is code value 255.
     float paperWhiteNits = 203.0F;
     SceneMode scene = SceneMode::Render;
+    /// Viewport pixel to probe for linear Rec.2020 radiance and luminance (cd/m²); null: no probe.
+    std::optional<std::array<std::uint32_t, 2>> probePixel;
+    /// Fraction of the viewport width in [0, 1]. Right of it is the image of the last
+    /// Accumulation::Converge frame with SceneMode::RenderAndHold, left of it the live one; null:
+    /// no split.
+    std::optional<float> referenceSplit;
 };
 
 struct PickHit {
@@ -761,6 +778,8 @@ struct FrameReadback {
     std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.
     std::vector<float> accumulated;        ///< RGBA per pixel.
     std::optional<PickHit> pick;
+    std::optional<float> probeNits;    ///< CIE Y luminance (cd/m²) at FrameTarget::probePixel.
+    std::optional<Vec3> probeRadiance; ///< Linear Rec.2020 radiance (cd/m²) at probePixel.
     DenoiserReadback denoiser;
 };
 
@@ -803,6 +822,9 @@ struct GpuStats {
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
     /// whose timings are in the controller's open window, oldest first.
     std::vector<std::uint64_t> scaleSampleFrames;
+    bool usedSolidView = false;               ///< Last frame rendered with the editor solid view.
+    bool builtAccelerationStructures = false; ///< Last frame built or refit a BLAS or TLAS.
+    bool tracedRays = false;                  ///< Last frame dispatched any ray-tracing pass.
 };
 
 struct PipelineProgress {

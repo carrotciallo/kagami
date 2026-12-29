@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -110,5 +111,15 @@ struct CookedEnvironment {
 
 [[nodiscard]] std::vector<std::byte> writeCookedEnvironment(const CookedEnvironment& environment);
 [[nodiscard]] Result<CookedEnvironment> readCookedEnvironment(std::span<const std::byte> bytes);
+
+/// A standalone cooked material (.kmat, RFC 0006 §2 F8).
+struct CookedMaterial {
+    cooked::Material material;
+    /// Optional toon shading parameters (RFC 0003 §3.1); material index is always 0.
+    std::optional<cooked::ToonMaterial> toon;
+};
+
+[[nodiscard]] std::vector<std::byte> writeCookedMaterial(const CookedMaterial& material);
+[[nodiscard]] Result<CookedMaterial> readCookedMaterial(std::span<const std::byte> bytes);
 
 } // namespace kagami::runtime

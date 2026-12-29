@@ -31,9 +31,10 @@ enum class NewEntity : std::uint8_t { Empty, Spot, Rect, Sun };
                                               std::span<const runtime::Entity> entities,
                                               std::uint32_t component, const Guid& asset = {});
 /// The entities as a scene file, for the clipboard. What names an entity that is not among them
-/// names none.
+/// names none. Their places become those from `origin`.
 [[nodiscard]] std::string copyEntities(const runtime::Registry& scene,
-                                       std::span<const runtime::Entity> entities);
+                                       std::span<const runtime::Entity> entities,
+                                       const Vec3d& origin = {});
 /// Adds the entities of a scene file, in the same places. Fails if `text` is something else.
 [[nodiscard]] Result<runtime::EditScene> pasteEntities(const runtime::Registry& scene,
                                                        std::string_view text);

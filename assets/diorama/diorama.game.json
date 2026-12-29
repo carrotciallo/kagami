@@ -3,5 +3,20 @@
     "title": "Kagami Diorama",
     "program": "kagami-diorama",
     "version": "0.1.0",
-    "roots": ["garden", "study", "ui_fonts", "hud", "menu"]
+    "roots": ["garden", "study", "ui_fonts", "hud", "menu"],
+    "start": "garden",
+    "fonts": "ui_fonts",
+    "hud": "hud",
+    "menu": "menu",
+    "bloom": 0.04,
+    "vignette": 0.2,
+    "actions": [
+        {"name": "move", "kind": "stick", "bindings": ["keys:w,s,a,d", "pad_stick:left"]},
+        {"name": "turn", "kind": "axis", "bindings": ["key_axis:q,r", "pad_axis:right_x"]},
+        {"name": "jump", "kind": "button", "bindings": ["key:space", "pad:south"]},
+        {"name": "run", "kind": "button", "bindings": ["key:left_shift", "pad_axis:right_trigger"]},
+        {"name": "use", "kind": "button", "bindings": ["key:e", "pad:west"]},
+        {"name": "view", "kind": "button", "bindings": ["key:v", "pad:north"]},
+        {"name": "restart", "kind": "button", "bindings": []}
+    ]
 }

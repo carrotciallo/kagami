@@ -40,6 +40,22 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
     return gpu::kEncodingSrgb;
 }
 
+[[nodiscard]] std::uint32_t viewConstant(DebugView view) noexcept {
+    switch (view) {
+    case DebugView::Lit:
+        return gpu::kViewLit;
+    case DebugView::InstanceIds:
+        return gpu::kViewInstanceIds;
+    case DebugView::Solid:
+        return gpu::kViewSolid;
+    case DebugView::SolidEntity:
+        return gpu::kViewSolidEntity;
+    case DebugView::FalseColor:
+        return gpu::kViewFalseColor;
+    }
+    return gpu::kViewLit;
+}
+
 [[nodiscard]] Result<void> validateTarget(const rhi::Device& device, const FrameTarget& target) {
     if (target.extent.width == 0 || target.extent.height == 0) {
         return makeError(ErrorCode::InvalidArgument, "frame target has a zero extent");
@@ -47,6 +63,12 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
     // !(>) also rejects NaN.
     if (!(target.paperWhiteNits > 0.0F) || target.paperWhiteNits > 10000.0F) {
         return makeError(ErrorCode::InvalidArgument, "paper white outside (0, 10000] cd/m2");
+    }
+    if (target.referenceSplit) {
+        const float split = *target.referenceSplit;
+        if (std::isnan(split) || split < 0.0F || split > 1.0F) {
+            return makeError(ErrorCode::InvalidArgument, "reference split outside [0, 1]");
+        }
     }
     if (target.viewport) {
         const TargetRect& v = *target.viewport;
@@ -122,6 +144,30 @@ Result<void> Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTa
     if (auto r = declareDrt(frame, target, output); !r) {
         return r;
     }
+    const bool updateHeldRadiance = target.scene == SceneMode::RenderAndHold;
+    const bool updateReference = updateHeldRadiance && !isSolidView(frame.view) &&
+                                 frame.accumulation == Accumulation::Converge;
+    const bool referenceUsedHeldRef =
+        ids.reference.isValid() && heldReference.written && heldReference.extent == nativeExtent;
+    const bool referenceUsedHeldRad = ids.reference.isValid() && !referenceUsedHeldRef;
+    if (updateReference) {
+        if (auto r = declareHoldRadiance(heldReference, "hold_reference", "held_reference",
+                                         referenceUsedHeldRef ? ids.reference : rg::TextureId{});
+            !r) {
+            return r;
+        }
+    } else if (referenceUsedHeldRef) {
+        graph.exportTexture(ids.reference, kHeldState);
+    }
+    if (updateHeldRadiance) {
+        if (auto r = declareHoldRadiance(heldRadiance, "hold_radiance", "held_radiance",
+                                         referenceUsedHeldRad ? ids.reference : rg::TextureId{});
+            !r) {
+            return r;
+        }
+    } else if (referenceUsedHeldRad) {
+        graph.exportTexture(ids.reference, kHeldState);
+    }
     return declareEncode(target);
 }
 
@@ -145,9 +191,48 @@ Result<rg::TextureId> Renderer::Impl::importHeld() {
         {.state = held.written ? kHeldState : rg::ResourceState{}, .name = "held_scene"});
 }
 
+Result<rg::TextureId> Renderer::Impl::importHeldRadiance(HeldScene& slot, std::string_view name) {
+    if (slot.extent != nativeExtent) {
+        device->destroyTexture(slot.texture);
+        slot = {};
+        auto texture = device->createTexture(
+            {.width = nativeExtent.width,
+             .height = nativeExtent.height,
+             .format = rhi::Format::Rgba32Float,
+             .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferDst,
+             .category = rhi::MemoryCategory::TransientTargets,
+             .debugName = name});
+        if (!texture) {
+            return std::unexpected(texture.error());
+        }
+        slot = {.texture = *texture, .extent = nativeExtent};
+    }
+    return graph.importTexture(
+        slot.texture, {.state = slot.written ? kHeldState : rg::ResourceState{}, .name = name});
+}
+
+Result<void> Renderer::Impl::declareHoldRadiance(HeldScene& slot, std::string_view passName,
+                                                 std::string_view texName, rg::TextureId existing) {
+    rg::TextureId dst = existing;
+    if (!dst.isValid()) {
+        auto imported = importHeldRadiance(slot, texName);
+        if (!imported) {
+            return std::unexpected(imported.error());
+        }
+        dst = *imported;
+    }
+    auto pass = graph.addPass(passName, rhi::QueueType::Graphics, [this, dst](rg::PassContext& c) {
+        c.commands().copyTexture(c.texture(ids.output), 0, c.texture(dst), 0);
+    });
+    pass.read(ids.output, rg::Access::TransferSrc);
+    dst = pass.write(dst, rg::Access::TransferDst);
+    graph.exportTexture(dst, kHeldState);
+    return {};
+}
+
 Result<void> Renderer::Impl::declareDrt(const FrameDesc& frame, const FrameTarget& target,
                                         const OutputSetup& output) {
-    view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
+    view = viewConstant(frame.view);
     const Result<rg::TextureId> hudless =
         target.scene == SceneMode::RenderAndHold
             ? importHeld()
@@ -156,6 +241,24 @@ Result<void> Renderer::Impl::declareDrt(const FrameDesc& frame, const FrameTarge
         return std::unexpected(hudless.error());
     }
     ids.hudless = *hudless;
+    float referenceSplitX = -1.0F;
+    if (target.referenceSplit && !isSolidView(frame.view) && frame.view != DebugView::InstanceIds) {
+        if (heldReference.written && heldReference.extent == nativeExtent) {
+            auto ref = importHeldRadiance(heldReference, "held_reference");
+            if (!ref) {
+                return std::unexpected(ref.error());
+            }
+            ids.reference = *ref;
+            referenceSplitX = *target.referenceSplit;
+        } else if (heldRadiance.written && heldRadiance.extent == nativeExtent) {
+            auto ref = importHeldRadiance(heldRadiance, "held_radiance");
+            if (!ref) {
+                return std::unexpected(ref.error());
+            }
+            ids.reference = *ref;
+            referenceSplitX = *target.referenceSplit;
+        }
+    }
     const float tanHalfY =
         frame.camera.orthographicHeight > 0.0F ? 0.0F : std::tan(0.5F * frame.camera.verticalFov);
     const float aspect =
@@ -163,31 +266,39 @@ Result<void> Renderer::Impl::declareDrt(const FrameDesc& frame, const FrameTarge
     const gpu::Float2 tanHalfFov{tanHalfY * aspect, tanHalfY};
     const std::uint32_t look =
         output.transform.look == DrtLook::Agx ? gpu::kLookAgx : gpu::kLookAces;
-    auto pass =
-        graph.addPass("drt", rhi::QueueType::Graphics,
-                      [this, acesAddress = output.acesAddress, look, vignette = frame.vignette,
-                       tanHalfFov](rg::PassContext& c) {
-                          const bool bloom = ids.bloom.intensity > 0.0F;
-                          const gpu::DrtParams p{.frame = frameAddress,
-                                                 .aces = acesAddress,
-                                                 .radiance = storageSlot(c, ids.output),
-                                                 .visibility = storageSlot(c, ids.visibility),
-                                                 .hudless = storageSlot(c, ids.hudless),
-                                                 .view = view,
-                                                 .look = look,
-                                                 .vignette = vignette,
-                                                 .tanHalfFov = tanHalfFov,
-                                                 .bloom = bloom ? storageSlot(c, ids.bloom.sum) : 0,
-                                                 .bloomExtent = {(nativeExtent.width + 1) / 2,
-                                                                 (nativeExtent.height + 1) / 2},
-                                                 .bloomIntensity = ids.bloom.intensity};
-                          c.commands().bindPipeline(pipelines.drt);
-                          c.commands().pushConstants(p);
-                          c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-                      });
+    const float paperWhiteNits =
+        target.encoding == rhi::DisplayEncoding::Sdr ? 100.0F : target.paperWhiteNits;
+    auto pass = graph.addPass(
+        "drt", rhi::QueueType::Graphics,
+        [this, acesAddress = output.acesAddress, look, vignette = frame.vignette, tanHalfFov,
+         referenceSplitX, paperWhiteNits](rg::PassContext& c) {
+            const bool bloom = ids.bloom.intensity > 0.0F;
+            const gpu::DrtParams p{
+                .frame = frameAddress,
+                .aces = acesAddress,
+                .radiance = storageSlot(c, ids.output),
+                .visibility = storageSlot(c, ids.visibility),
+                .hudless = storageSlot(c, ids.hudless),
+                .view = view,
+                .look = look,
+                .vignette = vignette,
+                .tanHalfFov = tanHalfFov,
+                .bloom = bloom ? storageSlot(c, ids.bloom.sum) : 0,
+                .bloomExtent = {(nativeExtent.width + 1) / 2, (nativeExtent.height + 1) / 2},
+                .bloomIntensity = ids.bloom.intensity,
+                .referenceSplitX = referenceSplitX,
+                .referenceSlot = ids.reference.isValid() ? storageSlot(c, ids.reference) : 0U,
+                .paperWhiteNits = paperWhiteNits};
+            c.commands().bindPipeline(pipelines.drt);
+            c.commands().pushConstants(p);
+            c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+        });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     pass.read(ids.output, rg::Access::StorageRead, kCompute);
     pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+    if (ids.reference.isValid()) {
+        pass.read(ids.reference, rg::Access::StorageRead, kCompute);
+    }
     if (ids.bloom.intensity > 0.0F) {
         pass.read(ids.bloom.sum, rg::Access::StorageRead, kCompute);
     }
@@ -275,7 +386,7 @@ Result<void> Renderer::Impl::declareEncode(const FrameTarget& target) {
 
 Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32_t slotIndex,
                                           const Vec3d& origin) {
-    const bool wantsReadback = target.readbacks != Readback::None;
+    const bool wantsReadback = target.readbacks != Readback::None || target.probePixel.has_value();
     ReadbackLayout layout{};
     if (wantsReadback) {
         auto declared = declareReadbacks(target, slots.at(slotIndex));
@@ -295,6 +406,7 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
                     .displayExtent = outputExtent,
                     .encoding = target.encoding,
                     .flags = target.readbacks,
+                    .hasProbe = target.probePixel.has_value(),
                     .layout = layout,
                     .origin = origin,
                     .done = ids.readback.isValid() ? graph.exportSyncPoint(ids.readback)
@@ -319,7 +431,15 @@ Result<void> Renderer::Impl::renderOverlay(const FrameTarget& target) {
     if (shows && (!held.written || held.extent != extent)) {
         return makeError(ErrorCode::InvalidArgument, "no image of this size is held");
     }
+    if (target.probePixel && (!shows || !heldRadiance.written || heldRadiance.extent != extent)) {
+        return makeError(ErrorCode::InvalidArgument, "no radiance of this size is held");
+    }
     // Without waitPipelines(): a loading screen shows while the 3D pipelines still build.
+    if (target.probePixel) {
+        if (auto ready = waitPipelines(); !ready) {
+            return ready;
+        }
+    }
     menuShown = menuShown || !shows;
     nativeExtent = extent;
     outputExtent = target.extent;
@@ -332,12 +452,27 @@ Result<void> Renderer::Impl::renderOverlay(const FrameTarget& target) {
         }
         ids.hudless = *image;
         graph.exportTexture(ids.hudless, kHeldState);
+        if (target.probePixel) {
+            const auto radiance = importHeldRadiance(heldRadiance, "held_radiance");
+            if (!radiance) {
+                return std::unexpected(radiance.error());
+            }
+            ids.output = *radiance;
+            graph.exportTexture(ids.output, kHeldState);
+        }
     }
     if (auto r = declareEncode(target); !r) {
         return r;
     }
-    return executeFrame(
-        target, static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight), {});
+    if (auto r = executeFrame(
+            target, static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight), {});
+        !r) {
+        return r;
+    }
+    lastUsedSolidView = false;
+    lastBuiltAccelerationStructures = false;
+    lastTracedRays = false;
+    return {};
 }
 
 } // namespace kagami::renderer

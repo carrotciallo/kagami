@@ -8,6 +8,7 @@
 #include <kagami/renderer/renderer.hpp>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -26,8 +27,13 @@ public:
     [[nodiscard]] std::span<const render_2d::FontId> chain() const { return chain_; }
     /// For UiTree::numberFont().
     [[nodiscard]] render_2d::FontId numbers() const { return numbers_; }
-    /// Takes a new picture of `tree`, which has its layout.
-    void draw(const render_2d::UiTree& tree);
+    /// Takes a new picture of `tree`, which has its layout, over what `below` draws.
+    void draw(const render_2d::UiTree& tree,
+              const std::function<void(render_2d::QuadBatcher&)>& below = {});
+    /// Of the last picture.
+    [[nodiscard]] render_2d::QuadBatcher& quads() { return *batch_; }
+    /// For the image nodes of the tree.
+    [[nodiscard]] render_2d::ImageStore& images() { return batch_->images(); }
     /// Shows the last picture; for the frame that comes next.
     [[nodiscard]] renderer::OverlayRecorder recorder() const;
 

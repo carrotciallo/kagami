@@ -71,6 +71,11 @@ struct PropertyEdit {
     std::optional<double> moved;
 };
 
+/// Whether it is one of a drag, or of typing a color, which belong together in a history.
+[[nodiscard]] bool isStep(const render_2d::UiEvent& event, const PropertyEdit& edit);
+/// Whether an event that is no edit ends such steps. A hint that closes meanwhile does not.
+[[nodiscard]] bool endsSteps(const render_2d::UiEvent& event);
+
 /// Sections of labelled fields, which follow the properties of whatever is selected.
 class PropertyGrid {
 public:

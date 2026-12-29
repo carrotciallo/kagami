@@ -6,7 +6,9 @@
 #include <kagami/render_2d/ui.hpp>
 
 #include <array>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kagami::widgets {
@@ -16,6 +18,8 @@ using Color = std::array<double, 3>;
 
 /// The text #RRGGBB of the sRGB color.
 [[nodiscard]] std::string toHex(const Color& color);
+/// Of such a text; the # may be missing.
+[[nodiscard]] std::optional<Color> fromHex(std::string_view text);
 
 /// A button in one color that opens a picker beside it.
 class ColorField {

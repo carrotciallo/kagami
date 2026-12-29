@@ -6,8 +6,9 @@
 #         -P cmake/KagamiCheckStrip.cmake
 #
 # Scans the program, or all programs and libraries of a build tree, for what KAGAMI_FORBIDDEN lists:
-# `debug_panel` (the default), `editor`, `tracy`, `mcp`, `slang`, and `paths` for the names of KAGAMI_PATHS. With
-# KAGAMI_LIBRARIES, the program may name no other dynamic libraries; KAGAMI_DUMP prints them.
+# `debug_panel` (the default), `editor`, `solid_view`, `tracy`, `mcp`, `slang`, and `paths` for the
+# names of KAGAMI_PATHS. With KAGAMI_LIBRARIES, the program may name no other dynamic libraries;
+# KAGAMI_DUMP prints them.
 
 cmake_minimum_required(VERSION 3.30)
 
@@ -19,6 +20,8 @@ set(_name_debug_panel "the debug panel")
 set(_regex_debug_panel "F3 shows the debug panel")
 set(_name_editor "the editor")
 set(_regex_editor "F4 changes between the work view")
+set(_name_solid_view "the solid view")
+set(_regex_solid_view "kagami_solid_view_pass")
 set(_name_tracy "Tracy")
 set(_regex_tracy "[Tt]racy")
 set(_name_mcp "the MCP server")

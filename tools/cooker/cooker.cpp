@@ -5,6 +5,7 @@
 #include "cooker.hpp"
 
 #include "cook_navigation.hpp"
+#include "json_members.hpp"
 #include "output.hpp"
 #include "stress7b.hpp"
 
@@ -12,6 +13,7 @@
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/components.hpp>
+#include <kagami/runtime/scene_io.hpp>
 
 #include <algorithm>
 #include <format>
@@ -120,7 +122,7 @@ buildManifest(const std::map<std::string, CookRecord>& records) {
 }
 
 /// Removes artifacts in `<out>/data` that the manifest no longer references.
-void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest& manifest) {
+void removeUnnamed(const std::filesystem::path& outDir, const runtime::Manifest& manifest) {
     std::set<std::string, std::less<>> live;
     for (const runtime::cooked::ManifestEntry& entry : manifest.entries) {
         live.emplace(runtime::Manifest::pathOf(entry));
@@ -196,11 +198,54 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
 }
 
 [[nodiscard]] Result<CookRecord> cookRecipe(const CookOptions& options, const Source& source,
-                                            CookStats& stats) {
+                                            CookStats& stats,
+                                            const runtime::PrefabResolver& prefabs) {
     if (source.path.filename().string().ends_with(".stress7b.json")) {
         return cookStress7b(options, source, stats);
     }
-    return cookSource(options, source, stats);
+    return cookSource(options, source, stats, prefabs);
+}
+
+/// Mixes transitive prefab source keys into a scene's cache key so editing any prefab re-cooks
+/// every scene that instantiates it. Scenes without `"prefabs"` keep their original key.
+[[nodiscard]] Hash128 sceneCacheKey(const Source& source,
+                                    const std::map<Guid, const Source*>& sceneSources) {
+    const auto rootMeta = runtime::parseSceneMetadata(asText(source.bytes));
+    if (!rootMeta || rootMeta->prefabs.empty()) {
+        return source.key;
+    }
+    std::set<Guid> visited;
+    std::vector<Guid> queue;
+    for (const runtime::PrefabInstance& inst : rootMeta->prefabs) {
+        if (visited.insert(inst.prefab).second) {
+            queue.push_back(inst.prefab);
+        }
+    }
+    while (!queue.empty()) {
+        const Guid guid = queue.back();
+        queue.pop_back();
+        const auto it = sceneSources.find(guid);
+        if (it == sceneSources.end()) {
+            continue;
+        }
+        const auto nested = runtime::parseSceneMetadata(asText(it->second->bytes));
+        if (!nested) {
+            continue;
+        }
+        for (const runtime::PrefabInstance& inst : nested->prefabs) {
+            if (visited.insert(inst.prefab).second) {
+                queue.push_back(inst.prefab);
+            }
+        }
+    }
+    BinaryWriter keyed;
+    keyed.hash128(source.key);
+    for (const Guid& guid : visited) {
+        keyed.guid(guid);
+        const auto it = sceneSources.find(guid);
+        keyed.hash128(it != sceneSources.end() ? it->second->key : Hash128{});
+    }
+    return hash128(keyed.view());
 }
 
 } // namespace
@@ -219,6 +264,89 @@ Result<Cooker> Cooker::open(CookOptions options) {
     return cooker;
 }
 
+namespace {
+
+struct LoadedSource {
+    std::string meta;
+    Result<Source> source;
+};
+
+[[nodiscard]] std::vector<LoadedSource>
+loadSourcesWithPrefabKeys(const CookOptions& options, const std::vector<std::string>& metas,
+                          std::map<Guid, const Source*>& sceneSources) {
+    std::vector<LoadedSource> loaded;
+    loaded.reserve(metas.size());
+    for (const std::string& meta : metas) {
+        loaded.push_back({.meta = meta, .source = loadSource(options, options.sourceRoot / meta)});
+    }
+    for (const LoadedSource& item : loaded) {
+        if (item.source && item.source->path.filename().string().ends_with(".scene.json")) {
+            sceneSources.emplace(item.source->guid, &*item.source);
+        }
+    }
+    std::vector<Hash128> effectiveKeys(loaded.size());
+    for (std::size_t i = 0; i < loaded.size(); ++i) {
+        if (!loaded[i].source) {
+            continue;
+        }
+        effectiveKeys[i] = loaded[i].source->path.filename().string().ends_with(".scene.json")
+                               ? sceneCacheKey(*loaded[i].source, sceneSources)
+                               : loaded[i].source->key;
+    }
+    for (std::size_t i = 0; i < loaded.size(); ++i) {
+        if (loaded[i].source) {
+            loaded[i].source->key = effectiveKeys[i];
+        }
+    }
+    return loaded;
+}
+
+[[nodiscard]] Result<void> processLoadedSource(const CookOptions& options,
+                                               const std::map<std::string, CookRecord>& records,
+                                               const runtime::PrefabResolver& prefabs,
+                                               LoadedSource& item, CookStats& stats,
+                                               std::map<std::string, CookRecord>& next) {
+    const std::string& meta = item.meta;
+    const auto previous = records.find(meta);
+    const auto keepPrevious = [&](const Error& error) {
+        ++stats.failed;
+        stats.failures.push_back({.meta = meta, .message = error.message});
+        if (previous != records.end()) {
+            next.emplace(meta, previous->second);
+        }
+    };
+    if (!item.source) {
+        logError("cook {}: {}", meta, item.source.error().message);
+        keepPrevious(item.source.error());
+        return {};
+    }
+    if (previous != records.end() && previous->second.key == item.source->key) {
+        const auto exists =
+            artifactsIntact(options.outDir, previous->second, options.verifyArtifacts);
+        if (!exists) {
+            return std::unexpected(exists.error());
+        }
+        if (*exists) {
+            ++stats.hits;
+            next.emplace(meta, previous->second).first->second.file =
+                item.source->path.generic_string();
+            return {};
+        }
+    }
+    auto record = cookRecipe(options, *item.source, stats, prefabs);
+    if (!record) {
+        logError("cook {}", record.error().message);
+        keepPrevious(record.error());
+        return {};
+    }
+    ++stats.misses;
+    record->file = item.source->path.generic_string();
+    next.emplace(meta, std::move(*record));
+    return {};
+}
+
+} // namespace
+
 Result<CookStats> Cooker::cookAll() {
     CookStats stats;
     std::map<std::string, CookRecord> next;
@@ -226,42 +354,21 @@ Result<CookStats> Cooker::cookAll() {
     if (!metas) {
         return std::unexpected(metas.error());
     }
-    for (const std::string& meta : *metas) {
-        const auto previous = records_.find(meta);
-        const auto keepPrevious = [&] {
-            ++stats.failed;
-            if (previous != records_.end()) {
-                next.emplace(meta, previous->second);
-            }
-        };
-        auto source = loadSource(options_, options_.sourceRoot / meta);
-        if (!source) {
-            logError("cook {}: {}", meta, source.error().message);
-            keepPrevious();
-            continue;
+    std::map<Guid, const Source*> sceneSources;
+    std::vector<LoadedSource> loaded = loadSourcesWithPrefabKeys(options_, *metas, sceneSources);
+    const runtime::PrefabResolver prefabs =
+        [&sceneSources](const Guid& guid) -> Result<std::string> {
+        const auto it = sceneSources.find(guid);
+        if (it == sceneSources.end()) {
+            return makeError(ErrorCode::NotFound,
+                             "prefab scene not found in source tree: " + toString(guid));
         }
-        if (previous != records_.end() && previous->second.key == source->key) {
-            const auto exists =
-                artifactsIntact(options_.outDir, previous->second, options_.verifyArtifacts);
-            if (!exists) {
-                return std::unexpected(exists.error());
-            }
-            if (*exists) {
-                ++stats.hits;
-                next.emplace(meta, previous->second).first->second.file =
-                    source->path.generic_string();
-                continue;
-            }
+        return std::string(asText(it->second->bytes));
+    };
+    for (LoadedSource& item : loaded) {
+        if (auto ok = processLoadedSource(options_, records_, prefabs, item, stats, next); !ok) {
+            return std::unexpected(ok.error());
         }
-        auto record = cookRecipe(options_, *source, stats);
-        if (!record) {
-            logError("cook {}", record.error().message);
-            keepPrevious();
-            continue;
-        }
-        ++stats.misses;
-        record->file = source->path.generic_string();
-        next.emplace(meta, std::move(*record));
     }
     stats.removed = static_cast<std::uint32_t>(std::ranges::count_if(
         records_, [&next](const auto& item) { return !next.contains(item.first); }));
@@ -285,7 +392,7 @@ Result<CookStats> Cooker::cookAll() {
     }
     records_ = std::move(next);
     if (!options_.deferGarbageCollection) {
-        collectGarbage(options_.outDir, *manifest);
+        removeUnnamed(options_.outDir, *manifest);
     }
     return stats;
 }
@@ -301,6 +408,15 @@ Result<std::map<Guid, std::filesystem::path>> sourceFiles(const std::filesystem:
             }
             return files;
         });
+}
+
+void collectGarbage(const std::filesystem::path& outDir) {
+    // Without a manifest that can be read, nothing says what is in use.
+    if (const auto bytes = platform::readFile(outDir / "manifest.bin"); bytes) {
+        if (const auto manifest = runtime::readManifest(*bytes); manifest) {
+            removeUnnamed(outDir, *manifest);
+        }
+    }
 }
 
 } // namespace kagami::cooker

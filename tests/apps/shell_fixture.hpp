@@ -37,7 +37,8 @@ struct ShellFixture {
         scene.set(lamp, rt::Light{.kind = rt::LightKind::Spot, .intensity = 100.0F});
         return scene;
     }
-    [[nodiscard]] bool layout() { return shell.layout(kViewport, 1.0F); }
+    p::ResizeEvent viewport = kViewport;
+    [[nodiscard]] bool layout() { return shell.layout(viewport, 1.0F); }
     void settle() {
         for (int i = 0; layout(); ++i) {
             REQUIRE(i < 10);
@@ -60,13 +61,16 @@ struct ShellFixture {
         settle();
     }
     void click(std::string_view name) {
+        CAPTURE(name);
         press(name);
         release();
     }
     bool key(p::KeyCode code) { return shell.route(p::KeyEvent{.key = code, .pressed = true}); }
     void type(const char* text) { REQUIRE(shell.route(p::TextInputEvent{p::Commit{text}})); }
     [[nodiscard]] std::string text(std::string_view name) {
-        return shell.tree().describe(shell.tree().find(name))->text;
+        const auto* node = shell.tree().describe(shell.tree().find(name));
+        REQUIRE_MESSAGE(node != nullptr, std::string(name));
+        return node->text;
     }
     [[nodiscard]] bool shown(std::string_view name) {
         return shell.tree().visible(shell.tree().find(name));

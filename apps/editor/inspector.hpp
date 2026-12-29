@@ -51,7 +51,13 @@ public:
     Inspector(const runtime::Registry& scene, Language language)
         : scene_(&scene), language_(language) {}
 
+    void setScene(const runtime::Registry& scene) {
+        scene_ = &scene;
+        forget();
+    }
     void setAssets(std::vector<AssetName> assets) { assets_ = std::move(assets); }
+    /// Of an asset; its GUID if there is none with it.
+    [[nodiscard]] std::string nameOf(const Guid& asset) const;
     /// An edit that the world has not taken yet; it counts as done.
     void expect(const runtime::EditScene& edit);
     /// The world has taken them.
@@ -109,7 +115,6 @@ private:
                                            std::span<const std::byte> bytes) const;
     /// Degrees about X, Y and Z. A rotation has many; those that the user set last win.
     [[nodiscard]] Vec3d degreesOf(const Quat& rotation) const;
-    [[nodiscard]] std::string nameOf(const Guid& asset) const;
 
     /// Puts the changed value into the bytes of a field.
     [[nodiscard]] Result<void> write(const reflect::FieldInfo& field, std::span<std::byte> bytes,

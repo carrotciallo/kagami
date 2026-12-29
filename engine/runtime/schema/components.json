@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 32,
+  "version": 33,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -130,6 +130,12 @@
      "fields": [
       {"name": "asset", "type": "guid", "asset": "Model", "doc": "Manifest GUID of a model."},
       {"name": "camera", "type": "CameraVisibility", "default": "Visible", "doc": "Whether primary rays see it: a hidden model still blocks light."}
+    ]},
+    {"name": "MaterialOverride", "component": true,
+     "doc": "Replaces the material of one or every part of the entity's Model with a standalone cooked material asset (RFC 0006 §2 F8).",
+     "fields": [
+      {"name": "material", "type": "guid", "asset": "Material", "doc": "Manifest GUID of a cooked material; null keeps the model's material."},
+      {"name": "part", "type": "uint32", "default": 4294967295, "doc": "Part index of the model to override, or 4294967295 (0xFFFFFFFF) for every part."}
     ]},
     {"name": "Light", "component": true,
      "fields": [

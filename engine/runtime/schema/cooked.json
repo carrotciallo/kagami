@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 18,
+  "version": 19,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -24,6 +24,7 @@
     {"name": "kColliderMagic", "type": "uint32", "value": 1280262987, "doc": "'KCOL'."},
     {"name": "kPhysicsMaterialMagic", "type": "uint32", "value": 1296584779, "doc": "'KPHM'."},
     {"name": "kEnvironmentMagic", "type": "uint32", "value": 1447970123, "doc": "'KENV'."},
+    {"name": "kMaterialMagic", "type": "uint32", "value": 1413565771, "doc": "'KMAT'."},
     {"name": "kMaxClusterLevels", "type": "uint32", "value": 24, "doc": "Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes."},
     {"name": "kNoSkin", "type": "uint32", "value": 4294967295, "doc": "Part::skin of a rigid part."},
     {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
@@ -50,7 +51,8 @@
        {"name": "FontSet", "doc": ".kfontset (runtime::FontSet)"},
        {"name": "UiDocument", "doc": ".kui (JSON source of a runtime::UiDocument)"},
        {"name": "Environment", "doc": ".kenv"},
-       {"name": "CameraTrack", "doc": ".ktrack (runtime::CameraTrack)"}
+       {"name": "CameraTrack", "doc": ".ktrack (runtime::CameraTrack)"},
+       {"name": "Material", "doc": ".kmat (standalone material asset)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
@@ -239,6 +241,10 @@
       {"name": "friction", "type": "float", "default": 0.5, "doc": "At least 0."},
       {"name": "restitution", "type": "float", "default": 0, "doc": "0..1."},
       {"name": "surface", "type": "string64", "doc": "Surface name, for example for impact and footstep sounds; empty is none."}
+    ]},
+    {"name": "MaterialHeader", "doc": "Header of a standalone .kmat (RFC 0006 §2 F8); one cooked::Material follows, and one cooked::ToonMaterial when hasToon is 1.",
+     "fields": [
+      {"name": "hasToon", "type": "uint32", "doc": "0 or 1."}
     ]}
   ]
 }

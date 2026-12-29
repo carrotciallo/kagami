@@ -86,7 +86,7 @@ struct SmallGame {
                 .hrtf = root.path() / "voice.khrtf",
                 .license = root.path() / "LICENSE",
                 .notices = root.path() / "NOTICES",
-                .assetLicenses = root.path() / "licenses.json",
+                .assetLicenses = {root.path() / "licenses.json"},
                 .vendor = {}};
     }
 
@@ -113,9 +113,9 @@ TEST_CASE("a package has what the roots reach, and the same input gives the same
     CHECK(assets->read(cue->guid, cue->type).has_value());
 
     const auto files = filesIn(first);
-    // Program, README, three texts of licenses, HRTF, shader, manifest, walkable ground, two
-    // assets.
-    CHECK(files.size() == 11);
+    // Program, its description, README, three texts of licenses, HRTF, shader, manifest, walkable
+    // ground, two assets.
+    CHECK(files.size() == 12);
     CHECK(files.contains("bell"));
     CHECK(files.contains("data/shaders/a.spv"));
     const auto readme = files.find("README.txt");
@@ -123,6 +123,9 @@ TEST_CASE("a package has what the roots reach, and the same input gives the same
     const std::string text(cooker::asText(readme->second));
     CHECK(text.contains("glibc 2.38"));
     CHECK(text.contains("~/.config/org.example.bell"));
+    const auto description = files.find("data/game.json");
+    REQUIRE(description != files.end());
+    CHECK((exporter::parseGame(cooker::asText(description->second)) == game.inputs().game));
     const auto credits = files.find("licenses/CREDITS.txt");
     REQUIRE(credits != files.end());
     const std::string works(cooker::asText(credits->second));
@@ -147,7 +150,7 @@ TEST_CASE("vendor files ship where they are, and never replace a file of the pac
     inputs.vendor = vendor;
     REQUIRE(exporter::writePackage(inputs, game.root.path() / "with").has_value());
     const auto files = filesIn(game.root.path() / "with");
-    CHECK(files.size() == 13);
+    CHECK(files.size() == 14);
     CHECK(files.contains("upscaler.so"));
     CHECK(files.contains("licenses/Upscaler.txt"));
 
@@ -169,12 +172,26 @@ TEST_CASE("an export stops for an asset without a permitted license") {
                     R"(, {"title": "T", "author": "A", "source": "S", "license": "GPL-3.0-only",
                          "paths": ["source/*.luau"]}]})",
                 "no permitted license"));
+
+    // Of a project whose authors made all assets that no list has.
+    auto inputs = game.inputs();
+    writeText(game.root.path() / "licenses.json",
+              R"({"licenses": {"MIT": "x"}, "assets": [{"title": "Voice", "author": "A",
+                  "source": "S", "license": "MIT", "paths": ["voice.khrtf"]}]})");
+    inputs.ownAssets = game.root.path() / "source";
+    inputs.license.clear();
+    REQUIRE(exporter::writePackage(inputs, game.root.path() / "own").has_value());
+    const auto files = filesIn(game.root.path() / "own");
+    CHECK_FALSE(files.contains("licenses/LICENSE"));
+    const auto credits = files.find("licenses/CREDITS.txt");
+    REQUIRE(credits != files.end());
+    CHECK(cooker::asText(credits->second).contains("by the authors of the game"));
 }
 
 TEST_CASE("an export stops for a root that is no asset and for a damaged one") {
     const SmallGame game;
     auto inputs = game.inputs();
-    inputs.game.roots = {"bell", "nothing"};
+    inputs.game.menu = "nothing";
     const auto unknown = exporter::writePackage(inputs, game.root.path() / "out");
     REQUIRE_FALSE(unknown.has_value());
     CHECK(unknown.error().message.contains("nothing"));

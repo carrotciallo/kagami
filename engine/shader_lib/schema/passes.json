@@ -133,6 +133,24 @@
       "value": 1
     },
     {
+      "name": "kViewSolid",
+      "type": "uint32",
+      "value": 2,
+      "doc": "Solid headlight shading without ray tracing (RFC 0006 §3.8)."
+    },
+    {
+      "name": "kViewSolidEntity",
+      "type": "uint32",
+      "value": 3,
+      "doc": "Solid headlight shading tinted by hashed entity id."
+    },
+    {
+      "name": "kViewFalseColor",
+      "type": "uint32",
+      "value": 4,
+      "doc": "Exposure-relative luminance false-color bands (ED5)."
+    },
+    {
       "name": "kEncodingSrgb",
       "type": "uint32",
       "value": 0,
@@ -1679,6 +1697,55 @@
       ]
     },
     {
+      "name": "SolidParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Solid viewport shading without ray tracing (RFC 0006 §3.8; shaders/solid.slang).",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Internal Rg32Uint VisBuffer (storage slot)."
+        },
+        {
+          "name": "position",
+          "type": "uint32",
+          "doc": "Internal G-buffer position (storage slot)."
+        },
+        {
+          "name": "normal",
+          "type": "uint32",
+          "doc": "Internal G-buffer shading normal (storage slot)."
+        },
+        {
+          "name": "albedo",
+          "type": "uint32",
+          "doc": "Internal G-buffer base color in linear Rec.2020 (storage slot)."
+        },
+        {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "Internal resolved emission in linear Rec.2020 (storage slot)."
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Internal Rgba32Float output radiance (storage slot)."
+        },
+        {
+          "name": "entityColor",
+          "type": "uint32",
+          "doc": "Nonzero: tint surfaces by hashed entity id (kViewSolidEntity)."
+        }
+      ]
+    },
+    {
       "name": "DrtParams",
       "gpu": true,
       "push_constant": true,
@@ -1718,7 +1785,10 @@
         {"name": "tanHalfFov", "type": "float2", "doc": "tan of the horizontal and vertical half fields of view."},
         {"name": "bloom", "type": "uint32", "doc": "The bloom sum at half the native resolution (storage slot), read when bloomIntensity > 0."},
         {"name": "bloomExtent", "type": "uint2", "doc": "Its extent."},
-        {"name": "bloomIntensity", "type": "float", "doc": "0: no bloom, or bloom_composite added it."}
+        {"name": "bloomIntensity", "type": "float", "doc": "0: no bloom, or bloom_composite added it."},
+        {"name": "referenceSplitX", "type": "float", "doc": "Normalized horizontal split in [0, 1] where pixels at or right of it read `referenceSlot`; < 0 disables split view."},
+        {"name": "referenceSlot", "type": "uint32", "doc": "Native Rgba32Float held reference radiance (storage slot), read when referenceSplitX >= 0."},
+        {"name": "paperWhiteNits", "type": "float", "doc": "Display paper white in cd/m^2 (100 for SDR, FrameTarget::paperWhiteNits for HDR) for solid and false-color views."}
       ]
     },
     {
@@ -1738,7 +1808,8 @@
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
         {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},
         {"name": "historyValid", "type": "uint32", "doc": "0 restarts every pixel (resetHistory or a new history)."},
-        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."}
+        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."},
+        {"name": "solid", "type": "uint32", "doc": "Nonzero in solid view: skip denoiser dynamic/surfaceHistory reads and use neutral exposure 1.0."}
       ]
     },
     {
@@ -2145,6 +2216,58 @@
           "type": "address",
           "pointee": "PickResult",
           "doc": "PickResult"
+        },
+        {
+          "name": "pixel",
+          "type": "uint2",
+          "doc": "Native (output) pixel."
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Internal Rg32Uint VisBuffer (storage slot), read when useVisBuffer is nonzero."
+        },
+        {
+          "name": "useVisBuffer",
+          "type": "uint32",
+          "doc": "Nonzero: pick from the Visibility Buffer without tracing a ray (solid view)."
+        }
+      ]
+    },
+    {
+      "name": "ProbeResult",
+      "gpu": true,
+      "stride": 16,
+      "doc": "Output of the 1-pixel linear Rec.2020 radiance and nit probe (ED5).",
+      "fields": [
+        {
+          "name": "radiance",
+          "type": "float3",
+          "doc": "Linear Rec.2020 radiance at the probed pixel, cd/m^2."
+        },
+        {
+          "name": "luminance",
+          "type": "float",
+          "doc": "CIE Y luminance of `radiance`, cd/m^2 (nits)."
+        }
+      ]
+    },
+    {
+      "name": "ProbeParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "1-pixel linear Rec.2020 radiance and nit probe (shaders/pick.slang probeMain).",
+      "fields": [
+        {
+          "name": "result",
+          "type": "address",
+          "pointee": "ProbeResult",
+          "doc": "ProbeResult"
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Native Rgba32Float scene radiance (storage slot)."
         },
         {
           "name": "pixel",

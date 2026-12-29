@@ -422,33 +422,46 @@ void Renderer::Impl::beginCompaction() {
     });
 }
 
-Result<void> Renderer::Impl::declareUploads() {
+Result<void> Renderer::Impl::declareUploads(bool buildBlas) {
     const UploadIds uploads = declareCopies(*this);
     // Every BLAS is read by this frame's TLAS build; pending ones are built and compacted ones
-    // filled first.
+    // filled first. Solid view skips acceleration structure builds and keeps queues intact.
     scratchBlas.clear();
-    for (const MeshId id : meshOrder) {
-        for (BlasLevel& level : meshes.get(id)->blas) {
-            if (level.state == BlasState::Absent) {
-                continue;
+    if (buildBlas) {
+        for (const MeshId id : meshOrder) {
+            for (BlasLevel& level : meshes.get(id)->blas) {
+                if (level.state == BlasState::Absent) {
+                    continue;
+                }
+                const rg::ResourceState state =
+                    level.state == BlasState::Built
+                        ? rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
+                                            .queue = rhi::QueueType::AsyncCompute}
+                        : rg::ResourceState{}; // nothing to keep yet
+                level.graphIndex = static_cast<std::uint32_t>(scratchBlas.size());
+                scratchBlas.push_back(graph.importAccelerationStructure(
+                    level.handle, rg::ImportDesc{.state = state, .name = "blas"}));
             }
-            const rg::ResourceState state =
-                level.state == BlasState::Built
-                    ? rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
-                                        .queue = rhi::QueueType::AsyncCompute}
-                    : rg::ResourceState{}; // nothing to keep yet
-            level.graphIndex = static_cast<std::uint32_t>(scratchBlas.size());
-            scratchBlas.push_back(graph.importAccelerationStructure(
-                level.handle, rg::ImportDesc{.state = state, .name = "blas"}));
         }
-    }
-    if (!pendingBlas.empty()) {
-        if (auto declared = declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas); !declared) {
-            return declared;
+        if (!pendingBlas.empty()) {
+            if (auto declared = declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas);
+                !declared) {
+                return declared;
+            }
+            frameBuiltAccelerationStructures = true;
         }
-    }
-    if (!compactions.empty()) {
-        declareCompactions(*this, scratchBlas);
+        if (!compactions.empty()) {
+            declareCompactions(*this, scratchBlas);
+            frameBuiltAccelerationStructures = true;
+        }
+    } else if (!uploads.blasBuffers.empty()) {
+        // Make uploaded mesh buffers visible to a later lit frame's BLAS build.
+        auto pass =
+            graph.addPass("publish_blas_inputs", rhi::QueueType::Graphics, [](rg::PassContext&) {});
+        pass.sideEffect();
+        for (const rg::BufferId b : uploads.blasBuffers) {
+            pass.read(b, rg::Access::AccelerationStructureBuildInput);
+        }
     }
     declarePublish(*this, uploads);
     return {};

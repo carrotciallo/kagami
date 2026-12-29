@@ -7,7 +7,7 @@
 
 A cross-platform 3D game engine written in **C++23** and **Slang**, built from the ground up with hardware ray tracing as the sole lighting truth on **Vulkan 1.4**, native wide-gamut HDR, deterministic simulation and replay, standalone game packaging, and an agent-native **MCP** control plane.
 
-> **Status**: Engine v1 core milestones (**Phases 0–10c**), orthographic views, stylized toon shading core, importance-sampled environment maps, local fog volumes, and flat-mirror directional light reflection are complete and verified against automated gates ([docs/roadmap.md](./docs/roadmap.md)). Active/planned work centers on the Phase 11 showcase game *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md), separate repository) and the Phase 12 Kagami Editor ([RFC 0006](./docs/rfc/0006-editor.md)); Pure 2D, HD-2D, and Box2D are deferred to engine v2.
+> **Status**: Engine v1 core milestones (**Phases 0–10c**), orthographic views, stylized toon shading core, importance-sampled environment maps, local fog volumes, and flat-mirror directional light reflection are complete and verified against automated gates ([docs/roadmap.md](./docs/roadmap.md)). Active/planned work centers on the Phase 11 showcase game *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md), separate repository) and the acceptance of the Phase 12 Kagami Editor ([user guide](./docs/editor.md), [RFC 0006](./docs/rfc/0006-editor.md)); Pure 2D, HD-2D, and Box2D are deferred to engine v2.
 
 ---
 
@@ -18,7 +18,8 @@ A cross-platform 3D game engine written in **C++23** and **Slang**, built from t
 - **Deterministic Simulation, Physics & Animation**: Schema-driven archetype ECS (`kagami_schemac`), cross-platform deterministic double-precision Jolt 3D physics with structural rollback, 100 km world coordinates, cooked mesh/hull/compound colliders, joints, sensors, and `.krpl` replay; deterministic ozz-animation pose evaluation, GPU skinning with per-instance BLAS refits, animation state graphs, root motion, and IK.
 - **Gameplay Systems & RT Acoustics**: Sandboxed Luau scripting, prefabs, timers, level transitions, versioned save/load, Recast/Detour deterministic navigation meshes, camera rigs, sequences (with Blender camera track export and linear EXR capture), action-mapped input with gamepad hot-plug; lock-free real-time audio mixer (PipeWire/ALSA/WASAPI), Steam Audio HRTF & convolution reverb, Opus decoding, gameplay buses/cues/music, and ray-traced acoustic occlusion and reflections against the engine TLAS.
 - **Text, Linear-Light UI & Standalone Shipping**: HarfBuzz + SheenBidi + libunibreak shaping, on-demand MSDF glyph atlas (Latin, CJK, Arabic, Hebrew), Wayland (`text-input-v3`) and Windows (TSF + IMM32) IME, retained UI tree composited in linear light before output encoding; incremental offline asset cooker (`kagami_cook`) with hot reload, and standalone Linux/Windows package export (`kagami_export`) with release stripping and generated license notices/credits.
-- **Agent-Native MCP Control Plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, deterministic frame-boundary scene transactions with rollback, physics-validated semantic layout primitives, false-color luminance and nit-percentile perception, and VisBuffer picking.
+- **Editor**: `kagami_editor` on the engine's own UI: scenes with undo and byte-stable saving, gizmos, prefabs with overrides, asset import and background cooking, material assets, sequence, animation-graph and UI document editors, play in the viewport, agents that join over MCP, and packages for games without C++ (`kagami_player`).
+- **Agent-Native MCP Control Plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio or the editor's local socket, deterministic frame-boundary scene transactions with rollback, physics-validated semantic layout primitives, false-color luminance and nit-percentile perception, and VisBuffer picking.
 
 ---
 
@@ -63,9 +64,10 @@ cmake --preset ship && cmake --build --preset ship
 cmake --build build/dev --target kagami_mirror0
 build/dev/apps/kagami_mirror0
 
-# Kagami Editor (Phase 12, in progress) with the garden scene of the diorama
-cmake --build build/dev --target kagami_editor kagami_diorama_assets
+# Kagami Editor with the diorama, or with a project of your own (docs/editor.md)
+cmake --build build/dev --target kagami_editor
 build/dev/apps/kagami_editor
+build/dev/apps/kagami_editor --project /path/to/project
 
 # Offscreen JSON-RPC MCP server on stdin/stdout
 build/dev/apps/kagami_mirror0 --offscreen --mcp
@@ -182,7 +184,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 | **Engine v1 Core (Phases 0–10c)** | Foundation, Core/Platform, Vulkan 1.4 RHI, Render Graph, Mirror-0, Schema/ECS/Cooker, Jolt Physics & Replay, MCP v1 & Luau, Full RT Lighting/Denoise/TAAU/HDR, Culling/Cluster LOD/Streaming, Text & UI, Physics Completion, Animation & GPU Skinning, Audio & RT Acoustics, Gameplay Foundations & `kagami_diorama`, Vendor Adapters & Windows Parity, Standalone Shipping Export, Lighting & Denoising in Motion | **Complete** |
 | **Post-10c Engine Extensions** | Orthographic camera ([docs/orthographic.md](./docs/orthographic.md)), stylized toon shading core (S1/S2/S2b/S5/S7 of [RFC 0003](./docs/rfc/0003-stylized-lighting.md)), importance-sampled environment maps, local fog volumes, directional light over flat mirrors ([docs/rendering.md §4.7](./docs/rendering.md#47-directional-light-over-flat-mirrors)), Blender camera track export & linear EXR sequence output | **Complete** |
 | **Phase 11 — Showcase Game** | *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes (separate repository) | **In progress** |
-| **Phase 12 — Kagami Editor** | Component library on Kagami’s retained UI, and `kagami_editor` with the scene in docked panels, an outliner, an inspector, undo and saving ([RFC 0006](./docs/rfc/0006-editor.md)) | **ED1 in progress** |
+| **Phase 12 — Kagami Editor** | Component library on Kagami’s retained UI, `kagami_editor` from scene layout to packages, and the generic host `kagami_player` ([RFC 0006](./docs/rfc/0006-editor.md)) | **Built, owner acceptance open** |
 | **Deferred / Optional** | Engine v2 (Pure 2D, HD-2D sprites, Box2D v3), NVIDIA `VK_NV_low_latency2` & DLSS-FG (awaiting display-attached NVIDIA GPU), Tier 2 GPU simulation, Research Tracks ([RFC 0005](./docs/rfc/0005-neural-denoising.md)) | **Deferred** |
 
 ### Hardware & Platform Verification Matrix
@@ -232,7 +234,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 ├── engine/      # L0–L5: core, platform, shader_lib, rhi, physics, animation, audio, navigation,
 │                #        render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
-├── apps/        # kagami_diorama gameplay sample, kagami_mirror0 viewer/MCP host, kagami_editor, common/widgets/ components, kagami_render_demo diagnostics
+├── apps/        # kagami_diorama gameplay sample, kagami_mirror0 viewer/MCP host, kagami_editor, kagami_player host for games without C++, common/widgets/ components, kagami_render_demo diagnostics
 ├── tools/       # kagami_schemac (schema generator), kagami_cook (asset cooker), kagami_export (packager), blender, denoiser_train
 ├── assets/      # Uncooked sample content (mirror0, acoustics, diorama, HRTF, Noto fonts) & license manifests
 ├── tests/       # Unit, determinism, Slang ABI, policy/layering, Wayland, and headless Vulkan validation suites
@@ -263,6 +265,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 - [docs/animation.md](./docs/animation.md) — Pose evaluation, cooked skins & clips, GPU skinning, BLAS refits
 - [docs/audio.md](./docs/audio.md) — Real-time mixer, platform outputs, cooked sounds, ray-traced acoustics
 - [docs/gameplay.md](./docs/gameplay.md) — Prefabs, levels, animation graphs, IK, cameras, sequences, gameplay audio, navigation
+- [docs/editor.md](./docs/editor.md) — User guide of the editor: projects, scenes, assets, documents, play, packages, agents
 - [docs/shipping.md](./docs/shipping.md) — Settings, saves, pipeline cache, release stripping, standalone export, notices
 
 ### RFCs & Diagnostics
@@ -272,7 +275,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 - [docs/rfc/0003-stylized-lighting.md](./docs/rfc/0003-stylized-lighting.md) — Stylized lighting on the ray-traced path (accepted)
 - [docs/rfc/0004-showcase-game.md](./docs/rfc/0004-showcase-game.md) — Showcase game *Prism Atelier* & Phase 9c gameplay foundations (accepted)
 - [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Learned denoiser research track (draft)
-- [docs/rfc/0006-editor.md](./docs/rfc/0006-editor.md) — Kagami Editor on the engine's own UI (Phase 12, ED0a)
+- [docs/rfc/0006-editor.md](./docs/rfc/0006-editor.md) — Kagami Editor on the engine's own UI (Phase 12)
 - [docs/render_demo.md](./docs/render_demo.md) — Offscreen diagnostic demo formats and validation usage
 - [docs/tsan-anv.md](./docs/tsan-anv.md) — TSan validation scope and driver-suppression notes
 

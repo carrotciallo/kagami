@@ -475,7 +475,7 @@ rectangle draw nothing; lists only visit visible rows.
 ### 6.6 MCP tools
 
 A host that shows a UI passes its `UiRuntime` and `ActionMapper` to `agent_mcp::Session`. No
-application does so yet; the tests do.
+application does so yet; the tests do. The editor does not offer these tools for its own panels.
 
 - **`ui_describe`** (Perception) returns every node in document order: `id`, `parent`, `kind`, `text`,
   `value`, `visible` and `rect`, plus the `focused` node. Rectangles are framebuffer pixels of the
@@ -491,50 +491,35 @@ application does so yet; the tests do.
 - **`sim_step`** applies pending UI input before each tick and refreshes the bindings afterwards, since
   its host runs no input clock. The first failure of a UI script or binding comes back as `ui_error`.
 
-### 6.7 Editor (Phase 12, ED0c)
+### 6.7 Editor (Phase 12)
 
-Run `kagami_editor [--assets DIR] [--scene NAME]`; without arguments it opens the `garden` scene of
-the diorama, which the target `kagami_diorama_assets` cooks. The program lives in `apps/editor/` and
-is not built for shipping. Its world is paused and never ticks, and a new cook changes the models in the open scene.
-The interface is Chinese when the locale is. Its components come from `apps/common/widgets/` (RFC 0006 §5.1), and
-*View > Component gallery*, *View > Data components* and *View > Docking* show them all.
+[editor.md](./editor.md) tells how to use `kagami_editor`; [RFC 0006](./rfc/0006-editor.md) has the design. The program lives in
+`apps/editor/` and is not built for shipping. Its components come from `apps/common/widgets/` (RFC 0006 §5.1), and *View > Component
+gallery*, *View > Data components* and *View > Docking* show them all.
 
-- **Work view and full view**: F4 changes between docked panels and floating ones over the whole scene.
-- **Docking**: in the work view a panel moves by its tab: into another group, beside a group or the scene, to an edge of the
-  window, or over the scene, where it floats. A colored area shows the place first, and Escape gives up. The gaps between
-  panels resize them. *View > Reset the panels* brings the first layout back. The layout is
-  kept over a restart in `panels.txt`, in the configuration directory of `dev.kagami.editor` or below `--user-dir`.
-- **Commands**: one table (`apps/editor/shell_commands.cpp`) names every command with its icon and shortcut. The menus, the tool bar
-  and the command palette show it, so a command looks and acts the same everywhere. Ctrl+Shift+P opens the palette: type
-  to filter, choose with the arrow keys, and run with Enter. Ctrl+1 and Ctrl+2 show and hide the outliner and the inspector,
-  and Ctrl+F goes to the filter of the outliner.
-- **Dropped files** get an answer that they cannot be imported yet; ED2 brings the import.
-- **Outliner**: rows by kind, a filter by name. Control and Shift select several rows. A right click opens the menu of the
-  selection. The first row, *Scene*, stands for the settings of the scene: camera, sky, fog, sound and the like.
-- **Entities**: *Create* puts an empty entity or a light 5 m in front of the view. Ctrl+D duplicates the selection, Ctrl+X, Ctrl+C and
-  Ctrl+V take it over the clipboard, also into another scene, and Delete removes it. The clipboard holds the text of a scene
-  file. Copies get names and `Persistent` keys of their own, and what refers to an entity that was copied too refers to
-  its copy. What names a removed entity names none afterwards.
-- **Inspector**: every component of the selection with all of its fields, made from the schema
-  ([data model §1](data_model.md#1-schema-and-generator)), with an arrow at what differs from its default. *+* adds a component, and the
-  cross in its header removes it. F2 renames. A field that names an asset or an entity opens a list to choose from. Drag a number to the side, with Shift for a tenth and Ctrl for ten
-  times the speed, or click it to type; Enter takes the number, Escape does not. With several
-  entities it shows what all of them have, and "—" where they differ: a typed value goes to all, and a drag moves each by
-  the same amount. Where fields bind each other, such as the two cones of a spot light, the others follow the one that
-  changes (`apps/editor/core/component_rules.cpp`); the rest the world refuses, and says why. `FrameBuilder::keepHistory()` marks edits as
+| Part | Where |
+| :--- | :--- |
+| Documents, history, journal, project, cooking, gizmos and packages, without GUI or GPU | `apps/editor/core/` |
+| Panels and the views of documents | `shell*.cpp`, `*_panel.*`, `*_view.*` in `apps/editor/` |
+| What a user's input does to the document, as `Action` values that the panels emit | `actions.hpp`, `actions.cpp` |
+| Commands with names, icons and shortcuts, for menus, tool bar, palette and keys | `command_table.cpp` |
+| Play in the viewport, over the session of `kagami_player` | `play.cpp`, `apps/player/play_session.*` |
+| Agents | `agents.cpp`, [mcp.md §1.1](./mcp.md#11-joining-the-editor) |
+
+- **Edits**: `SceneDocument` holds the text of the scene, and the edit world follows it. The world never ticks; playing uses a
+  second one. Where fields bind each other, such as the two cones of a spot light, the others follow the one that changes
+  (`core/component_rules.cpp`); the rest the world refuses, and says why. `FrameBuilder::keepHistory()` marks edits as
   motion, so the image stays clean during a drag.
-- **Undo and save** (`apps/editor/core/`, [RFC 0006 §3.3](rfc/0006-editor.md#33-documents-and-history)): the editor opens the
-  source file that the scene was cooked from. Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y makes the edit again, and a drag counts as
-  one. Ctrl+S writes the file, in which only the edited fields differ; a dot beside the name says that there is something to
-  save. The editor asks before it closes without a save, and before it writes over what another program changed. Games see a saved
-  scene after the next cook.
-- **Scene**: it fills the center of the dock ([§2.5](#25-viewport-and-held-image)). Hold the right mouse button over it to look around, with
-  W/A/S/D/Q/E to move and Shift to move faster; R returns to the scene camera.
-- **Exposure**, by its slider or the wheel over the scene, belongs to the view and does not change the scene.
-- **Drawing on demand** (`apps/editor/redraw.hpp`, RFC 0006 §3.8): after a change the scene renders 128 more frames and its
+- **Inspector and forms** are made from schemas: the one of the components ([data model §1](data_model.md#1-schema-and-generator)), and for asset
+  files the tables in `core/doc_types.cpp`.
+- **Copies** get names and `Persistent` keys of their own, and what refers to an entity that was copied too refers to
+  its copy. The clipboard holds the text of a scene file.
+- **Layout** is kept in `panels.txt`, in the configuration directory of `dev.kagami.editor` or below `--user-dir`.
+- **Drawing on demand** (`redraw.hpp`, RFC 0006 §3.8): after a change the scene renders 128 more frames and its
   image is held. While it is held, a change of the panels draws only them, and without a change no frame is submitted. The panels show
   while the pipelines of the scene build. The scene is coarse while its size changes. Without the focus the window draws at most 15
   frames a second.
+- **Lines** of the grid, gizmos, selection and helpers are drawn over the image after the display transform (`core/view_lines.cpp`).
 
 To check IME, compose Chinese in the filter, check the preedit and candidate position, then commit and clear it. For
 the HDR check, add `--hdr`, confirm HDR10 output and compare UI white with paper white. See

@@ -84,6 +84,10 @@ NavTiles World::navTiles() const {
     return navigator_->tiles(registry_, physics_);
 }
 
+std::vector<std::array<Vec3d, 2>> World::navigationEdges() const {
+    return navigator_->edges(registry_, physics_);
+}
+
 std::optional<CharacterState> characterStateOf(const EntityPhysics& physics,
                                                const Registry& registry, Entity entity) {
     if (registry.get<Character>(entity) == nullptr) {

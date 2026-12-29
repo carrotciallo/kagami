@@ -59,7 +59,7 @@ TEST_CASE("the debug panel leaves the scene its input, except over itself and wh
     CHECK(f.panel.route(p::MouseButtonEvent{p::MouseButton::Right, true}));
     CHECK_FALSE(f.panel.route(p::MouseButtonEvent{p::MouseButton::Right, false}));
 
-    f.click("filter");
+    f.click("statistics-filter");
     CHECK(f.key(p::KeyCode::W));
     CHECK(f.panel.route(p::TextInputEvent{p::Commit{"restir"}}));
     f.frame();
@@ -82,7 +82,7 @@ TEST_CASE("the numbers of the debug panel change slowly enough to read, and its 
         f.frame();
     }
     CHECK(f.shows("3.25"));
-    f.click("numbers-0-fold");
+    f.click("statistics-row-0-fold");
     CHECK_FALSE(f.shows("3.25"));
     CHECK(f.shows("visibility"));
 }

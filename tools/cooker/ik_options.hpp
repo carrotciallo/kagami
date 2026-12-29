@@ -8,12 +8,14 @@
 #include <kagami/core/json.hpp>
 #include <kagami/core/math.hpp>
 
-#include <ozz/animation/runtime/skeleton.h>
-
 #include <array>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace ozz::animation {
+class Skeleton;
+} // namespace ozz::animation
 
 namespace kagami::cooker {
 

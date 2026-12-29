@@ -3,6 +3,7 @@
 // walk over the generated reflection tables; values move through memcpy, so no typed casts are
 // needed. The JSON writer is scene_json_writer.cpp.
 
+#include "scene_prefabs.hpp"
 #include "validation.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -348,7 +349,10 @@ Result<void> readComponents(yyjson_val const* item, Entity entity, Registry& reg
     return {};
 }
 
-Result<Registry> parseCurrent(yyjson_val const* root) {
+// NOLINTNEXTLINE(misc-no-recursion): bounded by kMaxPrefabDepth (8) and cycle detection.
+Result<Registry> parseCurrent(yyjson_val const* root, const PrefabResolver& resolver,
+                              std::vector<Guid>& stack, SceneIds* directIds,
+                              std::vector<ExpandedPrefab>* expanded) {
     Registry registry;
     if (auto read = readResources(yyjson_obj_get(root, "resources"), registry); !read) {
         return std::unexpected(read.error());
@@ -361,6 +365,10 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
     }
     if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
         return invalid("resources.Camera", camera.error().message);
+    }
+    auto metadata = parseSceneMetadataFromRoot(root);
+    if (!metadata) {
+        return std::unexpected(metadata.error());
     }
     yyjson_val const* entities = yyjson_obj_get(root, "entities");
     if (!yyjson_is_arr(entities)) {
@@ -377,8 +385,12 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
             return std::unexpected(mask.error());
         }
         const Entity entity = registry.create(*mask);
-        if (!ids.emplace(yyjson_get_uint(yyjson_obj_get(item, "id")), entity).second) {
+        const std::uint64_t sceneId = yyjson_get_uint(yyjson_obj_get(item, "id"));
+        if (!ids.emplace(sceneId, entity).second) {
             return invalid(path + ".id", "duplicate entity id");
+        }
+        if (directIds != nullptr) {
+            directIds->add(sceneId, entity);
         }
         created.push_back(entity);
     }
@@ -392,6 +404,12 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
             return invalid(std::format("entities[{}].components", i), valid.error().message);
         }
     }
+    if (!metadata->prefabs.empty() && resolver) {
+        if (auto added = expandPrefabs(registry, metadata->prefabs, resolver, stack, expanded);
+            !added) {
+            return std::unexpected(added.error());
+        }
+    }
     // The cross-entity rules (one Sun); per-entity errors above carry the entity's path.
     if (auto loaded = validateLoaded(registry); !loaded) {
         return invalid("entities", loaded.error().message);
@@ -401,7 +419,10 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
 
 } // namespace
 
-Result<Registry> parseSceneJson(std::string_view json) {
+// NOLINTNEXTLINE(misc-no-recursion): bounded by kMaxPrefabDepth (8) and cycle detection.
+Result<Registry> parseSceneWithStack(std::string_view json, const PrefabResolver& resolver,
+                                     std::vector<Guid>& stack, SceneIds* directIds,
+                                     std::vector<ExpandedPrefab>* expanded) {
     auto doc = json::read(json);
     if (!doc) {
         return std::unexpected(doc.error());
@@ -424,11 +445,22 @@ Result<Registry> parseSceneJson(std::string_view json) {
     yyjson_obj_iter iter = yyjson_obj_iter_with(root);
     while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
         const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
-        if (name != "schema_version" && name != "resources" && name != "entities") {
+        if (name != "schema_version" && name != "resources" && name != "entities" &&
+            name != "groups" && name != "prefabs") {
             return invalid(std::string(name), "unknown top-level key");
         }
     }
-    return parseCurrent(root);
+    return parseCurrent(root, resolver, stack, directIds, expanded);
+}
+
+Result<Registry> parseSceneJson(std::string_view json) {
+    return parseSceneJson(json, {});
+}
+
+Result<Registry> parseSceneJson(std::string_view json, const PrefabResolver& resolver,
+                                std::vector<ExpandedPrefab>* expanded) {
+    std::vector<Guid> stack;
+    return parseSceneWithStack(json, resolver, stack, nullptr, expanded);
 }
 
 Result<void> readStructJson(const reflect::TypeInfo& type, std::string_view json,

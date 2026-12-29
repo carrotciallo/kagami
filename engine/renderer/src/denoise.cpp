@@ -369,6 +369,10 @@ Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
             return r;
         }
     }
+    if (isSolidView(frame.view)) {
+        refracting = false;
+        return {};
+    }
     if (auto r = ensureHistory(allocExtent, temporal); !r) {
         return r;
     }

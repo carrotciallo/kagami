@@ -258,13 +258,28 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
     if (auto found = take(assets.load(renderer, model.asset), "entity", index); !found) {
         return found;
     }
+    std::optional<renderer::MaterialId> overrideMaterial;
+    std::uint32_t overridePart = 0xFFFFFFFFU;
+    if (const auto* mat = world.registry().get<MaterialOverride>(entity);
+        mat != nullptr && !mat->material.isNull()) {
+        renderer::MaterialId id;
+        if (auto found = take(assets.loadMaterial(renderer, mat->material), "material", id);
+            !found) {
+            return found;
+        }
+        overrideMaterial = id;
+        overridePart = mat->part;
+    }
     const Asset& asset = assets.at(index);
     const std::uint32_t firstPose =
         asset.animation != nullptr ? addPoses(world, entity, current, asset) : 0;
-    for (const AssetPart& part : asset.parts) {
+    for (std::uint32_t partIndex = 0; partIndex < asset.parts.size(); ++partIndex) {
+        const AssetPart& part = asset.parts[partIndex];
+        const bool applyOverride = overrideMaterial.has_value() &&
+                                   (overridePart == 0xFFFFFFFFU || overridePart == partIndex);
         instances_.push_back(
             renderer::InstanceDesc{.mesh = part.mesh,
-                                   .material = part.material,
+                                   .material = applyOverride ? *overrideMaterial : part.material,
                                    .entity = entity.index(),
                                    .current = current,
                                    .previous = previous,

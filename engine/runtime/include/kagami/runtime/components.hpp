@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 32U;
+inline constexpr std::uint32_t kSchemaVersion = 33U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -236,6 +236,29 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mod
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Model& value) {
     value.asset.high = in.u64(); value.asset.low = in.u64();
     { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.camera = static_cast<CameraVisibility>(raw); } }
+}
+
+/// Replaces the material of one or every part of the entity's Model with a standalone cooked material asset (RFC 0006 §2 F8).
+struct MaterialOverride {
+    Guid material{}; ///< Manifest GUID of a cooked material; null keeps the model's material.
+    std::uint32_t part{4294967295U}; ///< Part index of the model to override, or 4294967295 (0xFFFFFFFF) for every part.
+    std::uint32_t padding{};
+};
+
+static_assert(std::is_trivially_copyable_v<MaterialOverride> && std::is_standard_layout_v<MaterialOverride>);
+static_assert(sizeof(MaterialOverride) == 24 && alignof(MaterialOverride) == 8);
+static_assert(offsetof(MaterialOverride, material) == 0);
+static_assert(offsetof(MaterialOverride, part) == 16);
+static_assert(offsetof(MaterialOverride, padding) == 20);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const MaterialOverride& value) {
+    out.u64(value.material.high); out.u64(value.material.low);
+    out.u32(value.part);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] MaterialOverride& value) {
+    value.material.high = in.u64(); value.material.low = in.u64();
+    value.part = in.u32();
 }
 
 struct Light {
@@ -1812,6 +1835,13 @@ inline constexpr std::array<reflect::FieldInfo, 3> kModelFields{{
 }};
 inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 24, .alignment = 8, .fields = kModelFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kMaterialOverrideFields{{
+    {.name = "material", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0, .hints = {.asset = "Material"}},
+    {.name = "part", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kMaterialOverrideInfo{.name = "MaterialOverride", .size = 24, .alignment = 8, .fields = kMaterialOverrideFields};
+
 inline constexpr std::array<reflect::FieldInfo, 13> kLightFields{{
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kLightKindEnum},
     {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0, .hints = {.least = 0.0}},
@@ -2184,11 +2214,12 @@ inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
 inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 37> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 38> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
     &kModelInfo,
+    &kMaterialOverrideInfo,
     &kLightInfo,
     &kSpinInfo,
     &kRigidBodyInfo,
@@ -2226,7 +2257,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 37> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 28> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 29> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -2243,6 +2274,10 @@ inline constexpr std::array<reflect::TypeOps, 28> kComponents{{
      .construct = [](void* target) { new (target) Model{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Model*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Model*>(value)); }},
+    {.info = &reflection::kMaterialOverrideInfo,
+     .construct = [](void* target) { new (target) MaterialOverride{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const MaterialOverride*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<MaterialOverride*>(value)); }},
     {.info = &reflection::kLightInfo,
      .construct = [](void* target) { new (target) Light{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Light*>(value)); },
@@ -2350,53 +2385,55 @@ inline constexpr std::uint32_t kComponentId<PreviousTransform> = 2;
 template <>
 inline constexpr std::uint32_t kComponentId<Model> = 3;
 template <>
-inline constexpr std::uint32_t kComponentId<Light> = 4;
+inline constexpr std::uint32_t kComponentId<MaterialOverride> = 4;
 template <>
-inline constexpr std::uint32_t kComponentId<Spin> = 5;
+inline constexpr std::uint32_t kComponentId<Light> = 5;
 template <>
-inline constexpr std::uint32_t kComponentId<RigidBody> = 6;
+inline constexpr std::uint32_t kComponentId<Spin> = 6;
 template <>
-inline constexpr std::uint32_t kComponentId<Character> = 7;
+inline constexpr std::uint32_t kComponentId<RigidBody> = 7;
 template <>
-inline constexpr std::uint32_t kComponentId<CharacterInput> = 8;
+inline constexpr std::uint32_t kComponentId<Character> = 8;
 template <>
-inline constexpr std::uint32_t kComponentId<Script> = 9;
+inline constexpr std::uint32_t kComponentId<CharacterInput> = 9;
 template <>
-inline constexpr std::uint32_t kComponentId<ScriptState> = 10;
+inline constexpr std::uint32_t kComponentId<Script> = 10;
 template <>
-inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 11;
+inline constexpr std::uint32_t kComponentId<ScriptState> = 11;
 template <>
-inline constexpr std::uint32_t kComponentId<Flurry> = 12;
+inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 12;
 template <>
-inline constexpr std::uint32_t kComponentId<Decal> = 13;
+inline constexpr std::uint32_t kComponentId<Flurry> = 13;
 template <>
-inline constexpr std::uint32_t kComponentId<Mirror> = 14;
+inline constexpr std::uint32_t kComponentId<Decal> = 14;
 template <>
-inline constexpr std::uint32_t kComponentId<FogVolume> = 15;
+inline constexpr std::uint32_t kComponentId<Mirror> = 15;
 template <>
-inline constexpr std::uint32_t kComponentId<Joint> = 16;
+inline constexpr std::uint32_t kComponentId<FogVolume> = 16;
 template <>
-inline constexpr std::uint32_t kComponentId<Animator> = 17;
+inline constexpr std::uint32_t kComponentId<Joint> = 17;
 template <>
-inline constexpr std::uint32_t kComponentId<AnimationGraph> = 18;
+inline constexpr std::uint32_t kComponentId<Animator> = 18;
 template <>
-inline constexpr std::uint32_t kComponentId<AudioSource> = 19;
+inline constexpr std::uint32_t kComponentId<AnimationGraph> = 19;
 template <>
-inline constexpr std::uint32_t kComponentId<Persistent> = 20;
+inline constexpr std::uint32_t kComponentId<AudioSource> = 20;
 template <>
-inline constexpr std::uint32_t kComponentId<IkTarget> = 21;
+inline constexpr std::uint32_t kComponentId<Persistent> = 21;
 template <>
-inline constexpr std::uint32_t kComponentId<FootIk> = 22;
+inline constexpr std::uint32_t kComponentId<IkTarget> = 22;
 template <>
-inline constexpr std::uint32_t kComponentId<VirtualCamera> = 23;
+inline constexpr std::uint32_t kComponentId<FootIk> = 23;
 template <>
-inline constexpr std::uint32_t kComponentId<CameraRig> = 24;
+inline constexpr std::uint32_t kComponentId<VirtualCamera> = 24;
 template <>
-inline constexpr std::uint32_t kComponentId<NavBlocker> = 25;
+inline constexpr std::uint32_t kComponentId<CameraRig> = 25;
 template <>
-inline constexpr std::uint32_t kComponentId<NavAgent> = 26;
+inline constexpr std::uint32_t kComponentId<NavBlocker> = 26;
 template <>
-inline constexpr std::uint32_t kComponentId<Sequence> = 27;
+inline constexpr std::uint32_t kComponentId<NavAgent> = 27;
+template <>
+inline constexpr std::uint32_t kComponentId<Sequence> = 28;
 
 inline constexpr std::array<reflect::TypeOps, 9> kResources{{
     {.info = &reflection::kCameraInfo,

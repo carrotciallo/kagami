@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scene_document.hpp"
 
-#include "entity_fields.hpp"
+#include "prefab_edits.hpp"
+#include "scene_structs.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/json.hpp>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <format>
 #include <iterator>
 #include <map>
@@ -18,106 +17,15 @@
 namespace kagami::editor {
 namespace {
 
-using reflect::FieldInfo;
-using reflect::FieldKind;
-using reflect::TypeInfo;
 using reflect::TypeOps;
 using runtime::Entity;
-using Bytes = std::vector<std::byte>;
 
 constexpr std::string_view kEntities = "entities";
 constexpr std::string_view kResources = "resources";
 constexpr std::string_view kComponents = "components";
 constexpr std::string_view kVersion = "schema_version";
-
-[[nodiscard]] Bytes defaultOf(const TypeOps& type) {
-    Bytes bytes(type.info->size); // Schema structs need no more than the alignment of operator new.
-    type.construct(bytes.data());
-    return bytes;
-}
-
-[[nodiscard]] std::span<const std::byte> bytesAt(const void* value, const TypeInfo& type) {
-    return {static_cast<const std::byte*>(value), type.size};
-}
-
-/// Writes the fields of `value` that differ from `base` into `object`.
-void setFields(JsonList& object, const TypeInfo& type, std::span<const std::byte> value,
-               std::span<const std::byte> base, const runtime::SceneIds& ids) {
-    const JsonList written = split(runtime::writeStructJson(type, value, ids));
-    for (const FieldInfo& field : type.fields) {
-        if (field.kind != FieldKind::Padding &&
-            !std::ranges::equal(value.subspan(field.offset, field.size),
-                                base.subspan(field.offset, field.size))) {
-            object.set(field.name, spaced(written.find(field.name)->value));
-        }
-    }
-}
-
-/// Sets the struct `type` in `parent`, one of its members per line at `indent`.
-void setStruct(JsonList& parent, const TypeOps& type, std::span<const std::byte> value,
-               const void* current, std::string_view indent, const runtime::SceneIds& ids) {
-    const TypeInfo& info = *type.info;
-    const JsonItem* present = parent.find(info.name);
-    if (present != nullptr && current != nullptr) {
-        JsonList object = split(present->value);
-        setFields(object, info, value, bytesAt(current, info), ids);
-        parent.set(info.name, join(object));
-        return;
-    }
-    JsonList object;
-    setFields(object, info, value, defaultOf(type), ids);
-    // Its key with quotes, colon and space, and a comma behind it.
-    parent.set(info.name, laidOut(std::move(object), indent, info.name.size() + 5));
-}
-
-/// The structs in the object `text` by their index in `types`.
-template <std::size_t N>
-[[nodiscard]] Result<std::map<std::uint32_t, Bytes>>
-readStructs(const std::array<TypeOps, N>& types, std::string_view text,
-            const runtime::SceneIds& ids) {
-    std::map<std::uint32_t, Bytes> values;
-    for (const JsonItem& item : split(text).items) {
-        const auto type =
-            std::ranges::find(types, item.key, [](const TypeOps& ops) { return ops.info->name; });
-        KAGAMI_ASSERT(type != types.end(), "the scene was read with this component or resource");
-        Bytes bytes = defaultOf(*type);
-        if (auto read = runtime::readStructJson(*type->info, item.value, bytes, ids); !read) {
-            return std::unexpected(read.error());
-        }
-        values.insert_or_assign(static_cast<std::uint32_t>(type - types.begin()), std::move(bytes));
-    }
-    return values;
-}
-
-/// The structs of an entity, or the resources, before and after. None: not there.
-struct Step {
-    std::optional<std::string> from;
-    std::optional<std::string> to;
-};
-
-/// Calls `add` with the index and the new bytes of each struct that differs: empty if it is gone.
-template <std::size_t N>
-[[nodiscard]] Result<void> differences(const std::array<TypeOps, N>& types, const Step& step,
-                                       const runtime::SceneIds& ids, const auto& add) {
-    const auto from = readStructs(types, step.from.value_or("{}"), ids);
-    if (!from) {
-        return std::unexpected(from.error());
-    }
-    const auto to = readStructs(types, step.to.value_or("{}"), ids);
-    if (!to) {
-        return std::unexpected(to.error());
-    }
-    for (std::uint32_t type = 0; type < N; ++type) {
-        const auto old = from->find(type);
-        const auto now = to->find(type);
-        const Bytes before = old != from->end() ? old->second : Bytes{};
-        const Bytes after = now != to->end() ? now->second : Bytes{};
-        if (before != after) {
-            add(type, after);
-        }
-    }
-    return {};
-}
+constexpr std::string_view kGroups = "groups";
+constexpr std::string_view kPrefabs = "prefabs";
 
 [[nodiscard]] std::string structsOf(std::uint64_t id, const JsonItem& item) {
     if (id == 0) {
@@ -128,63 +36,19 @@ template <std::size_t N>
     return components != nullptr ? components->value : "{}";
 }
 
-/// Adds what a step changes, unless it removes the entity `id`, to the edit. 0: the resources.
-[[nodiscard]] Result<void> addDifferences(runtime::EditScene& edit, std::uint64_t id,
-                                          const Step& step, const runtime::SceneIds& ids) {
-    if (id == 0) {
-        return differences(
-            runtime::kResources, step, ids, [&](std::uint32_t type, const Bytes& value) {
-                if (!runtime::derivedResource(type)) {
-                    edit.resources.push_back(
-                        {.resource = type,
-                         .value = value.empty() ? defaultOf(runtime::kResources[type]) : value});
-                }
-            });
-    }
-    if (!step.to) {
-        return {};
-    }
-    const Entity entity = ids.entities.at(id);
-    return differences(
-        runtime::kComponents, step, ids, [&](std::uint32_t type, const Bytes& value) {
-            if (!runtime::derivedComponent(type)) {
-                edit.components.push_back({.entity = entity, .component = type, .value = value});
-            }
-        });
+[[nodiscard]] std::uint64_t idOf(const JsonItem& item) {
+    const JsonList members = split(item.value);
+    const auto doc = json::read(members.find("id")->value);
+    KAGAMI_ASSERT(doc.has_value(), "the scene was read with this id");
+    return yyjson_get_uint(yyjson_doc_get_root(doc->get()));
 }
 
-/// Puts the components of other entities that name a removed one into the edit, naming none.
-void forget(const runtime::Registry& world, runtime::EditScene& edit) {
-    const auto removed = [&](Entity entity) { return std::ranges::contains(edit.removed, entity); };
-    const auto place = [&](Entity entity, std::uint32_t id) {
-        return std::ranges::find_if(edit.components, [&](const runtime::ComponentEdit& component) {
-            return component.entity == entity && component.component == id;
-        });
-    };
-    for (runtime::ComponentEdit& component : edit.components) {
-        if (!component.value.empty()) {
-            (void)clearEntities(*runtime::kComponents[component.component].info, component.value,
-                                removed);
-        }
-    }
-    for (const Entity entity : world.entities()) {
-        for (std::uint32_t id = 0; id < runtime::kComponentCount && !removed(entity); ++id) {
-            const TypeInfo& type = *runtime::kComponents[id].info;
-            const void* current = world.component(entity, id);
-            if (current == nullptr || place(entity, id) != edit.components.end() ||
-                std::ranges::none_of(type.fields, [](const FieldInfo& field) {
-                    return field.kind == FieldKind::Entity;
-                })) {
-                continue;
-            }
-            const auto bytes = bytesAt(current, type);
-            Bytes value(bytes.begin(), bytes.end());
-            if (clearEntities(type, value, removed)) {
-                edit.components.push_back(
-                    {.entity = entity, .component = id, .value = std::move(value)});
-            }
-        }
-    }
+/// What of the text of a prefab instance decides about its entities.
+[[nodiscard]] std::string bodyOf(const JsonItem& item) {
+    JsonList members = split(item.value);
+    members.erase("name");
+    members.erase("group");
+    return join(members);
 }
 
 /// `text` with the current schema version. All that a person wrote stays if only the version
@@ -209,7 +73,7 @@ void forget(const runtime::Registry& world, runtime::EditScene& edit) {
 
 } // namespace
 
-Result<SceneDocument> SceneDocument::open(std::string text) {
+Result<SceneDocument> SceneDocument::open(std::string text, runtime::PrefabResolver prefabs) {
     auto scene = runtime::parseSceneJson(text);
     if (!scene) {
         return std::unexpected(scene.error());
@@ -218,28 +82,79 @@ Result<SceneDocument> SceneDocument::open(std::string text) {
     if (!current) {
         return std::unexpected(current.error());
     }
-    return SceneDocument(std::move(text), *current, std::move(*scene));
+    std::vector<runtime::ExpandedPrefab> expanded;
+    if (prefabs) {
+        auto whole = runtime::parseSceneJson(text, prefabs, &expanded);
+        if (!whole) {
+            return std::unexpected(whole.error());
+        }
+        *scene = std::move(*whole);
+    }
+    SceneDocument document(std::move(text), *current, std::move(*scene), std::move(prefabs));
+    for (runtime::ExpandedPrefab& each : expanded) {
+        document.instances_.emplace(each.instance, Instance{.entities = std::move(each.entities),
+                                                            .members = std::move(each.members)});
+    }
+    document.readBodies();
+    return document;
 }
 
 SceneDocument::SceneDocument(std::string original, std::string_view current,
-                             runtime::Registry scene)
-    : original_(std::move(original)), scene_(std::move(scene)) {
+                             runtime::Registry scene, runtime::PrefabResolver prefabs)
+    : original_(std::move(original)), prefabs_(std::move(prefabs)), scene_(std::move(scene)) {
     const std::size_t begin = current.find_first_of('{');
     const std::size_t end = current.find_last_of('}') + 1;
     head_ = current.substr(0, begin);
     tail_ = current.substr(end);
     root_ = split(current.substr(begin, end - begin));
     entities_ = split(std::exchange(root_.find(kEntities)->value, {}));
-    // The reader creates the entities in the order of the file.
+    // The reader creates the entities in the order of the file, and those of instances behind them.
     for (const auto [item, entity] : std::views::zip(entities_.items, scene_.entities())) {
-        const JsonList members = split(item.value);
-        const auto doc = json::read(members.find("id")->value);
-        KAGAMI_ASSERT(doc.has_value(), "the scene was read with this id");
-        const std::uint64_t id = yyjson_get_uint(yyjson_doc_get_root(doc->get()));
+        const std::uint64_t id = idOf(item);
         order_.push_back(id);
         ids_.add(id, entity);
         nextId_ = std::max(nextId_, id + 1);
     }
+    readMetadata();
+}
+
+void SceneDocument::readMetadata() {
+    JsonList root{.open = '{', .items = {}, .end = {}};
+    root.set(kVersion, root_.find(kVersion)->value);
+    for (const std::string_view key : {kGroups, kPrefabs}) {
+        if (const JsonItem* present = root_.find(key); present != nullptr) {
+            root.set(key, present->value);
+        }
+    }
+    auto read = runtime::parseSceneMetadata(join(root));
+    KAGAMI_ASSERT(read.has_value(), "every text here has been read as a whole");
+    metadata_ = std::move(*read);
+}
+
+void SceneDocument::readBodies() {
+    if (const JsonItem* list = root_.find(kPrefabs); list != nullptr) {
+        for (const JsonItem& item : split(list->value).items) {
+            if (const auto found = instances_.find(idOf(item)); found != instances_.end()) {
+                found->second.body = bodyOf(item);
+            }
+        }
+    }
+}
+
+std::optional<SceneDocument::Member> SceneDocument::memberOf(Entity entity) const {
+    for (const auto& [id, instance] : instances_) {
+        if (std::ranges::contains(instance.entities, entity)) {
+            const auto member = instance.members.ids.find(entity.packed());
+            return Member{.instance = id,
+                          .id = member != instance.members.ids.end() ? member->second : 0};
+        }
+    }
+    return std::nullopt;
+}
+
+std::span<const Entity> SceneDocument::entitiesOf(std::uint64_t instance) const {
+    const auto found = instances_.find(instance);
+    return found == instances_.end() ? std::span<const Entity>{} : found->second.entities;
 }
 
 std::string SceneDocument::text() const {
@@ -260,7 +175,8 @@ std::size_t SceneDocument::indexOf(std::uint64_t id) const {
 }
 
 SceneDocument::Change SceneDocument::changed(const runtime::Registry& world, std::uint64_t id,
-                                             std::span<const runtime::ComponentEdit> edits) const {
+                                             std::span<const runtime::ComponentEdit> edits,
+                                             const runtime::SceneIds& ids) const {
     const Placed before{.index = indexOf(id), .item = entities_.items[indexOf(id)]};
     JsonList entity = split(before.item.value);
     const JsonItem* present = entity.find(kComponents);
@@ -273,7 +189,7 @@ SceneDocument::Change SceneDocument::changed(const runtime::Registry& world, std
             components.erase(type.info->name);
         } else {
             setStruct(components, type, edit.value, world.component(edit.entity, edit.component),
-                      indent, ids_);
+                      indent, ids);
         }
     }
     if (present != nullptr || !components.items.empty()) {
@@ -285,7 +201,8 @@ SceneDocument::Change SceneDocument::changed(const runtime::Registry& world, std
 }
 
 SceneDocument::Change SceneDocument::created(std::uint64_t id, std::size_t index,
-                                             std::span<const runtime::ComponentEdit> edits) const {
+                                             std::span<const runtime::ComponentEdit> edits,
+                                             const runtime::SceneIds& ids) const {
     // Spaced like the entity before it.
     const std::string before = entities_.items.empty() ? "\n    " : entities_.items.back().before;
     const std::string indent = indentOf(before).value_or("");
@@ -293,7 +210,7 @@ SceneDocument::Change SceneDocument::created(std::uint64_t id, std::size_t index
     for (const runtime::ComponentEdit& edit : edits) {
         if (!edit.value.empty()) {
             setStruct(components, runtime::kComponents[edit.component], edit.value, nullptr,
-                      indent + "    ", ids_);
+                      indent + "    ", ids);
         }
     }
     for (JsonItem& item : components.items) {
@@ -312,7 +229,7 @@ SceneDocument::Change SceneDocument::created(std::uint64_t id, std::size_t index
 SceneDocument::Change
 SceneDocument::changedResources(const runtime::Registry& world,
                                 std::span<const runtime::ResourceEdit> edits) const {
-    Change change;
+    Change change{.key = std::string(kResources)};
     JsonList resources;
     JsonItem item{.before = "\n  ", .key = std::string(kResources), .colon = ": "};
     std::size_t index = 1; // Behind the version.
@@ -335,9 +252,9 @@ SceneDocument::changedResources(const runtime::Registry& world,
     return change;
 }
 
-void SceneDocument::replace(std::uint64_t id, const std::optional<Placed>& from,
+void SceneDocument::replace(const Change& change, const std::optional<Placed>& from,
                             const std::optional<Placed>& to) {
-    std::vector<JsonItem>& items = id == 0 ? root_.items : entities_.items;
+    std::vector<JsonItem>& items = change.id == 0 ? root_.items : entities_.items;
     const auto at = [](auto& list, const Placed& place) {
         return list.begin() + static_cast<std::ptrdiff_t>(place.index);
     };
@@ -347,27 +264,139 @@ void SceneDocument::replace(std::uint64_t id, const std::optional<Placed>& from,
     }
     if (from) {
         items.erase(at(items, *from));
-        if (id != 0) {
+        if (change.id != 0) {
             order_.erase(at(order_, *from));
         }
     } else if (to) {
         items.insert(at(items, *to), to->item);
-        if (id != 0) {
-            order_.insert(at(order_, *to), id);
+        if (change.id != 0) {
+            order_.insert(at(order_, *to), change.id);
         }
     }
 }
 
 void SceneDocument::take(std::span<const Change> changes) {
     for (const Change& change : changes) {
-        replace(change.id, change.before, change.after);
+        replace(change, change.before, change.after);
     }
+    readMetadata();
 }
 
 void SceneDocument::takeBack(std::span<const Change> changes) {
     for (const Change& change : changes | std::views::reverse) {
-        replace(change.id, change.after, change.before);
+        replace(change, change.after, change.before);
     }
+    readMetadata();
+}
+
+std::vector<SceneDocument::Change> SceneDocument::metadataChanges(std::string_view text) const {
+    const std::size_t begin = text.find_first_of('{');
+    const JsonList root = split(text.substr(begin, text.find_last_of('}') + 1 - begin));
+    std::vector<Change> changes;
+    std::size_t end = root_.items.size();
+    for (const std::string_view key : {kGroups, kPrefabs}) {
+        const JsonItem* now = root.find(key);
+        const JsonItem* old = root_.find(key);
+        if (now == nullptr || (old != nullptr && *old == *now)) {
+            continue; // prefab_edits.hpp leaves an empty array.
+        }
+        const std::size_t index =
+            old != nullptr ? static_cast<std::size_t>(old - root_.items.data()) : end++;
+        Change& change = changes.emplace_back(Change{.key = std::string(key)});
+        if (old != nullptr) {
+            change.before = Placed{.index = index, .item = *old};
+        }
+        change.after = Placed{.index = index, .item = *now};
+    }
+    return changes;
+}
+
+Result<SceneDocument::Instance> SceneDocument::expand(const runtime::Registry& world,
+                                                      const Instance* old, std::string body,
+                                                      runtime::EditScene& edit) const {
+    std::vector<runtime::ExpandedPrefab> expanded;
+    const auto alone = runtime::parseSceneJson(
+        std::format(R"({{"schema_version": {}, "entities": [], "prefabs": [{}]}})",
+                    runtime::kSchemaVersion, body),
+        prefabs_, &expanded);
+    if (!alone) {
+        return std::unexpected(alone.error());
+    }
+    const std::vector<Entity>& from = expanded.front().entities;
+    Instance made{.body = std::move(body)};
+    // Entities stay the same ones as long as they can, so that an instance moves smoothly.
+    if (old != nullptr && old->entities.size() == from.size()) {
+        made.entities = old->entities;
+    } else {
+        made.entities.reserve(from.size());
+        for (std::size_t i = 0; i < from.size(); ++i) {
+            made.entities.push_back(world.upcoming(edit.created++));
+        }
+        if (old != nullptr) {
+            edit.removed.insert(edit.removed.end(), old->entities.begin(), old->entities.end());
+        }
+    }
+    std::map<std::uint64_t, Entity> names;
+    for (const auto [source, target] : std::views::zip(from, made.entities)) {
+        names.emplace(source.packed(), target);
+    }
+    for (const auto [source, target] : std::views::zip(from, made.entities)) {
+        addDifferences(edit, world, target, *alone, source, names);
+    }
+    for (const auto& [member, entity] : expanded.front().members.entities) {
+        made.members.add(member, names.at(entity.packed()));
+    }
+    return made;
+}
+
+Result<SceneDocument::Instances> SceneDocument::expandAll(const runtime::Registry& world,
+                                                          std::string_view prefabs,
+                                                          runtime::EditScene& edit) const {
+    Instances result;
+    if (!prefabs_) {
+        return result;
+    }
+    for (const JsonItem& item : split(prefabs).items) {
+        const std::uint64_t id = idOf(item);
+        std::string body = bodyOf(item);
+        const auto old = instances_.find(id);
+        if (old != instances_.end() && old->second.body == body) {
+            result.emplace(id, old->second);
+            continue;
+        }
+        auto made =
+            expand(world, old != instances_.end() ? &old->second : nullptr, std::move(body), edit);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        result.emplace(id, std::move(*made));
+    }
+    for (const auto& [id, instance] : instances_) {
+        if (!result.contains(id)) {
+            edit.removed.insert(edit.removed.end(), instance.entities.begin(),
+                                instance.entities.end());
+        }
+    }
+    return result;
+}
+
+std::string SceneDocument::prefabsAfter(std::span<const Change> changes, bool back) const {
+    const JsonItem* now = root_.find(kPrefabs);
+    std::string text = now != nullptr ? now->value : "[]";
+    const auto of = [](const Change& change) { return change.id == 0 && change.key == kPrefabs; };
+    const auto takeText = [&](const std::optional<Placed>& to) {
+        text = to ? to->item.value : "[]";
+    };
+    if (back) {
+        if (const auto first = std::ranges::find_if(changes, of); first != changes.end()) {
+            takeText(first->before);
+        }
+        return text;
+    }
+    for (const Change& change : changes | std::views::filter(of)) {
+        takeText(change.after);
+    }
+    return text;
 }
 
 Result<void> SceneDocument::follow(runtime::World& world, std::span<const Change> changes,
@@ -375,6 +404,9 @@ Result<void> SceneDocument::follow(runtime::World& world, std::span<const Change
     // An edit may change an entity more than once: from its first state to its last.
     std::map<std::uint64_t, Step> steps;
     for (const Change& change : changes) {
+        if (change.id == 0 && change.key != kResources) {
+            continue;
+        }
         const auto [step, first] = steps.try_emplace(
             change.id,
             Step{.from = change.before ? std::optional(structsOf(change.id, change.before->item))
@@ -385,10 +417,12 @@ Result<void> SceneDocument::follow(runtime::World& world, std::span<const Change
     runtime::EditScene edit;
     runtime::SceneIds ids = ids_;
     std::vector<std::uint64_t> removed;
-    for (auto& [id, step] : steps) {
-        if (back) {
+    if (back) {
+        for (Step& step : steps | std::views::values) {
             std::swap(step.from, step.to);
         }
+    }
+    for (const auto& [id, step] : steps) {
         if (id != 0 && !step.from && step.to) {
             ids.add(id, world.registry().upcoming(edit.created++));
         } else if (id != 0 && step.from && !step.to) {
@@ -401,78 +435,231 @@ Result<void> SceneDocument::follow(runtime::World& world, std::span<const Change
             return read;
         }
     }
+    auto instances = expandAll(world.registry(), prefabsAfter(changes, back), edit);
+    if (!instances) {
+        return std::unexpected(instances.error());
+    }
     return world.apply(edit).transform([&](const runtime::CommandResult&) {
         for (const std::uint64_t id : removed) {
             ids.remove(id);
         }
         ids_ = std::move(ids);
+        instances_ = std::move(*instances);
     });
 }
 
-Result<void> SceneDocument::apply(runtime::World& world, const EditInfo& info,
-                                  const runtime::EditScene& edit) {
-    runtime::EditScene whole = edit;
-    if (!whole.removed.empty()) {
-        forget(world.registry(), whole);
+Result<std::string> SceneDocument::planInstances(const runtime::Registry& world,
+                                                 runtime::EditScene& edit) const {
+    Result<std::string> next = text();
+    std::map<std::uint64_t, std::vector<Entity>> removed;
+    std::erase_if(edit.removed, [&](Entity entity) {
+        const auto member = memberOf(entity);
+        if (member) {
+            removed[member->instance].push_back(entity);
+        }
+        return member.has_value();
+    });
+    for (const auto& [instance, entities] : removed) {
+        if (entities.size() != entitiesOf(instance).size()) {
+            return makeError(ErrorCode::Unsupported,
+                             "a part of a prefab instance can only be deleted in its prefab");
+        }
+        next = next.and_then(
+            [&](const std::string& now) { return removePrefabInstance(now, instance); });
     }
-    const runtime::SceneIds ids = ids_;
+    for (const Entity entity : edit.removed) {
+        const auto id = ids_.ids.find(entity.packed());
+        if (id != ids_.ids.end()) {
+            next = next.and_then(
+                [&](const std::string& now) { return setEntityGroup(now, id->second, 0); });
+        }
+    }
+    std::vector<runtime::ComponentEdit> rest;
+    for (runtime::ComponentEdit& component : edit.components) {
+        const auto member = memberOf(component.entity);
+        if (!member) {
+            rest.push_back(std::move(component));
+            continue;
+        }
+        if (removed.contains(member->instance)) {
+            continue;
+        }
+        if (member->id == 0) {
+            return makeError(ErrorCode::Unsupported,
+                             "this belongs to a prefab within the prefab: change it there");
+        }
+        const TypeOps& type = runtime::kComponents[component.component];
+        const auto& instance =
+            *std::ranges::find(metadata_.prefabs, member->instance, &runtime::PrefabInstance::id);
+        const auto overrides = instance.overridesJson.find(member->id);
+        const JsonList present =
+            overrides != instance.overridesJson.end() ? split(overrides->second) : JsonList{};
+        const auto value = component.value.empty()
+                               ? Result<std::string>("null")
+                               : overrideOf(instance, type, component.value,
+                                            world.component(component.entity, component.component),
+                                            present.find(type.info->name),
+                                            instances_.at(member->instance).members);
+        if (!value) {
+            return value;
+        }
+        next = next.and_then([&](const std::string& now) {
+            return setPrefabOverride(now, member->instance, member->id, type.info->name, *value);
+        });
+    }
+    edit.components = std::move(rest);
+    return next;
+}
+
+Result<SceneDocument::Plan> SceneDocument::plan(const runtime::Registry& world,
+                                                runtime::EditScene edit,
+                                                std::span<const Entity> made) const {
+    if (!edit.removed.empty()) {
+        forget(world, edit);
+    }
+    const bool instances =
+        std::ranges::any_of(edit.components, [&](const runtime::ComponentEdit& component) {
+            return memberOf(component.entity).has_value();
+        });
+    Plan plan{.nextId = nextId_ + made.size()};
+    if (instances ||
+        (!edit.removed.empty() && !(metadata_.groups.empty() && metadata_.prefabs.empty()))) {
+        const auto next = planInstances(world, edit);
+        if (!next) {
+            return std::unexpected(next.error());
+        }
+        plan.changes = metadataChanges(*next);
+    }
+
+    runtime::SceneIds ids = ids_;
     std::map<std::uint64_t, std::vector<runtime::ComponentEdit>> byId;
-    for (std::uint32_t i = 0; i < whole.created; ++i) {
-        ids_.add(nextId_ + i, world.registry().upcoming(i));
+    for (std::size_t i = 0; i < made.size(); ++i) {
+        ids.add(nextId_ + i, made[i]);
         byId[nextId_ + i] = {};
     }
-    const auto refuse = [&](Error error) -> Result<void> {
-        ids_ = ids;
-        return std::unexpected(std::move(error));
-    };
     const Error unknown{.code = ErrorCode::NotFound, .message = "no entity with that id"};
-    for (runtime::ComponentEdit& component : whole.components) {
-        const auto id = ids_.ids.find(component.entity.packed());
-        if (id == ids_.ids.end()) {
-            return refuse(unknown);
+    for (runtime::ComponentEdit& component : edit.components) {
+        const auto id = ids.ids.find(component.entity.packed());
+        if (id == ids.ids.end()) {
+            return std::unexpected(unknown);
         }
         byId[id->second].push_back(std::move(component));
     }
     std::vector<std::uint64_t> removed;
-    for (const Entity entity : whole.removed) {
-        const auto id = ids_.ids.find(entity.packed());
-        if (id == ids_.ids.end() || std::ranges::contains(removed, id->second)) {
-            return refuse(unknown);
+    for (const Entity entity : edit.removed) {
+        const auto id = ids.ids.find(entity.packed());
+        if (id == ids.ids.end() || std::ranges::contains(removed, id->second)) {
+            return std::unexpected(unknown);
         }
         removed.push_back(id->second);
     }
-
-    std::vector<Change> changes;
-    if (!whole.resources.empty()) {
-        changes.push_back(changedResources(world.registry(), whole.resources));
+    if (!edit.resources.empty()) {
+        // Before the groups and prefabs, as it may be a new member that moves them.
+        plan.changes.insert(plan.changes.begin(), changedResources(world, edit.resources));
     }
     std::size_t end = order_.size();
     for (const auto& [id, components] : byId) {
         if (!std::ranges::contains(removed, id)) {
-            changes.push_back(id >= nextId_ ? created(id, end++, components)
-                                            : changed(world.registry(), id, components));
+            plan.changes.push_back(id >= nextId_ ? created(id, end++, components, ids)
+                                                 : changed(world, id, components, ids));
         }
     }
-    ids_ = ids; // follow() adds the new ones itself.
     // From the last one on, so that the places of the others hold.
     std::ranges::sort(removed, std::greater{}, [this](std::uint64_t id) { return indexOf(id); });
     for (const std::uint64_t id : removed) {
-        changes.push_back(
+        plan.changes.push_back(
             {.id = id,
              .before = Placed{.index = indexOf(id), .item = entities_.items[indexOf(id)]}});
     }
-    if (std::ranges::all_of(changes, [](const Change& change) {
+    if (std::ranges::all_of(plan.changes, [](const Change& change) {
             return change.before && change.after && change.before->item == change.after->item;
         })) {
+        plan.changes.clear();
+    }
+    return plan;
+}
+
+Result<void> SceneDocument::apply(runtime::World& world, const EditInfo& info,
+                                  const runtime::EditScene& edit) {
+    std::vector<Entity> made;
+    made.reserve(edit.created);
+    for (std::uint32_t i = 0; i < edit.created; ++i) {
+        made.push_back(world.registry().upcoming(i));
+    }
+    auto planned = plan(world.registry(), edit, made);
+    if (!planned) {
+        return std::unexpected(planned.error());
+    }
+    if (planned->changes.empty()) {
+        return {};
+    }
+    if (auto followed = follow(world, planned->changes, false); !followed) {
+        return followed;
+    }
+    nextId_ = planned->nextId;
+    take(planned->changes);
+    remember(info, std::move(planned->changes));
+    return {};
+}
+
+Result<void> SceneDocument::adopt(const runtime::Registry& before, const runtime::Registry& after,
+                                  const EditInfo& info) {
+    runtime::EditScene edit = differences(before, after);
+    std::vector<Entity> made;
+    std::ranges::copy_if(after.entities(), std::back_inserter(made),
+                         [&](Entity entity) { return !before.alive(entity); });
+    const std::vector<Entity> removed = edit.removed;
+    auto planned = plan(before, std::move(edit), made);
+    if (!planned) {
+        return std::unexpected(planned.error());
+    }
+    if (planned->changes.empty()) {
+        return {};
+    }
+    take(planned->changes);
+    for (const Entity entity : removed) {
+        if (const auto id = ids_.ids.find(entity.packed()); id != ids_.ids.end()) {
+            ids_.remove(id->second);
+        }
+    }
+    for (std::size_t i = 0; i < made.size(); ++i) {
+        ids_.add(nextId_ + i, made[i]);
+    }
+    nextId_ = planned->nextId;
+    // The world shows the instances as the agent left them already.
+    std::erase_if(instances_, [&](const auto& instance) {
+        return !std::ranges::contains(metadata_.prefabs, instance.first,
+                                      &runtime::PrefabInstance::id);
+    });
+    readBodies();
+    remember(info, std::move(planned->changes));
+    return {};
+}
+
+Result<void> SceneDocument::applyText(runtime::World& world, const EditInfo& info,
+                                      std::string_view text) {
+    std::vector<Change> changes = metadataChanges(text);
+    if (changes.empty()) {
         return {};
     }
     if (auto followed = follow(world, changes, false); !followed) {
         return followed;
     }
-    nextId_ += whole.created;
     take(changes);
     remember(info, std::move(changes));
     return {};
+}
+
+Result<void> SceneDocument::refreshPrefabs(runtime::World& world) {
+    const Instances before = instances_;
+    for (auto& [id, instance] : instances_) {
+        instance.body.clear();
+    }
+    auto followed = follow(world, {}, false);
+    if (!followed) {
+        instances_ = before;
+    }
+    return followed;
 }
 
 void SceneDocument::remember(const EditInfo& info, std::vector<Change> changes) {
@@ -488,7 +675,9 @@ void SceneDocument::remember(const EditInfo& info, std::vector<Change> changes) 
     }
     std::vector<Change>& last = history_.back().changes;
     for (Change& change : changes) {
-        const auto same = std::ranges::find(last, change.id, &Change::id);
+        const auto same = std::ranges::find_if(last, [&](const Change& other) {
+            return other.id == change.id && other.key == change.key;
+        });
         if (same != last.end() && same->after && change.before && change.after &&
             same->after->index == change.after->index) {
             same->after = std::move(change.after);

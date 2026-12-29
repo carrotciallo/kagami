@@ -89,7 +89,12 @@ constexpr std::string_view kRotation =
          "Point the camera at a world point (no roll), optionally moving it first.", ""},
         {"scene_save", Capability::AssetWrite, Handler::SaveScene,
          "Write the scene as a source scene JSON file. The path is relative to the project root "
-         "or absolute under /tmp/kagami-*, and ends in .json.",
+         "or absolute under /tmp/kagami-*, and ends in .json. An editor takes no path: it saves "
+         "the scene that is open.",
+         ""},
+        {"asset_import", Capability::AssetWrite, Handler::ImportAsset,
+         "Import an external source asset file into the project root and optionally cook it. "
+         "target_path is relative to the project root with a supported cooker extension.",
          ""},
         {"layout_place_on", Capability::SceneEdit, Handler::PlaceOn,
          "Rest an entity on the surface below it (or below [x, z]), keeping its rotation. "
@@ -268,7 +273,12 @@ constexpr std::string_view kRotation =
         return object(R"("target")", std::format(R"("position":{0},"target":{0})", point));
     }
     if (name == "scene_save") {
-        return object(R"("path")", R"("path":{"type":"string","maxLength":256})");
+        return object("", R"("path":{"type":"string","maxLength":256})");
+    }
+    if (name == "asset_import") {
+        return object(
+            R"("source_path")",
+            R"json("source_path":{"type":"string","minLength":1,"maxLength":1024,"description":"Existing source asset file to import"},"target_path":{"type":"string","minLength":1,"maxLength":256,"description":"Destination path relative to the project root (defaults to source filename)"},"cook":{"type":"boolean","default":true,"description":"Cook the imported asset immediately"})json");
     }
     if (name == "layout_place_on") {
         return object(
@@ -626,6 +636,47 @@ struct ValidationFrame {
 const std::vector<Tool>& tools() {
     static const std::vector<Tool> all = build();
     return all;
+}
+
+bool needsGame(Handler handler) noexcept {
+    switch (handler) {
+    case Handler::Contacts:
+    case Handler::AudioVoices:
+    case Handler::LoadScript:
+    case Handler::ScriptErrors:
+    case Handler::LoadLevel:
+    case Handler::SendMessage:
+    case Handler::Step:
+    case Handler::DescribeUi:
+    case Handler::ActivateUi:
+        return true;
+    case Handler::Describe:
+    case Handler::GetEntity:
+    case Handler::TxnBegin:
+    case Handler::TxnCommit:
+    case Handler::TxnRollback:
+    case Handler::Spawn:
+    case Handler::Remove:
+    case Handler::SetStruct:
+    case Handler::LookAt:
+    case Handler::SaveScene:
+    case Handler::ImportAsset:
+    case Handler::PlaceOn:
+    case Handler::PlaceNextTo:
+    case Handler::PlaceRow:
+    case Handler::Raycast:
+    case Handler::Sweep:
+    case Handler::Overlap:
+    case Handler::FindPath:
+    case Handler::RenderSettings:
+    case Handler::Capture:
+    case Handler::Pick:
+    case Handler::SpawnPrefab:
+    case Handler::Animate:
+    case Handler::PlayMusic:
+        return false;
+    }
+    return false;
 }
 
 const Tool* findTool(std::string_view name) {

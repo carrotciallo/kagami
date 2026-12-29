@@ -165,15 +165,20 @@ packages. The diorama has two entry points, `main.cpp` and `main_shipping.cpp`, 
 
 ```
 kagami_export --game assets/diorama/diorama.game.json --platform linux|windows --program FILE --assets DIR --shaders DIR
-              --hrtf FILE --license FILE --notices FILE --asset-licenses FILE --out DIR [--vendor DIR]
+              --hrtf FILE [--license FILE] --notices FILE --asset-licenses FILE --out DIR [--vendor DIR]
 ```
 
 The description of a game:
 
 ```json
 {"id": "dev.kagami.diorama", "title": "Kagami Diorama", "program": "kagami-diorama", "version": "0.1.0",
- "roots": ["garden", "study", "ui_fonts", "hud"]}
+ "roots": ["garden", "study", "ui_fonts", "hud", "menu"],
+ "start": "garden", "fonts": "ui_fonts", "hud": "hud", "menu": "menu", "bloom": 0.04, "vignette": 0.2,
+ "actions": [{"name": "jump", "kind": "button", "bindings": ["key:space", "pad:south"]}]}
 ```
+
+From `start` on, the members are for `kagami_player` (below) and optional. What `start`, `fonts`, `hud` and `menu` name ships
+like the roots. `executable` names the own program of a game for the editor.
 
 The build gives the program its id from this file, so the package does not contain it.
 
@@ -185,6 +190,7 @@ kagami-diorama-0.1.0-linux-x86_64/
 ├── README.txt                 # what it needs, where it keeps its files
 ├── licenses/                  # LICENSE, THIRD_PARTY_NOTICES.txt, CREDITS.txt
 └── data/
+    ├── game.json              # the description, which kagami_player reads
     ├── assets/                # manifest.bin, navmesh.bin, data/
     ├── shaders/               # *.spv
     └── audio/fabian.khrtf
@@ -207,6 +213,13 @@ kagami-diorama-0.1.0-linux-x86_64/
   which the diorama does not have.
 - CMake: `kagami_package_game(<program> GAME ... ASSETS ...)` makes `<program>_package`, which cooks, builds, splits off the symbols,
   exports and archives. `cmake --build --preset ship` builds all packages into `build/ship/packages/`.
+- **Games without C++**: `kagami_player` (`apps/player/`) runs scenes, scripts, UI, menu, saves, settings and sound from
+  `data/game.json` alone. `kagami_player_kit()` puts its stripped shipping build with the shaders and notices into
+  `<build>/players/<linux|windows>/`, and the editor writes packages from that and the cooked project
+  (`apps/editor/core/packager.cpp`, [editor.md §9](./editor.md#9-packages)). A kit has to be built again after a change of the engine.
+- **Credits of such a game**: entries come from the `licenses.json` of the project, then from that of the engine. A project without one
+  states that all of its assets are works of its authors; the editor warns about it. In a project with one, an asset without an entry
+  stops the export.
 
 ## 8. Notices and checks (E5)
 

@@ -16,6 +16,7 @@
 namespace {
 namespace p = kagami::platform;
 namespace rt = kagami::runtime;
+namespace ed = kagami::editor;
 
 using kagami::test::kViewport;
 using Fixture = kagami::test::ShellFixture;
@@ -148,6 +149,8 @@ TEST_CASE("ED0a: menus close on a click beside them, and the full view hides the
 TEST_CASE("ED0b: a page of data components covers the scene and comes to rest") {
     Fixture f;
     f.settle();
+    f.click("view");
+    f.click("toggle-assets"); // The page is higher than what these leave.
     f.click("view");
     f.click("toggle-data");
     REQUIRE(f.shown("data-table-0"));
@@ -320,8 +323,11 @@ TEST_CASE("ED1: each drag has a group of its own, and typed numbers have none") 
 }
 
 TEST_CASE("ED1: the outliner selects several entities, and follows the scene") {
-    namespace ed = kagami::editor;
     Fixture f;
+    const auto document =
+        ed::SceneDocument::open(R"({"schema_version": 33, "entities": []})").value();
+    f.shell.setScene(f.scene, &document, "garden"); // It takes edits then.
+    f.shell.select({f.box});
     f.settle();
     const auto action = [&] {
         const auto actions = f.shell.takeActions();
@@ -382,7 +388,6 @@ TEST_CASE("ED1: the outliner selects several entities, and follows the scene") {
 }
 
 TEST_CASE("ED1: undo, redo and save are there when they do something") {
-    namespace ed = kagami::editor;
     Fixture f;
     f.settle();
     const auto only = [&]<typename T>(std::type_identity<T>) {
@@ -415,29 +420,29 @@ TEST_CASE("ED1: undo, redo and save are there when they do something") {
     f.click("tool-save");
     CHECK_FALSE(only(std::type_identity<ed::Save>{}).overwrite);
     press(p::KeyCode::Q);
-    CHECK_FALSE(only(std::type_identity<ed::Quit>{}).discard);
+    (void)only(std::type_identity<ed::Quit>{});
 
-    f.shell.askQuit();
+    f.shell.askLeave();
     f.settle();
     f.click("quit-stay");
     CHECK(f.shell.takeActions().empty());
-    f.shell.askQuit(); // Before the tree has told that the dialog closed.
+    f.shell.askLeave(); // Before the tree has told that the dialog closed.
     f.settle();
     REQUIRE(f.key(p::KeyCode::Escape));
     f.settle();
     CHECK_FALSE(f.shown("quit-dialog"));
-    f.shell.askQuit();
+    f.shell.askLeave();
     f.settle();
     f.click("quit-discard");
-    CHECK(only(std::type_identity<ed::Quit>{}).discard);
-    f.shell.askQuit();
+    (void)only(std::type_identity<ed::Leave>{});
+    f.shell.askLeave();
     f.settle();
     f.click("quit-save");
     const auto save = only(std::type_identity<ed::Save>{});
-    CHECK(save.quit);
+    CHECK(save.leave);
     f.shell.askOverwrite(save); // The file is another one: the question keeps what comes after.
     f.settle();
-    f.shell.askQuit();
+    f.shell.askLeave();
     f.settle();
     CHECK_FALSE(f.shown("quit-dialog")); // One question at a time.
     REQUIRE(f.key(p::KeyCode::Enter));   // Which loses nothing by itself.
@@ -448,14 +453,191 @@ TEST_CASE("ED1: undo, redo and save are there when they do something") {
     f.click("overwrite-save");
     const auto over = only(std::type_identity<ed::Save>{});
     CHECK(over.overwrite);
-    CHECK(over.quit);
+    CHECK(over.leave);
 }
 
-TEST_CASE("ED0c: dropped files get an answer") {
+TEST_CASE("ED2: dropped files go into the project, and a directory opens as one") {
     Fixture f;
     f.settle();
-    REQUIRE(f.shell.route(p::FileDropEvent{.paths = {u8"/a/灯.glb", "/a/b"}, .x = 5, .y = 5}));
-    f.settle();
-    CHECK(f.text("toast-0-text") == "灯.glb +1: files cannot be imported yet");
+    const std::vector<std::filesystem::path> files{u8"/a/灯.glb", "/a/b"};
+    REQUIRE(f.shell.route(p::FileDropEvent{.paths = files, .x = 5, .y = 5}));
+    auto actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::Import>(actions.front()));
+    CHECK(std::get<ed::Import>(actions.front()).files == files);
+
+    const auto directory = std::filesystem::temp_directory_path();
+    REQUIRE(f.shell.route(p::FileDropEvent{.paths = {directory}, .x = 5, .y = 5}));
+    actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::OpenProject>(actions.front()));
+    CHECK(std::get<ed::OpenProject>(actions.front()).path == directory);
 }
+
+TEST_CASE("ED2: scenes and projects are chosen by name, and names are asked for") {
+    Fixture f;
+    f.settle();
+    const kagami::Guid guid{.high = 1, .low = 2};
+    f.shell.showProject({.title = "Game",
+                         .scenes = {{.id = kagami::toString(guid), .title = "rooms/hall"}},
+                         .recent = {"/games/one"}});
+    f.settle();
+    f.click("file");
+    f.click("open-scene");
+    f.settle();
+    REQUIRE(f.key(p::KeyCode::Enter));
+    auto actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::OpenScene>(actions.front()));
+    CHECK(std::get<ed::OpenScene>(actions.front()).scene == guid);
+
+    f.settle();
+    f.click("file");
+    f.click("new-scene");
+    f.settle();
+    f.type("hall");
+    REQUIRE(f.key(p::KeyCode::Enter));
+    actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::NewScene>(actions.front()));
+    CHECK(std::get<ed::NewScene>(actions.front()).name == "hall");
+}
+TEST_CASE("ED2: the assets panel finds sources and puts them into the scene") {
+    Fixture f;
+    f.settle();
+    const auto guid = [](std::uint64_t low) { return kagami::Guid{.high = 7, .low = low}; };
+    f.shell.setSources({{.relativePath = "maps/room.scene.json", .kind = "scene", .guid = guid(1)},
+                        {.relativePath = "models/chair.glb", .kind = "model", .guid = guid(2)},
+                        {.relativePath = "models/table.glb",
+                         .kind = "model",
+                         .guid = guid(4),
+                         .error = "it is broken"}});
+    f.settle();
+    const std::string chair = std::format("asset-{}", guid(2).high ^ guid(2).low);
+    const std::string table = std::format("asset-{}", guid(4).high ^ guid(4).low);
+    REQUIRE(f.shown(chair));
+    f.click("assets-filter");
+    f.type("CHAIR");
+    f.settle();
+    CHECK(f.shown(chair));
+    CHECK_FALSE(f.shown(table));
+    f.click(chair);
+    f.click("asset-place-button");
+    auto actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::AssetAction>(actions[0]));
+    CHECK(std::get<ed::AssetAction>(actions[0]).kind == ed::AssetAction::Kind::Place);
+    CHECK(std::get<ed::AssetAction>(actions[0]).asset == guid(2));
+
+    f.press(chair);
+    f.shell.route(p::MouseMoveEvent{640, 200}); // Over the scene.
+    f.settle();
+    f.release();
+    actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::Pick>(actions[0]));
+    CHECK(std::get<ed::Pick>(actions[0]).place == guid(2));
+}
+
+TEST_CASE("ED2: the console keeps the newest lines and opens files at theirs") {
+    Fixture f;
+    f.settle();
+    f.click("view");
+    f.click("toggle-console");
+    f.shell.console().add({.level = kagami::LogLevel::Info, .text = "one"});
+    f.shell.console().add(
+        {.level = kagami::LogLevel::Error, .text = "two", .file = "door.luau", .line = 12});
+    f.settle();
+    CHECK(f.text("console-count") == "2");
+    f.click("console-infos");
+    CHECK(f.text("console-count") == "1");
+    f.click("line-2");
+    f.shell.route(p::MouseButtonEvent{p::MouseButton::Left, true, 2});
+    f.release();
+    const auto actions = f.shell.takeActions();
+    REQUIRE(actions.size() == 1);
+    REQUIRE(std::holds_alternative<ed::OpenFile>(actions[0]));
+    CHECK(std::get<ed::OpenFile>(actions[0]).line == 12);
+}
+
+TEST_CASE("ED3: the console counts what is said again") {
+    Fixture f;
+    f.settle();
+    const std::size_t before = f.shell.console().size();
+    for (int i = 0; i < 100; ++i) {
+        f.shell.console().add({.source = "script", .text = "a: broken"});
+        f.shell.console().add({.source = "script", .text = "b: broken"});
+    }
+    CHECK(f.shell.console().size() == before + 2);
+}
+
+TEST_CASE("ED3: the commands of play mode") {
+    Fixture f;
+    f.settle();
+    const auto asked = [&] {
+        const auto actions = f.shell.takeActions();
+        REQUIRE(actions.size() == 1);
+        REQUIRE(std::holds_alternative<ed::PlayAction>(actions[0]));
+        return std::get<ed::PlayAction>(actions[0]);
+    };
+    const auto choose = [&](std::string_view item) {
+        f.click("game");
+        f.press(item);
+        // The menu may be gone, and what lies below is the game's.
+        f.shell.route(p::MouseButtonEvent{p::MouseButton::Left, false});
+        f.settle();
+    };
+    using Kind = ed::PlayAction::Kind;
+    f.key(p::KeyCode::F6); // Nothing to step.
+    CHECK(f.shell.takeActions().empty());
+    f.shell.showPlay(ed::PlayState::Running, false);
+    f.settle();
+    CHECK(f.key(p::KeyCode::F5));
+    CHECK(asked().kind == Kind::Toggle);
+    CHECK(f.key(p::KeyCode::F6));
+    CHECK(asked().kind == Kind::Step);
+    choose("take-over");
+    const auto taken = asked();
+    CHECK(taken.kind == Kind::TakeOver);
+    CHECK(taken.entities == std::vector{f.box});
+    choose("play-stop");
+    CHECK(asked().kind == Kind::Stop);
+    f.shell.showPlay(ed::PlayState::None, false);
+    f.settle();
+    choose("play-program");
+    CHECK(f.shell.takeActions().empty()); // Without a project there is none.
+}
+
 } // namespace
+
+TEST_CASE("ED7: the user decides what an agent may do") {
+    Fixture f;
+    f.settle();
+    f.click("view");
+    f.click("toggle-agents");
+    f.shell.agents().setCommand("kagami_editor --agent");
+    f.shell.agents().setAgents(
+        {{.id = 3, .name = "one", .access = ed::AgentAccess::Look}, {.id = 8, .name = "two"}});
+    f.settle();
+    const auto asked = [&] {
+        const auto actions = f.shell.takeActions();
+        REQUIRE(actions.size() == 1);
+        REQUIRE(std::holds_alternative<ed::AgentAction>(actions[0]));
+        return std::get<ed::AgentAction>(actions[0]);
+    };
+    f.click("agents-edit"); // For the one that asks.
+    ed::AgentAction action = asked();
+    CHECK(action.agent == 8);
+    CHECK(action.access == ed::AgentAccess::Edit);
+    f.click("agent-3");
+    CHECK_FALSE(f.shell.tree().describe(f.shell.tree().find("agents-look"))->enabled);
+    f.click("agents-disconnect");
+    action = asked();
+    CHECK(action.agent == 3);
+    CHECK_FALSE(action.access.has_value());
+    f.click("agents-copy");
+    const auto copied = f.shell.takeActions();
+    REQUIRE(copied.size() == 1);
+    REQUIRE(std::holds_alternative<ed::CopyText>(copied[0]));
+    CHECK(std::get<ed::CopyText>(copied[0]).text == "kagami_editor --agent");
+}

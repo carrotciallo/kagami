@@ -292,7 +292,7 @@ std::vector<rg::TextureId> QuadBatcher::uploadGlyphs(rg::RenderGraph& graph, rg:
 }
 
 Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId target,
-                                          platform::Extent extent) {
+                                          platform::Extent extent, const Placement& placement) {
     if (quads_.empty()) {
         return target;
     }
@@ -300,7 +300,19 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
     if (glyphs_ != nullptr) {
         uploads = glyphs_->uploads();
     }
-    const auto clips = std::as_bytes(std::span(clips_));
+    std::vector<gpu::UiClip> placed = clips_;
+    for (gpu::UiClip& clip : placed) {
+        clip.min = {clip.min.x + placement.x, clip.min.y + placement.y};
+        clip.max = {clip.max.x + placement.x, clip.max.y + placement.y};
+        if (placement.clip) {
+            const auto width = static_cast<float>(placement.clip->width);
+            const auto height = static_cast<float>(placement.clip->height);
+            clip.min = {std::max(clip.min.x, placement.x), std::max(clip.min.y, placement.y)};
+            clip.max = {std::min(clip.max.x, placement.x + width),
+                        std::min(clip.max.y, placement.y + height)};
+        }
+    }
+    const auto clips = std::as_bytes(std::span(placed));
     const std::uint64_t quadBytes = quads_.size() * sizeof(gpu::UiQuad);
     std::uint64_t size = clips.size() + quadBytes;
     for (const AtlasUpload& upload : uploads) {
@@ -324,7 +336,11 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
         const std::uint32_t kind = quad.kindClip & 0xFFU;
         if (kind == gpu::kUiMsdf || kind == gpu::kUiSdf) {
             quad.texture = device_->sampledIndex(pages_[quad.texture].texture);
+        } else if (kind == gpu::kUiLine) {
+            quad.uv0 = {quad.uv0.x + placement.x, quad.uv0.y + placement.y};
+            quad.uv1 = {quad.uv1.x + placement.x, quad.uv1.y + placement.y};
         }
+        quad.position = {quad.position.x + placement.x, quad.position.y + placement.y};
         append(std::as_bytes(std::span(&quad, 1)));
     }
     for (const AtlasUpload& upload : uploads) {
@@ -344,8 +360,11 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
         uploaded.insert(uploaded.end(), pages.begin(), pages.end());
     }
     auto pass = graph.addPass(
-        "ui_quads", rhi::QueueType::Graphics, [this, params, target](rg::PassContext& c) {
-            const std::array colors{rhi::ColorAttachment{.texture = c.texture(target)}};
+        "ui_quads", rhi::QueueType::Graphics,
+        [this, params, target, over = placement.over](rg::PassContext& c) {
+            const std::array colors{
+                rhi::ColorAttachment{.texture = c.texture(target),
+                                     .load = over ? rhi::LoadOp::Load : rhi::LoadOp::Clear}};
             c.commands().beginRendering(rhi::RenderingDesc{
                 .colors = colors, .width = params.extent.x, .height = params.extent.y});
             c.commands().bindPipeline(pipeline_);

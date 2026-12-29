@@ -54,6 +54,11 @@ public:
            std::vector<Button> buttons);
 
     void open();
+    /// The same with other words and, if `input` has a value, a text field that starts with it.
+    /// Enter in the field answers with the last button.
+    void ask(std::string title, std::string text, std::optional<std::string> input = std::nullopt);
+    /// What the field holds.
+    [[nodiscard]] std::string input() const;
     [[nodiscard]] bool isOpen() const { return open_; }
     /// The id of the button that answered.
     [[nodiscard]] std::optional<std::string> handle(const render_2d::UiEvent& event);
@@ -63,6 +68,7 @@ private:
     std::string id_;
     render_2d::UiNodeId popup_;
     render_2d::UiNodeId panel_;
+    render_2d::UiNodeId field_;
     std::vector<Button> buttons_;
     bool open_ = false;
 };
