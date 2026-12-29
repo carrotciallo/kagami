@@ -12,6 +12,8 @@ endif()
 
 option(KAGAMI_BUILD_TESTS "Build Kagami tests" ON)
 option(KAGAMI_ENABLE_CLANG_TIDY "Run clang-tidy on Kagami targets while compiling" OFF)
+set(KAGAMI_CLANG_TIDY_CACHE "" CACHE PATH
+    "Directory that remembers which sources passed clang-tidy; empty checks every time")
 option(KAGAMI_ENABLE_TRACY "Build the Tracy profiler client into the engine (profile preset)" OFF)
 # Developer panels never ship (Charter §14.4), so release builds leave them out.
 set(_kagami_overlay_default ON)
