@@ -816,6 +816,12 @@ private:
                                           const OutputSetup& output);
     /// Stages 7 and 8: the overlay, then the output encoding of `ids.hudless`, or of black when
     /// that is invalid.
+    [[nodiscard]] rhi::RenderingArea prepareHeldDisplay(const FrameTarget& target,
+                                                        const TargetRect& viewport,
+                                                        float paperWhite, bool generates);
+    [[nodiscard]] Result<void> declareOverlay(const OverlayRecorder& overlay,
+                                              rhi::RenderingArea area, bool generates);
+    void declareEncodePass(rhi::RenderingArea area, bool generates, bool standalone);
     [[nodiscard]] Result<void> declareEncode(const FrameTarget& target);
     /// Declares the readbacks, executes the graph and records the readback request.
     [[nodiscard]] Result<void> executeFrame(const FrameTarget& target, std::uint32_t slotIndex,
