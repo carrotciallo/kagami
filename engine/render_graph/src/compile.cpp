@@ -106,7 +106,10 @@ void RenderGraph::Impl::computeLifetimes() {
             Lifetime& lifetime = lifetimes[use.resource];
             lifetime.first = std::min(lifetime.first, position);
             lifetime.last = std::max(lifetime.last, position);
-            lifetime.queues = static_cast<std::uint8_t>(lifetime.queues | queueBit(pass.queue));
+            // A concurrent resource keeps its range to itself, like one that changes queue.
+            lifetime.queues = static_cast<std::uint8_t>(
+                lifetime.queues |
+                (resources[use.resource].concurrent() ? ~0U : queueBit(pass.queue)));
         }
     }
 

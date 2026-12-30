@@ -263,7 +263,7 @@ void Renderer::Impl::updateBlasResidency() {
     // The sources of this frame's compactions retire once it is submitted.
     std::uint64_t sources = 0;
     for (const Compaction& compaction : compactions) {
-        sources += meshes.get(compaction.blas.mesh)->blas.at(compaction.blas.lod).buildBytes;
+        sources += blasLevel(compaction.blas).buildBytes;
     }
     const std::uint64_t room = streamingRoom(*device, rhi::MemoryCategory::AccelerationStructures,
                                              stats.residentBytes + sources);
@@ -288,6 +288,11 @@ void Renderer::Impl::dropBlas(MeshId id, MeshResource& mesh, std::uint32_t lod) 
     device->destroyAccelerationStructure(std::exchange(level.handle, {}));
     level.bytes = level.buildBytes;
     level.state = BlasState::Absent;
+}
+
+BlasLevel& Renderer::Impl::blasLevel(BlasRef ref) {
+    return ref.batch != kNoIndex ? staticBatches.batches[ref.batch].level
+                                 : meshes.get(ref.mesh)->blas.at(ref.lod);
 }
 
 Result<void> Renderer::Impl::createBlas(MeshResource& mesh, std::uint32_t lod) const {

@@ -196,6 +196,9 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
         const bool emits = !material.emissiveTexture.isNull() || material.emissive.x > 0.0F ||
                            material.emissive.y > 0.0F || material.emissive.z > 0.0F;
         const bool skinned = part.skin != runtime::cooked::kNoSkin;
+        if (!skinned && !emits) { // Each triangle of an emitter is one of its lights.
+            splitLongEdges(part.vertices, part.indices);
+        }
         auto cooked = skinned ? cookSkinnedMesh(std::move(part.vertices),
                                                 std::move(part.influences), std::move(part.indices))
                               : cookMesh(std::move(part.vertices), std::move(part.indices),

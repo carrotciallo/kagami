@@ -131,7 +131,7 @@ Result<void> Device::Impl::waitForFrame(const FrameState& frame) {
     return waitTimelines(semaphores, values, "vkWaitSemaphores(frame)");
 }
 
-Result<void> Device::waitForInput() {
+Result<void> Device::waitForInput(bool drainGpu) {
     KAGAMI_PROFILE_ZONE("Device::waitForInput");
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
@@ -149,9 +149,14 @@ Result<void> Device::waitForInput() {
         }
     });
     // The driver cannot match its frames to the ones that the library presents.
-    if (d.optional.antiLag && !generates && d.antiLagFrame != next) {
+    if (drainGpu && d.optional.antiLag && !generates && d.antiLagFrame != next) {
         d.updateAntiLag(VK_ANTI_LAG_STAGE_INPUT_AMD, next);
         d.antiLagFrame = next;
+    } else if (!drainGpu && d.antiLagFrame != 0) {
+        const VkAntiLagDataAMD off{.sType = VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD,
+                                   .mode = VK_ANTI_LAG_MODE_OFF_AMD};
+        vkAntiLagUpdateAMD(d.device, &off);
+        d.antiLagFrame = 0;
     }
     return {};
 }

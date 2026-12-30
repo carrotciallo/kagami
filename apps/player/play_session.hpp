@@ -188,4 +188,9 @@ private:
     std::string lastBindingError_;
 };
 
+/// Lights about `lightingRows` rows of the frame (GameDescription), twice as many at Ultra,
+/// whatever the output's `height`: `frame` has its upscaling and the GI rate of `quality`.
+void lightOnGrid(renderer::FrameDesc& frame, renderer::QualityTier quality,
+                 std::uint32_t lightingRows, std::uint32_t height);
+
 } // namespace kagami::player

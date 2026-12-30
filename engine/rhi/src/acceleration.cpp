@@ -15,7 +15,8 @@ constexpr std::uint64_t kStorageAlignment = 256;
 
 VkAccelerationStructureGeometryKHR triangleGeometry(const BlasGeometryShape& shape,
                                                     VkDeviceAddress vertices, std::uint32_t stride,
-                                                    VkDeviceAddress indices, bool opaque) {
+                                                    VkDeviceAddress indices, bool opaque,
+                                                    VkDeviceAddress transform) {
     return VkAccelerationStructureGeometryKHR{
         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
         .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
@@ -27,7 +28,8 @@ VkAccelerationStructureGeometryKHR triangleGeometry(const BlasGeometryShape& sha
                            .vertexStride = stride,
                            .maxVertex = shape.maxVertex,
                            .indexType = shape.indexType,
-                           .indexData = {.deviceAddress = indices}}},
+                           .indexData = {.deviceAddress = indices},
+                           .transformData = {.deviceAddress = transform}}},
         .flags = opaque ? VkGeometryFlagsKHR{VK_GEOMETRY_OPAQUE_BIT_KHR} : VkGeometryFlagsKHR{0},
     };
 }
@@ -68,10 +70,11 @@ Result<BlasGeometries> blasGeometries(const BlasDesc& desc) {
                 triangles.indexBuffer.isValid() ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR,
             .maxVertex = triangles.vertexCount - 1,
             .maxTriangles = triangles.triangleCount,
+            .transformed = triangles.transformBuffer.isValid(),
         };
         out.shapes.push_back(shape);
-        out.geometries.push_back(
-            triangleGeometry(shape, 0, triangles.vertexStride, 0, triangles.opaque));
+        out.geometries.push_back(triangleGeometry(shape, 0, triangles.vertexStride, 0,
+                                                  triangles.opaque, shape.transformed ? 1 : 0));
         out.maxPrimitives.push_back(triangles.triangleCount);
     }
     return out;
@@ -123,10 +126,10 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
                    .usage = BufferUsage::None,
                    .location = MemoryLocation::Device,
                    .category = MemoryCategory::AccelerationStructures,
-                   .debugName = debugName},
-        // Concurrent: structures built on one queue and traced on another need no ownership
-        // transfer, only the graph's timeline waits (docs/render_graph.md).
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, kStorageAlignment, true);
+                   .debugName = debugName,
+                   // Built on one queue and traced on others.
+                   .concurrent = true},
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, kStorageAlignment);
     if (!storage) {
         return std::unexpected(storage.error());
     }
@@ -260,7 +263,7 @@ Result<AccelerationStructureHandle> Device::createCompactedBlas(AccelerationStru
     std::vector<VkAccelerationStructureGeometryKHR> geometries;
     std::vector<std::uint32_t> maxPrimitives;
     for (const BlasGeometryShape& shape : record.geometries) {
-        geometries.push_back(triangleGeometry(shape, 0, 0, 0, true));
+        geometries.push_back(triangleGeometry(shape, 0, 0, 0, true, shape.transformed ? 1 : 0));
         maxPrimitives.push_back(shape.maxTriangles);
     }
     return createStructure(d, std::move(record), geometries, maxPrimitives, debugName,
@@ -375,8 +378,16 @@ void CommandList::buildBlas(std::span<const BlasBuild> builds, BufferHandle scra
                 triangles.indexBuffer.isValid()
                     ? d.buffer(triangles.indexBuffer).address + triangles.indexOffset
                     : 0;
+            KAGAMI_ASSERT(
+                triangles.transformBuffer.isValid() == shape.transformed &&
+                    triangles.transformOffset % 16 == 0,
+                "BLAS geometry must have an aligned transform exactly if created with one");
+            const VkDeviceAddress transform =
+                shape.transformed
+                    ? d.buffer(triangles.transformBuffer).address + triangles.transformOffset
+                    : 0;
             vkGeometries.push_back(triangleGeometry(shape, vertices, triangles.vertexStride,
-                                                    indices, triangles.opaque));
+                                                    indices, triangles.opaque, transform));
             ranges.push_back(VkAccelerationStructureBuildRangeInfoKHR{.primitiveCount =
                                                                           triangles.triangleCount});
         }

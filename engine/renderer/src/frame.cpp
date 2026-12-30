@@ -18,6 +18,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <numbers>
 #include <span>
 #include <string>
 #include <utility>
@@ -35,6 +36,13 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
 /// A lamp with less than this share of the power of all lamps is one among many.
 constexpr double kLampAmongMany = 0.5;
 
+/// True for a sun whose disc is brighter than f16 can hold.
+[[nodiscard]] bool beyondHalf(const LightDesc& light) {
+    const float sine = std::sin(light.angularRadius);
+    return light.type == LightType::Directional && sine > 0.0F &&
+           light.intensity > 65504.0F * std::numbers::pi_v<float> * sine * sine;
+}
+
 [[nodiscard]] std::vector<LightDesc> directionalOf(std::span<const LightDesc> lights) {
     std::vector<LightDesc> result;
     std::ranges::copy_if(lights, std::back_inserter(result),
@@ -45,9 +53,23 @@ constexpr double kLampAmongMany = 0.5;
 } // namespace
 
 gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context) const {
-    return {storageSlot(context, ids.signals[0]), storageSlot(context, ids.signals[1]),
-            storageSlot(context, ids.signals[2]), storageSlot(context, ids.signals[3]),
-            storageSlot(context, ids.signals[4]), storageSlot(context, ids.signals[5])};
+    return signalSlots(context, ids.signals);
+}
+
+gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context,
+                                             const std::array<rg::TextureId, 7>& signals) const {
+    // The frame itself holds no light where the lighting grid does.
+    const auto light = [&](rg::TextureId t) {
+        return t.isValid() ? storageSlot(context, t) : gpu::kNoSignal;
+    };
+    return {.diffuse = light(signals[0]),
+            .specular = light(signals[1]),
+            .diffuseAlbedo = storageSlot(context, signals[2]),
+            .specularAlbedo = storageSlot(context, signals[3]),
+            .emission = light(signals[4]),
+            .direct = light(signals[5]),
+            .direction = light(signals[6]),
+            .marks = ids.marks.isValid() ? device->bufferAddress(context.buffer(ids.marks)) : 0};
 }
 
 void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
@@ -55,14 +77,21 @@ void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
     pass.read(ids.signals[3], rg::Access::StorageRead, kCompute);
     ids.signals[0] = pass.write(ids.signals[0], rg::Access::StorageWrite, kCompute);
     ids.signals[1] = pass.write(ids.signals[1], rg::Access::StorageWrite, kCompute);
-    // Emission w: rays that met a moving instance mark the pixel (markSignal, signals.slang).
-    ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
+    ids.marks = pass.write(ids.marks, rg::Access::StorageShared, kCompute);
 }
 
 gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) const {
-    return {storageSlot(context, ids.gbuffer[0]), storageSlot(context, ids.gbuffer[1]),
-            storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3]),
-            storageSlot(context, ids.gbuffer[4]), storageSlot(context, ids.visibility)};
+    // Those that only lighting reads exist once, at its extent.
+    const auto lit = [&](std::size_t i) {
+        return ids.gbuffer.at(i).isValid() ? storageSlot(context, ids.gbuffer.at(i))
+                                           : gpu::kNoSignal;
+    };
+    return {storageSlot(context, ids.gbuffer[0]),
+            storageSlot(context, ids.gbuffer[1]),
+            lit(2),
+            lit(3),
+            lit(4),
+            storageSlot(context, ids.visibility)};
 }
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
@@ -152,28 +181,40 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
     ids.motion =
         createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable | U::Sampled, "motion");
-    ids.imageMotion = createTarget(rhi::Format::Rgba16Float, U::Storage, "image_motion");
     ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage | U::Sampled,
                                 "reactive");
     // Sampled: fog_tiles reads it (docs/rendering.md §4.5).
     // Readback::Denoiser copies the signals and the position and normal G-buffers (readback.cpp).
     const rhi::TextureUsage dn = has(frameReadbacks, Readback::Denoiser) ? kReadable : U::Storage;
+    // A lighting grid serves frames that have no time for 16 bytes of radiance per pixel.
+    // Only a sun's disc needs more than f16 holds, and compose clamps the odd brighter lamp.
+    const bool wide = lightingDivisor == 1 || has(frameReadbacks, Readback::Radiance) ||
+                      std::ranges::any_of(frameLights, beyondHalf);
+    radianceFormat = wide ? rhi::Format::Rgba32Float : rhi::Format::Rgba16Float;
     const rhi::TextureUsage depthUsage = readbackDepth
                                              ? (U::DepthAttachment | U::Sampled | U::TransferSrc)
                                              : (U::DepthAttachment | U::Sampled);
     ids.depth = createTarget(rhi::Format::D32Float, depthUsage, "depth");
     ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, dn, "gbuffer_position"),
                    createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "gbuffer_normal"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo"),
-                   createTarget(rhi::Format::R16Float, U::Storage, "gbuffer_lod_offset")};
-    ids.signals = {createTarget(rhi::Format::Rgba16Float, dn, "diff_radiance"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "spec_radiance"),
-                   createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "diff_albedo"),
-                   createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "spec_albedo"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "emission"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "direct_radiance")};
-    ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
+                   {},
+                   {},
+                   {}};
+    const auto signal = [&](rhi::TextureUsage usage, std::string_view name) {
+        return createTarget(rhi::Format::Rgba16Float, usage, name);
+    };
+    ids.signals[2] = signal(dn | U::Sampled, "diff_albedo");
+    ids.signals[3] = signal(dn | U::Sampled, "spec_albedo");
+    ids.signals[4] = signal(dn, "emission");
+    if (lightingDivisor == 1) {
+        ids.gbuffer[2] = createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric");
+        ids.gbuffer[3] = createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo");
+        ids.gbuffer[4] = createTarget(rhi::Format::R16Float, U::Storage, "gbuffer_lod_offset");
+        ids.signals[0] = signal(dn, "diff_radiance");
+        ids.signals[1] = signal(dn, "spec_radiance");
+        ids.signals[5] = signal(dn, "direct_radiance");
+    }
+    ids.radiance = createTarget(radianceFormat, kReadable, "radiance");
 
     declareVisBuffer("visbuffer", occlusion.active ? gpu::kCullPhase1 : gpu::kCullFrustum);
     if (occlusion.active) {
@@ -269,32 +310,45 @@ void Renderer::Impl::declareBsdfLuts() {
 }
 
 void Renderer::Impl::declareResolve() {
-    auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+    const auto record = [this](rg::PassContext& c) {
+        const bool lit = !ids.signals[4].isValid();
         c.commands().bindPipeline(pipelines.resolve);
-        c.commands().pushConstants(gpu::ResolveParams{.frame = frameAddress,
-                                                      .visibility = storageSlot(c, ids.visibility),
-                                                      .gbuffer = gbufferSlots(c),
-                                                      .signals = signalSlots(c),
-                                                      .motion = storageSlot(c, ids.motion),
-                                                      .reactive = storageSlot(c, ids.reactive),
-                                                      .padding = 0,
-                                                      .feedback = textureFeedbackAddress(c)});
+        c.commands().pushConstants(gpu::ResolveParams{
+            .frame = frameAddress,
+            .visibility = storageSlot(c, ids.visibility),
+            .gbuffer = gbufferSlots(c),
+            .signals = signalSlots(c),
+            .motion = storageSlot(c, ids.motion),
+            .reactive = storageSlot(c, ids.reactive),
+            .feedback = lit ? 0 : textureFeedbackAddress(c),
+            .textureLod = lit ? -std::log2(static_cast<float>(lightingDivisor)) : 0.0F});
         c.commands().dispatch(groups[0], groups[1], 1);
-    });
+    };
+    // At the same time as the lighting where a grid has its own surfaces already.
+    const auto queue =
+        lightingDivisor > 1 ? rhi::QueueType::AsyncCompute : rhi::QueueType::Graphics;
+    auto pass = ids.signals[4].isValid() ? graph.addPass("resolve", queue, record)
+                                         : addLightingPass("resolve_lit", record);
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
     pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
     readSky(pass);
     for (rg::TextureId& t : ids.gbuffer) {
-        t = pass.write(t, rg::Access::StorageWrite, kCompute);
+        if (t.isValid()) {
+            t = pass.write(t, rg::Access::StorageWrite, kCompute);
+        }
     }
     for (rg::TextureId& t : ids.signals) {
-        t = pass.write(t, rg::Access::StorageWrite, kCompute);
+        if (t.isValid()) {
+            t = pass.write(t, rg::Access::StorageWrite, kCompute);
+        }
     }
     // Analytic opaque motion and zero background motion; clear reactive for later passes.
     ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
     ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
-    writeTextureFeedback(pass);
+    if (ids.signals[4].isValid()) {
+        writeTextureFeedback(pass);
+    }
 }
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
@@ -326,7 +380,9 @@ void Renderer::Impl::declareSolid(bool entityColor) {
 
 void Renderer::Impl::declareLighting(bool reference) {
     declareBsdfLuts();
-    declareResolve();
+    if (lightingDivisor == 1) {
+        declareResolve(); // Else declareDirectAndIndirect does.
+    }
     if (reference) {
         frameTracedRays = true;
         ids.direct =
@@ -347,8 +403,8 @@ void Renderer::Impl::declareLighting(bool reference) {
         return;
     }
     frameTracedRays = true;
-    declareDirectLighting();
-    declareIndirectLighting();
+    declareLightingInputs();
+    declareDirectAndIndirect();
 }
 
 void Renderer::Impl::commitHistories(Accumulation accumulation) {
@@ -382,6 +438,8 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     toonValid = toonPass;
     prevJitter = jitter;
     prevInternalExtent = frameExtent;
+    prevLightingJitter = lightingJitter;
+    prevLightingExtent = otherGrid.extent;
     bsdfLutsWritten = true;
     if (atmosphere.active) {
         atmosphere.lutsWritten = true;
@@ -600,11 +658,11 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     frameBuiltAccelerationStructures = false;
     frameTracedRays = false;
     FrameSlot& slot = slots[slotIndex];
-    if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
-        return r;
-    }
-    if (auto result = prepareFrameHistories(frame); !result) {
-        return result;
+    auto written = writeScene(frame, frameExtent, slotIndex).and_then([&] {
+        return prepareFrameHistories(frame);
+    });
+    if (!written) {
+        return written;
     }
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
     if (isSolidView(frame.view)) {
@@ -626,16 +684,10 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
 
     graph.reset();
     ids = {};
-    auto prepared = declareUploads(/*buildBlas=*/true)
-                        .and_then([&] {
-                            ids.scene =
-                                graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
-                            return declareSkinning(slot, slotIndex, /*refitBlas=*/true);
-                        })
-                        .and_then([&] {
-                            declareTlas(slot);
-                            return declareAcoustics(frame, slotIndex);
-                        });
+    auto prepared = declareUploads(/*buildBlas=*/true).and_then([&] {
+        ids.scene = graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
+        return declareSkinning(slot, slotIndex, /*refitBlas=*/true);
+    });
     if (!prepared) {
         return prepared;
     }
@@ -643,6 +695,11 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     declareTextureFeedback();
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareCullStats(slot);
+    // After the passes that do without it: they go to the GPU first, and overlap its build.
+    declareTlas(slot);
+    if (auto r = declareAcoustics(frame, slotIndex); !r) {
+        return r;
+    }
     declareSky();
     dynamicAgeValid = false;
     const bool resetDenoiser = resetFilters || !denoiserValid || !diHistoryValid;
@@ -659,6 +716,9 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
         declareAccumulation(frame);
     }
     declareTranslucent(frame.resetHistory);
+    if (!converge) {
+        finishRadianceCache();
+    }
     if (auto r = declareTextureFeedbackReadback(slotIndex); !r) {
         return r;
     }

@@ -60,6 +60,7 @@ follow Charter §13.
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI; before `cache_update` in the first frame after a reset (§4.5) |
 | 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `spec_trace` and `dn_compose` |
 | 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2 (×4 for 64 frames after a reset), `dn_compose` | internal | Opaque linear Rec.2020 radiance |
+| 3, 5a | `lighting_inputs`, `resolve_lit`, `dn_spread`, `translucent_upsample` (with a lighting grid, §6.4) | grid, internal | The grid's visibility and guide buffers; its signals without outliers; its refraction over every pixel. Stages 4 and 5a up to `dn_compose` run on the grid |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
@@ -85,6 +86,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | `emission` | Rgba16F | Added after remodulation |
 | `diff_albedo`, `spec_albedo` | Rgba16F each | The exact clamped 3-channel demodulation factors (§6.1). Reused verbatim by `remodulate` |
 | `diff_radiance`, `spec_radiance` | Rgba16F | Demodulated RGB. Alpha holds the hit distance, clamped to [1e-3, 1e4] m (§6.1) |
+| `marks`, `direction` | Buffer with bits per pixel, Rgba16F | What follows changing light in a pixel; the mean direction of the direct light, with a lighting grid alone (§6.4) |
 | Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
 | DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
 | Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | With ray reconstruction (§7.6) only the instance id and the age |
@@ -548,7 +550,8 @@ lights and the sky are sampled apart from them (step 6).
      takes 7 more rays for it (3 until 2026-12-30), spread by the R2 sequence. If the light or what blocks
      it moves, any edge counts, however narrow, and those rays start from points all over the pixel: TAAU
      drops its history there and has no frames to smooth the edge with. The vote hangs on 64 pixels and so hardly on a
-     pixel's own first ray. Glossy receivers and those with subsurface scattering keep one ray. In a
+     pixel's own first ray. On a lighting grid (§6.4) only light or blockers that move bring the further rays: the
+     histories average the rest. Glossy receivers and those with subsurface scattering keep one ray. In a
      penumbra of 12 px, frame 3 after a reset is off by 6.5 % of the lit side (RMS), and by 23.7 % with one
      ray. `di_reuse` stays at 0.65 ms in the showcase game (2304×1296 internal).
    - The sky takes one shadow ray towards the winner of 4 samples of its importance map (§4.4). Its light
@@ -1832,6 +1835,9 @@ from cancelling two rounded values.
        clear, the light is new here. Any other direction would also pass a still penumbra by chance, and a
        test against the triangle that was hit fails on fine meshes, whose neighboring triangles block the
        rays of the next frame. The first 3 directional lights are covered, not the images in mirrors.
+       This test and the one for shadows that arrive share one ray query (`markChanged`, 2026-12-30). Few pixels
+       trace it, but a query of its own inside the loop over the lights cost all of `di_reuse` registers: 0.5 ms
+       in the Bistro at 4K.
        Where the age is above 0:
        - *Direct* light, with an age of at most 8, follows this frame's 3×3 mean alone, without sparing young histories, and
          a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
@@ -2145,6 +2151,53 @@ reuse or the residual warm-up lag in indirect light.
   - A GI sample-validation ray cost 1.3 ms with no effect.
   - The 2 px target needs per-pixel occlusion gradients for the denoiser (an A-SVGF-style
     gradient pass). That is open after M4b.
+
+### 6.4 Lighting grid (`FrameDesc::lightingDivisor`, `lighting_grid.cpp`)
+
+For scenes too heavy to light every pixel. With a divisor k of 2 to 4 one pixel of each block of k × k internal
+pixels is lit; which one rotates, so that every k frames cover the columns and rows of the block and every k² its
+pixels. Geometry, materials and TAAU keep every pixel: the grid saves light, never detail of surfaces. Frames that
+TAAU does not resolve (another accumulation mode, ray reconstruction, the solid view) or that show toon surfaces
+ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.md §7).
+
+- **Two frames in one.** `lighting_inputs` copies the visibility of the picked pixels, and `resolve_lit` shades them
+  into G-buffer targets of the grid's size with the mip bias of the full frame. All passes of §4 to §6.2 then run as
+  they are, with a second `FrameConstants` whose jitter is that of the picked pixel (`lightingConstants`,
+  `kFrameLightingGrid`). `swapGrids()` exchanges the extents and ids while such a pass is declared or recorded.
+- **Rays.** Loops that average several rays per pixel take half of them (`extraRays`), and a ray tests at most 16
+  cut-outs. TAAU and the histories average more frames instead. Two savings hold without a grid, too: indirect paths
+  pass at most 2 dielectric interfaces (`kMaxIndirectInterfaces`), and they go on from a dark varnish at most twice
+  as often as it reflects (`kSpecularContinuation`). On the grid indirect paths play Russian roulette from their second
+  vertex on, not the fourth (`kGridRouletteBounce`): each pass waits for its longest path.
+- **`dn_spread`** (`denoise_spread.slang`, before `dn_temporal`): one outlier on the grid covers k² pixels. Within
+  tiles of 32 × 32 lit pixels that shift every frame, a sample brighter than 8 (diffuse) or 16 (direct) times the
+  capped mean of its surface gives the excess to the other pixels of that surface. The sum stays the same. A pixel's
+  share follows the square of the light that its history holds, so shadows stay dark; in proportion without a cap,
+  bright pixels grew at the cost of the others until they were white.
+- **`dn_compose`** (`dnComposeSparseMain`) gives every pixel the light of the four lit pixels around it on its plane and
+  with its orientation, or of the next five on its side where none fits, and its own material.
+- **Relighting.** 16 pixels lit with the normal of one lose the joints of bricks, the letters of signs and the leaves.
+  di_reuse therefore also writes the mean direction of the direct light (`SignalSlots::direction`: the sum of l · L / cos
+  and of l), which the denoiser accumulates and filters like that light. Compose scales the direct light of a pixel by
+  what its normal receives from that direction over what the lit normals did, from 0.1 to 3 times. After the temporal
+  pass the direction is corrected so that the lit normal gets a factor of exactly 1: histories pass light on between
+  normals up to 25° apart, and surfaces that lamps graze turned black. Below a mean cosine of 0.25 the scale fades out.
+- **Direct light that comes into view.** One sample in several finds a lamp, so a few dark frames prove no shadow. On
+  the grid the variance of a history below 48 frames is at least that of its 3 × 3 neighbors, fading from 24 on;
+  otherwise the À-Trous filter left black dots, a block wide, wherever the camera uncovered a wall.
+- **Glass** (§9.2) is traced at half of the lit pixels, on async compute beside the lighting. `resolve` follows it
+  there: until `dn_compose` only the image needs the surfaces of all pixels.
+- **Formats.** Radiance, the upscaled image and the bloom levels are Rgba16F, half of the bandwidth. A visible sun is
+  brighter than f16 holds, so a directional light whose disc exceeds 65504 nits keeps them at Rgba32F. Compose clamps the
+  odd brighter lamp.
+
+Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving: `kagami_player` runs at 63.7 to
+81.4 fps on nine recorded routes (mean of each; the square is the slowest, with a p99 of 16.7 ms). On a 60 Hz display one
+route misses frames: 6 above 20 ms (at most 25.6) after the sun is switched, while the radiance cache trains again.
+GPU time, mean of 40 frames: square 15.5 ms, hand mirror and bar 14.4. Against
+256 samples per pixel (relative error of blocks 8 px wide, mean): bar 31.2 %, square 34.2 %; a 1080p frame lit at every
+pixel has 34.2 % and 28.1 %. Known costs: the light on paving stones is softer in the square, indirect light is not
+relit, and what lies behind glass has the resolution of the grid while the camera moves.
 
 ## 7. Jitter, TAAU and Dynamic Resolution
 
@@ -2590,7 +2643,7 @@ Two frames are in flight. When the GPU is the limit, the CPU therefore waits in 
 that was read before the wait is old before its frame is recorded. A program with a window calls
 `waitForInput()` right before it reads the input. The call waits for what `beginFrame()` would wait
 for. Where the device has `VK_AMD_anti_lag` (`OptionalFeatures::antiLag`), it then tells the driver
-that a frame starts, and the driver holds the CPU back until the GPU is nearly free. `present()`
+that a frame starts, and the driver holds the CPU back until the GPU is nearly free (`drainGpu`). `present()`
 marks the end of the same frame. RADV has the extension since Mesa 26.3. Mesa's anti-lag layer, which
 offered it before, is gone.
 
@@ -2602,7 +2655,10 @@ Mirror-0 viewer on the RX 7900 XT, RADV 26.3.3, mailbox presents on headless Wes
 | 1280×720 | 10.2 ms, frame 3.70 ms | 7.4 ms, frame 3.71 ms | 7.2 ms, frame 3.80 ms |
 | 3200×1800 | 26.7 ms, frame 9.28 ms | 18.6 ms, frame 9.28 ms | 12.4 ms, frame 9.37 ms |
 
-There is no setting for it: the driver's part costs 1 % to 3 % of the frame rate. The time to the
+There is no setting for it. The driver's part cost 1 % to 3 % of the frame rate there, but 6 % in the Bistro at
+native 4K (65.5 → 61.7 fps), where the CPU needs 3 ms per frame that no longer overlap the GPU's work. So
+`kagami_player` drains the GPU only while its work and the CPU's fit one after the other into the frame rate that
+the player asks for (`chooseWait`). The time to the
 display is not in these numbers, and vertical sync can add a wait in the acquire of the image.
 Captures and performance runs do not call it.
 
@@ -2825,6 +2881,15 @@ The nearest refracting surface of each pixel traces a bounded inline `RayQuery` 
 The refracting layer is filtered temporally and spatially before TAAU (as built, part 3). `reactive`
 on refractive pixels falls with roughness, from 0.25 on smooth glass to 0 on rough glass.
 
+- **Still glass** (surface motion below 0.1 px, no moving instance on the path: `kMovingAlpha`) reads its history where it
+  was and keeps up to 48 frames, whatever the anchors say. A wine glass shows another instance with every jitter, so that
+  anchors gave it no history. Lamps that switch cut it to 2 frames.
+- **On a lighting grid** (§6.4) `translucent_resolve` runs on async compute beside the lighting passes and traces the
+  checkerboard, one thread per pair of pixels: with one thread per pixel, the idle half held on to the GPU as long as the
+  other. Anchor derivatives and footprints are taken two pixels apart, between traced pixels; one pixel apart they found
+  none, and glass had neither history nor filter while the camera moved. A pixel without a sample borrows the anchor of
+  its pair. The history takes the reflection in, and tracked smooth glass keeps 16 frames.
+
 ### 9.3 Particles
 
 A minimal `ParticleEmitter` component feeds `translucent`. Its parameters are rate, lifetime,
@@ -2859,7 +2924,9 @@ Caustics are out of scope in 7a. Since 2026-12-26 directional light over flat mi
 
 In **both** the real-time path and the reference:
 - shadow rays treat transmissive occluders as straight-line attenuators, using transmission,
-  `(1 − F)` and Beer–Lambert;
+  `(1 − F)` and Beer–Lambert. The real-time path reads only the factors and textures that this takes
+  (`interfaceTransmittance`, 2026-12-30), not normal maps, waves or decals: evaluating the whole material at
+  every pane took a quarter of `di_reuse` in the Bistro;
 - after an opaque scatter, a BSDF-sampled path vertex reached through refraction, or through the
   exact reflection of a delta (mirror-smooth) dielectric interface (`L S D E`), adds no emitter
   radiance.
@@ -3329,7 +3396,7 @@ default except exposure, and every effect is quality-gated.
 | Effect | Design |
 | :--- | :--- |
 | Auto-exposure | `CameraDesc::exposure = ExposureMode::Auto` (`Manual`, the default, keeps `ev100` and adds no pass). `exposure_histogram` (`exposure.slang`, after post-processing, before `drt`) meters a sparse sample of the native radiance: each 4×4 block contributes one pixel, at an offset that cycles through all 16 over 16 frames (reading every RGBA32F pixel made the pass bandwidth-bound on integrated GPUs, #79). It bins that pixel's Rec.2020 luminance as EV100 = log2(L · 100 / K), with the reflected-light meter constant K = 12.5 (ISO 2720), into 128 bins over [−8, +20] EV. Pixels are weighted `lerp(1, 0.25, r²/2)` by their NDC distance r from the center (corners count a quarter). The counts are 1/16 fixed point, accumulated in groupshared memory per 16×16 thread group (a 64×64 pixel area), then copied to the frame slot's host-readable buffer. When the slot comes around (`kFramesInFlight` frames later), the CPU (`exposure.cpp`) takes the mean EV of the bin centers between 50 % and 98 % of the cumulative weight, and adapts toward it over `FrameDesc::deltaSeconds` with time constants 0.3 s (brightening, EV falling) and 1.0 s (darkening). After `resetHistory` it ignores in-flight histograms and snaps to the first new one; until then the frame keeps the previous EV, or `ev100` before the first histogram. `GpuStats::ev100` reports the frame's EV. About 0.018 ms at 1080p, against 0.040 ms when every pixel was read (RX 7900 XT, uniform view: worst-case bin contention) |
-| Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. `drt` does that itself where no other pass reads the result (manual exposure, no radiance readback; 2026-12-28): `bloom_composite` took 0.37 ms at 4K, `drt` none more. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and at most 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
+| Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six levels in the format of the radiance (f32, or f16 with a lighting grid, §6.4) from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; averaged back up on the exact 2× grid, `up_i` being the mean of `down_i` and the smaller levels in `up_{i+1}`, which stays within the range of the format; composited as `lerp(scene, bilinear(up_0), intensity)` into the native radiance. `drt` does that itself where no other pass reads the result (manual exposure, no radiance readback; 2026-12-28): `bloom_composite` took 0.37 ms at 4K, `drt` none more. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and at most 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | `FrameDesc::glare` (0 off; 0.02–0.1 reads as a lens starburst). Each blade edge diffracts perpendicular to itself, so `bladeCount` N gives N spike lines when N is odd and N / 2 when even; a round iris (0 blades) has none. Each line is a Kawase-style chain of three `glare_streak` passes over bloom level 1 (quarter resolution): 7 taps along the line, spacing 1, 4 and 16 texels, weights `0.86^distance`, normalized per pass, so the chain reaches 252 native pixels either side and tapers out before it ends. The last pass adds the line, divided by the line count, into a starburst target, and `glare_composite` sets `lerp(scene, starburst, intensity)`, which conserves energy like bloom (spikes running off screen lose theirs). Runs before `bloom_up`; about 0.2 ms at 1440p for 3 lines (RX 7900 XT) |
 | Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost, and so is light from the outer 10 % of each axis, which fades out smoothly: otherwise the shrinking ghosts (|s| < 1) show the frame as a hard-edged rectangle. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Vignette | `FrameDesc::vignette` (0 off): the scene radiance times `cos^(4·vignette)` of the angle between the pixel's ray and the view axis, so 1 is the natural `cos⁴` falloff of the field of view; applied in `drt` before the tone scale |
@@ -3466,6 +3533,7 @@ gate fails is not offered.
 | Setting | Low | Medium | High | Ultra | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
+| Lighting grid (§6.4), only games that set `lighting_rows` | As High | As High | That many rows, GI `Quarter` | Twice as many, GI `Checkerboard` | Built (`FrameDesc::lightingDivisor`) |
 | Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 320×180×64 | Built (`qualityFogGrid`); Low uses the Medium grid until fog switch-off is implemented |
 | Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |

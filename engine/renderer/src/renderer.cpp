@@ -65,7 +65,8 @@ Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const Re
                         .usage = rhi::BufferUsage::Storage,
                         .location = rhi::MemoryLocation::Device,
                         .category = rhi::MemoryCategory::Textures,
-                        .debugName = "bsdf_luts"});
+                        .debugName = "bsdf_luts",
+                        .concurrent = true});
     if (!luts) {
         return std::unexpected(luts.error());
     }
@@ -320,6 +321,7 @@ Result<void> Renderer::removeMesh(MeshId id) {
         return makeError(ErrorCode::NotFound, "unknown mesh");
     }
     std::erase(r.meshOrder, id);
+    r.dropBatchesOf(id);
     std::erase_if(r.pendingBlas, [id](const Renderer::Impl::BlasRef& b) { return b.mesh == id; });
     std::erase_if(r.pendingBuffers, [&r, id](const PendingBuffer& p) {
         if (p.mesh != id) {

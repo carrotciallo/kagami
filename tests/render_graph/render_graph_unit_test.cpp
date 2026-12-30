@@ -138,8 +138,8 @@ TEST_CASE("diamond dependencies keep declaration order and derive read barriers"
     CHECK((beforeD[0].src.access & rhi::Access::ShaderStorageWrite) ==
           rhi::Access::ShaderStorageWrite);
 
-    // The HostRead export follows the last pass touching `out`.
-    const auto afterD = barriersFor(plan.releasesAfter(plannedPass(plan, 3)), out.index);
+    // The HostRead export ends the batch, where no pass waits for it.
+    const auto afterD = barriersFor(plan.trailing(plan.batches[0]), out.index);
     REQUIRE(afterD.size() == 1);
     CHECK((afterD[0].dst.stages == PipelineStage::Host));
 }
@@ -268,6 +268,35 @@ TEST_CASE("a batch only waits on batches submitted before it") {
     CHECK(last.waits[static_cast<std::size_t>(QueueType::AsyncCompute)] != rg::kInvalidIndex);
 }
 
+TEST_CASE("work recorded before a wait is submitted before the batch waited for") {
+    rg::RenderGraph graph;
+    auto b = graph.createBuffer(
+        rhi::BufferDesc{.size = 256, .usage = rhi::BufferUsage::Storage, .debugName = "b"});
+    auto out = importedReadback(graph);
+    {
+        auto p = graph.addPass("c0", QueueType::AsyncCompute, kNoop);
+        b = p.write(b, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+    }
+    {
+        auto p = graph.addPass("g0_independent", QueueType::Graphics, kNoop);
+        p.sideEffect();
+    }
+    {
+        auto p = graph.addPass("g1", QueueType::Graphics, kNoop);
+        p.read(b, rg::Access::StorageRead, rg::ShaderStages::Compute);
+        out = p.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+    }
+    graph.exportBuffer(out, {.access = rg::Access::HostRead, .queue = QueueType::Graphics});
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+
+    REQUIRE(plan.batches.size() == 3);
+    CHECK(plan.passes[plan.batches[0].firstPass].pass == 1);
+    CHECK(plan.passes[plan.batches[1].firstPass].pass == 0);
+    CHECK(plan.passes[plan.batches[2].firstPass].pass == 2);
+    CHECK(plan.batches[2].waits[static_cast<std::size_t>(QueueType::AsyncCompute)] == 1);
+}
+
 TEST_CASE("transients with disjoint lifetimes on one queue share memory") {
     rg::RenderGraph graph;
     auto t1 = graph.createTexture(colorTarget("t1"));
@@ -362,7 +391,7 @@ TEST_CASE("exports: presentation, queue hand-over and external waits") {
     CHECK((acquire[0].dst.stages == PipelineStage::ColorAttachmentOutput));
     CHECK((acquire[0].oldLayout == TextureLayout::Undefined));
     CHECK((acquire[0].newLayout == TextureLayout::ColorAttachment));
-    const auto present = barriersFor(plan.releasesAfter(plannedPass(plan, 0)), image.index);
+    const auto present = barriersFor(plan.trailing(graphics), image.index);
     REQUIRE(present.size() == 1);
     CHECK((present[0].oldLayout == TextureLayout::ColorAttachment));
     CHECK((present[0].newLayout == TextureLayout::Present));
@@ -405,6 +434,90 @@ TEST_CASE("a concurrent acceleration structure changes queue with a wait and no 
     // graphics queue's fragment stage, and none is needed.
     for (const rg::PlannedBarrier& barrier : plan.barriers) {
         CHECK((barrier.src.stages & PipelineStage::FragmentShader) == PipelineStage::None);
+    }
+}
+
+TEST_CASE("StorageShared passes run at the same time; what follows waits for all of them") {
+    rg::RenderGraph graph;
+    auto cache = graph.createBuffer(
+        rhi::BufferDesc{.size = 1024, .usage = rhi::BufferUsage::Storage, .debugName = "cache"});
+    auto out = importedReadback(graph);
+    const auto share = [&](std::string_view name) {
+        auto p = graph.addPass(name, QueueType::Graphics, kNoop);
+        cache = p.write(cache, rg::Access::StorageShared, rg::ShaderStages::Compute);
+    };
+    {
+        auto p = graph.addPass("clear", QueueType::Graphics, kNoop);
+        cache = p.write(cache, rg::Access::TransferDst);
+    }
+    share("train");
+    share("trace");
+    {
+        auto p = graph.addPass("resolve", QueueType::Graphics, kNoop);
+        p.read(cache, rg::Access::StorageRead, rg::ShaderStages::Compute);
+        out = p.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+    }
+    graph.exportBuffer(out, {.access = rg::Access::HostRead, .queue = QueueType::Graphics});
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+
+    CHECK(barriersFor(plan.barriersBefore(plannedPass(plan, 1)), cache.index).size() == 1);
+    CHECK(barriersFor(plan.barriersBefore(plannedPass(plan, 2)), cache.index).empty());
+    const auto after = barriersFor(plan.barriersBefore(plannedPass(plan, 3)), cache.index);
+    REQUIRE(after.size() == 1);
+    CHECK((after[0].src.stages == PipelineStage::ComputeShader));
+    CHECK((after[0].src.access & rhi::Access::ShaderStorageWrite) ==
+          rhi::Access::ShaderStorageWrite);
+}
+
+TEST_CASE("queues that share a concurrent buffer wait for the epoch before, not for each other") {
+    rg::RenderGraph graph;
+    auto cache = graph.createBuffer(rhi::BufferDesc{.size = 1024,
+                                                    .usage = rhi::BufferUsage::Storage,
+                                                    .debugName = "cache",
+                                                    .concurrent = true});
+    auto out = importedReadback(graph);
+    {
+        auto p = graph.addPass("clear", QueueType::Graphics, kNoop);
+        cache = p.write(cache, rg::Access::TransferDst);
+    }
+    {
+        auto p = graph.addPass("glass", QueueType::AsyncCompute, kNoop);
+        cache = p.write(cache, rg::Access::StorageShared, rg::ShaderStages::Compute);
+    }
+    {
+        auto p = graph.addPass("train", QueueType::Graphics, kNoop);
+        cache = p.write(cache, rg::Access::StorageShared, rg::ShaderStages::Compute);
+    }
+    {
+        auto p = graph.addPass("resolve", QueueType::Graphics, kNoop);
+        p.read(cache, rg::Access::StorageRead, rg::ShaderStages::Compute);
+        out = p.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+    }
+    graph.exportBuffer(out, {.access = rg::Access::HostRead, .queue = QueueType::Graphics});
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+
+    const auto batchOf = [&](std::uint32_t declared) {
+        for (std::uint32_t b = 0; b < plan.batches.size(); ++b) {
+            for (std::uint32_t i = 0; i < plan.batches[b].passCount; ++i) {
+                if (plan.passes[plan.batches[b].firstPass + i].pass == declared) {
+                    return b;
+                }
+            }
+        }
+        FAIL("the pass is not planned");
+        return 0U;
+    };
+    const auto waits = [&](std::uint32_t declared, QueueType queue) {
+        return plan.batches[batchOf(declared)].waits[static_cast<std::size_t>(queue)];
+    };
+    CHECK(waits(1, QueueType::Graphics) == batchOf(0));
+    CHECK(waits(2, QueueType::AsyncCompute) != batchOf(1));
+    CHECK(waits(3, QueueType::AsyncCompute) == batchOf(1));
+    // No barrier moves the buffer between queue families.
+    for (const rg::PlannedBarrier& barrier : plan.barriers) {
+        CHECK((barrier.srcQueue == barrier.dstQueue));
     }
 }
 

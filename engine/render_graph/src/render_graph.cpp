@@ -52,6 +52,7 @@ Mapping mapAccess(Access access, ShaderStages stages, ResourceKind kind) {
         KAGAMI_ASSERT(!structure, "use AccelerationStructureRead for structures");
         return {{shaderStages(stages), A::ShaderStorageRead}, layout(TextureLayout::General)};
     case Access::StorageWrite:
+    case Access::StorageShared:
         KAGAMI_ASSERT(!structure, "use AccelerationStructureWrite for structures");
         return {{shaderStages(stages), A::ShaderStorageRead | A::ShaderStorageWrite},
                 layout(TextureLayout::General)};
@@ -122,6 +123,8 @@ std::string_view toString(Access access) noexcept {
         return "StorageRead";
     case Access::StorageWrite:
         return "StorageWrite";
+    case Access::StorageShared:
+        return "StorageShared";
     case Access::ColorAttachmentWrite:
         return "ColorAttachmentWrite";
     case Access::DepthAttachmentWrite:
@@ -155,6 +158,7 @@ std::string_view toString(Access access) noexcept {
 bool isWrite(Access access) noexcept {
     switch (access) {
     case Access::StorageWrite:
+    case Access::StorageShared:
     case Access::ColorAttachmentWrite:
     case Access::DepthAttachmentWrite:
     case Access::TransferDst:
@@ -227,11 +231,14 @@ BufferId RenderGraph::createBuffer(const rhi::BufferDesc& desc) {
 
 TextureId RenderGraph::importTexture(rhi::TextureHandle texture, const ImportDesc& desc) {
     KAGAMI_ASSERT(texture.isValid(), "importing an invalid texture");
-    return TextureId{.index = impl_->addResource(Resource{.kind = ResourceKind::Texture,
-                                                          .imported = true,
-                                                          .texture = texture,
-                                                          .initial = desc.state,
-                                                          .wait = desc.wait})};
+    return TextureId{
+        .index = impl_->addResource(Resource{.kind = ResourceKind::Texture,
+                                             .imported = true,
+                                             .texture = texture,
+                                             .concurrentImport = impl_->device != nullptr &&
+                                                                 impl_->device->concurrent(texture),
+                                             .initial = desc.state,
+                                             .wait = desc.wait})};
 }
 
 TextureId RenderGraph::importSwapchainImage(rhi::SwapchainHandle swapchain,
@@ -245,11 +252,14 @@ TextureId RenderGraph::importSwapchainImage(rhi::SwapchainHandle swapchain,
 
 BufferId RenderGraph::importBuffer(rhi::BufferHandle buffer, const ImportDesc& desc) {
     KAGAMI_ASSERT(buffer.isValid(), "importing an invalid buffer");
-    return BufferId{.index = impl_->addResource(Resource{.kind = ResourceKind::Buffer,
-                                                         .imported = true,
-                                                         .buffer = buffer,
-                                                         .initial = desc.state,
-                                                         .wait = desc.wait})};
+    return BufferId{
+        .index = impl_->addResource(Resource{.kind = ResourceKind::Buffer,
+                                             .imported = true,
+                                             .buffer = buffer,
+                                             .concurrentImport = impl_->device != nullptr &&
+                                                                 impl_->device->concurrent(buffer),
+                                             .initial = desc.state,
+                                             .wait = desc.wait})};
 }
 
 AccelerationStructureId

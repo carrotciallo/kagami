@@ -189,8 +189,9 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
 // roulette on the throughput ends absorbed paths early. A path still going after the last one takes
 // a terminal ray that skips transmissive instances, which keeps the light rough interfaces trap by
 // internal reflection (a 4-interface cap lost 7 % of it at roughness 0.5) at the cost of the
-// remaining bends, Fresnel and absorption.
+// remaining bends, Fresnel and absorption. Indirect paths take it after kMaxIndirectInterfaces.
 static const uint kMaxRefractionInterfaces = 8;
+static const uint kMaxIndirectInterfaces = 2;
 static const uint kRefractionRouletteInterface = 2;
 
 // Between opaque vertices, NEE owns sampled emitters with weight one. After refraction or
@@ -203,7 +204,7 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
     throughput = float3(1.0);
     bool caustic = false;
     [loop]
-    for (uint i = 0; i < kMaxRefractionInterfaces && x.lobes.dielectric > 0.0; ++i)
+    for (uint i = 0; i < kMaxIndirectInterfaces && x.lobes.dielectric > 0.0; ++i)
     {
         bool volume = x.material.thickness > 0.0;
         bool inside = volume && !x.frontFace;
@@ -240,7 +241,7 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
         float3 side = bs.transmitted || bs.diffuseTransmitted ? -x.geometric : x.geometric;
         float3 direction = mirrorAbove(bs.transmitted && !volume ? -x.v : bs.direction, side);
         float3 origin = offsetRayOrigin(x.position, side, x.vertexScale);
-        uint mask = i + 1 == kMaxRefractionInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
+        uint mask = i + 1 == kMaxIndirectInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
         if (!traceVertex(frame, origin, direction, lod, mask, x))
         {
             light += throughput * missRadiance(frame, direction);
@@ -340,10 +341,13 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, i
 // through vertex 2. The continuation samples no vertex past kMaxIndirectBounces, a safety cap.
 static const uint kMaxIndirectBounces = 64;
 static const uint kIndirectRouletteBounce = 3;
+// With a lighting grid (docs/rendering.md §6.4) every vertex may end the path: the passes last as long as their longest
+// paths, 0.8 ms of a dense scene at 4K, and the noise this adds is a hundredth of what the denoiser leaves.
+static const uint kGridRouletteBounce = 1;
 
-bool surviveIndirect(uint vertex, inout Random random, inout float3 throughput)
+bool surviveIndirect(FrameConstants* frame, uint vertex, inout Random random, inout float3 throughput)
 {
-    if (vertex < kIndirectRouletteBounce)
+    if (vertex < ((frame.flags & kFrameLightingGrid) != 0 ? kGridRouletteBounce : kIndirectRouletteBounce))
     {
         return true;
     }
@@ -377,13 +381,21 @@ bool cacheHoldsSpecular(BsdfLobes lobes, float3 diffuse)
     return baseRoughness(lobes) >= kSpecTraceMaxRoughness && !smoothCoat && all(diffuse > kMinCacheDiffuse);
 }
 
+// The most that continueIndirect samples the specular lobes, in proportion to their albedo: of its share alone,
+// every second path went on from a dark varnish that reflects 4 %, to little effect where the cache knows the rest.
+static const float kSpecularContinuation = 2.0;
+
 // The probability that continueIndirect at x samples its specular lobes.
 float continuationSpecularShare(PathVertex x)
 {
     float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
-    return cacheHoldsSpecular(x.lobes, diffuse)
-               ? 0.0
-               : specularShare(specularAlbedo(x.lobes, dot(x.material.normal, x.v)), x.lobes);
+    if (cacheHoldsSpecular(x.lobes, diffuse))
+    {
+        return 0.0;
+    }
+    float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
+    float share = specularShare(specular, x.lobes);
+    return any(diffuse > 0.0) ? min(share, kSpecularContinuation * luminance(specular)) : share;
 }
 
 // On a cache miss, continue the indirect path instead of stopping at the next vertex: one NEE
@@ -432,7 +444,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
         path.radiance += path.throughput * radiance * (1.0 + specular / diffuse);
         return false;
     }
-    float share = rough ? 0.0 : specularShare(specular, x.lobes);
+    float share = continuationSpecularShare(x);
     float3 weight;
     if (rough || random.next() >= share)
     {
@@ -465,7 +477,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
         specularPdf = share * pdf;
     }
     path.throughput *= weight;
-    return surviveIndirect(path.vertex, random, path.throughput);
+    return surviveIndirect(frame, path.vertex, random, path.throughput);
 }
 
 // The continuation's next hit y, which sends back `direct` (vertexDirect). False ends the path:

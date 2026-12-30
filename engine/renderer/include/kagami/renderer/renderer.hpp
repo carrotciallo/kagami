@@ -272,6 +272,8 @@ struct Placement {
     Vec3d position;
     Quat rotation;
     Vec3 scale{1.0F, 1.0F, 1.0F};
+
+    friend constexpr bool operator==(const Placement&, const Placement&) = default;
 };
 
 /// The skin matrices of one skin at this frame's and last frame's pose, by the joint indices of
@@ -297,6 +299,10 @@ struct InstanceDesc {
     /// The camera sees through it; it still blocks light and shows in reflections and indirect
     /// light.
     bool cameraHidden = false;
+    /// Expected to stay where it is. Rays then find it in a structure shared with its neighbours
+    /// (docs/geometry.md §5.3), which is faster in dense scenes. An instance that moves after all
+    /// only costs the time to build that again without it.
+    bool stationary = false;
     std::uint32_t pose = kNoPose; ///< FrameDesc::poses index; exactly the skinned meshes have one.
 };
 
@@ -567,6 +573,10 @@ struct FrameDesc {
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
     GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
+    /// Edge of the block of internal pixels that shares one lit pixel, 1 to 4 (docs/rendering.md
+    /// §6.4). Geometry, materials and TAAU keep every pixel. Frames that TAAU does not resolve, or
+    /// that show toon surfaces, light every pixel.
+    std::uint32_t lightingDivisor = 1;
     /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the
     /// Low and Medium tiers turn it off and keep the Lambert lobe. Converge frames always trace it.
     bool subsurface = true;

@@ -130,7 +130,7 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
             int2 q = int2(id.xy) + int2(dx, dy);
             if (all(q >= 0) && all(q < extent))
             {
-                uint marks = uint(gStorageTextures[p.emission][uint2(q)].a);
+                uint marks = signalMarks(frame, p.marks, uint2(q));
                 edges += (marks & kSignalDynamicDirect) != 0 ? 1 : 0;
                 smooth += (marks & kSignalMovingEmitter) != 0 ? 1 : 0;
                 uncovered += (marks & kSignalUncovered) != 0 ? 1 : 0;
@@ -147,7 +147,7 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
     {
         float angle = 2.39996323 * float(i);
         int2 q = int2(id.xy) + int2(round(kBrightenedRadius * sqrt(float(i) / float(kBrightenedTaps)) * float2(cos(angle), sin(angle))));
-        brightened += all(q >= 0) && all(q < extent) && signalMarked(p.emission, uint2(q), kSignalBrightened) ? 1 : 0;
+        brightened += all(q >= 0) && all(q < extent) && signalMarked(frame, p.marks, uint2(q), kSignalBrightened) ? 1 : 0;
     }
     uint2 ages = uint2(0);
     if (seen)

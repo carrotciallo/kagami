@@ -46,6 +46,7 @@ struct Pipelines {
     /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentPrepass;
     rhi::PipelineHandle translucentResolve;
+    rhi::PipelineHandle translucentResolvePair;
     rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentSpatial;
     rhi::PipelineHandle translucentGain;
@@ -64,11 +65,15 @@ struct Pipelines {
     rhi::PipelineHandle toonTemporal;
     rhi::PipelineHandle toonShade;
     rhi::PipelineHandle dnDynamic;
+    rhi::PipelineHandle dnSpread;
     rhi::PipelineHandle dnGuide;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnAtrousWide;
     rhi::PipelineHandle dnCompose;
+    rhi::PipelineHandle dnComposeSparse;
+    rhi::PipelineHandle lightingInputs;
+    rhi::PipelineHandle translucentUpsample;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle taau;
@@ -115,9 +120,9 @@ struct Pipelines {
     rhi::PipelineHandle probe;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 93;
+    static constexpr std::size_t kPipelineCount = 98;
 #else
-    static constexpr std::size_t kPipelineCount = 91;
+    static constexpr std::size_t kPipelineCount = 96;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
@@ -134,6 +139,7 @@ struct Pipelines {
                 translucent,
                 translucentPrepass,
                 translucentResolve,
+                translucentResolvePair,
                 translucentTemporal,
                 translucentSpatial,
                 translucentGain,
@@ -164,11 +170,15 @@ struct Pipelines {
                 giTraceGlass,
                 giTraceSparseGlass,
                 dnDynamic,
+                dnSpread,
                 dnGuide,
                 dnTemporal,
                 dnAtrous,
                 dnAtrousWide,
                 dnCompose,
+                dnComposeSparse,
+                lightingInputs,
+                translucentUpsample,
                 accumulate,
                 spatial,
                 drt,

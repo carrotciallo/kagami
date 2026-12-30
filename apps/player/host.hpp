@@ -55,6 +55,8 @@ struct Host {
     std::filesystem::path settingsPath;
     std::optional<Arrival> arrival;
     std::optional<float> progress;
+    float aloneMs = 0.0F; ///< Smoothed time of a frame whose CPU part does not overlap the GPU's.
+    bool drainGpu = true; ///< For Device::waitForInput().
     bool playing = false;
     bool keepPipelines = false;
     bool pipelinesReady = false;

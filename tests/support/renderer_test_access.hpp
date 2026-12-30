@@ -7,6 +7,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <utility>
@@ -20,6 +22,17 @@ struct RendererTestAccess {
         const auto* image = renderer.impl_->images.get(id);
         REQUIRE(image != nullptr);
         return image->top;
+    }
+
+    /// Static batches that this frame traces in place of their members.
+    [[nodiscard]] static std::size_t tracedBatches(const Renderer& renderer) {
+        return static_cast<std::size_t>(
+            std::ranges::count_if(renderer.impl_->staticBatches.batches, [](const StaticBatch& b) {
+                return b.level.state != BlasState::Absent;
+            }));
+    }
+    [[nodiscard]] static std::size_t batchMembers(const Renderer& renderer) {
+        return renderer.impl_->staticBatches.members.size();
     }
 
     /// Host bytes retained solely for the first emissive use, including spare capacity.

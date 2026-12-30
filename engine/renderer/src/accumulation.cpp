@@ -6,6 +6,7 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <span>
 #include <string_view>
 
 namespace kagami::renderer {
@@ -50,7 +51,7 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
         if (converge) {
             pass.read(ids.direct, rg::Access::StorageRead, kCompute);
         } else {
-            for (const rg::TextureId t : ids.signals) {
+            for (const rg::TextureId t : std::span(ids.signals).first(6)) {
                 pass.read(t, rg::Access::StorageRead, kCompute);
             }
         }

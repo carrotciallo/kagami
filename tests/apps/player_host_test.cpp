@@ -120,6 +120,7 @@ TEST_CASE("diorama.game.json parses with all player fields and round-trips throu
     withExe.executable = "prism_atelier";
     withExe.bloom = 0.1F;
     withExe.vignette = 0.35F;
+    withExe.lightingRows = 540;
     CHECK(must(exporter::parseGame(exporter::writeGameJson(withExe))) == withExe);
 
     // Validation rejects unknown keys, invalid action kinds and out-of-range floats.

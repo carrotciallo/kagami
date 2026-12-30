@@ -97,7 +97,7 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
         hit = (PathHit)0;
         return false;
     }
-    hit.instance = query.CommittedInstanceID();
+    hit.instance = tracedInstance(frame, query.CommittedInstanceID(), query.CommittedGeometryIndex());
     hit.primitive = query.CommittedPrimitiveIndex();
     hit.distance = traveled + query.CommittedRayT();
     hit.surface =

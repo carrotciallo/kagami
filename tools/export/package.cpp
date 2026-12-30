@@ -269,7 +269,8 @@ Result<GameDescription> parseGame(std::string_view json) {
     const yyjson_val* root = yyjson_doc_get_root(doc->get());
     cooker::Members m(root, "game",
                       {"id", "title", "program", "version", "roots", "start", "fonts", "hud",
-                       "menu", "executable", "bloom", "vignette", "actions"});
+                       "menu", "executable", "bloom", "vignette", "lighting_rows", "actions"});
+    const float rows = std::clamp(m.number("lighting_rows", 0.0F), 0.0F, 4320.0F);
     GameDescription game{.id = std::string(m.text("id")),
                          .title = std::string(m.text("title")),
                          .program = std::string(m.text("program")),
@@ -282,6 +283,7 @@ Result<GameDescription> parseGame(std::string_view json) {
                          .executable = std::string(m.text("executable")),
                          .bloom = m.number("bloom", 0.04F),
                          .vignette = m.number("vignette", 0.2F),
+                         .lightingRows = static_cast<std::uint32_t>(rows),
                          .actions = {}};
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());
@@ -348,6 +350,10 @@ std::string writeGameJson(const GameDescription& game) {
                        yyjson_mut_float(doc.get(), game.bloom));
     yyjson_mut_obj_add(root, yyjson_mut_str(doc.get(), "vignette"),
                        yyjson_mut_float(doc.get(), game.vignette));
+    if (game.lightingRows > 0) {
+        yyjson_mut_obj_add(root, yyjson_mut_str(doc.get(), "lighting_rows"),
+                           yyjson_mut_uint(doc.get(), game.lightingRows));
+    }
     if (!game.actions.empty()) {
         yyjson_mut_val* actions = yyjson_mut_arr(doc.get());
         for (const ActionSpec& spec : game.actions) {

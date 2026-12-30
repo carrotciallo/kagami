@@ -178,7 +178,9 @@ The description of a game:
 ```
 
 From `start` on, the members are for `kagami_player` (below) and optional. What `start`, `fonts`, `hud` and `menu` name ships
-like the roots. `executable` names the own program of a game for the editor.
+like the roots. `lighting_rows` (0, the default: off) is for scenes too heavy to light every pixel: the player lights
+about that many rows of the frame, twice as many at Ultra, and TAAU adds them up over the frames (rendering.md §6.4).
+540 lights one pixel in 16 at 4K and one in 4 at 1080p. `executable` names the own program of a game for the editor.
 
 The build gives the program its id from this file, so the package does not contain it.
 

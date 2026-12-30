@@ -304,7 +304,8 @@ void Renderer::Impl::resizeImage(ImageId id, ImageResource& image, std::uint32_t
                          .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst |
                                   rhi::TextureUsage::TransferSrc,
                          .category = rhi::MemoryCategory::Textures,
-                         .debugName = image.name});
+                         .debugName = image.name,
+                         .concurrent = true});
     if (!texture) {
         // §6.1: the driver is out of memory despite the budget; keep the current residency.
         ++streaming.textures.failedAllocations;
@@ -392,7 +393,8 @@ void Renderer::Impl::declareTextureFeedback() {
                         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferSrc |
                                  rhi::BufferUsage::TransferDst,
                         .category = rhi::MemoryCategory::TransientTargets,
-                        .debugName = "texture_feedback"});
+                        .debugName = "texture_feedback",
+                        .concurrent = true});
     auto pass = graph.addPass(
         "texture_feedback_clear", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
             c.commands().fillBuffer(c.buffer(ids.textureFeedback), 0, kFeedbackBytes, kNoFeedback);
@@ -408,7 +410,7 @@ std::uint64_t Renderer::Impl::textureFeedbackAddress(const rg::PassContext& cont
 
 void Renderer::Impl::writeTextureFeedback(rg::PassBuilder& pass) {
     if (ids.textureFeedback.isValid()) {
-        ids.textureFeedback = pass.write(ids.textureFeedback, rg::Access::StorageWrite, kCompute);
+        ids.textureFeedback = pass.write(ids.textureFeedback, rg::Access::StorageShared, kCompute);
     }
 }
 

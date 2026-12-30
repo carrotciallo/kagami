@@ -56,7 +56,7 @@ MemoryStats Device::memoryStats() const {
 
 Result<BufferHandle> Device::Impl::createBufferInternal(const BufferDesc& bufferDesc,
                                                         VkBufferUsageFlags extraUsage,
-                                                        std::uint64_t alignment, bool concurrent) {
+                                                        std::uint64_t alignment) {
     if (auto lost = lostError()) {
         return std::unexpected(*lost);
     }
@@ -69,12 +69,7 @@ Result<BufferHandle> Device::Impl::createBufferInternal(const BufferDesc& buffer
         .usage = vk::toVk(bufferDesc.usage) | extraUsage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
-    // Concurrent buffers are shared by every used queue family without ownership transfers.
-    if (concurrent && sharingFamilyCount > 1) {
-        bufferInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
-        bufferInfo.queueFamilyIndexCount = sharingFamilyCount;
-        bufferInfo.pQueueFamilyIndices = sharingFamilies.data();
-    }
+    share(bufferInfo, bufferDesc.concurrent);
     VmaAllocationCreateInfo allocationInfo{.usage = VMA_MEMORY_USAGE_AUTO};
     switch (bufferDesc.location) {
     case MemoryLocation::Device:
@@ -95,7 +90,7 @@ Result<BufferHandle> Device::Impl::createBufferInternal(const BufferDesc& buffer
         break;
     }
 
-    BufferRecord record{.category = bufferDesc.category};
+    BufferRecord record{.category = bufferDesc.category, .concurrent = bufferDesc.concurrent};
     VmaAllocationInfo info{};
     const VkResult result =
         vmaCreateBufferWithAlignment(allocator, &bufferInfo, &allocationInfo, alignment,
@@ -153,12 +148,13 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc,
     }
     const MemoryBlockRecord* block = d.memoryBlocks.get(placement.block);
     KAGAMI_ASSERT(block != nullptr, "stale or invalid MemoryBlockHandle");
-    const VkBufferCreateInfo bufferInfo{
+    VkBufferCreateInfo bufferInfo{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = desc.size,
         .usage = vk::toVk(desc.usage),
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
+    d.share(bufferInfo, desc.concurrent);
     const auto requirements = memoryRequirements(desc);
     if (!requirements) {
         return std::unexpected(requirements.error());
@@ -166,7 +162,7 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc,
     KAGAMI_ASSERT(placement.offset % requirements->alignment == 0 &&
                       placement.offset + requirements->size <= block->size,
                   "placement outside the memory block or misaligned");
-    BufferRecord record{.category = block->category};
+    BufferRecord record{.category = block->category, .concurrent = desc.concurrent};
     if (const VkResult result = vmaCreateAliasingBuffer2(
             d.allocator, block->allocation, placement.offset, &bufferInfo, &record.buffer);
         result != VK_SUCCESS) {
@@ -192,12 +188,13 @@ Result<MemoryRequirements> Device::memoryRequirements(const BufferDesc& desc) co
     if (desc.size == 0) {
         return makeError(ErrorCode::InvalidArgument, "buffer size must be positive");
     }
-    const VkBufferCreateInfo bufferInfo{
+    VkBufferCreateInfo bufferInfo{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = desc.size,
         .usage = vk::toVk(desc.usage),
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
+    d.share(bufferInfo, desc.concurrent);
     const VkDeviceBufferMemoryRequirements query{
         .sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS, .pCreateInfo = &bufferInfo};
     VkMemoryRequirements2 result{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
@@ -225,6 +222,10 @@ void Device::destroyBuffer(BufferHandle handle, Retire when) {
 
 std::uint64_t Device::bufferAddress(BufferHandle handle) const {
     return impl_->buffer(handle).address;
+}
+
+bool Device::concurrent(BufferHandle handle) const {
+    return impl_->buffer(handle).concurrent;
 }
 
 std::span<std::byte> Device::mappedBytes(BufferHandle handle) const {

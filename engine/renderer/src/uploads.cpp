@@ -142,8 +142,12 @@ void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::Bu
     return ids;
 }
 
-[[nodiscard]] BlasLevel& blasLevel(Renderer::Impl& r, Renderer::Impl::BlasRef ref) {
-    return r.meshes.get(ref.mesh)->blas.at(ref.lod);
+[[nodiscard]] std::span<const rhi::BlasTriangles> blasGeometries(Renderer::Impl& r,
+                                                                 Renderer::Impl::BlasRef ref) {
+    if (ref.batch != kNoIndex) {
+        return r.staticBatches.batches[ref.batch].geometries;
+    }
+    return std::span(&r.blasLevel(ref).triangles, 1);
 }
 
 /// The least BLAS build scratch: small builds up to this run in parallel.
@@ -156,10 +160,9 @@ constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
     std::vector<std::size_t> ends;
     std::uint64_t batch = 0;
     for (std::size_t i = 0; i < r.pendingBlas.size(); ++i) {
-        const std::uint64_t bytes =
-            alignUp(r.device->accelerationStructureSizes(blasLevel(r, r.pendingBlas[i]).handle)
-                        .buildScratch,
-                    alignment);
+        const std::uint64_t bytes = alignUp(
+            r.device->accelerationStructureSizes(r.blasLevel(r.pendingBlas[i]).handle).buildScratch,
+            alignment);
         if (batch != 0 && batch + bytes > r.blasScratch.bytes) {
             ends.push_back(i);
             batch = 0;
@@ -190,10 +193,11 @@ constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
                 builds.reserve(end - begin);
                 std::uint64_t offset = 0;
                 for (std::size_t i = begin; i < end; ++i) {
-                    const BlasLevel& level = blasLevel(r, r.pendingBlas[i]);
-                    builds.push_back(rhi::BlasBuild{.blas = level.handle,
-                                                    .geometries = std::span(&level.triangles, 1),
-                                                    .scratchOffset = offset});
+                    const BlasLevel& level = r.blasLevel(r.pendingBlas[i]);
+                    builds.push_back(
+                        rhi::BlasBuild{.blas = level.handle,
+                                       .geometries = blasGeometries(r, r.pendingBlas[i]),
+                                       .scratchOffset = offset});
                     const auto sizes = r.device->accelerationStructureSizes(level.handle);
                     offset = alignUp(offset + sizes.buildScratch, alignment);
                 }
@@ -204,7 +208,7 @@ constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
         }
         r.ids.blasScratch = pass.write(r.ids.blasScratch, rg::Access::AccelerationStructureScratch);
         for (std::size_t i = begin; i < end; ++i) {
-            rg::AccelerationStructureId& id = structures[blasLevel(r, r.pendingBlas[i]).graphIndex];
+            rg::AccelerationStructureId& id = structures[r.blasLevel(r.pendingBlas[i]).graphIndex];
             id = pass.write(id, rg::Access::AccelerationStructureWrite);
         }
         begin = end;
@@ -213,12 +217,12 @@ constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
     auto query =
         r.graph.addPass("query_blas_sizes", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
             for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
-                c.commands().writeCompactedSize(blasLevel(r, ref).handle);
+                c.commands().writeCompactedSize(r.blasLevel(ref).handle);
             }
         });
     query.sideEffect(); // the host reads the result
     for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
-        query.read(structures[blasLevel(r, ref).graphIndex],
+        query.read(structures[r.blasLevel(ref).graphIndex],
                    rg::Access::AccelerationStructureBuildRead);
     }
     return {};
@@ -242,7 +246,7 @@ void declareCompactions(Renderer::Impl& r, std::span<rg::AccelerationStructureId
                                      .queue = rhi::QueueType::Graphics},
                            .name = "blas_source"});
         pass.read(source, rg::Access::AccelerationStructureBuildRead);
-        rg::AccelerationStructureId& target = structures[blasLevel(r, compaction.blas).graphIndex];
+        rg::AccelerationStructureId& target = structures[r.blasLevel(compaction.blas).graphIndex];
         r.scratchCompactCopies.emplace_back(source, target);
         target = pass.write(target, rg::Access::AccelerationStructureWrite);
     }
@@ -397,19 +401,26 @@ void Renderer::Impl::beginCompaction() {
     // budget defers the rest of the queue to a later frame rather than dropping it.
     bool full = false;
     std::erase_if(compactQueue, [this, &full](BlasRef ref) {
-        MeshResource* mesh = meshes.get(ref.mesh);
-        if (mesh == nullptr) {
+        const MeshResource* mesh = meshes.get(ref.mesh);
+        if (mesh == nullptr && ref.batch == kNoIndex) {
             return true; // removed
         }
         if (full) {
             return false;
         }
-        BlasLevel& level = mesh->blas.at(ref.lod);
+        BlasLevel& level = blasLevel(ref);
         const std::optional<std::uint64_t> size = device->compactedSize(level.handle);
         if (!size) {
             return false;
         }
-        auto compacted = device->createCompactedBlas(level.handle, *size, mesh->name);
+        // Asked before the driver is: clearing hundreds of MiB that then exceed the budget, every
+        // frame, cost 5 ms of each.
+        if (!replacementFits(*device, rhi::MemoryCategory::AccelerationStructures, *size)) {
+            full = true;
+            return false;
+        }
+        auto compacted = device->createCompactedBlas(level.handle, *size,
+                                                     mesh != nullptr ? mesh->name : "static_batch");
         if (!compacted) {
             full = true;
             return false;
@@ -428,20 +439,24 @@ Result<void> Renderer::Impl::declareUploads(bool buildBlas) {
     // filled first. Solid view skips acceleration structure builds and keeps queues intact.
     scratchBlas.clear();
     if (buildBlas) {
-        for (const MeshId id : meshOrder) {
-            for (BlasLevel& level : meshes.get(id)->blas) {
-                if (level.state == BlasState::Absent) {
-                    continue;
-                }
-                const rg::ResourceState state =
-                    level.state == BlasState::Built
-                        ? rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
-                                            .queue = rhi::QueueType::AsyncCompute}
-                        : rg::ResourceState{}; // nothing to keep yet
-                level.graphIndex = static_cast<std::uint32_t>(scratchBlas.size());
-                scratchBlas.push_back(graph.importAccelerationStructure(
-                    level.handle, rg::ImportDesc{.state = state, .name = "blas"}));
+        const auto import = [this](BlasLevel& level) {
+            if (level.state == BlasState::Absent) {
+                return;
             }
+            const rg::ResourceState state =
+                level.state == BlasState::Built
+                    ? rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
+                                        .queue = rhi::QueueType::AsyncCompute}
+                    : rg::ResourceState{}; // nothing to keep yet
+            level.graphIndex = static_cast<std::uint32_t>(scratchBlas.size());
+            scratchBlas.push_back(graph.importAccelerationStructure(
+                level.handle, rg::ImportDesc{.state = state, .name = "blas"}));
+        };
+        for (const MeshId id : meshOrder) {
+            std::ranges::for_each(meshes.get(id)->blas, import);
+        }
+        for (StaticBatch& batch : staticBatches.batches) {
+            import(batch.level);
         }
         if (!pendingBlas.empty()) {
             if (auto declared = declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas);
@@ -471,12 +486,17 @@ Result<void> Renderer::Impl::declareUploads(bool buildBlas) {
 void Renderer::Impl::commitBlas() {
     blasScratch.used = blasScratch.used || !pendingBlas.empty();
     for (const BlasRef ref : pendingBlas) {
-        meshes.get(ref.mesh)->blas.at(ref.lod).state = BlasState::Built;
+        blasLevel(ref).state = BlasState::Built;
+        if (ref.batch != kNoIndex) {
+            StaticBatch& batch = staticBatches.batches[ref.batch];
+            batch.geometries.clear();
+            device->destroyBuffer(std::exchange(batch.transforms, {}));
+        }
     }
     compactQueue.insert(compactQueue.end(), pendingBlas.begin(), pendingBlas.end());
     pendingBlas.clear();
     for (const Compaction& compaction : compactions) {
-        meshes.get(compaction.blas.mesh)->blas.at(compaction.blas.lod).state = BlasState::Built;
+        blasLevel(compaction.blas).state = BlasState::Built;
         device->destroyAccelerationStructure(compaction.source);
     }
     compactions.clear();

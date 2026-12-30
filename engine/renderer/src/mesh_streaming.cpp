@@ -140,7 +140,8 @@ void Renderer::Impl::resizeMesh(MeshId id, MeshResource& mesh, MeshPaging& page,
         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst |
                  rhi::BufferUsage::TransferSrc | rhi::BufferUsage::AccelerationStructureInput,
         .category = rhi::MemoryCategory::Geometry,
-        .debugName = mesh.name});
+        .debugName = mesh.name,
+        .concurrent = true});
     if (!buffer) {
         // §6.1: the driver is out of memory despite the budget; keep the current residency.
         ++streaming.geometry.failedAllocations;

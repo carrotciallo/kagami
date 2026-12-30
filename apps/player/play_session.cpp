@@ -5,10 +5,12 @@
 #include <kagami/platform/system.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <format>
 #include <utility>
+#include <variant>
 
 namespace kagami::player {
 namespace {
@@ -360,6 +362,23 @@ void PlaySession::setLocale(std::string_view locale) {
     }
     if (menu_) {
         menu_->ui().setLocale(locale);
+    }
+}
+
+void lightOnGrid(renderer::FrameDesc& frame, renderer::QualityTier quality,
+                 std::uint32_t lightingRows, std::uint32_t height) {
+    if (lightingRows == 0) {
+        return;
+    }
+    const bool ultra = quality == renderer::QualityTier::Ultra;
+    const auto* taau = std::get_if<renderer::Taau>(&frame.upscaling);
+    const float scale = taau != nullptr ? taau->renderScale : 1.0F;
+    const float rows = static_cast<float>(height) * scale;
+    const float lit = static_cast<float>(lightingRows) * (ultra ? 2.0F : 1.0F);
+    frame.lightingDivisor =
+        static_cast<std::uint32_t>(std::clamp(std::round(rows / lit), 1.0F, 4.0F));
+    if (frame.lightingDivisor > 1) {
+        frame.giRate = ultra ? renderer::GiRate::Checkerboard : renderer::GiRate::Quarter;
     }
 }
 

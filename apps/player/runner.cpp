@@ -260,6 +260,28 @@ void idleMinimized(Host& host, std::uint64_t sinceLastFrame) {
     std::this_thread::sleep_for(kMinimizedWait);
 }
 
+/// Whether the GPU may run dry before the next frame, for the shortest way from input to display:
+/// where the wanted frame rate has room for the CPU's `cpuNs` beside the GPU's work. Else the two
+/// overlap.
+void chooseWait(Host& host, std::uint64_t cpuNs) {
+    std::uint64_t begin = ~std::uint64_t{0};
+    std::uint64_t end = 0;
+    for (const auto& pass : host.renderer->stats().passes) {
+        begin = std::min(begin, pass.begin);
+        end = std::max(end, pass.end);
+    }
+    if (end <= begin) {
+        return;
+    }
+    const auto alone =
+        static_cast<float>(((static_cast<double>(end - begin) * host.device->timestampPeriod()) +
+                            static_cast<double>(cpuNs)) *
+                           1e-6);
+    host.aloneMs += (alone - host.aloneMs) / 16.0F;
+    const float budget = 1000.0F / host.applied.frameRate;
+    host.drainGpu = host.aloneMs < (host.drainGpu ? budget : 0.9F * budget);
+}
+
 [[nodiscard]] Result<void> windowFrame(Host& host, std::uint64_t sinceLastFrame) {
     const platform::Extent extent = host.window->framebufferExtent();
     if (extent.width == 0 || extent.height == 0) {
@@ -277,6 +299,7 @@ void idleMinimized(Host& host, std::uint64_t sinceLastFrame) {
         idleMinimized(host, sinceLastFrame);
         return {};
     }
+    const std::uint64_t acquiredAt = platform::monotonicNanoseconds();
     const rhi::SwapchainInfo info = host.device->swapchainInfo(host.swapchain);
     const platform::DisplayColorInfo display = host.window->displayColorInfo();
     const renderer::DrtPreset preset = info.encoding == rhi::DisplayEncoding::Sdr
@@ -308,6 +331,7 @@ void idleMinimized(Host& host, std::uint64_t sinceLastFrame) {
             frame->giRate = renderer::qualityGiRate(quality);
             frame->subsurface = quality >= renderer::QualityTier::High;
             frame->ultraTransmission = quality == renderer::QualityTier::Ultra;
+            lightOnGrid(*frame, quality, host.session->game().lightingRows, info.extent.height);
             target.overlay = host.session->buildUi(target.extent, host.window->contentScale());
             rendered = host.renderer->renderFrame(*frame, target);
         }
@@ -316,11 +340,12 @@ void idleMinimized(Host& host, std::uint64_t sinceLastFrame) {
         host.device->abandonAcquiredImage(host.swapchain);
         return rendered;
     }
+    chooseWait(host, platform::monotonicNanoseconds() - acquiredAt);
     return host.device->present(host.swapchain);
 }
 
 [[nodiscard]] Result<bool> stepWindowed(Host& host, std::uint64_t& last) {
-    if (auto waited = host.device->waitForInput(); !waited) {
+    if (auto waited = host.device->waitForInput(host.drainGpu); !waited) {
         return std::unexpected(waited.error());
     }
     const auto stay = pollInput(host).and_then(

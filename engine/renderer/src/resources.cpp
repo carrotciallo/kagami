@@ -54,6 +54,12 @@ Renderer::Impl::~Impl() {
     for (const Compaction& compaction : compactions) {
         device->destroyAccelerationStructure(compaction.source);
     }
+    for (const StaticBatch& batch : staticBatches.batches) {
+        if (batch.level.state != BlasState::Absent) {
+            device->destroyAccelerationStructure(batch.level.handle);
+        }
+        device->destroyBuffer(batch.transforms);
+    }
     meshes.forEach([this](MeshId, MeshResource& mesh) {
         for (const BlasLevel& level : mesh.blas) {
             if (level.state != BlasState::Absent) {
@@ -293,13 +299,19 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"toon", "toonTemporalMain", &pipelines.toonTemporal},
         ComputeEntry{"toon", "toonShadeMain", &pipelines.toonShade},
         ComputeEntry{"denoise_dynamic", "dnDynamicMain", &pipelines.dnDynamic},
+        ComputeEntry{"denoise_spread", "dnSpreadMain", &pipelines.dnSpread},
         ComputeEntry{"denoise", "dnGuideMain", &pipelines.dnGuide},
         ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
         ComputeEntry{"denoise_filter", "dnAtrousWideMain", &pipelines.dnAtrousWide},
         ComputeEntry{"denoise_filter", "dnComposeMain", &pipelines.dnCompose},
+        ComputeEntry{"denoise_filter", "dnComposeSparseMain", &pipelines.dnComposeSparse},
+        ComputeEntry{"lighting_grid", "lightingInputsMain", &pipelines.lightingInputs},
+        ComputeEntry{"lighting_grid", "translucentUpsampleMain", &pipelines.translucentUpsample},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"translucent", "translucentResolveMain", &pipelines.translucentResolve},
+        ComputeEntry{"translucent", "translucentResolvePairMain",
+                     &pipelines.translucentResolvePair},
         ComputeEntry{"translucent_denoise", "translucentTemporalMain",
                      &pipelines.translucentTemporal},
         ComputeEntry{"translucent_denoise", "translucentSpatialMain",
@@ -460,7 +472,8 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
                                 .format = image.format,
                                 .usage = usage,
                                 .category = rhi::MemoryCategory::Textures,
-                                .debugName = resource.name};
+                                .debugName = resource.name,
+                                .concurrent = true};
     };
     if (resource.streamed()) {
         for (std::uint32_t level = 0; level <= top; ++level) {
@@ -530,7 +543,7 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
     taauValid = false;
     translucentValid = false;
     toonValid = false;
-    targetExtents = {.internal = allocExtent, .native = nativeExtent};
+    targetExtents = {.internal = allocExtent, .native = nativeExtent, .lighting = lightingAlloc()};
     return device->waitIdle();
 }
 

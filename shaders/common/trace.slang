@@ -7,6 +7,7 @@
 // transmissive instances as the reference's do (§9.5).
 
 import "kagami/shader_lib/scene.slang";
+import "common/color.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
 import "common/material.slang";
@@ -36,6 +37,11 @@ bool cutoutCovered(FrameConstants* frame, uint instance, uint primitive, float2 
     return baseColorAlpha(m, uv, float2(0.0), float2(0.0), lod) >= alphaCutoff(m);
 }
 
+// Cut-out triangles a ray tests on a lighting grid (docs/rendering.md §4.2) before it takes the
+// closest hit so far. The crown of a tree puts tens of cards in its way, and the pass waits for the
+// ray that meets the most; which of its leaves a ray finds shows nowhere.
+static const uint kMaxCutoutTests = 16;
+
 // Closest hit among the instances in `mask`; false on a miss.
 bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out TraceHit hit)
 {
@@ -44,10 +50,17 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
     // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
     // slots (#231).
     query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, mask, ray);
-    while (query.Proceed())
+    uint most = (frame.flags & kFrameLightingGrid) != 0 ? kMaxCutoutTests : 0xffffffffu;
+    for (uint tests = 0; query.Proceed(); ++tests)
     {
+        if (tests >= most && query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        {
+            query.Abort();
+            break;
+        }
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            cutoutCovered(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+            cutoutCovered(frame, tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex()),
+                              query.CandidatePrimitiveIndex(),
                           query.CandidateTriangleBarycentrics(), lod))
         {
             query.CommitNonOpaqueTriangleHit();
@@ -57,7 +70,7 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
     {
         return false;
     }
-    hit.instance = query.CommittedInstanceID();
+    hit.instance = tracedInstance(frame, query.CommittedInstanceID(), query.CommittedGeometryIndex());
     hit.primitive = query.CommittedPrimitiveIndex();
     hit.barycentrics = query.CommittedTriangleBarycentrics();
     hit.distance = query.CommittedRayT();
@@ -85,7 +98,8 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
         while (query.Proceed())
         {
             if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-                cutoutCovered(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                cutoutCovered(frame, tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex()),
+                              query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics(), 0.0))
             {
                 query.CommitNonOpaqueTriangleHit();
@@ -103,6 +117,40 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
 bool movingInstance(FrameConstants* frame, uint instance)
 {
     return instance != kInvalidInstance && (frame.instances[instance].flags & kInstanceMoving) != 0;
+}
+
+// What the surface of a transmissive material at `s` lets straight through along `direction`, and the volume
+// that ends there after `distance` (docs/rendering.md §9.5). Without what evaluateMaterial adds and shadows
+// hardly show: normal maps, waves and decals. Evaluating all of it took a quarter of di_reuse.
+float3 interfaceTransmittance(FrameConstants* frame, Surface s, float3 direction, float distance)
+{
+    MaterialRecord m = frame.materials[s.material];
+    MaterialExtension e = frame.materialExtensions[s.material];
+    float3 baseColor = m.baseColorFactor.rgb;
+    if (m.baseColorTexture != 0)
+    {
+        baseColor *= sampleTexture(m.baseColorTexture, m.sampler, s, 0.0).rgb;
+    }
+    float metallic = m.metallic;
+    if (m.metalRoughTexture != 0 && metallic > 0.0)
+    {
+        metallic *= sampleTexture(m.metalRoughTexture, m.sampler, s, 0.0).b;
+    }
+    float transmission = e.transmission;
+    if (e.transmissionTexture != 0)
+    {
+        transmission *= sampleTexture(e.transmissionTexture, m.sampler, s, 0.0).r;
+    }
+    // Only whether there is a volume counts, so no thickness texture.
+    bool exiting = !s.frontFace && e.thickness > 0.0;
+    float fresnel = fresnelDielectric(abs(dot(direction, s.normal)), exiting ? 1.0 / e.ior : e.ior);
+    float3 passed = max(rec709ToRec2020(baseColor), float3(0.0)) *
+                    (transmission * (1.0 - saturate(metallic)) * (1.0 - fresnel));
+    if (exiting && e.attenuationDistance > 0.0)
+    {
+        passed *= pow(saturate(rec709ToRec2020(e.attenuationColor)), float3(distance / e.attenuationDistance));
+    }
+    return passed;
 }
 
 // Straight-line transmittance of a light sample (§8.3, §9.5), as the reference's shadow rays:
@@ -142,7 +190,8 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
         while (query.Proceed())
         {
             if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-                cutoutCovered(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                cutoutCovered(frame, tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex()),
+                              query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics(), 0.0))
             {
                 query.CommitNonOpaqueTriangleHit();
@@ -153,7 +202,7 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
         {
             if (hit)
             {
-                blocker = query.CommittedInstanceID();
+                blocker = tracedInstance(frame, query.CommittedInstanceID(), query.CommittedGeometryIndex());
                 blockerDistance = query.CommittedRayT();
                 return float3(0.0);
             }
@@ -168,21 +217,14 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
         {
             return transmittance;
         }
-        uint instance = query.CommittedInstanceID();
+        uint instance = tracedInstance(frame, query.CommittedInstanceID(), query.CommittedGeometryIndex());
         float hitDistance = query.CommittedRayT();
         float2 b = query.CommittedTriangleBarycentrics();
         InstanceRecord record = frame.instances[instance];
         MeshRecord mesh = frame.meshes[record.mesh];
         uint3 indices = primitiveIndices(mesh, record.blasLod, query.CommittedPrimitiveIndex());
         Surface s = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
-        MaterialSample m = evaluateMaterial(frame, s, 0.0);
-        bool exiting = !s.frontFace && m.thickness > 0.0;
-        float fresnel = fresnelDielectric(abs(dot(direction, m.normal)), exiting ? 1.0 / m.ior : m.ior);
-        transmittance *= m.baseColor * (m.transmission * (1.0 - m.metallic) * (1.0 - fresnel));
-        if (exiting)
-        {
-            transmittance *= volumeTransmittance(m, hitDistance);
-        }
+        transmittance *= interfaceTransmittance(frame, s, direction, hitDistance);
         if (all(transmittance <= 0.0))
         {
             return transmittance;

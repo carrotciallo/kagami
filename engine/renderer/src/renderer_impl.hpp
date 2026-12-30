@@ -27,6 +27,14 @@
 
 namespace kagami::renderer {
 
+[[nodiscard]] inline gpu::Float4x4 toGpu(const Mat4& m) {
+    gpu::Float4x4 r{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        r.rows[i] = {m.rows[i].x, m.rows[i].y, m.rows[i].z, m.rows[i].w};
+    }
+    return r;
+}
+
 /// The vertical field of view that levels of detail and vendor code take for `camera`. An
 /// orthographic view counts as one of 1 radian from FrameConstants::orthographicDistance, where the
 /// pixels are as large (docs/orthographic.md).
@@ -120,10 +128,11 @@ struct Renderer::Impl {
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
     ResidencyState streaming;
-    /// One BLAS LOD of a mesh.
+    /// One BLAS LOD of a mesh, or a static batch.
     struct BlasRef {
         MeshId mesh;
         std::uint32_t lod = 0;
+        std::uint32_t batch = kNoIndex; ///< StaticBatches::batches index.
         friend bool operator==(const BlasRef&, const BlasRef&) = default;
     };
     /// BlasState::Pending structures in creation order: addMesh queues LOD0 and the TLAS
@@ -156,6 +165,7 @@ struct Renderer::Impl {
     };
     std::vector<Compaction> compactions;
     std::vector<RtTier> rtTiers; ///< Of frame.instances[i].
+    StaticBatches staticBatches;
     /// compact_blas copies: (source, compacted) graph ids, in compactions order.
     std::vector<std::pair<rg::AccelerationStructureId, rg::AccelerationStructureId>>
         scratchCompactCopies;
@@ -172,6 +182,7 @@ struct Renderer::Impl {
     std::vector<gpu::DrawSlot> scratchDrawSlots;
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
     std::vector<rhi::AccelerationStructureInstance> scratchTransmissiveTlasInstances;
+    std::vector<std::uint32_t> scratchTraceInstances; ///< FrameConstants::traceInstances.
     std::vector<gpu::MeshRecord> scratchMeshes;
     // Persistent material CPU arrays indexed by handle; updated at the material mutations.
     // writeScene still copies them into each slot's own scene buffer.
@@ -224,6 +235,7 @@ struct Renderer::Impl {
     struct TargetExtents {
         platform::Extent internal;
         platform::Extent native;
+        platform::Extent lighting; ///< LightingGrid's.
         bool operator==(const TargetExtents&) const = default;
     } targetExtents;
     std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
@@ -242,7 +254,9 @@ struct Renderer::Impl {
     bool reconstructs = false;  ///< `upscaler` denoises this frame as well.
     Upscaler upscaler = Upscaler::Taau;
     Upscaler historyUpscaler = Upscaler::Taau; ///< The one that wrote the histories.
-    bool fitSearching = false;                 ///< FitMemory: no frame has fit at fitExtent yet.
+    /// Of the radiance from compose to bloom: f16 with a lighting grid unless a sun shows.
+    rhi::Format radianceFormat = rhi::Format::Rgba32Float;
+    bool fitSearching = false; ///< FitMemory: no frame has fit at fitExtent yet.
     std::array<HistoryTexture, 2> taauHistory{};
     std::array<std::array<HistoryTexture, kFsr3TextureCount>, 2> fsr3History{};
     /// FitMemory: the render scale in sixteenths, 16 for native (without TAAU unless the frame has
@@ -351,8 +365,38 @@ struct Renderer::Impl {
     /// scale change never reallocates (§2.1). Equals frameExtent without dynamic resolution.
     platform::Extent allocExtent;
     std::array<std::uint32_t, 2> groups{}; ///< 8x8 compute workgroups covering frameExtent.
-    platform::Extent nativeExtent;         ///< Of the viewport; frameExtent without upscaling.
-    platform::Extent outputExtent;         ///< Of the frame target.
+    /// The lighting grid (lighting_grid.cpp, docs/rendering.md §6.4): one pixel of each block of
+    /// lightingDivisor² internal pixels. While a lighting pass is declared or recorded, the frame's
+    /// address, extents, groups and geometry ids above and in `ids` are those of the grid, and
+    /// `otherGrid` holds the frame's; at all other times the reverse. With a divisor of 1 there is
+    /// no second grid.
+    struct Grid {
+        std::uint64_t address = 0;
+        platform::Extent extent;
+        platform::Extent alloc;
+        std::array<std::uint32_t, 2> groups{};
+        rg::TextureId visibility;
+        rg::TextureId motion;
+        rg::TextureId reactive;
+        std::array<rg::TextureId, 5> gbuffer;
+        std::array<rg::TextureId, 7> signals;
+    } otherGrid;
+    std::uint32_t lightingDivisor = 1;
+    gpu::UInt2 lightingPick{}; ///< The pixel of each block lit this frame.
+    gpu::Float2 lightingJitter{};
+    gpu::Float2 prevLightingJitter{};
+    platform::Extent prevLightingExtent;
+    /// The radiance cache in one frame.
+    struct CacheFrame {
+        bool fogFirst = false; ///< The fog precedes the training, which uses this frame's.
+        bool settled = false;  ///< It holds the light of earlier frames.
+        std::uint32_t tile = 0;
+        float kept = 1.0F;
+        float stagingExposure = 0.0F;
+    };
+    std::optional<CacheFrame> lateCache; ///< For finishRadianceCache() to resolve.
+    platform::Extent nativeExtent;       ///< Of the viewport; frameExtent without upscaling.
+    platform::Extent outputExtent;       ///< Of the frame target.
     std::array<std::uint32_t, 2> nativeGroups{};
     ReadbackRequest readback;
     Readback frameReadbacks = Readback::None; ///< The declared frame's FrameTarget::readbacks.
@@ -592,6 +636,11 @@ struct Renderer::Impl {
                                                         MeshResource& mesh, bool pinned,
                                                         bool level0, RtView& rt,
                                                         const Vec3d& origin);
+    /// Puts the gathered instance `index` into the TLAS with `blas`.
+    void traceInstance(std::uint32_t index, const InstanceDesc& desc,
+                       const InstanceRouting& routing, rhi::AccelerationStructureHandle blas);
+    /// Puts the static batches of this frame into the TLAS, and the members they leave alone.
+    void traceBatches(const FrameDesc& frame, RtView& rt, const Vec3d& origin);
     /// Notes that an instance of angular size `angle` in the TLAS wants BLAS LOD `lod`, and
     /// provides it or a coarser one.
     void wantBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, float angle, RtView& rt);
@@ -600,6 +649,21 @@ struct Renderer::Impl {
     [[nodiscard]] bool provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt);
     /// Creates BLAS LOD `lod` of `mesh` (BlasState::Pending); the caller queues it.
     [[nodiscard]] Result<void> createBlas(MeshResource& mesh, std::uint32_t lod) const;
+    /// The structure behind `ref`.
+    [[nodiscard]] BlasLevel& blasLevel(BlasRef ref);
+    // static_batches.cpp (docs/geometry.md §5.3).
+    /// Notes the stationary instance `index` of this frame under `key`. True: it is the member of a
+    /// batch, which traces it if the batch is whole (updateBatches()).
+    [[nodiscard]] bool joinBatch(std::uint64_t key, const InstanceDesc& desc, MeshResource& mesh,
+                                 bool opaque, std::uint32_t index);
+    /// After joinBatch() for every instance: drops the batches that miss a member, plans new ones
+    /// and creates the next.
+    void updateBatches();
+    /// Before the first joinBatch() of a frame.
+    void beginBatches();
+    void buildBatch(std::uint32_t index);
+    void dropBatch(std::uint32_t index);
+    void dropBatchesOf(MeshId mesh);
     /// Declares the upload and (when `buildBlas`) BLAS passes for pending resources and imports
     /// every BLAS of a mesh into scratchBlas, which the TLAS build reads.
     [[nodiscard]] Result<void> declareUploads(bool buildBlas = true);
@@ -618,6 +682,39 @@ struct Renderer::Impl {
 
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
     [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context) const;
+    [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context,
+                                               const std::array<rg::TextureId, 7>& signals) const;
+    // lighting_grid.cpp (docs/rendering.md §6.4).
+    /// Sets the frame's lighting grid up from `constants`, which `toonPass` follows.
+    void beginLightingGrid(const FrameDesc& frame, const gpu::FrameConstants& constants);
+    /// The frame's constants as the passes of the lighting grid read them, from its projections
+    /// without jitter.
+    [[nodiscard]] gpu::FrameConstants lightingConstants(gpu::FrameConstants constants,
+                                                        const Mat4& viewProjection,
+                                                        const Mat4& inverseViewProjection,
+                                                        const Mat4& previousViewProjection) const;
+    void swapGrids();
+    /// The grid's allocated extent; allocExtent without one. Not while the grids are swapped.
+    [[nodiscard]] platform::Extent lightingAlloc() const {
+        return lightingDivisor > 1 ? otherGrid.alloc : allocExtent;
+    }
+    /// Fills the grid from the resolved frame and turns to it; the frame returns with swapGrids().
+    void declareLightingInputs();
+    /// While the grid is active: its part of the frame's refracting visibility and motion.
+    void declareGlassInputs();
+    /// Spreads ids.refraction.layer over `layer`, the frame's, and the glass's motion with it.
+    void declareGlassUpsample(rg::TextureId& layer);
+    /// A pass over the lighting grid.
+    template <typename F>
+    [[nodiscard]] rg::PassBuilder addLightingPass(std::string_view name, F callback,
+                                                  rhi::QueueType queue = rhi::QueueType::Graphics) {
+        return graph.addPass(name, queue,
+                             [this, callback = std::move(callback)](rg::PassContext& c) {
+                                 swapGrids();
+                                 callback(c);
+                                 swapGrids();
+                             });
+    }
     /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos,
     /// and may mark the emission w (markSignal).
     void addToSignals(rg::PassBuilder& pass);
@@ -665,17 +762,33 @@ private:
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
     void declareLighting(bool reference);
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
-    void declareDirectLighting();
+    void declareLightTiles();
+    void declareDirectCandidates();
+    void declareDirectReuse();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareCacheClear(bool table);
     /// The share of their samples that the cells of the radiance cache keep in this frame.
     [[nodiscard]] float fadeCache(bool cleared);
-    void declareRadianceCache(); ///< Clear, training and resolve; and the fog around them.
-    void declareIndirectLighting();
+    void finishRadianceCache();
+    [[nodiscard]] CacheFrame beginRadianceCache();
+    void declareCacheUpdate(const CacheFrame& cache);
+    void declareCacheResolve(const CacheFrame& cache);
+    void beginLighting();
+    void declareDirectAndIndirect();
+    void declareSpecTrace();
+    void declareSubsurface();
     [[nodiscard]] bool giDeposits() const;
     void declareGiFull(); ///< gi_trace per pixel (GiRate::Full).
     void declareGiRay(std::uint32_t ray, std::uint32_t rays);
-    void declareGiSparse();                        ///< gi_trace per cell and gi_upsample (§5.2.1).
+    // §5.2.1: gi_trace runs once per cell at its receiver pixel, gi_trace_glass goes on where it
+    // met glass, and gi_upsample shades every pixel from the cells around it.
+    [[nodiscard]] gpu::UInt2 giBlock() const;
+    [[nodiscard]] std::array<std::uint32_t, 2> giCells(platform::Extent e) const;
+    [[nodiscard]] gpu::GiSparseParams giSparseParams(const rg::PassContext& c, bool trace) const;
+    void useSparseTrace(rg::PassBuilder& pass);
+    void declareSparseTrace();
+    void declareSparseGlass();
+    void declareGiUpsample();
     void declareGlassQueue(std::uint64_t entries); ///< gi_trace_glass queue of pixels or cells.
     /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
     void declareAccumulation(const FrameDesc& frame);
@@ -697,8 +810,9 @@ private:
     void declareDenoiser(bool reset);
     void declareDynamicAge(bool reset);
     void declareInstanceGuide();
+    void declareSpread(bool reset);
     void declareFilters(bool reset);
-    void declareCompose(const std::array<rg::TextureId, 3>& filtered);
+    void declareCompose(const std::array<rg::TextureId, 4>& filtered, rg::TextureId guide);
     void declareAtrous(rg::TextureId guide);
     void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
@@ -755,6 +869,9 @@ private:
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);
+    void declareRefractionPrepass();
+    void declareRefractionTrace(rg::TextureId layer);
+    void declareGlassGain();
     void declareRefraction(rg::TextureId& translucent, bool reset);
     void declareBlending(rg::TextureId& translucent);
     /// Chooses the frame's EV100 (Manual, or the adapted auto-exposure) before writeScene().

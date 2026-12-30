@@ -94,6 +94,7 @@ struct BufferRecord {
     std::byte* mapped = nullptr;
     MemoryCategory category = MemoryCategory::Geometry;
     std::uint64_t charged = 0;
+    bool concurrent = false;
 };
 
 struct TextureRecord {
@@ -113,6 +114,7 @@ struct TextureRecord {
     std::uint32_t storageSlot = 0;
     MemoryCategory category = MemoryCategory::Textures;
     std::uint64_t charged = 0;
+    bool concurrent = false;
 };
 
 /// The state of one optional upscaler (vendor_upscalers.cpp).
@@ -164,6 +166,7 @@ struct BlasGeometryShape {
     VkIndexType indexType = VK_INDEX_TYPE_UINT32;
     std::uint32_t maxVertex = 0;
     std::uint32_t maxTriangles = 0;
+    bool transformed = false;
 };
 
 struct AccelerationStructureRecord {
@@ -218,7 +221,7 @@ inline constexpr std::uint32_t kMaxPassesPerQueueFrame = 256;
 inline constexpr std::uint32_t kMaxTimestampsPerQueueFrame = 256;
 inline constexpr std::size_t kMaxPassNameLength = 47;
 /// Live AllowCompaction BLASes at once (one compacted-size query each; slot 0 unused).
-inline constexpr std::uint32_t kMaxCompactionQueries = 4096;
+inline constexpr std::uint32_t kMaxCompactionQueries = 16384;
 
 namespace detail {
 
@@ -394,7 +397,7 @@ struct Device::Impl {
 
     // buffers_memory.cpp, textures_samplers.cpp
     Result<BufferHandle> createBufferInternal(const BufferDesc& desc, VkBufferUsageFlags extraUsage,
-                                              std::uint64_t alignment, bool concurrent = false);
+                                              std::uint64_t alignment);
     [[nodiscard]] Result<void> validateTexture(const TextureDesc& textureDesc) const;
     /// Placement alignment of a buffer: 16 for device addresses, more for build scratch.
     [[nodiscard]] std::uint64_t bufferAlignment(BufferUsage usage) const;
@@ -523,7 +526,7 @@ struct Device::Impl {
 
     std::array<FrameState, kFramesInFlight> frames{};
     std::uint64_t frameIndex = 0;
-    std::uint64_t antiLagFrame = 0; ///< The last frame that waitForInput() told the driver about.
+    std::uint64_t antiLagFrame = 0; ///< The last that waitForInput() told the driver about; 0: off.
     bool frameOpen = false;
     std::deque<RetiredObject> retired;
 
@@ -540,6 +543,15 @@ struct Device::Impl {
     /// Distinct queue families used by the logical queues (for concurrent sharing).
     std::array<std::uint32_t, kQueueTypeCount> sharingFamilies{};
     std::uint32_t sharingFamilyCount = 0;
+    /// The families `info` (of an image or a buffer) shares a concurrent resource with.
+    template <typename CreateInfo>
+    void share(CreateInfo& info, bool concurrent) const {
+        if (concurrent && sharingFamilyCount > 1) {
+            info.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            info.queueFamilyIndexCount = sharingFamilyCount;
+            info.pQueueFamilyIndices = sharingFamilies.data();
+        }
+    }
 
     BufferHandle breadcrumbBuffer;
     std::span<std::uint32_t> breadcrumbs;

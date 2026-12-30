@@ -45,9 +45,10 @@ TEST_CASE("RADV layout: async compute and transfer share the compute family") {
     REQUIRE(mapping.has_value());
     CHECK(at(*mapping, rhi::QueueType::Graphics).family == 0);
     CHECK(at(*mapping, rhi::QueueType::AsyncCompute).family == 1);
-    CHECK(at(*mapping, rhi::QueueType::AsyncCompute).index == 0);
+    // Task shaders run on the first queue of the family.
+    CHECK(at(*mapping, rhi::QueueType::AsyncCompute).index == 1);
     CHECK(at(*mapping, rhi::QueueType::Transfer).family == 1);
-    CHECK(at(*mapping, rhi::QueueType::Transfer).index == 1);
+    CHECK(at(*mapping, rhi::QueueType::Transfer).index == 0);
     CHECK(rhi::detail::queuesUsedInFamily(*mapping, 0) == 1);
     CHECK(rhi::detail::queuesUsedInFamily(*mapping, 1) == 2);
 }
@@ -71,8 +72,8 @@ TEST_CASE("Single family: logical queues take distinct indices while available")
     const auto spread = rhi::detail::selectQueues(wide);
     REQUIRE(spread.has_value());
     CHECK(at(*spread, rhi::QueueType::Graphics).index == 0);
-    CHECK(at(*spread, rhi::QueueType::AsyncCompute).index == 1);
-    CHECK(at(*spread, rhi::QueueType::Transfer).index == 2);
+    CHECK(at(*spread, rhi::QueueType::AsyncCompute).index == 2);
+    CHECK(at(*spread, rhi::QueueType::Transfer).index == 1);
 
     const std::array narrow{
         QueueFamilyDesc{.graphics = true, .compute = true, .transfer = true, .queueCount = 1}};

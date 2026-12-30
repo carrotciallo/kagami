@@ -254,6 +254,15 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
                                     const renderer::Placement& current,
                                     const renderer::Placement& previous, AssetLibrary& assets,
                                     renderer::Renderer& renderer) {
+    const Registry& registry = world.registry();
+    const auto* body = registry.get<RigidBody>(entity);
+    // Scripts, sequences and parents may still move it: the renderer then drops its batch.
+    const bool stationary =
+        registry.get<Script>(entity) == nullptr && registry.get<Spin>(entity) == nullptr &&
+        registry.get<Character>(entity) == nullptr && registry.get<Animator>(entity) == nullptr &&
+        registry.get<AnimationGraph>(entity) == nullptr &&
+        registry.get<NavAgent>(entity) == nullptr &&
+        (body == nullptr || body->motion == MotionType::Static);
     std::uint32_t index = 0;
     if (auto found = take(assets.load(renderer, model.asset), "entity", index); !found) {
         return found;
@@ -284,6 +293,7 @@ Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Mod
                                    .current = current,
                                    .previous = previous,
                                    .cameraHidden = model.camera == CameraVisibility::Hidden,
+                                   .stationary = stationary,
                                    .pose = part.skin ? firstPose + *part.skin : renderer::kNoPose});
     }
     return {};

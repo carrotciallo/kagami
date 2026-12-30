@@ -131,7 +131,7 @@ bool sampleSubsurfaceExit(FrameConstants* frame, SubsurfaceFrame f, inout Random
     // Never commits: every candidate on the segment is visited.
     while (query.Proceed())
     {
-        if (query.CandidateInstanceID() != f.instance)
+        if (tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex()) != f.instance)
         {
             continue;
         }

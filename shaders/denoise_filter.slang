@@ -72,7 +72,8 @@ AtrousSignal atrousBegin(FilterGuide center, uint source, float radius, uint2 pi
     return a;
 }
 
-void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, float3 tapNormal,
+// Returns the weight of the tap in the sum.
+float atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, float3 tapNormal,
                float roughness, bool specular, bool direct = false)
 {
     float normal = normalWeight(centerNormal, tapNormal, roughness, specular);
@@ -93,6 +94,7 @@ void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, f
     a.variance += tap.a * tap.a * wl * wl;
     a.weights += wg;
     a.kept += wg - wl;
+    return wl;
 }
 
 // How far a pixel's specular light takes part in the wide steps. Smooth surfaces keep the shape of
@@ -105,7 +107,7 @@ float wideShare(DenoiseAtrousParams p, FilterGuide s, uint2 pixel, float4 value)
         return 1.0;
     }
     float share = saturate(4.0 * (value.a / max(luminance(value.rgb), 1e-6) - p.smoothNoise));
-    return share > 0.0 && signalMarked(p.emission, pixel, kSignalMirrored) ? share : 0.0;
+    return share > 0.0 && signalMarked(p.frame, p.marks, pixel, kSignalMirrored) ? share : 0.0;
 }
 
 float4 atrousEnd(AtrousSignal a, float strength)
@@ -164,6 +166,9 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
         e = atrousBegin(center, p.source.direct, float(step), pixel, step, false);
         e.active = center.valid;
     }
+    // The direction of the direct light takes the weights of the light.
+    bool directed = !kWide && center.valid && (frame.flags & kFrameLightingGrid) != 0;
+    float4 direction = float4(0.0);
     if (kWide ? d.active || s.active : center.valid)
     {
         float3 position = guidePosition(frame, center, pixel);
@@ -189,8 +194,12 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
             }
             if (!kWide)
             {
-                atrousTap(e, gStorageTextures[p.source.direct][q], w, center.normal, t.normal, center.roughness, false,
-                          true);
+                float weight = atrousTap(e, gStorageTextures[p.source.direct][q], w, center.normal, t.normal,
+                                         center.roughness, false, true);
+                if (directed)
+                {
+                    direction += gStorageTextures[p.source.direction][q] * weight;
+                }
             }
             if (s.active && (!kWide || t.roughness >= kMirrorRoughness))
             {
@@ -210,6 +219,11 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
     if (!kWide)
     {
         gStorageTextures[p.target.direct][pixel] = atrousEnd(e, p.strength);
+        if (directed)
+        {
+            gStorageTextures[p.target.direction][pixel] =
+                (direction + e.kept * gStorageTextures[p.source.direction][pixel]) / e.weights;
+        }
     }
 }
 
@@ -240,7 +254,31 @@ float3 composeDenoised(FrameConstants* frame, uint2 pixel, float distance, float
 }
 
 // dn_compose: the filtered signals times their demodulation factors, plus emission, aerial
-// perspective and the froxel fog. TAAU smooths what noise is left.
+// perspective and the froxel fog. TAAU smooths what noise is left. `age`: the pixel's dn_dynamic texel.
+static const float kUnbounded = 3.4e38; // Of a radiance in f32.
+
+void composePixel(DenoiseComposeParams p, uint2 pixel, float3 diffuse, float3 specular, float3 direct, float age,
+                  float maxRadiance)
+{
+    float3 radiance = remodulate(p.signals, pixel, diffuse, specular, direct, p.frame.exposure);
+    float distance = gStorageTextures[p.gbuffer.position][pixel].w;
+    radiance = composeDenoised(p.frame, pixel, distance, radiance);
+    if ((p.frame.flags & kFrameLightShafts) != 0)
+    {
+        float2 center = float2(pixel) + 0.5;
+        // The upscaler averages the noise of long steps, but drops its history where direct light moves.
+        bool averaged = any(p.frame.jitter != 0.0) && unpackAges(age).x == 0;
+        radiance += lightShafts(p.frame, p.shafts, cameraRayOrigin(p.frame, center), cameraRay(p.frame, center),
+                                distance > 0.0 ? distance : kSkyDistance, averaged ? 2.0 * kShaftStep : kShaftStep,
+                                shaftOffset(p.frame, pixel));
+    }
+    // For TAAU: 0 where `motion` may be that of a mirror's image (dn_temporal).
+    bool image = any(p.frame.jitter != 0.0) &&
+                 showsImage(p.signals.diffuseAlbedo, p.signals.specularAlbedo, pixel,
+                            gStorageTextures[p.gbuffer.normal][pixel].w);
+    gStorageTextures[p.radiance][pixel] = float4(min(radiance, maxRadiance), image ? 0.0 : 1.0);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void dnComposeMain(uint3 id : SV_DispatchThreadID)
@@ -250,23 +288,109 @@ void dnComposeMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float3 radiance = remodulate(p.signals, id.xy, gStorageTextures[p.filtered.diffuse][id.xy].rgb,
-                                 gStorageTextures[p.filtered.specular][id.xy].rgb,
-                                 gStorageTextures[p.filtered.direct][id.xy].rgb, p.frame.exposure);
-    float distance = gStorageTextures[p.gbuffer.position][id.xy].w;
-    radiance = composeDenoised(p.frame, id.xy, distance, radiance);
-    if ((p.frame.flags & kFrameLightShafts) != 0)
+    composePixel(p, id.xy, gStorageTextures[p.filtered.diffuse][id.xy].rgb,
+                 gStorageTextures[p.filtered.specular][id.xy].rgb, gStorageTextures[p.filtered.direct][id.xy].rgb,
+                 gStorageTextures[p.dynamic][id.xy].x, kUnbounded);
+}
+
+// What a lit pixel of another surface or orientation counts beside one of the same, so that a pixel
+// none of whose lit neighbours fits takes the light of the nearest.
+static const float kStrangerWeight = 1e-4;
+// The bounds of how much brighter or darker than the lit pixels around it its own normal makes a pixel.
+static const float2 kRelightRange = float2(0.1, 3.0);
+// Mean cosine of the light from which on that counts, and counts fully: where light grazes, the rounding of
+// the normals decides, and much of it is a highlight that does not follow the cosine.
+static const float2 kRelightCosine = float2(0.05, 0.25);
+static const float kFewFit = 0.02; // Sum of weights up to which a pixel looks farther.
+
+// dn_compose with a lighting grid (docs/rendering.md §6.4): every pixel takes the light of the four lit
+// pixels around it that share its plane and orientation.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void dnComposeSparseMain(uint3 id : SV_DispatchThreadID)
+{
+    DenoiseComposeParams p = gCompose;
+    FrameConstants* frame = p.frame;
+    FrameConstants* lighting = p.lighting;
+    if (any(id.xy >= frame.extent))
     {
-        float2 pixel = float2(id.xy) + 0.5;
-        // The upscaler averages the noise of long steps, but drops its history where direct light moves.
-        bool averaged = any(p.frame.jitter != 0.0) && unpackAges(gStorageTextures[p.dynamic][id.xy].x).x == 0;
-        radiance += lightShafts(p.frame, p.shafts, cameraRayOrigin(p.frame, pixel), cameraRay(p.frame, pixel),
-                                distance > 0.0 ? distance : kSkyDistance, averaged ? 2.0 * kShaftStep : kShaftStep,
-                                shaftOffset(p.frame, id.xy));
+        return;
     }
-    // For TAAU: 0 where `motion` may be that of a mirror's image (dn_temporal).
-    bool image = any(p.frame.jitter != 0.0) &&
-                 showsImage(p.signals.diffuseAlbedo, p.signals.specularAlbedo, id.xy,
-                            gStorageTextures[p.gbuffer.normal][id.xy].w);
-    gStorageTextures[p.radiance][id.xy] = float4(radiance, image ? 0.0 : 1.0);
+    float4 position = gStorageTextures[p.gbuffer.position][id.xy];
+    uint2 own = id.xy / p.divisor;
+    if (position.w <= 0.0)
+    {
+        composePixel(p, id.xy, float3(0.0), float3(0.0), float3(0.0), 0.0, p.maxRadiance);
+        return;
+    }
+    float4 normal = gStorageTextures[p.gbuffer.normal][id.xy];
+    // The lit pixel q lies at q + 0.5 + jitter of the lighting grid.
+    float2 at = (float2(id.xy) + 0.5 + frame.jitter) / float(p.divisor) - 0.5 - lighting.jitter;
+    int2 base = int2(floor(at));
+    float2 f = at - float2(base);
+    int2 last = int2(lighting.extent) - 1;
+    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(frame, position.xyz));
+    float3 diffuse = float3(0.0);
+    float3 specular = float3(0.0);
+    float3 direct = float3(0.0);
+    float4 direction = float4(0.0);
+    float weights = 0.0;
+    float specularWeights = 0.0;
+    float best = -1.0;
+    uint2 nearest = own;
+    // The four around it, then the next five on the pixel's side if none of the four fits.
+    int2 side = select(f < 0.5, int2(-1), int2(2));
+    int2 outer[5] = { int2(side.x, 0), int2(side.x, 1), int2(0, side.y), int2(1, side.y), side };
+    for (int i = 0; i < 9; ++i)
+    {
+        if (i == 4 && weights > kFewFit)
+        {
+            break;
+        }
+        int2 corner = i < 4 ? int2(i & 1, i >> 1) : outer[i - 4];
+        uint2 q = uint2(clamp(base + corner, int2(0), last));
+        FilterGuide g = unpackFilterGuide(gStorageTexturesUint[p.guide][q].xy);
+        if (!g.valid)
+        {
+            continue;
+        }
+        float2 b = max(1.0 - abs(float2(corner) - f), float2(0.0));
+        float tent = i < 4 ? b.x * b.y + 1e-3 : 0.1;
+        float plane = exp(-abs(dot(normal.xyz, guidePosition(lighting, g, q) - position.xyz)) * invPlaneLimit);
+        float stranger = i < 4 ? kStrangerWeight : 0.0;
+        float w = tent * (plane * normalWeight(normal.xyz, g.normal, normal.w, false) + stranger);
+        float ws = tent * (plane * normalWeight(normal.xyz, g.normal, normal.w, true) *
+                               saturate(1.0 - 4.0 * abs(g.roughness - normal.w)) + stranger);
+        diffuse += gStorageTextures[p.filtered.diffuse][q].rgb * w;
+        direct += gStorageTextures[p.filtered.direct][q].rgb * w;
+        direction += gStorageTextures[p.filtered.direction][q] * w;
+        specular += gStorageTextures[p.filtered.specular][q].rgb * ws;
+        weights += w;
+        specularWeights += ws;
+        if (ws > best)
+        {
+            best = ws;
+            nearest = q;
+        }
+    }
+    if (weights > 0.0)
+    {
+        diffuse /= weights;
+        direct /= weights;
+        // The lit pixels had normals of their own. As light adds up, what the sum of theirs brings any other one
+        // is exact as long as all of it comes from the front.
+        if (direction.w > 0.0)
+        {
+            float relit = clamp(dot(normal.xyz, direction.xyz) / direction.w, kRelightRange.x, kRelightRange.y);
+            float cosine = direction.w / max(length(direction.xyz), 1e-12);
+            direct *= lerp(1.0, relit, smoothstep(kRelightCosine.x, kRelightCosine.y, cosine));
+        }
+        specular /= specularWeights;
+        if (showsImage(p.signals.diffuseAlbedo, p.signals.specularAlbedo, id.xy, normal.w))
+        {
+            // The mirror's image moves as dn_temporal found it to.
+            gStorageTextures[p.motion][id.xy] = gStorageTextures[p.litMotion][nearest] * float(p.divisor);
+        }
+    }
+    composePixel(p, id.xy, diffuse, specular, direct, gStorageTextures[p.dynamic][own].x, p.maxRadiance);
 }

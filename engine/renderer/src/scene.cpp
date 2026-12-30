@@ -20,6 +20,14 @@
 #include <utility>
 
 namespace kagami::renderer {
+gpu::Float3x4 objectToWorld(const Placement& p, const Vec3d& origin) {
+    const Vec3 t = toCameraRelative(p.position, origin);
+    const Vec3 x = rotate(p.rotation, {p.scale.x, 0, 0});
+    const Vec3 y = rotate(p.rotation, {0, p.scale.y, 0});
+    const Vec3 z = rotate(p.rotation, {0, 0, p.scale.z});
+    return {{{{x.x, y.x, z.x, t.x}, {x.y, y.y, z.y, t.y}, {x.z, y.z, z.z, t.z}}}};
+}
+
 namespace {
 
 constexpr std::uint64_t kSectionAlignment = 64;
@@ -32,25 +40,8 @@ constexpr std::uint32_t kMinTlasInstances = 64;
 /// Rec.2020 luminance weights (Y row of the RGB -> XYZ matrix).
 constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.0593017165F};
 
-[[nodiscard]] gpu::Float4x4 toGpu(const Mat4& m) {
-    gpu::Float4x4 r{};
-    for (std::size_t i = 0; i < 4; ++i) {
-        r.rows[i] = {m.rows[i].x, m.rows[i].y, m.rows[i].z, m.rows[i].w};
-    }
-    return r;
-}
-
 [[nodiscard]] gpu::Float3 toGpu(const Vec3& v) {
     return {v.x, v.y, v.z};
-}
-
-/// Object -> camera-relative world, rotation * scale then translation.
-[[nodiscard]] gpu::Float3x4 objectToWorld(const Placement& p, const Vec3d& origin) {
-    const Vec3 t = toCameraRelative(p.position, origin);
-    const Vec3 x = rotate(p.rotation, {p.scale.x, 0, 0});
-    const Vec3 y = rotate(p.rotation, {0, p.scale.y, 0});
-    const Vec3 z = rotate(p.rotation, {0, 0, p.scale.z});
-    return {{{{x.x, y.x, z.x, t.x}, {x.y, y.y, z.y, t.y}, {x.z, y.z, z.z, t.z}}}};
 }
 
 /// Inverse transpose of rotation * scale: rotation * scale^-1.
@@ -164,17 +155,6 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
     }
     return sun;
 }
-
-// Where an instance's material sends it: its VisBuffer bucket, whether the real-time path draws it
-// in the translucent pass instead (§9), and its TLAS mask and flags (docs/rendering.md §8.2, §8.3).
-// Cutout instances run the alpha test in every ray query; the rest are forced opaque.
-struct InstanceRouting {
-    std::size_t bucket = 0;
-    bool translucent = false;
-    bool doubleSided = false;
-    std::uint32_t tlasMask = gpu::kTlasMaskOpaque;
-    std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
-};
 
 /// The TLAS mask bit of what the camera sees.
 std::uint32_t cameraMask(const InstanceDesc& desc) {
@@ -391,6 +371,7 @@ void Renderer::Impl::clearInstances() {
         chunks.clear();
     }
     scratchTlasInstances.clear();
+    scratchTraceInstances.clear();
     scratchTransmissiveTlasInstances.clear();
     translucentDraws.clear();
     beginPoses();
@@ -512,6 +493,48 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
     return prepareFog(frame, constants);
 }
 
+void Renderer::Impl::traceInstance(std::uint32_t index, const InstanceDesc& desc,
+                                   const InstanceRouting& routing,
+                                   rhi::AccelerationStructureHandle blas) {
+    // Transmissive instances go last, so that tlasTransmissive builds from that range.
+    (routing.tlasMask == gpu::kTlasMaskTransmissive ? scratchTransmissiveTlasInstances
+                                                    : scratchTlasInstances)
+        .push_back(rhi::makeInstance(scratchInstances[index].objectToWorld,
+                                     device->accelerationStructureAddress(blas),
+                                     static_cast<std::uint32_t>(scratchTraceInstances.size()),
+                                     routing.tlasMask | cameraMask(desc), routing.tlasFlags));
+    scratchTraceInstances.push_back(index);
+}
+
+void Renderer::Impl::traceBatches(const FrameDesc& frame, RtView& rt, const Vec3d& origin) {
+    updateBatches();
+    rtTiers.resize(std::max(rtTiers.size(), scratchInstances.size()));
+    for (const std::uint32_t index : staticBatches.alone) {
+        const InstanceDesc& desc = frame.instances[index];
+        MeshResource& mesh = *meshes.get(desc.mesh);
+        if (const auto lod = traceLod(index, desc, mesh, false, false, rt, origin)) {
+            scratchInstances[index].blasLod = *lod;
+            traceInstance(index, desc,
+                          routeInstance(materials.get(desc.material)->record.flags, false),
+                          mesh.blas.at(*lod).handle);
+        }
+    }
+    for (const StaticBatch& batch : staticBatches.batches) {
+        if (batch.level.state == BlasState::Absent) {
+            continue;
+        }
+        const bool opaque = std::ranges::all_of(batch.members, &StaticBatch::Member::opaque);
+        scratchTlasInstances.push_back(rhi::makeInstance(
+            objectToWorld(Placement{.position = batch.origin, .rotation = batch.turn}, origin),
+            device->accelerationStructureAddress(batch.level.handle),
+            static_cast<std::uint32_t>(scratchTraceInstances.size()),
+            gpu::kTlasMaskOpaque | gpu::kTlasMaskStill | gpu::kTlasMaskCamera,
+            opaque ? rhi::kInstanceForceOpaque : 0U));
+        scratchTraceInstances.insert(scratchTraceInstances.end(), batch.found.begin(),
+                                     batch.found.end());
+    }
+}
+
 Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin,
                                              std::uint32_t slotIndex) {
     auto& instances = scratchInstances;
@@ -532,6 +555,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     RtView rt = solid ? RtView{} : rtView(frame);
     std::uint32_t prevEntity = 0;
     std::uint32_t occurrence = 0;
+    beginBatches();
     for (std::size_t i = 0; i < frame.instances.size(); ++i) {
         const InstanceDesc& desc = frame.instances[i];
         const std::uint32_t historyId = assignTranslucentSlot(
@@ -553,11 +577,16 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         dynamicLighting |= moving;
         const InstanceRouting routing = routeInstance(material->record.flags, moving);
         const bool pinned = mesh->skin || rtPinned(desc, material->record, routing);
+        const bool batched =
+            !solid && desc.stationary && !pinned && !desc.cameraHidden && !moving &&
+            routing.tlasMask == (gpu::kTlasMaskOpaque | gpu::kTlasMaskStill) &&
+            joinBatch((std::uint64_t{desc.entity} << 32U) | occurrence, desc, *mesh,
+                      routing.tlasFlags == rhi::kInstanceForceOpaque, index);
         // Skinned meshes have LOD0 only and stay in the TLAS.
         const std::optional<std::uint32_t> blasLod =
-            solid ? std::nullopt
-                  : traceLod(instances.size(), desc, *mesh, pinned, forward && routing.translucent,
-                             rt, origin);
+            solid || batched ? std::nullopt
+                             : traceLod(instances.size(), desc, *mesh, pinned,
+                                        forward && routing.translucent, rt, origin);
         instances.push_back(gpu::InstanceRecord{.objectToWorld = transform,
                                                 .prevObjectToWorld = previous,
                                                 .normalToWorld = normalToWorld(desc.current),
@@ -569,16 +598,14 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .historyId = historyId});
         emitInstanceDraw(*this, index, desc, *mesh, geometry->boundsCenter, routing, forward,
                          origin);
-        // Transmissive instances go last, so that tlasTransmissive builds from that range.
         if (blasLod) {
-            const rhi::AccelerationStructureHandle blas =
-                mesh->skin ? geometry->posedBlas : mesh->blas.at(*blasLod).handle;
-            (routing.tlasMask == gpu::kTlasMaskTransmissive ? transmissiveTlas : tlasInstances)
-                .push_back(rhi::makeInstance(transform, device->accelerationStructureAddress(blas),
-                                             index, routing.tlasMask | cameraMask(desc),
-                                             routing.tlasFlags));
+            traceInstance(index, desc, routing,
+                          mesh->skin ? geometry->posedBlas : mesh->blas.at(*blasLod).handle);
         }
         lastTriangles += mesh->triangleCount;
+    }
+    if (!solid) {
+        traceBatches(frame, rt, origin);
     }
     transmissiveInstances = static_cast<std::uint32_t>(transmissiveTlas.size());
     tlasInstances.insert(tlasInstances.end(), transmissiveTlas.begin(), transmissiveTlas.end());
@@ -745,6 +772,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const std::uint64_t mirrorsAt = section(scratchMirrors.size() * sizeof(gpu::MirrorRecord));
     const std::uint64_t mirrorLightsAt =
         section(scratchMirrorLights.size() * sizeof(gpu::MirrorLight));
+    const std::uint64_t traceInstancesAt =
+        section(scratchTraceInstances.size() * sizeof(std::uint32_t));
+    const std::uint64_t lightingAt = section(sizeof(gpu::FrameConstants));
     layout.size = offset;
 
     if (auto r = reserveBuffer(
@@ -754,7 +784,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                             .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferSrc,
                             .location = rhi::MemoryLocation::Upload,
                             .category = rhi::MemoryCategory::Staging,
-                            .debugName = "scene"});
+                            .debugName = "scene",
+                            .concurrent = true});
         !r) {
         return r;
     }
@@ -809,6 +840,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.frustumPlanes = frustumPlanes(vp);
     const std::uint64_t base = device->bufferAddress(slot.scene);
     constants.instances = base + layout.instances;
+    constants.traceInstances = base + traceInstancesAt;
     constants.meshes = base + layout.meshes;
     constants.materials = base + layout.materials;
     constants.materialExtensions = base + layout.materialExtensions;
@@ -844,6 +876,15 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
 
     const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
     std::memcpy(bytes.data(), &constants, sizeof(constants));
+    beginLightingGrid(frame, constants);
+    otherGrid.address = base + lightingAt;
+    if (lightingDivisor > 1) {
+        const gpu::FrameConstants grid =
+            lightingConstants(constants, viewProjection(frame.camera, origin, aspect),
+                              inverseViewProjection(frame.camera, aspect),
+                              viewProjection(frame.previousCamera, origin, aspect));
+        writeSection(bytes, lightingAt, std::span<const gpu::FrameConstants>(&grid, 1));
+    }
     writeSection(bytes, layout.instances, std::span<const gpu::InstanceRecord>(instances));
     writeSection(bytes, layout.meshes, std::span<const gpu::MeshRecord>(meshRecords));
     writeSection(bytes, layout.materials, std::span<const gpu::MaterialRecord>(materialRecords));
@@ -863,6 +904,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, toonAt, std::span<const gpu::ToonRecord>(scratchToonMaterials));
     writeSection(bytes, mirrorsAt, std::span<const gpu::MirrorRecord>(scratchMirrors));
     writeSection(bytes, mirrorLightsAt, std::span<const gpu::MirrorLight>(scratchMirrorLights));
+    writeSection(bytes, traceInstancesAt, std::span<const std::uint32_t>(scratchTraceInstances));
     if (!solid) {
         writeSection(device->mappedBytes(slot.instanceStaging), 0,
                      std::span<const rhi::AccelerationStructureInstance>(tlasInstances));

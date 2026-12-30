@@ -49,6 +49,9 @@ enum class Access : std::uint8_t {
     SampledRead,  ///< Texture sampled in shaders (ShaderReadOnly).
     StorageRead,  ///< Storage image / storage or BDA buffer read in shaders (General).
     StorageWrite, ///< Storage read-modify-write in shaders (General).
+    /// StorageWrite by atomics, or by passes that touch none of each other's texels: consecutive
+    /// passes with this access run at the same time, in no order.
+    StorageShared,
     ColorAttachmentWrite,
     DepthAttachmentWrite,
     DepthAttachmentRead, ///< Read-only depth test (DepthReadOnly; set DepthAttachment::readOnly).
