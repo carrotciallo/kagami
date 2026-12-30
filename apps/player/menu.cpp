@@ -383,6 +383,8 @@ void Menu::call(std::string_view name) {
         }
     } else if (name == "new") {
         request_ = NewGame{};
+    } else if (const auto scene = after(name, "new.")) {
+        request_ = NewGame{std::string(*scene)};
     } else if (name == "leave") {
         request_ = LeaveToTitle{};
     } else if (name == "quit") {

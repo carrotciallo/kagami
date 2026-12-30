@@ -63,15 +63,20 @@ void saveOnLeaving(Host& host) {
     }
 }
 
-[[nodiscard]] Result<void> requestStart(Host& host, bool play) {
+[[nodiscard]] Result<void> requestStart(Host& host, bool play, std::string_view name = {}) {
     const auto& game = host.session->game();
-    std::string_view name = game.start;
-    if (name.empty() && !game.roots.empty()) {
-        name = game.roots.front();
+    if (name.empty()) {
+        name = game.start;
+        if (name.empty() && !game.roots.empty()) {
+            name = game.roots.front();
+        }
+    } else if (!std::ranges::contains(game.roots, name)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("the game has no selectable level \"{}\"", name));
     }
     const auto* entry = host.assets->manifest().findByName(name);
-    if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound, std::format("the assets have no \"{}\"", name));
+    if (entry == nullptr || entry->type != runtime::cooked::AssetType::Scene) {
+        return makeError(ErrorCode::NotFound, std::format("the assets have no scene \"{}\"", name));
     }
     host.session->requestLevel({.scene = entry->guid, .keep = {}});
     host.arrival = Arrival{.play = play, .save = {}};
@@ -212,11 +217,15 @@ void noteWindowSize(Host& host, const platform::ResizeEvent& size) {
         host.arrival = Arrival{.play = true, .save = load->save};
         return true;
     }
-    const bool play = std::holds_alternative<NewGame>(*request);
-    if (!play) {
-        saveOnLeaving(host);
+    if (const auto* start = std::get_if<NewGame>(&*request)) {
+        if (const auto queued = requestStart(host, true, start->scene); !queued) {
+            logError("start: {}", queued.error().message);
+            menu->report("load.failed");
+        }
+        return true;
     }
-    return requestStart(host, play).transform([] { return true; });
+    saveOnLeaving(host);
+    return requestStart(host, false).transform([] { return true; });
 }
 
 [[nodiscard]] Result<void> loadProgress(Host& host) {
