@@ -296,6 +296,11 @@ public:
     /// mass, and wakes it.
     void addImpulse(BodyId id, const Vec3& impulse, const std::optional<Vec3d>& point = {});
 
+    /// Applies a world-space angular impulse (N·m·s) to a dynamic body.
+    void addAngularImpulse(BodyId id, const Vec3& impulse);
+    /// Rotates a dynamic body and both its velocity vectors by the same world-space delta.
+    void rotateBody(BodyId id, const Quat& delta);
+
     /// Adds the joint named `id`, or gives it a new description, and wakes its bodies; does
     /// nothing when the description is the same. The solver keeps what it learned of a joint when
     /// only motor fields change.

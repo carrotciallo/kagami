@@ -400,6 +400,7 @@ void ScriptHost::beginHandler(Entity entity) {
     writes_.clear();
     writeBytes_.clear();
     impulses_.clear();
+    bodyActions_.clear();
     sounds_.clear();
     mix_.reset();
     music_.reset();
@@ -434,6 +435,22 @@ void ScriptHost::commitHandler() {
     for (const Impulse& push : impulses_) {
         world.physics->world.addImpulse(bodyOf(*world.physics, push.entity), push.impulse,
                                         push.point);
+    }
+    for (const auto& action : bodyActions_) {
+        if (const auto* turn = std::get_if<BodyRotation>(&action)) {
+            world.physics->world.rotateBody(bodyOf(*world.physics, turn->entity), turn->delta);
+        } else {
+            if (const auto* push = std::get_if<AngularImpulse>(&action)) {
+                world.physics->world.addAngularImpulse(bodyOf(*world.physics, push->entity),
+                                                       push->impulse);
+                continue;
+            }
+            const auto& form = std::get<BodyForm>(action);
+            *world.registry->get<RigidBody>(form.entity) = form.body;
+            *world.registry->get<Model>(form.entity) = form.model;
+            replaceBody(*world.physics, form.entity, form.body);
+            syncJointsOf(*world.physics, *world.registry, form.entity);
+        }
     }
     for (const Spawn& spawn : spawns_) {
         const auto loaded = loadAssets(*world.scripts, world.physics->library, *spawn.prefab);
