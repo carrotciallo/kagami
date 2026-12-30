@@ -340,8 +340,17 @@ std::optional<rhi::RenderingArea> QuadBatcher::damage(platform::Extent extent) {
         right = std::max(right, std::min(q.position.x + q.size.x, c.max.x));
         bottom = std::max(bottom, std::min(q.position.y + q.size.y, c.max.y));
     };
-    std::ranges::for_each(std::ranges::subrange(oldStart, oldEnd.base()), include);
-    std::ranges::for_each(std::ranges::subrange(newStart, newEnd.base()), include);
+    // Keep equal draws between changed draws out of the box without matching across draw order.
+    auto oldDraw = oldStart;
+    auto newDraw = newStart;
+    for (; oldDraw != oldEnd.base() && newDraw != newEnd.base(); ++oldDraw, ++newDraw) {
+        if (!same(*oldDraw, *newDraw)) {
+            include(*oldDraw);
+            include(*newDraw);
+        }
+    }
+    std::ranges::for_each(std::ranges::subrange(oldDraw, oldEnd.base()), include);
+    std::ranges::for_each(std::ranges::subrange(newDraw, newEnd.base()), include);
 
     const auto pixel = [](float value, std::uint32_t limit) {
         return static_cast<std::uint32_t>(std::clamp(value, 0.0F, static_cast<float>(limit)));
