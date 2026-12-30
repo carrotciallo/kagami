@@ -5,6 +5,7 @@
 // entity snapshot extraction, untouched edit Registry on Stop) and deterministic state hashes.
 #include "config.hpp"
 #include "input_track.hpp"
+#include "menu.hpp"
 #include "package.hpp"
 #include "play_session.hpp"
 #ifdef KAGAMI_DIORAMA_ASSET_DIR
@@ -30,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace kagami::player {
@@ -144,6 +146,79 @@ TEST_CASE("diorama.game.json parses with all player fields and round-trips throu
                         "roots": ["x"], "actions": [{"name": "", "kind": "button"}]})")
                     .has_value());
 }
+
+TEST_CASE("player starts a named scene only when it is a root and a cooked scene") {
+    auto game = customGame();
+    game.roots = {"main", "second", "missing", "font"};
+    runtime::Manifest manifest;
+    const auto add = [&](std::string_view name, runtime::cooked::AssetType type) {
+        runtime::cooked::ManifestEntry entry;
+        entry.guid = deriveGuid(Guid{}, name);
+        entry.type = type;
+        std::ranges::copy(name, entry.name.begin());
+        manifest.entries.push_back(entry);
+        return entry.guid;
+    };
+    const auto main = add("main", runtime::cooked::AssetType::Scene);
+    const auto second = add("second", runtime::cooked::AssetType::Scene);
+    (void)add("font", runtime::cooked::AssetType::Font);
+    (void)add("hidden", runtime::cooked::AssetType::Scene);
+    std::ranges::sort(manifest.entries, {}, &runtime::cooked::ManifestEntry::guid);
+    CHECK(must(startScene(game, manifest)) == main);
+    CHECK(must(startScene(game, manifest, std::string("second"))) == second);
+    CHECK_FALSE(startScene(game, manifest, std::string{}).has_value());
+    CHECK_FALSE(startScene(game, manifest, std::string("missing")).has_value());
+    CHECK_FALSE(startScene(game, manifest, std::string("font")).has_value());
+    CHECK_FALSE(startScene(game, manifest, std::string("hidden")).has_value());
+    game.start.clear();
+    CHECK(must(startScene(game, manifest)) == main);
+}
+
+#ifdef KAGAMI_DIORAMA_ASSET_DIR
+TEST_CASE("player menu dispatches default and explicit named starts") {
+    const auto assets = must(runtime::AssetLibrary::open(KAGAMI_DIORAMA_ASSET_DIR));
+    const auto* entry = assets.manifest().findByName("ui_fonts");
+    REQUIRE(entry != nullptr);
+    const auto fonts = must(runtime::UiFonts::load(assets, entry->guid));
+    const auto game = must(exporter::parseGame(readText(dioramaSourceDir() / "diorama.game.json")));
+    runtime::ActionMapper mapper{must(buildActionMap(game))};
+    const auto world = must(runtime::World::create(runtime::Registry{}));
+    for (const std::string_view action : {"new", "new.study", "new."}) {
+        std::string document = readText(dioramaSourceDir() / "menu.ui.json");
+        const auto at = document.find(R"("app": "new")");
+        REQUIRE(at != std::string::npos);
+        document.replace(at, std::string_view(R"("app": "new")").size(),
+                         R"("app": ")" + std::string(action) + '"');
+        auto menu = must(Menu::create({.document = std::move(document), .systemLocale = "en-US"},
+                                      fonts, mapper));
+        menu->show(MenuPage::Title);
+        REQUIRE(menu->sync(world).has_value());
+        menu->ui().layout({1280, 720, 1.0});
+        REQUIRE(menu->ui().activate("title.new").has_value());
+        const auto request = menu->takeRequest();
+        REQUIRE(request.has_value());
+        const auto selected = request.value_or(QuitGame{});
+        const auto* start = std::get_if<NewGame>(&selected);
+        REQUIRE(start != nullptr);
+        if (action == "new") {
+            CHECK_FALSE(start->scene.has_value());
+        } else {
+            REQUIRE(start->scene.has_value());
+            CHECK(start->scene == std::string(action.substr(4)));
+        }
+        const auto scene = startScene(game, assets.manifest(), start->scene);
+        if (action == "new.") {
+            CHECK_FALSE(scene.has_value());
+        } else {
+            const auto* expected =
+                assets.manifest().findByName(action == "new" ? "garden" : "study");
+            REQUIRE(expected != nullptr);
+            CHECK(must(scene) == expected->guid);
+        }
+        CHECK_FALSE(menu->takeRequest().has_value());
+    }
+}
+#endif
 
 TEST_CASE("buildActionMap and deriveControls work on diorama.game.json and custom games") {
     const exporter::GameDescription diorama =

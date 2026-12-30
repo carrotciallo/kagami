@@ -63,22 +63,13 @@ void saveOnLeaving(Host& host) {
     }
 }
 
-[[nodiscard]] Result<void> requestStart(Host& host, bool play, std::string_view name = {}) {
-    const auto& game = host.session->game();
-    if (name.empty()) {
-        name = game.start;
-        if (name.empty() && !game.roots.empty()) {
-            name = game.roots.front();
-        }
-    } else if (!std::ranges::contains(game.roots, name)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         std::format("the game has no selectable level \"{}\"", name));
+[[nodiscard]] Result<void> requestStart(Host& host, bool play,
+                                        const std::optional<std::string>& selected = {}) {
+    const auto scene = startScene(host.session->game(), host.assets->manifest(), selected);
+    if (!scene) {
+        return std::unexpected(scene.error());
     }
-    const auto* entry = host.assets->manifest().findByName(name);
-    if (entry == nullptr || entry->type != runtime::cooked::AssetType::Scene) {
-        return makeError(ErrorCode::NotFound, std::format("the assets have no scene \"{}\"", name));
-    }
-    host.session->requestLevel({.scene = entry->guid, .keep = {}});
+    host.session->requestLevel({.scene = *scene, .keep = {}});
     host.arrival = Arrival{.play = play, .save = {}};
     return {};
 }

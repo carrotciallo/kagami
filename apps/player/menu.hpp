@@ -37,7 +37,7 @@ enum class MenuPage : std::uint8_t { None, Title, Pause, Settings, Controls, Sav
 [[nodiscard]] std::optional<MenuPage> menuPageNamed(std::string_view name);
 
 struct NewGame {
-    std::string scene; ///< Empty starts the game at its default scene.
+    std::optional<std::string> scene; ///< Absent starts the game at its default scene.
 };
 struct LoadGame {
     runtime::SaveFile save;

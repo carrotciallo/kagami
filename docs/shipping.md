@@ -218,7 +218,8 @@ kagami-diorama-0.1.0-linux-x86_64/
   `<build>/players/<linux|windows>/`, and the editor writes packages from that and the cooked project
   (`apps/editor/core/packager.cpp`, [editor.md §9](./editor.md#9-packages)). A kit has to be built again after a change of the engine.
   In a title or pause menu, dispatch `app: "new.<scene>"` to start a named scene from the game’s
-  `roots`. Dispatch `app: "new"` to start the game at its default scene.
+  `roots`. A missing, empty or non-scene selection stays in the menu and reports a load failure.
+  Dispatch `app: "new"` to start the game at its default scene.
 - **Credits of such a game**: entries come from the `licenses.json` of the project, then from that of the engine. A project without one
   states that all of its assets are works of its authors; the editor warns about it. In a project with one, an asset without an entry
   stops the export.
