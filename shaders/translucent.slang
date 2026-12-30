@@ -456,6 +456,8 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, SeenLight s
             origin = offsetRayOrigin(x.position, -x.geometric, x.vertexScale);
             segments = kMaxRefractionInterfaces + 1;
         }
+        // A glint starts with the little light that it stands for, of which roulette left one path in many.
+        float first = steady && chain == kChainGlint ? max(throughput.x, max(throughput.y, throughput.z)) : 1.0;
         float3 sum = float3(0.0);
         bool shade = segments == 0;
         // Until the anchor is found, along the more probable branch of each delta interface only:
@@ -563,7 +565,8 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, SeenLight s
                 sum += throughput * interfaceDirect(frame, y, lobes, inside, random);
             }
             // A steady path goes through every smooth interface that does not reflect all light, at its share.
-            bool straight = main && y.lobes.deltaDielectric;
+            // So does a reflection, whose own ones are taken to be as bright: picked at random they were dots.
+            bool straight = (main || (follows && refractionPaths == 1)) && y.lobes.deltaDielectric;
             float pick = straight ? y.lobes.probDiffuse + y.lobes.probReflect + 0.99999 * y.lobes.probDielectric
                                   : random.next();
             BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(pick, random.next2()), inside);
@@ -588,7 +591,7 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, SeenLight s
                     glint.reflectance = max(y.lobes.probDielectric - bs.pdf, 1e-4);
                 }
             }
-            throughput *= straight ? bs.pdf : 1.0;
+            throughput *= main && straight ? bs.pdf : 1.0;
             if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
             {
                 break;
@@ -608,7 +611,7 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, SeenLight s
             // No roulette before the anchor: it would leave pixels without one at random.
             if (!anchoring && interfaces + 1 >= kRefractionRouletteInterface)
             {
-                float survive = saturate(max(throughput.x, max(throughput.y, throughput.z)));
+                float survive = saturate(max(throughput.x, max(throughput.y, throughput.z)) / first);
                 if (random.next() >= survive)
                 {
                     break;

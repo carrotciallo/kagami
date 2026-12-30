@@ -2218,15 +2218,15 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   odd brighter lamp.
 
 Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving, GPU time of a frame as the mean
-of 40: 13.3 ms over nine recorded routes, 14.2 ms on the slowest. At commit c9453d99, before the seen light, the samples
+of 40: 13.4 ms over nine recorded routes, 14.3 ms on the slowest. At commit c9453d99, before the seen light, the samples
 of single pixels and glass at every lit pixel, it was 11.6 and 12.8 ms. Views of the published ORCA pictures, against two path-traced
 references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
 | Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .44/.72/.86 | .41/.66/.81 → .46/.70/.85 | .59/.78/.90 → .59/.78/.88 |
-| Bright dots per Mpx | 2629 → 1488 | 2039 → 756 | 1446 → 493 |
-| Dark dots per Mpx | 4331 → 2203 | 3513 → 1536 | 1989 → 1252 |
+| Bright dots per Mpx | 2629 → 1486 | 2039 → 751 | 1446 → 491 |
+| Dark dots per Mpx | 4331 → 2057 | 3513 → 1505 | 1989 → 1251 |
 | Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 35 | 2315 → 693 | 1600 → 94 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.57 in the
@@ -2928,7 +2928,9 @@ on refractive pixels falls with roughness, from 0.25 on smooth glass to 0 on rou
     opaque image of the frame shows, the layer stores what the glass lets through and the pixel's place, and the
     upsampling reads the finished image there: at full resolution, and filtered over what one pixel shows.
   - *Glint*: one of the interfaces on that path, picked by the light it sends on, reflects a ray. The mirror chain
-    of the first surface likewise goes on through other glass.
+    of the first surface likewise goes on through other glass. Both go through every further smooth interface and
+    take what it reflects to be as bright as what lies behind; roulette measures a glint against the light it starts
+    with. With random branches and roulette on its small throughput, few glints survived, each as a bright dot.
   - *Highlights*: a pixel of curved glass holds many normals (`Surface.normalTurn`), and an exact reflection
     finds a lamp in one frame of hundreds. From a GGX alpha of 0.02 on, the lamps' reflection is that of the rough
     surface which these normals make up (Tokuyoshi and Kaplanyan 2019), lit by light sampling with 16 candidates.
