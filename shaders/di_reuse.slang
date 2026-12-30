@@ -120,7 +120,7 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
     {
         direct += e.diffuse * weight;
     }
-    if (roughSpecular(r))
+    if (roughSpecular(frame, r))
     {
         direct += e.specular * weight;
     }
@@ -268,7 +268,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
     GroupMemoryBarrierWithGroupSync();
     uint count = active ? frame.directionalCount + frame.mirrorLightCount : 0;
     // The rays after the first need the signal that has one writer (shadeDirect).
-    bool more = active && roughSpecular(r) && all(r.material.subsurfaceRadius <= 0.0);
+    bool more = active && roughSpecular(frame, r) && all(r.material.subsurfaceRadius <= 0.0);
     // One loop, as each shadow ray query of the source is a traversal of its own on the GPU.
     [loop]
     for (uint round = 0; round < 2; ++round)

@@ -87,7 +87,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
-    if (!r.valid || roughSpecular(r))
+    if (!r.valid || roughSpecular(frame, r))
     {
         return;
     }
@@ -96,8 +96,9 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     BsdfLobes lobes = r.lobes;
     float3 n = r.material.normal;
     float nv = dot(n, r.v);
-    bool baseSmooth = baseRoughness(lobes) < kSpecTraceMaxRoughness && nv > kBsdfMinCos;
-    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness &&
+    float limit = specTraceLimit(frame, lobes);
+    bool baseSmooth = baseRoughness(lobes) < limit && nv > kBsdfMinCos;
+    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < limit &&
                       dot(lobes.coatNormal, r.v) > kBsdfMinCos;
     float baseWeight = baseSmooth ? luminance(baseSpecularAlbedo(lobes, nv)) : 0.0;
     float coatWeight = coatSmooth ? coatAlbedo(lobes) : 0.0;

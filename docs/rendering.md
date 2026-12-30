@@ -1546,6 +1546,9 @@ closed-form fog flight (§4.1) took `gi_trace` from 1.32 to 0.97 ms in the same 
   - A ray that meets glass goes on through it (`followInterfaces`), up to the interfaces of indirect paths. It stopped
     there until 2026-12-31, which left windows, bottles and the rooms behind them black in every mirror and metal. After
     a mirror, smooth interfaces also pass on the lamps they show: no light sampling owns those.
+  - Beside a lighting grid metals trace their own ray up to a roughness of 0.6 (`specTraceLimit`). GI has one ray for 16
+    lit pixels there, and on a metal, all of whose light is a reflection, that showed as clouds. They cover few pixels:
+    +0.2 ms where one fills a tenth of the picture's width, 0.1 ms elsewhere.
 - **Rough pixels** (`roughness ≥ 0.3`): specular indirect takes the GI ray, as
   `f_spec(V, ω_i) · cos θ_i · L_i / pdf(ω_i)` (§5.2).
 - **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
@@ -2175,7 +2178,9 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   (`kSpecularContinuation`).
 - **`dn_spread`** (`denoise_spread.slang`, before `dn_temporal`): one outlier on the grid covers k² pixels. Within
   tiles of 32 × 32 lit pixels that shift every frame, a sample too bright for the capped mean of its surface (instance
-  and facing axis) gives the excess to the other pixels of that surface. The sum stays the same. A pixel's
+  and facing axis) gives the excess to the other pixels of that surface. The sum stays the same. A metal shows something
+  else at every turn of its normal, so it shares only within cells of its normals (0.35 wide, elsewhere in every frame):
+  across a whole bowl its highlights went dark and the dark parts beside them bright. A pixel's
   share follows the square of the light that its history holds, so shadows stay dark; in proportion without a cap,
   bright pixels grew at the cost of the others until they were white.
 - **`dn_compose`** (`dnComposeSparseMain`) gives every pixel the light of the four lit pixels around it on its plane and
@@ -2213,16 +2218,16 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   odd brighter lamp.
 
 Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving, GPU time of a frame as the mean
-of 40: 13.2 ms over nine recorded routes, 14.0 ms on the slowest. At commit c9453d99, before the seen light, the samples
+of 40: 13.3 ms over nine recorded routes, 14.2 ms on the slowest. At commit c9453d99, before the seen light, the samples
 of single pixels and glass at every lit pixel, it was 11.6 and 12.8 ms. Views of the published ORCA pictures, against two path-traced
 references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
-| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .45/.73/.86 | .41/.66/.81 → .47/.71/.85 | .59/.78/.90 → .60/.78/.88 |
-| Bright dots per Mpx | 2629 → 1792 | 2039 → 909 | 1446 → 525 |
-| Dark dots per Mpx | 4331 → 2107 | 3513 → 1428 | 1989 → 1120 |
-| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 41 | 2315 → 682 | 1600 → 84 |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .44/.72/.86 | .41/.66/.81 → .46/.70/.85 | .59/.78/.90 → .59/.78/.88 |
+| Bright dots per Mpx | 2629 → 1488 | 2039 → 756 | 1446 → 493 |
+| Dark dots per Mpx | 4331 → 2203 | 3513 → 1536 | 1989 → 1252 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 35 | 2315 → 693 | 1600 → 94 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.57 in the
 left half of the picture, 0.93 → 0.53 at the door windows. References of 256 samples show the dark parts of this place 12 %

@@ -9,6 +9,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 import "common/geometry.slang";
+import "common/random.slang";
 import "common/sampling.slang";
 import "common/signals.slang";
 
@@ -19,7 +20,10 @@ static const uint kGroup = 16;
 static const uint kTile = 2 * kGroup;
 static const uint kPixels = kTile * kTile;
 // Pixels of a tile share light with those of one key: the instance and the axis that the surface faces.
-static const uint kKeys = 32;
+// The upper half of the keys are metals, all of whose light is a reflection: there a key is one cell of their normals.
+static const uint kKeys = 64;
+static const uint kMetalKeys = kKeys / 2;
+static const float kMetalCell = 0.35; // Width.
 static const uint kNoKey = kKeys;
 static const uint kSignals = 3; // Diffuse, direct, specular.
 static const uint kDirectSignal = 1;
@@ -82,6 +86,15 @@ uint surfaceKey(uint instance, float3 n)
     uint axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
     uint face = 2 * axis + (n[axis] < 0.0 ? 1 : 0);
     return ((instance * 6 + face) * 0x9E3779B1u) >> 27;
+}
+
+// The cells lie elsewhere in every frame, as the tiles do.
+uint metalKey(uint instance, float3 n, uint frameIndex)
+{
+    uint seed = pcgHash(frameIndex);
+    float3 shift = float3(uint3(seed, seed >> 10, seed >> 20) & 1023u) / 1024.0;
+    uint3 cell = uint3((n + 1.0) / kMetalCell + shift);
+    return kMetalKeys + (pcgHash(cell.x ^ pcgHash(cell.y ^ pcgHash(cell.z ^ pcgHash(instance ^ seed)))) >> 27);
 }
 
 // The share of the light that a pixel of the tile takes falls to 0 at the border, which would show otherwise.
@@ -149,9 +162,9 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
             if (instance != kInvalidInstance && finite)
             {
                 float4 normal = gStorageTextures[p.normals][uint2(pixel)];
-                key = surfaceKey(instance, normal.xyz);
                 rough = normal.w >= kSpreadMinRoughness;
                 metal = gStorageTextures[p.geometric][uint2(pixel)].w > kSpreadMaxMetallic;
+                key = metal ? metalKey(instance, normal.xyz, frame.frameIndex) : surfaceKey(instance, normal.xyz);
             }
         }
         uint i = at.y * kTile + at.x;
