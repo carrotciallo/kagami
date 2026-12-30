@@ -280,6 +280,13 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> translucentHistory{};
     std::array<HistoryTexture, 2> translucentInstances{};
     std::array<HistoryTexture, 2> translucentAnchors{};
+    /// What the glass lets pass of the opaque image (Rgba16Float); 1x1 without a lighting grid.
+    std::array<HistoryTexture, 2> translucentThrough{};
+    /// The samples of every pixel of the frame that a lighting grid takes one by one (Rg32Uint,
+    /// PixelSamples in shaders/common/pixel_samples.slang), of glass and of smooth opaque surfaces;
+    /// 1x1 without a grid.
+    std::array<HistoryTexture, 2> glassSamples{};
+    std::array<HistoryTexture, 2> specularSamples{};
     /// Per stable translucent slot (float), for translucentGainCapacity slots; valid with
     /// translucentValid.
     HistoryBuffer translucentGain;
@@ -332,7 +339,8 @@ struct Renderer::Impl {
     std::uint32_t visCullItems = 0;
     std::uint32_t drawSlotCount = 0;    ///< visDraws plus one per translucent draw.
     std::uint32_t taskCapacity = 0;     ///< TaskItems the frame's cull items can append.
-    float lodScale = 0.0F;              ///< VisBufferParams::lodScale of the VisBuffer draws.
+    std::uint64_t meshletLists = 0;     ///< Offset of the lists in FrameIds::meshlets.
+    float lodScale = 0.0F;              ///< MeshletCullParams::lodScale of the VisBuffer draws.
     std::uint32_t view = gpu::kViewLit; ///< DrtParams::view. Here it fills a padding hole.
     /// Phase 2's draw slots follow the drawSlotCount phase-1 ones, its task items the
     /// taskCapacity phase-1 ones.
@@ -652,6 +660,8 @@ struct Renderer::Impl {
     /// The structure behind `ref`.
     [[nodiscard]] BlasLevel& blasLevel(BlasRef ref);
     // static_batches.cpp (docs/geometry.md §5.3).
+    /// Whether the stationary instance of `key` moves now (`moving`) or ever has: no batch then.
+    [[nodiscard]] bool restless(std::uint64_t key, bool moving);
     /// Notes the stationary instance `index` of this frame under `key`. True: it is the member of a
     /// batch, which traces it if the batch is whole (updateBatches()).
     [[nodiscard]] bool joinBatch(std::uint64_t key, const InstanceDesc& desc, MeshResource& mesh,
@@ -702,6 +712,14 @@ struct Renderer::Impl {
     void declareLightingInputs();
     /// While the grid is active: its part of the frame's refracting visibility and motion.
     void declareGlassInputs();
+    /// Replaces `samples` by textures for the current grid.
+    [[nodiscard]] Result<void> ensurePixelSamples(std::array<HistoryTexture, 2>& samples,
+                                                  std::string_view name) const;
+    /// Adds this frame's samples of smooth surfaces to those of their pixels.
+    void declareSpecularGather(const std::array<rg::TextureId, 4>& filtered, bool reset);
+    /// Adds this frame's refracting samples to those of their pixels; before the denoiser filters
+    /// them.
+    void declareGlassGather(bool reset);
     /// Spreads ids.refraction.layer over `layer`, the frame's, and the glass's motion with it.
     void declareGlassUpsample(rg::TextureId& layer);
     /// A pass over the lighting grid.
@@ -723,15 +741,24 @@ struct Renderer::Impl {
 
 private:
     // Frame declaration steps (frame.cpp), in pass order.
+    /// `concurrent`: passes of both queues use it at once.
     [[nodiscard]] rg::TextureId createTarget(rhi::Format format, rhi::TextureUsage usage,
-                                             std::string_view name);
+                                             std::string_view name, bool concurrent = false);
     [[nodiscard]] rg::TextureId createNativeTarget(rhi::Format format, rhi::TextureUsage usage,
                                                    std::string_view name);
     void declareTlas(const FrameSlot& slot);
     /// instance_cull (cull.cpp): resets the draw slots and appends the visible task items.
     void declareInstanceCull(const FrameSlot& slot);
-    /// The indirect mesh draw of DrawSlot `slot` (cull.cpp); the pass declares readCull.
-    void drawCullSlot(rg::PassContext& c, std::uint32_t slot) const;
+    /// One slot of declareMeshletCull.
+    void cullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase,
+                  std::uint32_t phase, bool translucent) const;
+    /// Lists the meshlets to draw for every slot of `phase` (cull.cpp).
+    void declareMeshletCull(std::string_view name, std::uint32_t phase);
+    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, std::uint32_t slot,
+                                                std::uint32_t taskBase) const;
+    /// The indirect mesh draw of DrawSlot `slot`, whose task items start at `taskBase` (cull.cpp),
+    /// with its push constants; the pass declares readCull.
+    void drawCullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase) const;
     void readCull(rg::PassBuilder& pass) const;
     /// The VisBuffer pass of one cull phase (frame.cpp); `phase` is a gpu::kCull* value.
     void declareVisBuffer(std::string_view name, std::uint32_t phase);
@@ -763,6 +790,7 @@ private:
     void declareLighting(bool reference);
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
     void declareLightTiles();
+    void importDirectHistory();
     void declareDirectCandidates();
     void declareDirectReuse();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
@@ -775,9 +803,11 @@ private:
     void declareCacheResolve(const CacheFrame& cache);
     void beginLighting();
     void declareDirectAndIndirect();
+    [[nodiscard]] bool seesLight() const;
+    [[nodiscard]] gpu::SeenLight seenLight(const rg::PassContext& c) const;
+    void readSeenLight(rg::PassBuilder& pass) const;
     void declareSpecTrace();
     void declareSubsurface();
-    [[nodiscard]] bool giDeposits() const;
     void declareGiFull(); ///< gi_trace per pixel (GiRate::Full).
     void declareGiRay(std::uint32_t ray, std::uint32_t rays);
     // §5.2.1: gi_trace runs once per cell at its receiver pixel, gi_trace_glass goes on where it
@@ -872,6 +902,11 @@ private:
     void declareRefractionPrepass();
     void declareRefractionTrace(rg::TextureId layer);
     void declareGlassGain();
+    void importRefractionHistory();
+    [[nodiscard]] gpu::TranslucentDenoiseParams refractionDenoiseParams(const rg::PassContext& c,
+                                                                        std::uint32_t valid,
+                                                                        std::uint32_t slotCount,
+                                                                        std::uint32_t step) const;
     void declareRefraction(rg::TextureId& translucent, bool reset);
     void declareBlending(rg::TextureId& translucent);
     /// Chooses the frame's EV100 (Manual, or the adapted auto-exposure) before writeScene().

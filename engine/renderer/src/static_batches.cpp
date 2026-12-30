@@ -162,11 +162,15 @@ void Renderer::Impl::beginBatches() {
     staticBatches.alone.clear();
 }
 
+bool Renderer::Impl::restless(std::uint64_t key, bool moving) {
+    if (moving) {
+        staticBatches.restless.insert(key);
+    }
+    return staticBatches.restless.contains(key);
+}
+
 bool Renderer::Impl::joinBatch(std::uint64_t key, const InstanceDesc& desc, MeshResource& mesh,
                                bool opaque, std::uint32_t index) {
-    if (staticBatches.restless.contains(key)) {
-        return false;
-    }
     if (mesh.paging) {
         // Batches hold LOD0. The page is wanted wherever the camera is, after all that need it now.
         mesh.paging->need = std::max(mesh.paging->need, 1e-6F);

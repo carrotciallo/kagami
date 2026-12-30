@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// dn_spread (docs/rendering.md §6.2): beside a lighting grid, spreads the rare samples that outshine their
+// dn_spread (docs/rendering.md §6.4): beside a lighting grid, spreads the rare samples that outshine their
 // surroundings by far over the surface around them. One such sample stands for a lamp or a bright wall that few rays
 // find. dn_atrous takes it for an edge of the light and keeps it, and with a sample for every block of pixels it
 // stayed as a blot for the length of the history. No light is lost, as it would be by clamping.
@@ -21,41 +21,59 @@ static const uint kPixels = kTile * kTile;
 // Pixels of a tile share light with those of one key: the instance and the axis that the surface faces.
 static const uint kKeys = 32;
 static const uint kNoKey = kKeys;
-static const uint kSignals = 2; // Diffuse, direct.
+static const uint kSignals = 3; // Diffuse, direct, specular.
+static const uint kDirectSignal = 1;
+static const uint kSpecularSignal = 2;
+// Highlights are all that a metal shows of its lamps. Spread over it they lost their shape.
+static const float kSpreadMaxMetallic = 0.5;
+// Smoother surfaces keep their reflections, which have a shape and come from rays of their own (spec_trace).
+static const float kSpreadMinRoughness = 0.3;
 // What a sample keeps, in means of the samples of its key, whose own brightest count for as much at most. Direct
 // light has more shape of its own.
-static const float kKept[kSignals] = { 8.0, 16.0 };
+static const float kKept[kSignals] = { 8.0, 16.0, 6.0 };
 
-groupshared float gLight[kSignals][kPixels]; // Luminance.
-// The luminance that the history of a pixel holds: a shadow among the pixels is to stay one.
-groupshared float gHeld[kSignals][kPixels];
+// Luminance, in f16 its low half; and that which the history of the pixel holds: a shadow among the pixels is to stay
+// one. kNotShared for a signal that the pixel keeps to itself.
+groupshared uint gLight[kSignals][kPixels];
+static const uint kNotShared = 0xFFFFFFFFu;
 groupshared uint gKey[kPixels];
-// Every thread sums one of kParts parts of the tile for one signal and key.
-static const uint kParts = 4;
+// Sums per signal and key, in fixed point: a tile has 2^10 terms, none above kFixedOne.
 static const uint kSums = kSignals * kKeys;
-groupshared float2 gCounts[kSums * kParts]; // Pixels and their light.
-groupshared float gCapped[kSums * kParts];
-groupshared float4 gExcess[kSums * kParts]; // And the shares of the pixels.
+static const float kFixedOne = 1048576.0;
+static const float kExcessRange = 32.0; // A channel is at most 17 times the luminance.
+groupshared uint gBrightest[kSignals]; // The bits of its luminance, which order as the floats do.
+groupshared uint gCount[kSums];
+groupshared uint gTotal[kSums];
+groupshared uint gCapped[kSums];
+groupshared uint gWindows[kSums];
+groupshared uint gExcess[kSums][3];
 
-// The luminance that a sample keeps at most, from the light of its key's pixels.
-float keptLight(uint sum, float light)
+float lightOf(uint signal, uint i)
 {
-    float count = 0.0;
-    for (uint i = 0; i < kParts; ++i)
-    {
-        count += gCounts[sum + i * kSums].x;
-    }
-    return kKept[sum / kKeys] * light / max(count, 1.0);
+    return unpackHalfPair(gLight[signal][i]).x;
 }
 
-float limitOf(uint sum)
+float heldOf(uint signal, uint i)
 {
-    float capped = 0.0;
-    for (uint i = 0; i < kParts; ++i)
-    {
-        capped += gCapped[sum + i * kSums];
-    }
-    return keptLight(sum, capped);
+    return unpackHalfPair(gLight[signal][i]).y;
+}
+
+bool shares(uint signal, uint i)
+{
+    return gKey[i] != kNoKey && gLight[signal][i] != kNotShared;
+}
+
+// Fixed-point units per luminance.
+float unitsOf(uint signal)
+{
+    return kFixedOne / max(asfloat(gBrightest[signal]), 1e-12);
+}
+
+// The luminance that a sample keeps at most, from the light of its key's pixels.
+float keptLight(uint sum, uint total)
+{
+    uint signal = sum / kKeys;
+    return kKept[signal] * float(total) / (unitsOf(signal) * float(max(gCount[sum], 1)));
 }
 
 uint surfaceKey(uint instance, float3 n)
@@ -67,7 +85,6 @@ uint surfaceKey(uint instance, float3 n)
 }
 
 // The share of the light that a pixel of the tile takes falls to 0 at the border, which would show otherwise.
-
 float window(uint2 at)
 {
     float2 t = sin((float2(at) + 0.5) * (kPi / float(kTile)));
@@ -92,105 +109,139 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
     // The tiles lie elsewhere in every frame, by the R2 sequence (Roberts 2018), so that the history shows none.
     float2 shift = frac(float2(uint2(3242174889u, 2447445414u) * frame.frameIndex) * (1.0 / 4294967296.0));
     int2 origin = int2(group.xy * kTile) - int2(shift * float(kTile));
-    uint slots[kSignals] = { p.diffuse, p.direct };
+    uint slots[kSignals] = { p.diffuse, p.direct, p.specular };
+    uint histories[kSignals] = { p.slowDiffuse, p.slowDirect, p.slowSpecular };
+    if (index < kSums)
+    {
+        gCount[index] = 0;
+        gTotal[index] = 0;
+        gCapped[index] = 0;
+        gWindows[index] = 0;
+        gExcess[index] = { 0, 0, 0 };
+        gBrightest[index % kSignals] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
     float4 values[kSignals][4];
     for (uint k = 0; k < 4; ++k)
     {
         uint2 at = 2 * local.xy + uint2(k & 1, k >> 1);
         int2 pixel = origin + int2(at);
         uint key = kNoKey;
-        values[0][k] = float4(0.0);
-        values[1][k] = float4(0.0);
+        bool rough = false;
+        bool metal = false;
+        for (uint s = 0; s < kSignals; ++s)
+        {
+            values[s][k] = float4(0.0);
+        }
         if (all(pixel >= 0) && all(pixel < int2(frame.extent)))
         {
             uint instance = gStorageTexturesUint[p.visibility][uint2(pixel)].x;
-            values[0][k] = gStorageTextures[slots[0]][uint2(pixel)];
-            values[1][k] = gStorageTextures[slots[1]][uint2(pixel)];
-            // dn_temporal starts the history of pixels that are not finite over.
-            if (instance != kInvalidInstance && all(isfinite(values[0][k])) && all(isfinite(values[1][k])))
+            bool finite = true;
+            for (uint s = 0; s < kSignals; ++s)
             {
-                key = surfaceKey(instance, gStorageTextures[p.normals][uint2(pixel)].xyz);
+                values[s][k] = gStorageTextures[slots[s]][uint2(pixel)];
+                finite = finite && all(isfinite(values[s][k]));
+            }
+            // dn_temporal starts the history of pixels that are not finite over.
+            if (instance != kInvalidInstance && finite)
+            {
+                float4 normal = gStorageTextures[p.normals][uint2(pixel)];
+                key = surfaceKey(instance, normal.xyz);
+                rough = normal.w >= kSpreadMinRoughness;
+                metal = gStorageTextures[p.geometric][uint2(pixel)].w > kSpreadMaxMetallic;
             }
         }
         uint i = at.y * kTile + at.x;
-        gHeld[0][i] = 1.0;
-        gHeld[1][i] = 1.0;
-        if (key != kNoKey && p.slowDiffuse != kNoSignal)
+        uint2 q = uint2(0);
+        bool known = key != kNoKey && p.slowDiffuse != kNoSignal;
+        if (known)
         {
             float2 before = previousUnjitteredPixel(frame, uint2(pixel), gStorageTextures[p.motion][uint2(pixel)].xy);
-            uint2 q = uint2(clamp(int2(floor(before)), int2(0), int2(frame.prevInternalExtent) - 1));
-            gHeld[0][i] = luminance(gStorageTextures[p.slowDiffuse][q].rgb) * frame.exposureRatio;
-            gHeld[1][i] = luminance(gStorageTextures[p.slowDirect][q].rgb) * frame.exposureRatio;
+            q = uint2(clamp(int2(floor(before)), int2(0), int2(frame.prevInternalExtent) - 1));
         }
         gKey[i] = key;
-        gLight[0][i] = luminance(values[0][k].rgb);
-        gLight[1][i] = luminance(values[1][k].rgb);
+        for (uint s = 0; s < kSignals; ++s)
+        {
+            float held = known ? luminance(gStorageTextures[histories[s]][q].rgb) * frame.exposureRatio : 1.0;
+            bool kept = (s == kSpecularSignal && !rough) || (s == kDirectSignal && metal);
+            float2 light = min(float2(luminance(values[s][k].rgb), held), 65504.0);
+            gLight[s][i] = kept ? kNotShared : packHalfPair(light);
+            if (shares(s, i))
+            {
+                InterlockedMax(gBrightest[s], asuint(lightOf(s, i)));
+            }
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    uint sum = index % kSums;
-    uint own = sum % kKeys;
-    uint signal = sum / kKeys;
-    uint first = index / kSums;
-    float2 counts = float2(0.0);
-    for (uint i = first; i < kPixels; i += kParts)
+    uint4 pixels = (2 * local.y + uint4(0, 0, 1, 1)) * kTile + 2 * local.x + uint4(0, 1, 0, 1);
+    for (uint k = 0; k < 4 * kSignals; ++k)
     {
-        counts += gKey[i] == own ? float2(1.0, gLight[signal][i]) : float2(0.0);
+        uint s = k >> 2;
+        uint i = pixels[k & 3];
+        if (shares(s, i))
+        {
+            uint sum = s * kKeys + gKey[i];
+            InterlockedAdd(gCount[sum], 1);
+            InterlockedAdd(gTotal[sum], uint(lightOf(s, i) * unitsOf(s) + 0.5));
+        }
     }
-    gCounts[index] = counts;
     GroupMemoryBarrierWithGroupSync();
-    float light = 0.0;
-    for (uint k = 0; k < kParts; ++k)
+    for (uint k = 0; k < 4 * kSignals; ++k)
     {
-        light += gCounts[sum + k * kSums].y;
+        uint s = k >> 2;
+        uint i = pixels[k & 3];
+        if (shares(s, i))
+        {
+            uint sum = s * kKeys + gKey[i];
+            InterlockedAdd(gCapped[sum], uint(min(lightOf(s, i), keptLight(sum, gTotal[sum])) * unitsOf(s) + 0.5));
+        }
     }
-    float limit = keptLight(sum, light);
-    float capped = 0.0;
-    for (uint i = first; i < kPixels && counts.x > 0.0; i += kParts)
-    {
-        capped += gKey[i] == own ? min(gLight[signal][i], limit) : 0.0;
-    }
-    gCapped[index] = capped;
     GroupMemoryBarrierWithGroupSync();
-    limit = limitOf(sum);
-    float3 excess = float3(0.0);
-    float windows = 0.0;
-    for (uint i = first; i < kPixels && counts.x > 0.0; i += kParts)
+    for (uint k = 0; k < 4 * kSignals; ++k)
     {
-        if (gKey[i] != own)
+        uint s = k >> 2;
+        uint i = pixels[k & 3];
+        if (!shares(s, i))
         {
             continue;
         }
-        float2 at = float2(i % kTile, i / kTile);
-        windows += window(uint2(at)) * sharing(signal, gHeld[signal][i], limit);
-        if (gLight[signal][i] > limit)
+        uint sum = s * kKeys + gKey[i];
+        float limit = keptLight(sum, gCapped[sum]);
+        float light = lightOf(s, i);
+        float share = window(uint2(i % kTile, i / kTile)) * sharing(s, heldOf(s, i), limit);
+        InterlockedAdd(gWindows[sum], uint(share * kFixedOne + 0.5));
+        if (light > limit)
         {
-            int2 pixel = origin + int2(at);
-            excess += gStorageTextures[slots[signal]][uint2(pixel)].rgb * (1.0 - limit / gLight[signal][i]);
+            uint3 excess = uint3(values[s][k & 3].rgb * ((1.0 - limit / light) * unitsOf(s) / kExcessRange) + 0.5);
+            InterlockedAdd(gExcess[sum][0], excess.x);
+            InterlockedAdd(gExcess[sum][1], excess.y);
+            InterlockedAdd(gExcess[sum][2], excess.z);
         }
     }
-    gExcess[index] = float4(excess, windows);
     GroupMemoryBarrierWithGroupSync();
     for (uint k = 0; k < 4; ++k)
     {
         uint2 at = 2 * local.xy + uint2(k & 1, k >> 1);
-        uint key = gKey[at.y * kTile + at.x];
+        uint pixelIndex = at.y * kTile + at.x;
+        uint key = gKey[pixelIndex];
         for (uint s = 0; s < kSignals && key != kNoKey; ++s)
         {
-            float4 spread = float4(0.0);
-            for (uint i = 0; i < kParts; ++i)
+            if (gLight[s][pixelIndex] == kNotShared)
             {
-                spread += gExcess[s * kKeys + key + i * kSums];
+                continue;
             }
-            if (any(spread.rgb > 0.0))
+            uint sum = s * kKeys + key;
+            float3 spread = float3(gExcess[sum][0], gExcess[sum][1], gExcess[sum][2]) * (kExcessRange / unitsOf(s));
+            if (any(spread > 0.0))
             {
-                float limit = limitOf(s * kKeys + key);
-                float share = window(at) * sharing(s, gHeld[s][at.y * kTile + at.x], limit) / max(spread.w, 1e-12);
+                float limit = keptLight(sum, gCapped[sum]);
+                float share = window(at) * sharing(s, heldOf(s, pixelIndex), limit) * kFixedOne / float(max(gWindows[sum], 1));
                 float4 v = values[s][k];
                 float l = luminance(v.rgb);
                 float kept = l > limit ? limit / l : 1.0;
                 gStorageTextures[slots[s]][uint2(origin + int2(at))] =
-                    float4(min(v.rgb * kept + spread.rgb * share, float3(kMaxSignal)), v.w);
-                if (s == 1 && kept < 1.0)
+                    float4(min(v.rgb * kept + spread * share, float3(kMaxSignal)), v.w);
+                if (s == kDirectSignal && kept < 1.0)
                 {
                     gStorageTextures[p.direction][uint2(origin + int2(at))] *= kept;
                 }

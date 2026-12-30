@@ -27,7 +27,7 @@ static const float kChangeSigmas = 2.5; // A smaller difference counts as noise,
 // Longest history of specular light but in mirrors, where a moving instance changes the lighting
 // (dn_dynamic). Shortening is enough: rays that meet the instance mark much of a room, and clamping
 // such pixels to their 3x3 neighborhood cost a floor before a mirror a tenth of all its light.
-static const float kDynamicSpecularLength = 6.0;
+static const float kDynamicSpecularLength = 32.0;
 // The same for direct light, which carries little noise: a third frame, and the widening of
 // a new history, blurred the edge of a moving shadow over 3 px more.
 static const float kDynamicDirectLength = 2.0;
@@ -82,7 +82,8 @@ uint instanceNeighbors(uint visibility, int2 pixel, int2 extent)
     return mask;
 }
 
-// Gather spatial evidence from the `neighbors` (instanceNeighbors) on the center's instance: a 1-2 px fence wire otherwise took the floor behind it as its antilag reference, and
+// Gather spatial evidence from the `neighbors` (instanceNeighbors) on the center's instance: a 1-2 px fence wire
+// otherwise took the floor behind it as its antilag reference, and
 // the clamp pulled the wire's history to the floor's brightness (#216). In a mirror (`image`) they also show
 // the same image: the side of a turning pane reflected a bright wall, and the clamp drew it as lines on the front.
 PreparedSignal prepareSignal(uint texture, uint neighbors, int2 pixel, float depth, bool image)
@@ -231,7 +232,8 @@ struct TemporalOut
 };
 
 // `fastIn` is this signal's previous (antilag reference luminance, hit distance), for direct light
-// (reference's fast mean, slow mean); `momentsIn` its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
+// (reference's fast mean, slow mean); `momentsIn` its (m1, m2). A non-finite input restarts the history: length 0, so the
+// next sample replaces it.
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3), and 0 drops it.
 // `dynamic`: the pixel's lighting changes through a moving instance (§6.2), so antilag follows its
 // 3×3 neighborhood at once instead of averaging through the slower, unbiased box; never set for
@@ -589,7 +591,8 @@ float4 temporalPixel(uint3 id)
         {
             specularMaxLength = min(specularMaxLength, max(0.5 / turned, 1.0));
         }
-        if (showsImage(p.diffuseAlbedo, p.specularAlbedo, id.xy, current.roughness) && all(specularPixel >= 0.0) && distance(specularPixel, surfacePixel) > 0.01)
+        if (showsImage(p.diffuseAlbedo, p.specularAlbedo, id.xy, current.roughness) && all(specularPixel >= 0.0) &&
+            distance(specularPixel, surfacePixel) > 0.01)
         {
             // TAAU and the passes after it follow the image too (§7.2).
             float2 there = specularPixel / float2(frame.prevInternalExtent) * float2(frame.extent);

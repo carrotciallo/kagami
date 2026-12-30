@@ -79,6 +79,29 @@ void write(rg::PassBuilder& pass, std::span<rg::TextureId> textures) {
     }
 }
 
+[[nodiscard]] rhi::TextureDesc historyDesc(std::size_t index, platform::Extent extent,
+                                           std::uint32_t lightingDivisor) {
+    rhi::Format format = rhi::Format::Rgba16Float;
+    if (index == kDnGuide) {
+        format = rhi::Format::R32Uint;
+    } else if (index == kDnDynamic) {
+        format = rhi::Format::R8Unorm;
+    }
+    const std::uint32_t edge = index == kDnChange ? 8 : 1;
+    const bool absent = index == kDnDirection && lightingDivisor == 1;
+    return rhi::TextureDesc{.width = absent ? 1 : (extent.width + edge - 1) / edge,
+                            .height = absent ? 1 : (extent.height + edge - 1) / edge,
+                            .format = format,
+                            // Readback::Denoiser copies the fast history.
+                            .usage = index == kDnFast ? rhi::TextureUsage::Storage |
+                                                            rhi::TextureUsage::TransferSrc
+                                                      : rhi::TextureUsage::Storage,
+                            .category = rhi::MemoryCategory::TransientTargets,
+                            .debugName = kTextureNames.at(index),
+                            // seenLight reads them on the compute queue too.
+                            .concurrent = lightingDivisor > 1 && index <= kDnSlow + 2};
+}
+
 } // namespace
 
 Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
@@ -95,23 +118,7 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     }
     denoiserValid = false;
     const auto describe = [&](std::size_t index) {
-        rhi::Format format = rhi::Format::Rgba16Float;
-        if (index == kDnGuide) {
-            format = rhi::Format::R32Uint;
-        } else if (index == kDnDynamic) {
-            format = rhi::Format::R8Unorm;
-        }
-        const std::uint32_t edge = index == kDnChange ? 8 : 1;
-        const bool absent = index == kDnDirection && lightingDivisor == 1;
-        return rhi::TextureDesc{.width = absent ? 1 : (extent.width + edge - 1) / edge,
-                                .height = absent ? 1 : (extent.height + edge - 1) / edge,
-                                .format = format,
-                                // Readback::Denoiser copies the fast history.
-                                .usage = index == kDnFast ? rhi::TextureUsage::Storage |
-                                                                rhi::TextureUsage::TransferSrc
-                                                          : rhi::TextureUsage::Storage,
-                                .category = rhi::MemoryCategory::TransientTargets,
-                                .debugName = kTextureNames.at(index)};
+        return historyDesc(index, extent, lightingDivisor);
     };
     if (reconstructs) {
         constexpr std::size_t kCount = kDenoiserTextureCount - kDnGuide;
@@ -129,6 +136,10 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
         *device, [&](std::size_t i) { return describe(i % kDenoiserTextureCount); });
     if (!next) {
         return std::unexpected(next.error());
+    }
+    if (auto samples = ensurePixelSamples(specularSamples, "specular_samples"); !samples) {
+        retireHistoryTextures(*device, *next);
+        return samples;
     }
     for (std::size_t i = 0; i < next->size(); ++i) {
         denoiser.at(i / kDenoiserTextureCount).at(i % kDenoiserTextureCount) = next->at(i);
@@ -274,29 +285,35 @@ void Renderer::Impl::declareInstanceGuide() {
 
 void Renderer::Impl::declareSpread(bool reset) {
     const auto& diffuse = ids.denoiserIn[kDnSlow];
+    const auto& specular = ids.denoiserIn[kDnSlow + 1];
     const auto& direct = ids.denoiserIn[kDnSlow + 2];
-    auto pass = addLightingPass("dn_spread", [this, reset, diffuse, direct](rg::PassContext& c) {
-        constexpr std::uint32_t kTile = 32;
-        c.commands().bindPipeline(pipelines.dnSpread);
-        c.commands().pushConstants(gpu::DenoiseSpreadParams{
-            .frame = frameAddress,
-            .visibility = storageSlot(c, ids.visibility),
-            .normals = gbufferSlots(c).normal,
-            .diffuse = storageSlot(c, ids.signals[0]),
-            .direct = storageSlot(c, ids.signals[5]),
-            .direction = storageSlot(c, ids.signals[6]),
-            .motion = storageSlot(c, ids.motion),
-            .slowDiffuse = reset ? gpu::kNoSignal : storageSlot(c, diffuse),
-            .slowDirect = reset ? gpu::kNoSignal : storageSlot(c, direct)});
-        // One more, as the tiles start up to one before the image.
-        c.commands().dispatch((groups[0] * 8 / kTile) + 2, (groups[1] * 8 / kTile) + 2, 1);
-    });
+    auto pass =
+        addLightingPass("dn_spread", [this, reset, diffuse, specular, direct](rg::PassContext& c) {
+            constexpr std::uint32_t kTile = 32;
+            c.commands().bindPipeline(pipelines.dnSpread);
+            c.commands().pushConstants(gpu::DenoiseSpreadParams{
+                .frame = frameAddress,
+                .visibility = storageSlot(c, ids.visibility),
+                .normals = gbufferSlots(c).normal,
+                .geometric = gbufferSlots(c).geometric,
+                .diffuse = storageSlot(c, ids.signals[0]),
+                .specular = storageSlot(c, ids.signals[1]),
+                .direct = storageSlot(c, ids.signals[5]),
+                .direction = storageSlot(c, ids.signals[6]),
+                .motion = storageSlot(c, ids.motion),
+                .slowDiffuse = reset ? gpu::kNoSignal : storageSlot(c, diffuse),
+                .slowSpecular = reset ? gpu::kNoSignal : storageSlot(c, specular),
+                .slowDirect = reset ? gpu::kNoSignal : storageSlot(c, direct)});
+            // One more, as the tiles start up to one before the image.
+            c.commands().dispatch((groups[0] * 8 / kTile) + 2, (groups[1] * 8 / kTile) + 2, 1);
+        });
     readGuides(pass);
     read(pass, std::array{ids.visibility, ids.motion});
     if (!reset) {
-        read(pass, std::array{diffuse, direct});
+        read(pass, std::array{diffuse, specular, direct});
     }
-    for (rg::TextureId* t : {ids.signals.data(), &ids.signals[5], &ids.signals[6]}) {
+    for (rg::TextureId* t :
+         {ids.signals.data(), &ids.signals[1], &ids.signals[5], &ids.signals[6]}) {
         *t = pass.write(*t, rg::Access::StorageWrite, kCompute);
     }
 }
@@ -379,6 +396,11 @@ void Renderer::Impl::declareFilters(bool reset) {
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareFilteredReadback(kFiltered);
     }
+    if (lightingDivisor > 1) {
+        swapGrids();
+        declareSpecularGather(ids.dnScratch[kFiltered], reset);
+        swapGrids();
+    }
     declareCompose(ids.dnScratch[kFiltered], guide);
 }
 
@@ -403,6 +425,7 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 4>& filtered
                 params.lighting = otherGrid.address;
                 params.guide = storageSlot(c, guide);
                 params.divisor = lightingDivisor;
+                params.samples = storageSlot(c, ids.specularSamples.out);
                 params.motion = storageSlot(c, ids.motion);
                 params.litMotion = storageSlot(c, otherGrid.motion);
                 params.maxRadiance = radianceFormat == rhi::Format::Rgba16Float
@@ -423,12 +446,16 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 4>& filtered
     read(pass, filtered);
     if (sparse) {
         pass.read(guide, rg::Access::StorageRead, kCompute);
-        pass.read(otherGrid.motion, rg::Access::StorageRead, kCompute);
+        read(pass, std::array{otherGrid.motion, ids.visibility, ids.specularSamples.out});
         ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
     }
     readSky(pass);
     readFog(pass);
     ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
+    if (sparse) {
+        graph.exportTexture(ids.specularSamples.in, kComputeRead);
+        graph.exportTexture(ids.specularSamples.out, kComputeRead);
+    }
 }
 
 Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {

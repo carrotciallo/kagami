@@ -491,6 +491,43 @@ TEST_CASE("a mirror shows a 1 km floor in full sunlight") {
     CHECK(std::abs(ratio - 1.0) <= 0.02);
 }
 
+// spec_trace follows the reflected ray through glass: rooms behind a window were black in mirrors.
+// The window absorbs nothing, and all it shows or reflects has radiance 1.
+TEST_CASE("a mirror shows what is behind a window") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId mirror = f.addMaterial(
+        {.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+    const renderer::MaterialId window =
+        f.addMaterial({.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F});
+    const renderer::MaterialId glow = f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                     .emissive = {1.0F, 1.0F, 1.0F},
+                                                     .metallic = 0.0F});
+    // The mirror stands before the camera, the window and the wall behind it.
+    const Quat back = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, kPi);
+    const renderer::Placement panel = placeAt({0.0, 0.0, -2.0}, {1.0F, 1.0F, 1.0F});
+    const renderer::Placement pane = placeAt({0.0, 0.0, 1.0}, {8.0F, 8.0F, 1.0F}, back);
+    const renderer::Placement wall = placeAt({0.0, 0.0, 2.0}, {12.0F, 12.0F, 1.0F}, back);
+    const std::array instances{
+        renderer::InstanceDesc{
+            .mesh = quad, .material = mirror, .current = panel, .previous = panel},
+        renderer::InstanceDesc{.mesh = quad, .material = window, .current = pane, .previous = pane},
+        renderer::InstanceDesc{.mesh = quad, .material = glow, .current = wall, .previous = wall}};
+    const renderer::CameraDesc camera = cameraAt({});
+    const renderer::FrameReadback r =
+        f.render({.camera = camera,
+                  .previousCamera = camera,
+                  .instances = instances,
+                  .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
+                  .accumulation = renderer::Accumulation::Temporal},
+                 {.extent = {160, 90},
+                  .readbacks = renderer::Readback::Radiance | renderer::Readback::Visibility},
+                 32);
+    const double shown = maskedMean(radianceLuminance(r), instanceMask(r, 0));
+    MESSAGE("Glowing wall behind a window in a mirror: " << shown);
+    CHECK(std::abs(shown - 1.0) <= 0.02);
+}
+
 // The mirror image of a moving object moves with it: the histories of the denoiser and of TAAU
 // follow the object, not only the camera (docs/rendering.md §6.2, §7.2). A mirror fills the view.
 // Glowing and black stripes slide past it behind the camera, by a fifth of their width per frame.

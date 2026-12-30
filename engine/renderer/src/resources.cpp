@@ -102,9 +102,11 @@ Renderer::Impl::~Impl() {
         retireHistoryTextures(*device, set);
     }
     for (auto* set : {&taauHistory, &toonHistory, &translucentHistory, &translucentInstances,
-                      &translucentAnchors}) {
+                      &translucentAnchors, &translucentThrough}) {
         retireHistoryTextures(*device, *set);
     }
+    retireHistoryTextures(*device, glassSamples);
+    retireHistoryTextures(*device, specularSamples);
     retireFsr3History();
     device->destroyBuffer(translucentGain.buffer);
     device->destroyBuffer(radianceCache);
@@ -149,10 +151,6 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     // Mesh pipeline stages come from single-entry modules: with several task-payload variables
     // in one module, NVIDIA's driver hands the mesh stage an empty payload (#148), and Intel's
     // Windows driver (32.0.101.9261 on Arc B580) crashes inside IGC on multi-entry modules (#231).
-    auto task = rhi::loadSpirv(shaderDirectory, "visbuffer_taskMain");
-    if (!task) {
-        return std::unexpected(task.error());
-    }
     auto meshOpaque = rhi::loadSpirv(shaderDirectory, "visbuffer_meshMain");
     if (!meshOpaque) {
         return std::unexpected(meshOpaque.error());
@@ -184,8 +182,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
                                      std::span<const std::uint32_t> fragmentSpirv,
                                      std::string_view fragment, std::string_view name) {
         return device->createMeshPipelineAsync(
-            rhi::MeshPipelineDesc{.task = {.spirv = *task, .entryPoint = "taskMain"},
-                                  .mesh = {.spirv = meshSpirv, .entryPoint = mesh},
+            rhi::MeshPipelineDesc{.mesh = {.spirv = meshSpirv, .entryPoint = mesh},
                                   .fragment = {.spirv = fragmentSpirv, .entryPoint = fragment},
                                   .colorFormats = kVisFormats,
                                   .depthFormat = rhi::Format::D32Float,
@@ -216,7 +213,6 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     constexpr std::array kTranslucentBlend{rhi::ColorBlend::PremultipliedOver,
                                            rhi::ColorBlend::Max};
     auto translucent = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
-        .task = {.spirv = *task, .entryPoint = "taskMain"},
         .mesh = {.spirv = *meshTranslucent, .entryPoint = "meshTranslucentMain"},
         .fragment = {.spirv = *translucentSpirv, .entryPoint = "translucentMain"},
         .colorFormats = kTranslucentFormats,
@@ -233,7 +229,6 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     // forward pass then tests blended surfaces and particles against.
     constexpr std::array kPrepassFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float};
     auto prepass = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
-        .task = {.spirv = *task, .entryPoint = "taskMain"},
         .mesh = {.spirv = *meshTranslucent, .entryPoint = "meshTranslucentMain"},
         .fragment = {.spirv = *fragmentTranslucent, .entryPoint = "fragmentTranslucentMain"},
         .colorFormats = kPrepassFormats,
@@ -307,11 +302,11 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"denoise_filter", "dnComposeMain", &pipelines.dnCompose},
         ComputeEntry{"denoise_filter", "dnComposeSparseMain", &pipelines.dnComposeSparse},
         ComputeEntry{"lighting_grid", "lightingInputsMain", &pipelines.lightingInputs},
+        ComputeEntry{"lighting_grid", "glassGatherMain", &pipelines.glassGather},
+        ComputeEntry{"lighting_grid", "specularGatherMain", &pipelines.specularGather},
         ComputeEntry{"lighting_grid", "translucentUpsampleMain", &pipelines.translucentUpsample},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"translucent", "translucentResolveMain", &pipelines.translucentResolve},
-        ComputeEntry{"translucent", "translucentResolvePairMain",
-                     &pipelines.translucentResolvePair},
         ComputeEntry{"translucent_denoise", "translucentTemporalMain",
                      &pipelines.translucentTemporal},
         ComputeEntry{"translucent_denoise", "translucentSpatialMain",
@@ -363,6 +358,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
         ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
         ComputeEntry{"instance_cull", "instanceCullMain", &pipelines.instanceCull},
+        ComputeEntry{"meshlet_cull", "meshletCullMain", &pipelines.meshletCull},
         ComputeEntry{"hiz", "hizTilesMain", &pipelines.hizTiles},
         ComputeEntry{"hiz", "hizTopMain", &pipelines.hizTop},
         ComputeEntry{"light_shafts", "shaftMapMain", &pipelines.shaftMap},
@@ -528,9 +524,11 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
         retireHistoryTextures(*device, set);
     }
     for (auto* set : {&taauHistory, &toonHistory, &translucentHistory, &translucentInstances,
-                      &translucentAnchors}) {
+                      &translucentAnchors, &translucentThrough}) {
         retireHistoryTextures(*device, *set);
     }
+    retireHistoryTextures(*device, glassSamples);
+    retireHistoryTextures(*device, specularSamples);
     retireFsr3History();
     device->destroyTexture(held.texture);
     held = {};
@@ -600,7 +598,8 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
                                     (sizeof(gpu::DiHistory) + sizeof(gpu::DiBlockers)),
                             .usage = rhi::BufferUsage::Storage,
                             .category = rhi::MemoryCategory::TransientTargets,
-                            .debugName = "di_history"});
+                            .debugName = "di_history",
+                            .concurrent = true}); // translucent_resolve (seenLight).
         if (!buffer) {
             retireReservoirs(*device, next);
             return std::unexpected(buffer.error());

@@ -23,6 +23,7 @@ import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/sampling.slang";
+import "common/seen_light.slang";
 import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<GiTraceParams> gParams;
@@ -38,6 +39,9 @@ static const uint kGlassGroupSize = 64; // gi_trace_glass threads per group (GiT
 static const float kFireflyGlossyShare = 0.5;
 static const float kFireflyRatio = 256.0;
 static const float kFireflyMinExposed = 4.0;
+// Beside a lighting grid such samples of a glossy receiver keep this much instead: dn_spread hands their light on,
+// a sixth of what a rough metal reflects, but a caustic that one ray in thousands finds lay there as a blot.
+static const float kGridGlossyCap = 64.0;
 
 struct GiRay
 {
@@ -54,7 +58,7 @@ struct GiRay
 // The GI ray of `r`, over the lobes `gi` with a share `pGlossy` of visible-normal samples. The
 // opaque kernel stops at a dielectric hit and sets `deferred`: gi_trace_glass traces the same ray
 // again (same random sequence) and follows it.
-GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGlossy,
+GiRay traceGi<let kGlass : bool>(FrameConstants* frame, SeenLight seen, DiReceiver r, BsdfLobes gi, float pGlossy,
                                  CacheStaging* staging, inout Random random)
 {
     GiRay ray = {};
@@ -109,15 +113,27 @@ GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes 
     {
         shade = followInterfaces(frame, kGiTextureLod, random, x, ray.radiance, throughput);
     }
-    if (shade)
+    float3 known;
+    if (shade && seenLight(frame, seen, x, known))
+    {
+        ray.radiance += throughput * known;
+    }
+    else if (shade)
     {
         // Next to a crease many pixels' rays end in the same few cells of the adjacent wall, and one
         // bright cell showed as a bright spot there: such paths go on.
         float reach = kCacheMinReach * kCacheCellSize * float(1u << cacheBaseLevel(frame, x.position));
-        float3 direct = vertexDirect(frame, x, random, continuationSpecularShare(x), kIndirectLightAlpha);
+        float3 direct = cachedDirect(frame, staging, x, x.distance >= reach, random, continuationSpecularShare(x),
+                                     kIndirectLightAlpha);
+        // In fog the cells are trained by cache_update alone, whose segments carry it (§4.5).
+        CacheStaging* trained = staging;
+        if (fogActive(frame))
+        {
+            trained = nullptr;
+        }
         ray.radiance += throughput * (direct + vertexIndirect(frame, x, kGiTextureLod,
                                                               x.distance < reach ? kSkipLookup : 0.0, random, true,
-                                                              staging));
+                                                              trained));
     }
     // Of the light a hit sends back, only the sun's image in a glossy surface exceeds the cap: at one
     // ray per pixel such caustics are fireflies.
@@ -144,6 +160,13 @@ BsdfValue reflectGi(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGl
     if (pGlossy > kFireflyGlossyShare)
     {
         float c = ray.hit ? luminance(v.diffuse + v.specular) : 0.0;
+        if ((frame.flags & kFrameLightingGrid) != 0)
+        {
+            float kept = min(kGridGlossyCap / max(c * frame.exposure, 1e-6), 1.0);
+            v.diffuse *= kept;
+            v.specular *= kept;
+            return v;
+        }
         float n = float(WaveActiveCountBits(true)) - 1.0;
         float others = WaveActiveSum(c) - c;
         if (n > 0.0 && c > kFireflyRatio * others / n && c * frame.exposure > kFireflyMinExposed)
@@ -181,7 +204,7 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     Random random = Random(pixel, frame.frameIndex, kRandomGiTrace + (gParams.ray << 8u));
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
-    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gParams.cacheStaging, random);
+    GiRay ray = traceGi<kGlass>(frame, gParams.seen, r, gi, pGlossy, gParams.cacheStaging, random);
     if (ray.deferred)
     {
         enqueueGlass(gParams.glassArgs, gParams.glassQueue, pixel);
@@ -216,7 +239,7 @@ void giTraceSparse<let kGlass : bool>(uint2 cell)
     Random random = Random(pixel, frame.frameIndex, kRandomGiTrace);
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
-    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gSparse.cacheStaging, random);
+    GiRay ray = traceGi<kGlass>(frame, gSparse.seen, r, gi, pGlossy, gSparse.cacheStaging, random);
     if (ray.deferred)
     {
         enqueueGlass(gSparse.glassArgs, gSparse.glassQueue, cell);

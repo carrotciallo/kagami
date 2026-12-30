@@ -36,6 +36,11 @@ static const float kDiProxyMinCosine = 0.05;
 static const uint kDiSkyCandidates = 4; // Of the sky's own sample (di_reuse)
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
 static const float kDiBsdfCandidateMaxRoughness = 0.25;
+// Of a metal, which has no diffuse light to hide the noise of its highlights: the light candidates are chosen without
+// the BSDF, and seldom are the lamp that it reflects.
+static const float kDiBsdfCandidateMaxMetalRoughness = 0.7;
+static const uint kDiMetalBsdfCandidates = 2;
+static const uint kDiMetalLightCandidates = 16; // They cost no rays.
 static const float kDiMaxConfidence = 20.0;
 // The same where a moving instance changes the visibility (dn_dynamic's age, docs/rendering.md §6.2).
 static const float kDiDynamicConfidence = 2.0;

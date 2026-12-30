@@ -60,7 +60,7 @@ follow Charter §13.
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI; before `cache_update` in the first frame after a reset (§4.5) |
 | 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `spec_trace` and `dn_compose` |
 | 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2 (×4 for 64 frames after a reset), `dn_compose` | internal | Opaque linear Rec.2020 radiance |
-| 3, 5a | `lighting_inputs`, `resolve_lit`, `dn_spread`, `translucent_upsample` (with a lighting grid, §6.4) | grid, internal | The grid's visibility and guide buffers; its signals without outliers; its refraction over every pixel. Stages 4 and 5a up to `dn_compose` run on the grid |
+| 3, 5a | `lighting_inputs`, `lighting_inputs_glass`, `resolve_lit`, `dn_spread`, `specular_gather`, `glass_gather`, `translucent_upsample` (with a lighting grid, §6.4) | grid, internal | The grid's visibility and guide buffers; its signals without outliers; the samples of single pixels; its refraction over every pixel. Stages 4 and 5a up to `dn_compose` run on the grid |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
@@ -1543,6 +1543,9 @@ closed-form fog flight (§4.1) took `gi_trace` from 1.32 to 0.97 ms in the same 
     pixels are few: `spec_trace` 0.27 → 0.33 ms on A4. With 7 more rays the reflection of §6.2
     scored 8.7 instead of 9.4 (8×8 block means), for 0.49 ms. More light candidates at the vertex
     behind the mirror (8, resampled) had no effect.
+  - A ray that meets glass goes on through it (`followInterfaces`), up to the interfaces of indirect paths. It stopped
+    there until 2026-12-31, which left windows, bottles and the rooms behind them black in every mirror and metal. After
+    a mirror, smooth interfaces also pass on the lamps they show: no light sampling owns those.
 - **Rough pixels** (`roughness ≥ 0.3`): specular indirect takes the GI ray, as
   `f_spec(V, ω_i) · cos θ_i · L_i / pdf(ω_i)` (§5.2).
 - **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
@@ -2165,17 +2168,34 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   they are, with a second `FrameConstants` whose jitter is that of the picked pixel (`lightingConstants`,
   `kFrameLightingGrid`). `swapGrids()` exchanges the extents and ids while such a pass is declared or recorded.
 - **Rays.** Loops that average several rays per pixel take half of them (`extraRays`), and a ray tests at most 16
-  cut-outs. TAAU and the histories average more frames instead. Two savings hold without a grid, too: indirect paths
-  pass at most 2 dielectric interfaces (`kMaxIndirectInterfaces`), and they go on from a dark varnish at most twice
-  as often as it reflects (`kSpecularContinuation`). On the grid indirect paths play Russian roulette from their second
+  cut-outs. TAAU and the histories average more frames instead. Indirect paths pass at most 2 dielectric interfaces
+  there (`kGridIndirectInterfaces`), not 8, and play Russian roulette from their second
   vertex on, not the fourth (`kGridRouletteBounce`): each pass waits for its longest path.
+  One saving holds without a grid, too: indirect paths go on from a dark varnish at most twice as often as it reflects
+  (`kSpecularContinuation`).
 - **`dn_spread`** (`denoise_spread.slang`, before `dn_temporal`): one outlier on the grid covers k² pixels. Within
-  tiles of 32 × 32 lit pixels that shift every frame, a sample brighter than 8 (diffuse) or 16 (direct) times the
-  capped mean of its surface gives the excess to the other pixels of that surface. The sum stays the same. A pixel's
+  tiles of 32 × 32 lit pixels that shift every frame, a sample too bright for the capped mean of its surface (instance
+  and facing axis) gives the excess to the other pixels of that surface. The sum stays the same. A pixel's
   share follows the square of the light that its history holds, so shadows stay dark; in proportion without a cap,
   bright pixels grew at the cost of the others until they were white.
 - **`dn_compose`** (`dnComposeSparseMain`) gives every pixel the light of the four lit pixels around it on its plane and
   with its orientation, or of the next five on its side where none fits, and its own material.
+- **Seen light** (`shaders/common/seen_light.slang`). A reflection or GI ray that ends on a surface which the previous
+  frame showed takes that surface's light from the denoiser's histories instead of drawing one lamp among hundreds.
+  The ray decides what is seen; nothing is searched in the image, so this is not a screen-space reflection. Surfaces
+  smoother than 0.35 are left out, as their light depends on the direction.
+- **Samples of single pixels** (`shaders/common/pixel_samples.slang`). To the histories of the grid a block is one
+  pixel. What changes from one pixel to the next therefore also keeps the samples taken at each pixel of the frame, up
+  to 24 (6 in motion), in 8 bytes: glass (`glass_gather`), reflections of opaque surfaces smoother than 0.4, with
+  the direct light of metals, and all light of pixels beside an edge (`specular_gather`). `translucent_upsample` and
+  `dn_compose` weigh them against the grid's filtered value, which counts as a few samples. Bright outliers weigh less
+  in the mean; a gain shared by neighbors returns their energy. A switched lamp or a moving instance cuts the count
+  to 1.
+  The samples of a mirror move with its image. A flat pane that moves over what it shows drops its samples, as the
+  frame has that image in full detail; carried along with the pane, they drew the room behind a door out into streaks.
+  Where the pane's frame hid the image before, the layer is reactive for TAAU.
+- **Unlit samples.** Where none of the lit pixels around lies on a pixel's own surface, compose marks the sample.
+  TAAU lets it count 2 % and keeps its history.
 - **Relighting.** 16 pixels lit with the normal of one lose the joints of bricks, the letters of signs and the leaves.
   di_reuse therefore also writes the mean direction of the direct light (`SignalSlots::direction`: the sum of l · L / cos
   and of l), which the denoiser accumulates and filters like that light. Compose scales the direct light of a pixel by
@@ -2185,19 +2205,26 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
 - **Direct light that comes into view.** One sample in several finds a lamp, so a few dark frames prove no shadow. On
   the grid the variance of a history below 48 frames is at least that of its 3 × 3 neighbors, fading from 24 on;
   otherwise the À-Trous filter left black dots, a block wide, wherever the camera uncovered a wall.
-- **Glass** (§9.2) is traced at half of the lit pixels, on async compute beside the lighting. `resolve` follows it
-  there: until `dn_compose` only the image needs the surfaces of all pixels.
+- **Glass** (§9.2) is traced at the lit pixels, on async compute beside the lighting. `resolve` moves to async compute
+  only without glass in view: there it held up `translucent_resolve`, and the frame with it. `visibility` is a
+  concurrent resource on the grid, as passes of both queues read it at once.
 - **Formats.** Radiance, the upscaled image and the bloom levels are Rgba16F, half of the bandwidth. A visible sun is
   brighter than f16 holds, so a directional light whose disc exceeds 65504 nits keeps them at Rgba32F. Compose clamps the
   odd brighter lamp.
 
-Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving: `kagami_player` runs at 63.7 to
-81.4 fps on nine recorded routes (mean of each; the square is the slowest, with a p99 of 16.7 ms). On a 60 Hz display one
-route misses frames: 6 above 20 ms (at most 25.6) after the sun is switched, while the radiance cache trains again.
-GPU time, mean of 40 frames: square 15.5 ms, hand mirror and bar 14.4. Against
-256 samples per pixel (relative error of blocks 8 px wide, mean): bar 31.2 %, square 34.2 %; a 1080p frame lit at every
-pixel has 34.2 % and 28.1 %. Known costs: the light on paving stones is softer in the square, indirect light is not
-relit, and what lies behind glass has the resolution of the grid while the camera moves.
+Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving, GPU time of a frame as the mean
+of 40: 13.1 ms over nine recorded routes, 13.9 ms on the slowest. At commit c9453d99, before the seen light, the samples
+of single pixels and glass at every lit pixel, it was 11.6 and 12.8 ms. Views of the published ORCA pictures, against two path-traced
+references of 512 samples:
+
+| Measure | in3 before → after | in1 before → after | night before → after |
+| :--- | :--- | :--- | :--- |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .45/.73/.86 | .41/.66/.81 → .47/.71/.85 | .59/.78/.90 → .60/.78/.88 |
+| Bright dots per Mpx | 2629 → 1792 | 2039 → 909 | 1446 → 525 |
+| Dark dots per Mpx | 4331 → 2107 | 3513 → 1428 | 1989 → 1120 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 41 | 2315 → 682 | 1600 → 84 |
+
+Known costs: paving stones have slightly less contrast at the scale of 1 to 2 px, and near glass keeps bright dots while the camera moves.
 
 ## 7. Jitter, TAAU and Dynamic Resolution
 
@@ -2749,8 +2776,8 @@ runs of the same frame differ by the last column, because their noise differs:
 
 ### 8.1 Double-sided materials
 
-Double-sided instances use a pipeline variant with `VK_DYNAMIC_STATE_CULL_MODE` set to none. The
-task shader skips backface-cone culling for them. Shading flips the normal toward the viewer, and
+Double-sided instances use a pipeline variant with `VK_DYNAMIC_STATE_CULL_MODE` set to none. `meshlet_cull`
+skips backface-cone culling for them. Shading flips the normal toward the viewer, and
 ray hits do the same, using the raw front-face flag (§8.3).
 
 ### 8.2 Alpha cutout
@@ -2884,11 +2911,20 @@ on refractive pixels falls with roughness, from 0.25 on smooth glass to 0 on rou
 - **Still glass** (surface motion below 0.1 px, no moving instance on the path: `kMovingAlpha`) reads its history where it
   was and keeps up to 48 frames, whatever the anchors say. A wine glass shows another instance with every jitter, so that
   anchors gave it no history. Lamps that switch cut it to 2 frames.
-- **On a lighting grid** (§6.4) `translucent_resolve` runs on async compute beside the lighting passes and traces the
-  checkerboard, one thread per pair of pixels: with one thread per pixel, the idle half held on to the GPU as long as the
-  other. Anchor derivatives and footprints are taken two pixels apart, between traced pixels; one pixel apart they found
-  none, and glass had neither history nor filter while the camera moved. A pixel without a sample borrows the anchor of
-  its pair. The history takes the reflection in, and tracked smooth glass keeps 16 frames.
+- **On a lighting grid** (§6.4) `translucent_resolve` runs on async compute beside the lighting passes. The history takes
+  the reflection in, and tracked smooth glass keeps 16 frames.
+  - *Steady path*: the refracted path goes through every smooth interface at its share, instead of a random branch, up
+    to 16 interfaces (`kMaxRefractionInterfaces`). Fewer left dark dots in stacked glasses. Where it ends on a surface that the
+    opaque image of the frame shows, the layer stores what the glass lets through and the pixel's place, and the
+    upsampling reads the finished image there: at full resolution, and filtered over what one pixel shows.
+  - *Glint*: one of the interfaces on that path, picked by the light it sends on, reflects a ray. The mirror chain
+    of the first surface likewise goes on through other glass.
+  - *Highlights*: a pixel of curved glass holds many normals (`Surface.normalTurn`), and an exact reflection
+    finds a lamp in one frame of hundreds. From a GGX alpha of 0.02 on, the lamps' reflection is that of the rough
+    surface which these normals make up (Tokuyoshi and Kaplanyan 2019), lit by light sampling with 16 candidates.
+    The mirror and glint rays then leave lamps out.
+  - *Turns*: mirror chain and glint alternate by thread groups and frames, each at twice its light, since a group
+    waits for its longest path.
 
 ### 9.3 Particles
 

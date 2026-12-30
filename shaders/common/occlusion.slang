@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Two-phase occlusion culling (docs/geometry.md §4.2): the Hi-Z pyramid layout hiz.slang writes
-// and the conservative bounds test instance_cull and the VisBuffer task shader share.
+// and the conservative bounds test instance_cull and meshlet_cull share.
 //
 // Level 0 halves the depth extent, rounded up; each further level halves the previous one,
 // rounded up, down to 1 x 1. Texel (x, y) of level m holds the minimum (farthest, Reverse-Z)

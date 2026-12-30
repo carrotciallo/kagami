@@ -19,8 +19,8 @@
 namespace kagami::renderer {
 namespace {
 
-constexpr auto kAllShaders = rg::ShaderStages::Task | rg::ShaderStages::Mesh |
-                             rg::ShaderStages::Fragment | rg::ShaderStages::Compute;
+constexpr auto kAllShaders =
+    rg::ShaderStages::Mesh | rg::ShaderStages::Fragment | rg::ShaderStages::Compute;
 
 struct UploadIds {
     std::vector<rg::BufferId> buffers;     ///< Copied buffers but the skins', for publication.

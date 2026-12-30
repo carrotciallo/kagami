@@ -215,6 +215,7 @@ void Renderer::Impl::declareOcclusionPhase2() {
         ids.drawSlots = pass.write(ids.drawSlots, rg::Access::StorageWrite, kCompute);
         ids.tasks = pass.write(ids.tasks, rg::Access::StorageWrite, kCompute);
     }
+    declareMeshletCull("meshlet_cull_late", gpu::kCullPhase2);
     declareVisBuffer("visbuffer_late", gpu::kCullPhase2);
     graph.exportBuffer(ids.visibilityWords, kComputeRead);
 }

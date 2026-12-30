@@ -14,6 +14,7 @@ import "common/bsdf.slang";
 import "common/color.slang";
 import "common/denoise.slang";
 import "common/restir_di.slang";
+import "common/pixel_samples.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseAtrousParams> gAtrous;
@@ -258,7 +259,7 @@ float3 composeDenoised(FrameConstants* frame, uint2 pixel, float distance, float
 static const float kUnbounded = 3.4e38; // Of a radiance in f32.
 
 void composePixel(DenoiseComposeParams p, uint2 pixel, float3 diffuse, float3 specular, float3 direct, float age,
-                  float maxRadiance)
+                  float maxRadiance, bool lit = true)
 {
     float3 radiance = remodulate(p.signals, pixel, diffuse, specular, direct, p.frame.exposure);
     float distance = gStorageTextures[p.gbuffer.position][pixel].w;
@@ -272,11 +273,12 @@ void composePixel(DenoiseComposeParams p, uint2 pixel, float3 diffuse, float3 sp
                                 distance > 0.0 ? distance : kSkyDistance, averaged ? 2.0 * kShaftStep : kShaftStep,
                                 shaftOffset(p.frame, pixel));
     }
-    // For TAAU: 0 where `motion` may be that of a mirror's image (dn_temporal).
+    // For TAAU: 0 where `motion` may be that of a mirror's image (dn_temporal), kUnlitSample where the light is that
+    // of another surface.
     bool image = any(p.frame.jitter != 0.0) &&
                  showsImage(p.signals.diffuseAlbedo, p.signals.specularAlbedo, pixel,
                             gStorageTextures[p.gbuffer.normal][pixel].w);
-    gStorageTextures[p.radiance][pixel] = float4(min(radiance, maxRadiance), image ? 0.0 : 1.0);
+    gStorageTextures[p.radiance][pixel] = float4(min(radiance, maxRadiance), image ? 0.0 : lit ? 1.0 : kUnlitSample);
 }
 
 [shader("compute")]
@@ -301,6 +303,11 @@ static const float2 kRelightRange = float2(0.1, 3.0);
 // Mean cosine of the light from which on that counts, and counts fully: where light grazes, the rounding of
 // the normals decides, and much of it is a highlight that does not follow the cosine.
 static const float2 kRelightCosine = float2(0.05, 0.25);
+// What the filtered reflection of a mirror counts for beside the pixel's own samples, in samples; of a rougher one more.
+static const float kReflectionPrior = 1.5;
+// The same for the light of other pixels where the surface turns: of lit pixels that do not fit, and per weight that does.
+static const float kStrangerPrior = 0.25;
+static const float kFittingPrior = 16.0;
 static const float kFewFit = 0.02; // Sum of weights up to which a pixel looks farther.
 
 // dn_compose with a lighting grid (docs/rendering.md §6.4): every pixel takes the light of the four lit
@@ -335,6 +342,7 @@ void dnComposeSparseMain(uint3 id : SV_DispatchThreadID)
     float3 direct = float3(0.0);
     float4 direction = float4(0.0);
     float weights = 0.0;
+    float fitting = 0.0;
     float specularWeights = 0.0;
     float best = -1.0;
     uint2 nearest = own;
@@ -358,7 +366,9 @@ void dnComposeSparseMain(uint3 id : SV_DispatchThreadID)
         float tent = i < 4 ? b.x * b.y + 1e-3 : 0.1;
         float plane = exp(-abs(dot(normal.xyz, guidePosition(lighting, g, q) - position.xyz)) * invPlaneLimit);
         float stranger = i < 4 ? kStrangerWeight : 0.0;
-        float w = tent * (plane * normalWeight(normal.xyz, g.normal, normal.w, false) + stranger);
+        float fit = tent * plane * normalWeight(normal.xyz, g.normal, normal.w, false);
+        float w = fit + tent * stranger;
+        fitting += fit;
         float ws = tent * (plane * normalWeight(normal.xyz, g.normal, normal.w, true) *
                                saturate(1.0 - 4.0 * abs(g.roughness - normal.w)) + stranger);
         diffuse += gStorageTextures[p.filtered.diffuse][q].rgb * w;
@@ -392,5 +402,28 @@ void dnComposeSparseMain(uint3 id : SV_DispatchThreadID)
             gStorageTextures[p.motion][id.xy] = gStorageTextures[p.litMotion][nearest] * float(p.divisor);
         }
     }
-    composePixel(p, id.xy, diffuse, specular, direct, gStorageTextures[p.dynamic][own].x, p.maxRadiance);
+    uint instance = gStorageTexturesUint[p.gbuffer.visibility][id.xy].x;
+    float3 diffuseAlbedo = gStorageTextures[p.signals.diffuseAlbedo][id.xy].rgb;
+    float3 specularAlbedo = gStorageTextures[p.signals.specularAlbedo][id.xy].rgb;
+    uint kind = sampledKind(frame.extent, p.gbuffer.normal, p.gbuffer.visibility, id.xy, normal);
+    if (kind == kSampledReflection)
+    {
+        float smooth = 1.0 - normal.w / kSampledRoughness;
+        float prior = kReflectionPrior / (smooth * smooth);
+        bool metal = samplesDirect(diffuseAlbedo, specularAlbedo);
+        specular = withSamples(frame, p.samples, id.xy, instance, metal ? specular + direct : specular, prior).rgb;
+        diffuse += metal ? direct : float3(0.0);
+        direct = metal ? float3(0.0) : direct;
+    }
+    else if (kind == kSampledLight)
+    {
+        float3 borrowed = (diffuse * diffuseAlbedo + specular * specularAlbedo) / (diffuseAlbedo + specularAlbedo) + direct;
+        float4 light = withSamples(frame, p.samples, id.xy, instance, borrowed, kStrangerPrior + kFittingPrior * fitting, 0.25);
+        fitting = light.w >= 1.0 ? 1.0 : fitting;
+        diffuse = float3(0.0);
+        specular = float3(0.0);
+        direct = light.rgb;
+    }
+    composePixel(p, id.xy, diffuse, specular, direct, gStorageTextures[p.dynamic][own].x, p.maxRadiance,
+                 fitting > kFewFit);
 }

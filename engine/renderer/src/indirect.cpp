@@ -101,12 +101,6 @@ void Renderer::Impl::declareGlassQueue(std::uint64_t entries) {
     ids.giGlassQueue = pass.write(ids.giGlassQueue, rg::Access::TransferDst);
 }
 
-// Whether gi_trace trains the cells it finds missing. Not in fog: cache_update's training segments
-// carry it (§4.5), gi_trace's continuation does not.
-bool Renderer::Impl::giDeposits() const {
-    return !fog.active;
-}
-
 // With transmissive instances, gi_trace runs the opaque kernel and queues the pixels whose ray
 // hits a dielectric; gi_trace_glass follows those through the interfaces (§5.2). The glass
 // kernel's registers would otherwise cost every pixel of the frame.
@@ -119,19 +113,20 @@ void Renderer::Impl::declareGiRay(std::uint32_t ray, std::uint32_t rays) {
     // By value: every ray of the frame has its own queue.
     const auto params = [this, glass, ray, rays, args = ids.giGlassArgs,
                          queue = ids.giGlassQueue](rg::PassContext& c) {
-        return gpu::GiTraceParams{
-            .frame = frameAddress,
-            .gbuffer = gbufferSlots(c),
-            .signals = signalSlots(c),
-            .cacheStaging = giDeposits() ? device->bufferAddress(c.buffer(ids.cacheStaging)) : 0,
-            .glassArgs = glass ? device->bufferAddress(c.buffer(args)) : 0,
-            .glassQueue = glass ? device->bufferAddress(c.buffer(queue)) : 0,
-            .ray = ray,
-            .share = 1.0F / static_cast<float>(rays)};
+        return gpu::GiTraceParams{.frame = frameAddress,
+                                  .gbuffer = gbufferSlots(c),
+                                  .signals = signalSlots(c),
+                                  .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                                  .glassArgs = glass ? device->bufferAddress(c.buffer(args)) : 0,
+                                  .glassQueue = glass ? device->bufferAddress(c.buffer(queue)) : 0,
+                                  .ray = ray,
+                                  .share = 1.0F / static_cast<float>(rays),
+                                  .seen = seenLight(c)};
     };
     const auto declareTrace = [&](rg::PassBuilder& pass) {
         readShading(pass);
         readFog(pass);
+        readSeenLight(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageShared, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageShared, kCompute);
         addToSignals(pass);
@@ -186,15 +181,16 @@ gpu::GiSparseParams Renderer::Impl::giSparseParams(const rg::PassContext& c, boo
             .block = giBlock(),
             .phase = giPhase,
             .samples = device->bufferAddress(c.buffer(ids.giSamples)),
-            .cacheStaging =
-                trace && giDeposits() ? device->bufferAddress(c.buffer(ids.cacheStaging)) : 0,
+            .cacheStaging = trace ? device->bufferAddress(c.buffer(ids.cacheStaging)) : 0,
             .glassArgs = queue ? device->bufferAddress(c.buffer(ids.giGlassArgs)) : 0,
-            .glassQueue = queue ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0};
+            .glassQueue = queue ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0,
+            .seen = seenLight(c)};
 }
 
 void Renderer::Impl::useSparseTrace(rg::PassBuilder& pass) {
     readShading(pass);
     readFog(pass);
+    readSeenLight(pass);
     ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageShared, kCompute);
     ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageShared, kCompute);
     ids.giSamples = pass.write(ids.giSamples, rg::Access::StorageWrite, kCompute);
@@ -373,23 +369,49 @@ void Renderer::Impl::declareCacheResolve(const CacheFrame& cache) {
     ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
 }
 
+// Rays that end on what the camera saw take its light from there (shaders/common/seen_light.slang).
+bool Renderer::Impl::seesLight() const {
+    return lightingDivisor > 1 && framesSinceReset > 0 && diHistoryValid && !reconstructs;
+}
+
+gpu::SeenLight Renderer::Impl::seenLight(const rg::PassContext& c) const {
+    if (!seesLight()) {
+        return {};
+    }
+    return {.surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
+            .diffuse = storageSlot(c, ids.denoiserIn[kDnSlow]),
+            .specular = storageSlot(c, ids.denoiserIn[kDnSlow + 1]),
+            .direct = storageSlot(c, ids.denoiserIn[kDnSlow + 2])};
+}
+
+void Renderer::Impl::readSeenLight(rg::PassBuilder& pass) const {
+    if (seesLight()) {
+        pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
+        for (std::size_t i = 0; i < 3; ++i) {
+            pass.read(ids.denoiserIn.at(kDnSlow + i), rg::Access::StorageRead, kCompute);
+        }
+    }
+}
+
 void Renderer::Impl::declareSpecTrace() {
     const bool shafts = fog.shaftSuns + fog.shaftMirrors > 0;
     const std::uint32_t soft =
         shafts ? device->sampledIndex(fog.soft[1 - fog.parity]) : gpu::kNoFogVolume;
     auto pass = addLightingPass("spec_trace", [this, shafts, soft](rg::PassContext& c) {
         c.commands().bindPipeline(lighting.specTrace);
-        c.commands().pushConstants(gpu::SpecTraceParams{
-            .frame = frameAddress,
-            .gbuffer = gbufferSlots(c),
-            .signals = signalSlots(c),
-            .imageMotion = storageSlot(c, ids.imageMotion),
-            .fogSourceSoft = soft,
-            .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0});
+        c.commands().pushConstants(
+            gpu::SpecTraceParams{.frame = frameAddress,
+                                 .gbuffer = gbufferSlots(c),
+                                 .signals = signalSlots(c),
+                                 .imageMotion = storageSlot(c, ids.imageMotion),
+                                 .fogSourceSoft = soft,
+                                 .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0,
+                                 .seen = seenLight(c)});
         c.commands().dispatch(groups[0], groups[1], 1);
     });
     readShading(pass);
     readFog(pass);
+    readSeenLight(pass);
     if (shafts) {
         pass.read(ids.fogSourceSoft, rg::Access::SampledRead, kCompute);
         pass.read(ids.shafts, rg::Access::StorageRead, kCompute);
@@ -449,6 +471,7 @@ void Renderer::Impl::beginLighting() {
 
 void Renderer::Impl::declareDirectAndIndirect() {
     lateCache.reset(); // Of a frame that was given up.
+    importDirectHistory();
     beginLighting();
     // Beside a lighting grid the glass joins the lighting passes, and only the image needs the
     // surfaces of the whole frame.

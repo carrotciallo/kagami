@@ -2,13 +2,15 @@
 // Translucency (docs/rendering.md §9.1, §9.2). Blended and transmissive instances skip the
 // VisBuffer in the real-time modes. After the opaque radiance is resolved, the translucent prepass
 // writes the nearest refracting surface of each pixel, which translucentResolveMain shades once;
-// blended instances are then drawn back to front with the VisBuffer task and mesh stages and
+// blended instances are then drawn back to front with the VisBuffer mesh stage and
 // translucentMain, tested against the opaque and refracting depth. Each surface is shaded in full:
 // RIS direct light, the radiance cache and one reflection ray for the reflected light, and for
 // transmissive materials one refracted path through up to kMaxRefractionInterfaces interfaces and
 // a terminal ray, with NEE at each interface it crosses and MIS against the emitters it hits, as
 // in the reference. Output is premultiplied exposed radiance over the opaque image, plus the
 // reactive mask by maximum; translucent_composite.slang then lays it over the radiance target.
+// Beside a lighting grid the pass runs on the grid's pixels, and its chains go on through other
+// glass (docs/rendering.md §6.4).
 // With indirect lighting off a surface shows only its emission and NEE, as in the reference.
 
 import "kagami/shader_lib/bindless.slang";
@@ -17,6 +19,7 @@ import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
+import "common/environment.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/lights.slang";
@@ -24,9 +27,11 @@ import "common/material.slang";
 import "common/mirror_lights.slang";
 import "common/path.slang";
 import "common/random.slang";
+import "common/sampling.slang";
 import "common/trace.slang";
 import "common/restir_di.slang";
 import "common/restir_di_candidates.slang";
+import "common/seen_light.slang";
 
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
 [[vk::push_constant]] ConstantBuffer<TranslucentResolveParams> gResolve;
@@ -74,9 +79,11 @@ PathVertex primaryVertex(FrameConstants* frame, Surface s)
 // of di_presample (`tiles`, else null) its finite emitters are chosen from as many candidates as at a surface in
 // plain view: of four drawn anew each, few reach a point among hundreds of lamps, and glass showed black with
 // bright dots.
-float3 risDirect(FrameConstants* frame, DiTileSample* tiles, PathVertex x, inout Random random)
+float3 risDirect(FrameConstants* frame, DiTileSample* tiles, PathVertex x, bool highlight, inout Random random)
 {
     EmitterMix mix = frameMix(frame);
+    mix.sky = highlight ? 0.0 : mix.sky; // The reflection ray has it.
+    uint lightCandidates = highlight ? kHighlightCandidates : kDiLightCandidates;
     // The tiles' candidates leave mirror lobes out (directLobes).
     bool tiled = tiles != nullptr && frame.finiteProbability > 0.0 && baseRoughness(x.lobes) >= kMirrorRoughness;
     if (tiled)
@@ -112,10 +119,10 @@ float3 risDirect(FrameConstants* frame, DiTileSample* tiles, PathVertex x, inout
         r.material = x.material;
         r.lobes = x.lobes;
         DiStream stream = DiStream();
-        for (uint i = 0; i < kDiLightCandidates; ++i)
+        for (uint i = 0; i < lightCandidates; ++i)
         {
             uint tile = min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1);
-            addLightCandidate(frame, tiles, r, tile, float(kDiLightCandidates * kDiCandidateDraws), 0.0, stream, random);
+            addLightCandidate(frame, tiles, r, tile, float(lightCandidates * kDiCandidateDraws), 0.0, stream, random);
         }
         float finite = stream.weightSum;
         float other = luminance(unshadowed);
@@ -174,12 +181,13 @@ float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, boo
 
 // Light vertex `v` reflects towards `v.v`: `base` (its emission where no ray collects it), RIS
 // direct light and, with `indirect`, the radiance cache plus its reflection ray (vertexIndirect).
-float3 shadeVertex(FrameConstants* frame, DiTileSample* tiles, PathVertex v, float3 base, bool indirect, inout Random random)
+float3 shadeVertex(FrameConstants* frame, DiTileSample* tiles, PathVertex v, float3 base, bool indirect,
+                   bool highlight, inout Random random)
 {
     float3 radiance = base;
     if (directLightingOn(frame))
     {
-        radiance += risDirect(frame, tiles, v, random);
+        radiance += risDirect(frame, tiles, v, highlight, random);
     }
     if (indirect)
     {
@@ -200,14 +208,95 @@ float4 refractionAnchor(FrameConstants* frame, uint instance, float3 position, b
     return float4(local, (self ? -1.0 : 1.0) * float(record.historyId + 1));
 }
 
+// How far the surface of the opaque image may lie from a path's end that takes its light there: pixels of the
+// frame at that distance, and shares of the distance from the camera.
+static const float kSeenPixels = 4.0;
+static const float kSeenShare = 0.002;
+
+struct OpaqueImage
+{
+    FrameConstants* frame; // Of the whole frame; null: the paths light their ends themselves.
+    uint visibility;       // Storage slot.
+};
+
+// Whether the camera sees the surface at `y` in the opaque image of the whole frame, and at which pixel. The light
+// there is filtered, of the full resolution and of this frame; a path that ends there needs no light of its own.
+bool seenInFrame(OpaqueImage image, PathVertex y, out float2 place)
+{
+    FrameConstants* whole = image.frame;
+    float4 clip = mul(whole.viewProjection, float4(y.position, 1.0));
+    place = (clip.xy / clip.w * 0.5 + 0.5) * float2(whole.extent);
+    if (clip.w <= 0.0 || any(place < 0.0) || any(place >= float2(whole.extent)))
+    {
+        return false;
+    }
+    uint2 pixel = uint2(place);
+    uint2 vis = gStorageTexturesUint[image.visibility][pixel].xy;
+    if (vis.x == kInvalidInstance)
+    {
+        return false;
+    }
+    Surface s = visBufferSurface(whole, vis, pixel);
+    float distance = length(y.position);
+    float tolerance = kSeenPixels * pixelSizeAt(whole, place, y.position) + kSeenShare * distance;
+    float3 apart = s.position - y.position;
+    // Along the surface a grazing view spreads a pixel over a longer stretch.
+    float slant = max(abs(dot(y.geometric, y.position)) / max(distance, 1e-6), 0.05);
+    return dot(s.geometricNormal, y.geometric) > 0.5 && abs(dot(apart, y.geometric)) < tolerance &&
+           length(apart) < tolerance / slant;
+}
+
 static const uint kChainSurface = 0;    // x itself; no ray.
 static const uint kChainMirror = 1;     // Mirror lobes trace their exact reflection: one segment.
 static const uint kChainRefraction = 2; // Paths through the dielectric interfaces behind x.
+static const uint kChainGlint = 3;      // Of a steady path: one reflection at an interface on its way (Glint).
+static const uint kChainHighlight = 4;  // The lamps at the same interface, where Highlight has them.
 static const uint kShareReflection = 0; // The first two.
 static const uint kShareRefraction = 1;
 static const uint kShareAll = 2;
 // Alpha-blended surfaces one chain may pass through on top of its interfaces.
 static const uint kMaxBlendPasses = 4;
+
+// Where a path that goes through all interfaces could have been reflected: one of them, picked in proportion to the
+// light it sends on, which therefore always counts the same, `sum`. A lamp inside a room is a hundred times brighter
+// than what it lights, and glasses get as much light from its images in their walls as from what is behind them.
+struct Glint
+{
+    float3 origin;
+    float3 direction;
+    float3 throughput; // Up to the interface.
+    bool filled;
+    MaterialSample volume;
+    float sum;
+    float3 position;
+    float3 geometric;
+    float3 normal;
+    float3 v;
+    float vertexScale;
+    float ior;
+    float reflectance;
+};
+
+// A pixel of a small or distant glass shows the lamps mirrored by all the normals within it: each of the exact
+// reflections that the frames take finds a lamp in one of hundreds, a dot. Over the pixel they are the reflection of a
+// rough surface, whose lamps light sampling finds in every frame (Tokuyoshi and Kaplanyan 2019).
+static const float kHighlightAlpha = 0.02; // From which on; below it most lamps are larger than the lobe.
+static const float kMaxHighlightAlpha = 0.42;
+static const uint kHighlightCandidates = 16; // They cost no rays.
+
+// The reflection lobe of the dielectric interface at `x` alone, of GGX roughness `alpha`.
+void setHighlight(FrameConstants* frame, inout PathVertex x, float ior, float alpha)
+{
+    float3 normal = x.material.normal;
+    x.material = (MaterialSample)0;
+    setExtensionDefaults(x.material);
+    x.material.normal = normal;
+    x.material.clearcoatNormal = normal;
+    x.material.specular = 1.0;
+    x.material.ior = ior;
+    x.material.roughness = sqrt(alpha);
+    x.lobes = decompose(frame.bsdfLuts, x.material, x.v, false);
+}
 
 // Light x sends towards the camera, as three chains of segments. Mirror lobes trace their exact
 // reflection, which collects emitters by hitting them; NEE covers the rest (as ReSTIR DI and
@@ -224,10 +313,20 @@ static const uint kMaxBlendPasses = 4;
 // interface (refractionAnchor), where the image x shows through delta interfaces sits; 0 for none.
 // `moving`: the chains met an instance that moved since the previous frame.
 // `share`: which of the chains to follow; the result holds only theirs.
-float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVertex x, uint share,
+// `turn`: where the lamps in curved glass are highlights, what else it reflects is faint; the mirror chain and the
+// glint take turns, each at twice its light.
+// `through`, `place`: beside a lighting grid the refracted path follows the more probable branch of every smooth
+// interface alone, so that the glass shows an image without noise, and where the opaque image of the frame has the
+// surface it ends on (seenInFrame), it leaves that surface's light out: `through` of what is at pixel `place` is to be
+// added. A negative place: none.
+float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, SeenLight seen, DiTileSample* tiles,
+                           PathVertex x, float highlightAlpha, uint turn, uint share,
                            inout Random random, out float3 reflection, out float pathRoughness,
-                           out float4 anchor, out bool moving)
+                           out float4 anchor, out bool moving, out float3 through, out float2 place)
 {
+    bool steady = share == kShareRefraction && image.frame != nullptr;
+    through = float3(0.0);
+    place = float2(-1.0);
     moving = false;
     pathRoughness = baseRoughness(x.lobes);
     reflection = float3(0.0);
@@ -243,8 +342,13 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
         dispersive = x.material.dispersion > 0.0;
         refractionPaths = dispersive ? 3 : (x.lobes.deltaDielectric ? 1 : 4);
     }
+    steady = steady && refractionPaths == 1;
+    // Beside a lighting grid reflections show what is behind other glass, too: shaded as a surface it is black.
+    bool follows = image.frame != nullptr;
+    bool highlights = follows && highlightAlpha >= kHighlightAlpha && x.lobes.deltaDielectric && directLightingOn(frame);
+    Glint glint = {};
     uint firstChain = share == kShareRefraction ? kChainRefraction : kChainSurface;
-    uint endChain = kChainRefraction + (share == kShareReflection ? 0 : refractionPaths);
+    uint endChain = kChainRefraction + (share == kShareReflection ? 0 : steady ? (highlights ? 3 : 2) : refractionPaths);
     [loop]
     for (uint chain = firstChain; chain < endChain; ++chain)
     {
@@ -257,7 +361,17 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
         float3 direction = float3(0.0);
         uint segments = 0;
         uint channel = kAllChannels;
-        if (chain == kChainSurface)
+        bool highlight = highlights && (chain == kChainSurface || (steady && chain == kChainHighlight));
+        if (highlight && chain == kChainSurface)
+        {
+            if (nv <= kBsdfMinCos)
+            {
+                continue;
+            }
+            setHighlight(frame, v, x.material.ior, highlightAlpha);
+            vIndirect = false;
+        }
+        else if (chain == kChainSurface)
         {
             v.lobes = routeSpecular(x.lobes, kMirrorRoughness, 2.0, true);
         }
@@ -275,9 +389,46 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
             BsdfLobes mirror = x.lobes;
             mirror.coatOn = 0.0;
             mirror.sheenOn = 0.0;
-            scale = baseSpecularAlbedo(mirror, nv);
+            if (follows && (turn & 1) != 0)
+            {
+                continue;
+            }
+            scale = baseSpecularAlbedo(mirror, nv) * (follows ? 2.0 : 1.0);
             origin = offsetRayOrigin(x.position, x.geometric, x.vertexScale);
-            segments = 1;
+            segments = follows ? kMaxRefractionInterfaces + 1 : 1;
+        }
+        else if (steady && chain == kChainGlint)
+        {
+            if (glint.sum <= 0.0)
+            {
+                break;
+            }
+            if ((turn & 1) == 0)
+            {
+                continue;
+            }
+            scale = float3(follows ? 2.0 : 1.0);
+            direction = glint.direction;
+            origin = glint.origin;
+            throughput = glint.throughput * (glint.sum / max(luminance(glint.throughput), 1e-12));
+            segments = kMaxRefractionInterfaces + 1;
+        }
+        else if (highlight)
+        {
+            if (glint.sum <= 0.0)
+            {
+                break;
+            }
+            v.position = glint.position;
+            v.geometric = glint.geometric;
+            v.v = glint.v;
+            v.vertexScale = glint.vertexScale;
+            v.material.normal = glint.normal;
+            setHighlight(frame, v, glint.ior, highlightAlpha);
+            // Of the interface's light the lobe has the Fresnel share itself.
+            throughput = glint.throughput * (glint.sum / max(luminance(glint.throughput), 1e-12)) / glint.reflectance;
+            base = float3(0.0);
+            vIndirect = false;
         }
         else
         {
@@ -310,18 +461,52 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
         // Until the anchor is found, along the more probable branch of each delta interface only:
         // the image the surface shows, not a stray reflection (that pixel gets none).
         bool anchoring = chain == kChainRefraction;
+        bool main = steady && chain == kChainRefraction;
         float bsdfPdf = 0.0; // Of `direction`, where NEE sampled its lights too (mirrorEmission).
+        // The volume the path is in. Bottles and jars hold opaque things, which end it there.
+        bool filled = chain >= kChainRefraction && x.material.thickness > 0.0;
+        MaterialSample volume = x.material;
+        if (steady && chain == kChainGlint)
+        {
+            filled = glint.filled;
+            volume = glint.volume;
+        }
+        // Until the path is reflected again, the highlight has the lamps it meets.
+        bool lit = highlights && (chain == kChainMirror || chain == kChainGlint);
         uint passes = 0;     // Alpha-blended surfaces passed through, which add segments.
         for (uint i = 0; i < segments; ++i)
         {
             PathVertex y;
             uint interfaces = i - passes;
-            bool terminal = chain >= kChainRefraction && interfaces == kMaxRefractionInterfaces;
+            bool terminal = (chain >= kChainRefraction || follows) && interfaces == kMaxRefractionInterfaces;
             uint mask = terminal ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
             bool found = traceVertex(frame, origin, direction, 0.0, mask, y);
             y.mirrorSide = y.mirrorSide && bsdfPdf > 0.0;
             moving = moving || (found && movingInstance(frame, y.instance));
-            sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
+            bool opaqueEnd = found && (terminal || y.lobes.dielectric <= 0.0) &&
+                             (frame.materials[frame.instances[y.instance].material].flags & kMaterialAlphaModeMask) !=
+                                 kAlphaModeBlend;
+            if (opaqueEnd && filled)
+            {
+                throughput *= volumeTransmittance(volume, y.distance);
+            }
+            if (main && opaqueEnd && seenInFrame(image, y, place))
+            {
+                if (anchoring)
+                {
+                    anchor = refractionAnchor(frame, y.instance, y.position, false);
+                }
+                through = scale * throughput;
+                break;
+            }
+            if (!lit)
+            {
+                sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
+            }
+            else if (!found)
+            {
+                sum += throughput * environmentRadiance(frame, direction);
+            }
             if (anchoring && !found)
             {
                 anchor = float4(direction, kSkyAnchor);
@@ -357,11 +542,11 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
                 anchor = refractionAnchor(frame, y.instance, y.position, false);
                 anchoring = false;
             }
-            if (chain >= kChainRefraction && !y.frontFace && y.material.thickness > 0.0)
+            if ((chain >= kChainRefraction || follows) && !y.frontFace && y.material.thickness > 0.0)
             {
                 throughput *= volumeTransmittance(y.material, y.distance);
             }
-            if (chain == kChainMirror || terminal || y.lobes.dielectric <= 0.0)
+            if ((chain == kChainMirror && !follows) || terminal || y.lobes.dielectric <= 0.0)
             {
                 v = y;
                 base = directLightingOn(frame) || y.lightProxy ? float3(0.0) : y.material.emission;
@@ -377,12 +562,39 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
                 BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, y.material, y.v, true) : y.lobes;
                 sum += throughput * interfaceDirect(frame, y, lobes, inside, random);
             }
-            BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(random.next(), random.next2()), inside);
+            // A steady path goes through every smooth interface that does not reflect all light, at its share.
+            bool straight = main && y.lobes.deltaDielectric;
+            float pick = straight ? y.lobes.probDiffuse + y.lobes.probReflect + 0.99999 * y.lobes.probDielectric
+                                  : random.next();
+            BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(pick, random.next2()), inside);
+            if (main && straight && bs.transmitted)
+            {
+                float3 reflected = throughput * (y.lobes.probDielectric - bs.pdf);
+                float weight = luminance(reflected);
+                glint.sum += weight;
+                if (random.next() * glint.sum < weight)
+                {
+                    glint.origin = offsetRayOrigin(y.position, y.geometric, y.vertexScale);
+                    glint.direction = reflect(-y.v, y.material.normal);
+                    glint.throughput = reflected;
+                    glint.filled = filled;
+                    glint.volume = volume;
+                    glint.position = y.position;
+                    glint.geometric = y.geometric;
+                    glint.normal = y.material.normal;
+                    glint.v = y.v;
+                    glint.vertexScale = y.vertexScale;
+                    glint.ior = y.material.ior;
+                    glint.reflectance = max(y.lobes.probDielectric - bs.pdf, 1e-4);
+                }
+            }
+            throughput *= straight ? bs.pdf : 1.0;
             if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
             {
                 break;
             }
             direction = bs.direction;
+            lit = lit && bs.transmitted;
             pathRoughness = y.lobes.deltaDielectric ? pathRoughness : max(pathRoughness, baseRoughness(y.lobes));
             // NEE cannot produce the thin-walled straight-through direction: weight 1.
             bsdfPdf = rough ? bs.pdf : 0.0;
@@ -392,7 +604,7 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
                 bsdfPdf = 0.0;
             }
             throughput *= bs.weight;
-            anchoring = anchoring && !(bs.delta && bs.pdf < 0.5);
+            anchoring = anchoring && (straight || !(bs.delta && bs.pdf < 0.5));
             // No roulette before the anchor: it would leave pixels without one at random.
             if (!anchoring && interfaces + 1 >= kRefractionRouletteInterface)
             {
@@ -403,12 +615,22 @@ float3 translucentRadiance(FrameConstants* frame, DiTileSample* tiles, PathVerte
                 }
                 throughput /= survive;
             }
+            if (bs.transmitted)
+            {
+                filled = y.frontFace && y.material.thickness > 0.0;
+                volume = y.material;
+            }
             bool behind = dot(direction, y.geometric) < 0.0;
             origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric, y.vertexScale);
         }
-        if (shade)
+        float3 known;
+        if (shade && segments > 0 && seenLight(frame, seen, v, known))
         {
-            sum += throughput * shadeVertex(frame, tiles, v, base, vIndirect, random);
+            sum += throughput * known;
+        }
+        else if (shade)
+        {
+            sum += throughput * shadeVertex(frame, tiles, v, base, vIndirect, highlight, random);
         }
         radiance += scale * sum;
         reflection += chain >= kChainRefraction ? float3(0.0) : scale * sum;
@@ -431,8 +653,13 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     float pathRoughness;
     float4 anchor;
     bool moving;
+    float3 through;
+    float2 place;
+    OpaqueImage none = {};
+    SeenLight unseen = {};
     float3 radiance =
-        translucentRadiance(frame, nullptr, x, kShareAll, random, reflection, pathRoughness, anchor, moving);
+        translucentRadiance(frame, none, unseen, nullptr, x, 0.0, 0, kShareAll, random, reflection, pathRoughness,
+                            anchor, moving, through, place);
     bool refracts = x.lobes.dielectric > 0.0 && (frame.flags & kFrameIndirectLighting) != 0;
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
@@ -450,7 +677,7 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
 // A non-finite sample counts as untraced, like the half-rate pixels. Layer 0 of the dispatch
 // follows the reflecting chains and layer 1 the refracting ones: one thread for both would trace
 // them one after the other, and the pass ends with its longest thread.
-void resolveTranslucent(uint2 pixel, uint share, bool traced)
+void resolveTranslucent(uint2 pixel, uint share)
 {
     FrameConstants* frame = gResolve.frame;
     if (any(pixel >= frame.extent))
@@ -466,6 +693,11 @@ void resolveTranslucent(uint2 pixel, uint share, bool traced)
         if (refracts)
         {
             gStorageTextures[gResolve.anchor][pixel] = float4(0.0);
+            if (gResolve.whole != nullptr)
+            {
+                gStorageTextures[gResolve.through][pixel] = float4(0.0);
+                gStorageTextures[gResolve.place][pixel] = float4(-1.0);
+            }
         }
         return;
     }
@@ -476,22 +708,37 @@ void resolveTranslucent(uint2 pixel, uint share, bool traced)
     float4 selfAnchor = refractionAnchor(frame, vis.x, x.position, true);
     float3 radiance = float3(0.0);
     float pathRoughness = roughness;
-    float4 anchor = traced || !x.lobes.deltaDielectric ? selfAnchor : float4(0.0);
+    float4 anchor = selfAnchor;
     bool moving = false;
+    float3 through = float3(0.0);
+    float2 place = float2(-1.0);
     // Rough glass traces half its pixels per frame, on an alternating checkerboard; the
     // translucent denoiser fills the others (alpha 0 marks them).
-    traced = traced && (roughness < kHalfRateRoughness || ((pixel.x + pixel.y + frame.frameIndex) & 1u) == 0);
+    bool traced = (roughness < kHalfRateRoughness || ((pixel.x + pixel.y + frame.frameIndex) & 1u) == 0);
     if (traced)
     {
         Random random = Random(pixel, frame.frameIndex, kRandomTranslucentResolve + share);
         float3 reflection;
-        radiance = translucentRadiance(frame, gResolve.tiles, x, share, random, reflection, pathRoughness, anchor, moving);
+        // The frame of the lighting grid has its pixels as far apart as the whole one has blocks.
+        float narrower = gResolve.whole != nullptr ? float(frame.extent.x) / float(gResolve.whole.extent.x) : 1.0;
+        float highlightAlpha = min(sqrt(surface.normalTurn / kPi) * narrower, kMaxHighlightAlpha);
+        // Whole groups of threads take turns, as a group is as slow as its longest path; and those turns change with
+        // each round of the lighting grid's picks, or some pixels would never see one.
+        uint turn = (pixel.x >> 3) + (pixel.y >> 3) + frame.frameIndex + frame.frameIndex / 16;
+        OpaqueImage image = { gResolve.whole, gResolve.opaque };
+        radiance = translucentRadiance(frame, image, gResolve.seen, gResolve.tiles, x, highlightAlpha, turn, share,
+                                       random, reflection, pathRoughness, anchor, moving, through, place);
         traced = all(isfinite(radiance));
     }
     if (refracts)
     {
         gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, pathRoughness);
         gStorageTextures[gResolve.anchor][pixel] = x.lobes.deltaDielectric ? anchor : selfAnchor;
+        if (gResolve.whole != nullptr)
+        {
+            gStorageTextures[gResolve.through][pixel] = float4(through, traced ? 1.0 : 0.0);
+            gStorageTextures[gResolve.place][pixel] = float4(place, 0.0, 0.0);
+        }
     }
     else
     {
@@ -506,18 +753,5 @@ void resolveTranslucent(uint2 pixel, uint share, bool traced)
 [numthreads(8, 8, 1)]
 void translucentResolveMain(uint3 id : SV_DispatchThreadID)
 {
-    resolveTranslucent(id.xy, id.z, true);
-}
-
-// On a lighting grid all glass traces the checkerboard. A thread takes both pixels of a pair, so that every one of
-// them has a path to follow: with one thread per pixel the idle half held on to the GPU as long as the other.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void translucentResolvePairMain(uint3 id : SV_DispatchThreadID)
-{
-    uint odd = (id.y + gResolve.frame.frameIndex) & 1u;
-    for (uint k = 0; k < 2; ++k)
-    {
-        resolveTranslucent(uint2(2 * id.x + (k ^ odd), id.y), id.z, k == 0);
-    }
+    resolveTranslucent(id.xy, id.z);
 }

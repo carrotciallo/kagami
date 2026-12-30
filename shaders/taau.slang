@@ -29,6 +29,8 @@ import "common/signals.slang";
 static const float kSigma = 0.4; // Native pixels.
 // One frame alone needs a wider reconstruction, or the pixels follow the nearest internal sample.
 static const float kSingleSigma = 0.42; // Internal pixels.
+// What a sample counts that beside a lighting grid took the light of another surface, as none of its own was lit.
+static const float kUnlitWeight = 0.02;
 static const float kPlaneBend = 0.25; // In pixels, how far three samples in a row may be off a line (onePlane).
 static const uint kUncoveredSamples = 7; // Of the 3x3 (uncovered).
 
@@ -160,6 +162,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     float3 m2 = float3(0.0);
     float3 lowest = float3(1e30);
     float3 highest = float3(-1e30);
+    bool unlitMiddle = false;
     float closest = 0.0;
     int2 closestPixel = int2(-1);
     float depths[9];
@@ -180,6 +183,9 @@ void taauMain(uint3 id : SV_DispatchThreadID)
             float4 radiance = gStorageTextures[gParams.radiance][p];
             float3 c = radiance.rgb * exposure;
             float weight = w[dx + 1].x * w[dy + 1].y;
+            bool unlit = radiance.a == kUnlitSample;
+            weight *= unlit ? kUnlitWeight : 1.0;
+            unlitMiddle = unlitMiddle || (unlit && dx == 0 && dy == 0);
             sum += c * weight;
             weights += weight;
             float singleWeight = single[dx + 1].x * single[dy + 1].y;
@@ -235,7 +241,9 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         // kept the overshoot of the Catmull-Rom history as a line of dark dots.
         float3 low = max(mean - gamma * deviation, lowest);
         float3 high = min(mean + gamma * deviation, highest);
-        history = fromYCoCg(clipToBox(toYCoCg(history), 0.5 * (low + high), 0.5 * (high - low)));
+        float3 clipped = fromYCoCg(clipToBox(toYCoCg(history), 0.5 * (low + high), 0.5 * (high - low)));
+        // The box of an unlit sample is that of other surfaces.
+        history = unlitMiddle ? history : clipped;
         float2 centre = (float2(nearest) + 0.5 + frame.jitter + motion) / internalSize;
         // Only where something that moves changed the direct light. Elsewhere it is the jitter: some of its
         // phases miss a line thinner than an internal pixel, the clip drops it from the history, and the
@@ -250,6 +258,12 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     historyLength = min(lerp(historyLength, 0.0, moved) + 1.0, gParams.maxHistory);
     float reactive = gStorageTextures[gParams.reactive][middle].r;
     float alpha = max(1.0 / historyLength, max(0.8 * reactive, moved));
+    if (unlitMiddle && historyLength > 1.0)
+    {
+        // Another frame of the lighting grid lights this surface: until then the history stays, and no older.
+        alpha *= kUnlitWeight;
+        historyLength -= 1.0;
+    }
     float currentWeight = alpha / (1.0 + lerp(luminance(current), 0.0, moved));
     float historyWeight = (1.0 - alpha) / (1.0 + lerp(luminance(history), 0.0, moved));
     float3 result = (current * currentWeight + history * historyWeight) / (currentWeight + historyWeight);

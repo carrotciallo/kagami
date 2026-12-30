@@ -35,18 +35,21 @@ void Renderer::Impl::declareLightTiles() {
     ids.diTiles = pass.write(ids.diTiles, rg::Access::StorageWrite, kCompute);
 }
 
+void Renderer::Impl::importDirectHistory() {
+    const auto import = [&](const HistoryBuffer& h, std::string_view name) {
+        return graph.importBuffer(
+            h.buffer,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    ids.diHistoryIn = import(diHistory[historyParity], "di_history_in");
+    ids.diHistoryOut = import(diHistory[1 - historyParity], "di_history_out");
+}
+
 void Renderer::Impl::declareDirectCandidates() {
     // Instances are known by their index, which holds while none come or go.
     const bool blockersKnown = diHistoryValid && diHistoryInstances == instanceCount;
     // Only temporal frames import the histories, and a reset leaves the old ones in place.
     const bool averages = framesSinceReset > 0 && ids.denoiserIn[kDnSlow + 2].isValid();
-    const auto importHistory = [&](const HistoryBuffer& h, std::string_view name) {
-        return graph.importBuffer(
-            h.buffer,
-            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
-    };
-    ids.diHistoryIn = importHistory(diHistory[historyParity], "di_history_in");
-    ids.diHistoryOut = importHistory(diHistory[1 - historyParity], "di_history_out");
     const std::uint64_t pixels = std::uint64_t{allocExtent.width} * allocExtent.height;
     ids.diReservoirs =
         graph.createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::DiReservoir),

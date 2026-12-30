@@ -2,12 +2,12 @@
 // GPU instance culling (docs/geometry.md §4.1, §4.2), one thread per CullItem: an instance whose
 // bounding sphere lies outside one of the five frustum planes is dropped; a visible one appends
 // task items for all of its meshlets, kTaskMeshlets per item, to its draw slot with one atomic.
-// The slot's group count is the indirect mesh draw's (frame.cpp visbuffer, translucent.cpp).
-// Item order inside a slot follows the atomics; the task shader still culls each meshlet.
+// The slot's group count is that of the indirect dispatch of meshlet_cull.slang, which culls each
+// meshlet. Item order inside a slot follows the atomics.
 //
 // Two-phase occlusion: phase 1 keeps only instances whose visibility word is set from last
 // frame. Phase 2 tests every instance against the Hi-Z, rewrites its word, and appends the
-// visible ones with `drawn` telling the task shader whether phase 1 drew them. Items with
+// visible ones with `drawn` telling meshlet_cull whether phase 1 drew them. Items with
 // kNoVisibility (the translucent prepass) are culled against the frustum only, in phase 1.
 
 import "kagami/shader_lib/scene.slang";
@@ -17,7 +17,7 @@ import "common/occlusion.slang";
 
 [[vk::push_constant]] ConstantBuffer<InstanceCullParams> gParams;
 
-// Meshlets [x, y) whose level can pass the task shader's cluster LOD test (docs/geometry.md §4.1,
+// Meshlets [x, y) whose level can pass meshlet_cull's cluster LOD test (docs/geometry.md §4.1,
 // §4.3) somewhere on the instance: a level is kept when its smallest error can be acceptable at
 // the instance's farthest distance and its largest parent error unacceptable at the nearest.
 // lodScale 0 keeps level 0.
