@@ -163,6 +163,20 @@ void noteWindowSize(Host& host, const platform::ResizeEvent& size) {
     menu->setWindowSize({logical(size.width), logical(size.height)});
 }
 
+/// The game has the pointer while it is played, and gives it back to its menu and while loading.
+void lockPointer(Host& host, bool loading) {
+    const Menu* menu = host.session->menu();
+    const bool wanted =
+        host.turnsWithMouse && host.playing && !loading && (menu == nullptr || !menu->open());
+    if (wanted == host.takesPointer) {
+        return;
+    }
+    host.takesPointer = wanted;
+    if (const auto locked = host.window->setPointerLocked(wanted); !locked) {
+        logWarn("the mouse cannot turn the view: {}", locked.error().message);
+    }
+}
+
 [[nodiscard]] Result<bool> pollInput(Host& host) {
     const bool loading = host.progress.has_value();
     std::vector<platform::WindowEvent> events;
@@ -188,6 +202,7 @@ void noteWindowSize(Host& host, const platform::ResizeEvent& size) {
     if (const Menu* menu = host.session->menu(); menu != nullptr && menu->open()) {
         (void)host.session->mapper().sample(platform::monotonicNanoseconds());
     }
+    lockPointer(host, loading);
     return true;
 }
 
