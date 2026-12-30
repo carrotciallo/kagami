@@ -2213,7 +2213,7 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   odd brighter lamp.
 
 Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving, GPU time of a frame as the mean
-of 40: 13.1 ms over nine recorded routes, 13.9 ms on the slowest. At commit c9453d99, before the seen light, the samples
+of 40: 13.2 ms over nine recorded routes, 14.0 ms on the slowest. At commit c9453d99, before the seen light, the samples
 of single pixels and glass at every lit pixel, it was 11.6 and 12.8 ms. Views of the published ORCA pictures, against two path-traced
 references of 512 samples:
 
@@ -2224,7 +2224,12 @@ references of 512 samples:
 | Dark dots per Mpx | 4331 → 2107 | 3513 → 1428 | 1989 → 1120 |
 | Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 41 | 2315 → 682 | 1600 → 84 |
 
-Known costs: paving stones have slightly less contrast at the scale of 1 to 2 px, and near glass keeps bright dots while the camera moves.
+Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.57 in the
+left half of the picture, 0.93 → 0.53 at the door windows. References of 256 samples show the dark parts of this place 12 %
+too bright, as the display curve lifts their noise.
+
+Known costs: paving stones have slightly less contrast at the scale of 1 to 2 px, near glass keeps bright dots while the
+camera moves, and the door windows are 15 % darker than the reference in that walk (19 % before).
 
 ## 7. Jitter, TAAU and Dynamic Resolution
 

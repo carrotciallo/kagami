@@ -118,7 +118,10 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
         gCapped[index] = 0;
         gWindows[index] = 0;
         gExcess[index] = { 0, 0, 0 };
-        gBrightest[index % kSignals] = 0;
+    }
+    if (index < kSignals)
+    {
+        gBrightest[index] = 0;
     }
     GroupMemoryBarrierWithGroupSync();
     float4 values[kSignals][4];
