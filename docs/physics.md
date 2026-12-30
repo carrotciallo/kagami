@@ -359,8 +359,12 @@ them out through the filter.
   is at most 1e9 N·m·s.
 - A turn is at most 0.1 radians. Turning and copying a form require a dynamic target and return
   false when the resulting shape overlaps a body in its collision mask by more than 2 cm.
-  A form change also requires both entities to have a model. A handler can queue a single pose
-  change for a body. It commits when the handler returns successfully.
+  A form change requires both entities to have a model and the target to be unanimated.
+  The target keeps its collision groups, motion policy and model visibility. Copying a form
+  preserves velocities, not mass
+  or angular momentum when inertia changes. A handler can queue a single pose change for a body.
+  Placement checks and velocity reads see the committed physics state, not other pending commands.
+  Body commands commit when the handler returns successfully.
 
 `kagami.set` accepts `CharacterInput` and the `motor`, `motorTarget`, `motorLimit`, `frequency` and
 `damping` fields of a `Joint`. Setting them to the values they have wakes nothing. Queries see the bodies

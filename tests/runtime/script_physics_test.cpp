@@ -287,6 +287,164 @@ TEST_CASE("impulses act in the tick of the script, unless its handler fails") {
     CHECK(world.registry().get<Transform>(crate)->rotation.y < -0.1F);
 }
 
+TEST_CASE("dynamic body controls steer velocity and roll back failed handlers") {
+    World world = makeWorld();
+    const Entity crate =
+        spawn(world, {.rigidBody = RigidBody{
+                          .linearDamping = 0.0F, .angularDamping = 0.0F, .gravityFactor = 0.0F}});
+    evaluate(world, std::format(R"(
+        kagami.impulse({0}, {{6000, 0, 0}})
+        kagami.angular_impulse({0}, {{0, 0, 100}})
+    )",
+                                crate.packed()));
+    const auto before = evaluate(world, std::format(R"(
+        local body = kagami.body_velocity({})
+        v[1], v[2] = body.linear[1], body.angular[3]
+    )",
+                                                    crate.packed()));
+    CHECK(before.values[0] == doctest::Approx(6.0));
+    CHECK(before.values[1] > 0.0);
+    const auto beforeTurn = world.registry().get<Transform>(crate)->rotation;
+    const auto turned =
+        evaluate(world, std::format("v[1] = kagami.turn_body({}, 0.1) and 1 or 0", crate.packed()));
+    CHECK(turned.values[0] == 1.0);
+    CHECK(world.registry().get<Transform>(crate)->rotation.y > beforeTurn.y);
+    const auto readVelocities = [&] {
+        return evaluate(world, std::format(R"(
+            local body = kagami.body_velocity({})
+            v[1], v[2], v[3] = body.linear[1], body.linear[2], body.linear[3]
+            v[4], v[5], v[6] = body.angular[1], body.angular[2], body.angular[3]
+        )",
+                                           crate.packed()));
+    };
+    const auto after = readVelocities();
+    CHECK(after.values[0] == doctest::Approx(5.970025).epsilon(0.001));
+    CHECK(after.values[2] == doctest::Approx(-0.599).epsilon(0.01));
+    CHECK(after.values[3] > 0.0);
+    CHECK(after.values[5] > 0.0);
+    CHECK(failure(world, std::format(R"(
+        assert(kagami.turn_body({0}, -0.1))
+        kagami.angular_impulse({0}, {{0, 1000, 0}})
+        error('late')
+    )",
+                                     crate.packed()))
+              .contains("late"));
+    const auto rolledBack = readVelocities();
+    for (std::size_t axis = 0; axis < 6; ++axis) {
+        CHECK(rolledBack.values[axis] == doctest::Approx(after.values[axis]).epsilon(0.01));
+    }
+    CHECK(failure(world, std::format("kagami.turn_body({}, 1)", crate.packed())).contains("yaw"));
+    CHECK(failure(world, std::format("kagami.turn_body({0}, 0.1) kagami.turn_body({0}, 0.1)",
+                                     crate.packed()))
+              .contains("one pose change"));
+    CHECK(failure(world, std::format("assert(kagami.turn_body({0}, 0.1)) kagami.teleport({0}, {{ "
+                                     "position = {{0, 0, 0}} }})",
+                                     crate.packed()))
+              .contains("cannot be combined"));
+    CHECK(
+        failure(world,
+                std::format(
+                    "kagami.teleport({0}, {{ position = {{0, 0, 0}} }}) kagami.turn_body({0}, 0.1)",
+                    crate.packed()))
+            .contains("one pose change"));
+    const auto fixed = spawn(world, {.rigidBody = still({0.1F, 0.1F, 0.1F}),
+                                     .transform = {.position = {10.0, 0.0, 0.0}}});
+    CHECK(failure(world, std::format("kagami.angular_impulse({}, {{1, 0, 0}})", fixed.packed()))
+              .contains("Dynamic RigidBody"));
+}
+
+TEST_CASE("script form changes preserve motion and reject collisions") {
+    World world = makeWorld();
+    const Guid firstModel{.high = 4, .low = 1};
+    const Guid secondModel{.high = 4, .low = 2};
+    const Entity crate = spawn(world, {.model = firstModel,
+                                       .rigidBody = RigidBody{.halfExtents = {0.25F, 0.25F, 0.25F},
+                                                              .linearDamping = 0.0F,
+                                                              .gravityFactor = 0.0F}});
+    const Entity form = spawn(world, {.model = secondModel,
+                                      .rigidBody = still({0.8F, 0.4F, 0.3F}),
+                                      .transform = {.position = {10.0, 0.0, 0.0}}});
+    const Entity wall = spawn(world, {.rigidBody = still({0.1F, 1.0F, 1.0F}),
+                                      .transform = {.position = {0.65, 0.0, 0.0}}});
+    const std::string change =
+        std::format("kagami.copy_body_form({}, {})", crate.packed(), form.packed());
+    CHECK(evaluate(world, "v[1] = " + change + " and 1 or 0").values[0] == 0.0);
+    CHECK(world.registry().get<Model>(crate)->asset == firstModel);
+    REQUIRE(world.apply(RemoveEntity{.entity = wall}).has_value());
+    CHECK(failure(world, "assert(" + change + ") error('late')").contains("late"));
+    CHECK(world.registry().get<Model>(crate)->asset == firstModel);
+    evaluate(world, std::format("kagami.impulse({}, {{125, 0, 0}})", crate.packed()));
+    const Vec3d start = positionOf(world, crate);
+    CHECK(evaluate(world, "v[1] = " + change + " and 1 or 0").values[0] == 1.0);
+    CHECK(world.registry().get<Model>(crate)->asset == secondModel);
+    CHECK(world.registry().get<RigidBody>(crate)->halfExtents.x == 0.8F);
+    CHECK(world.registry().get<RigidBody>(crate)->motion == MotionType::Dynamic);
+    CHECK(positionOf(world, crate).x - start.x == doctest::Approx(1.0 / 60.0).epsilon(0.01));
+}
+
+TEST_CASE("turning a dynamic body rejects blocked placement") {
+    World world = makeWorld();
+    const Entity body = spawn(
+        world, {.rigidBody = RigidBody{.halfExtents = {1.0F, 0.25F, 0.1F}, .gravityFactor = 0.0F}});
+    spawn(world,
+          {.rigidBody = still({0.2F, 1.0F, 0.05F}), .transform = {.position = {0.9, 0.0, -0.175}}});
+    const auto before = world.registry().get<Transform>(body)->rotation;
+    const auto turned =
+        evaluate(world, std::format("v[1] = kagami.turn_body({}, 0.1) and 1 or 0", body.packed()));
+    CHECK(turned.values[0] == 0.0);
+    CHECK(world.registry().get<Transform>(body)->rotation == before);
+}
+
+TEST_CASE("form changes reject animated targets") {
+    World world = makeWorld();
+    const Guid firstModel{.high = 4, .low = 1};
+    const Entity body = spawn(world, {.model = firstModel,
+                                      .rigidBody = RigidBody{.gravityFactor = 0.0F},
+                                      .animator = Animator{}});
+    const Entity form = spawn(world, {.model = Guid{.high = 4, .low = 2},
+                                      .rigidBody = still({0.8F, 0.4F, 0.3F}),
+                                      .transform = {.position = {10.0, 0.0, 0.0}}});
+    CHECK(failure(world, std::format("kagami.copy_body_form({}, {})", body.packed(), form.packed()))
+              .contains("unanimated"));
+    CHECK(world.registry().get<Model>(body)->asset == firstModel);
+}
+
+TEST_CASE("dynamic body controls replay deterministically") {
+    World world = makeWorld();
+    SpawnEntity body = scripted();
+    body.rigidBody = RigidBody{.gravityFactor = 0.0F};
+    body.model = Guid{.high = 4, .low = 1};
+    const Entity form = spawn(world, {.model = Guid{.high = 4, .low = 2},
+                                      .rigidBody = still({0.8F, 0.4F, 0.3F}),
+                                      .transform = {.position = {10.0, 0.0, 0.0}}});
+    load(world, std::format(R"(
+        function tick(self)
+            if kagami.tick() == 3 then
+                assert(kagami.copy_body_form(self, {}))
+            else
+                assert(kagami.turn_body(self, 0.02))
+            end
+            kagami.angular_impulse(self, {{0, 0, 5}})
+            kagami.impulse(self, {{5, 0, 0}})
+        end
+    )",
+                            form.packed()));
+    spawn(world, body);
+    const Snapshot start = world.snapshot();
+    const std::size_t from = world.journal().size();
+    std::vector<std::uint64_t> hashes;
+    for (int tick = 0; tick < 20; ++tick) {
+        world.tick();
+        hashes.push_back(world.stateHash());
+    }
+    INFO((world.scriptErrors().empty() ? std::string{} : world.scriptErrors().back().message));
+    REQUIRE(world.scriptErrors().empty());
+    const std::vector<JournalEntry> journal(
+        world.journal().begin() + static_cast<std::ptrdiff_t>(from), world.journal().end());
+    CHECK(World::replay(start, journal, hashes.size()).value_or(std::vector<std::uint64_t>{}) ==
+          hashes);
+}
+
 namespace {
 
 /// A door on a motorized hinge that a script opens when a crate, which it pushes, comes near.

@@ -439,12 +439,10 @@ void ScriptHost::commitHandler() {
     for (const auto& action : bodyActions_) {
         if (const auto* turn = std::get_if<BodyRotation>(&action)) {
             world.physics->world.rotateBody(bodyOf(*world.physics, turn->entity), turn->delta);
+        } else if (const auto* push = std::get_if<AngularImpulse>(&action)) {
+            world.physics->world.addAngularImpulse(bodyOf(*world.physics, push->entity),
+                                                   push->impulse);
         } else {
-            if (const auto* push = std::get_if<AngularImpulse>(&action)) {
-                world.physics->world.addAngularImpulse(bodyOf(*world.physics, push->entity),
-                                                       push->impulse);
-                continue;
-            }
             const auto& form = std::get<BodyForm>(action);
             *world.registry->get<RigidBody>(form.entity) = form.body;
             *world.registry->get<Model>(form.entity) = form.model;

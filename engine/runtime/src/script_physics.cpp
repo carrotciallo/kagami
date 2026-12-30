@@ -28,6 +28,7 @@ namespace {
 /// 45 safepoints in an empty world and up to 2,500 among 10,000 bodies it grazes.
 constexpr std::uint64_t kRaySteps = 100;
 constexpr std::uint64_t kBodiesPerStep = 4;
+constexpr std::size_t kEntitiesPerStep = 16;
 /// Sweeps and overlaps, compared with rays.
 constexpr std::uint64_t kShapeWeight = 2;
 /// Of each body that overlaps: the exact test and its sorting.
@@ -357,7 +358,7 @@ int ScriptHost::luaAngularImpulse(lua_State* state) {
     if (std::hypot(impulse.x, impulse.y, impulse.z) > kMaxImpulse) {
         luaL_error(state, "an angular impulse is at most 1e9 N m s");
     }
-    host.bodyActions_.push_back(AngularImpulse{entity, toVec3(impulse)});
+    host.bodyActions_.emplace_back(AngularImpulse{entity, toVec3(impulse)});
     return 0;
 }
 
@@ -429,9 +430,9 @@ int ScriptHost::luaTurnBody(lua_State* state) {
     body.pose.rotation = normalize(delta * body.pose.rotation);
     const bool clear = host.bodyPlacementClear(state, entity, *component, body.pose);
     if (clear) {
-        host.bodyActions_.push_back(BodyRotation{entity, delta});
+        host.bodyActions_.emplace_back(BodyRotation{entity, delta});
     }
-    lua_pushboolean(state, clear);
+    lua_pushboolean(state, clear ? 1 : 0);
     return 1;
 }
 
@@ -447,6 +448,10 @@ int ScriptHost::luaCopyBodyForm(lua_State* state) {
     if (current == nullptr || current->motion != MotionType::Dynamic || form == nullptr ||
         model == nullptr || targetModel == nullptr) {
         luaL_error(state, "copy_body_form needs a dynamic target and two modeled rigid bodies");
+    }
+    if (registry.get<Animator>(entity) != nullptr ||
+        registry.get<AnimationGraph>(entity) != nullptr) {
+        luaL_error(state, "copy_body_form needs an unanimated target");
     }
     if (host.bodyPoseTaken(state, entity)) {
         luaL_error(state, "only one pose change per body per handler");
@@ -469,11 +474,13 @@ int ScriptHost::luaCopyBodyForm(lua_State* state) {
     const auto body = physics.world.bodyState(bodyOf(physics, entity));
     const bool clear = host.bodyPlacementClear(state, entity, replacement, body.pose);
     if (clear) {
+        // Recreating the body also rebuilds its joints, which scans the registry.
+        charge(state, 1 + (registry.slotCount() / kEntitiesPerStep));
         Model changed = *targetModel;
         changed.asset = model->asset;
-        host.bodyActions_.push_back(BodyForm{entity, replacement, changed});
+        host.bodyActions_.emplace_back(BodyForm{entity, replacement, changed});
     }
-    lua_pushboolean(state, clear);
+    lua_pushboolean(state, clear ? 1 : 0);
     return 1;
 }
 
