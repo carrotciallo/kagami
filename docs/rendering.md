@@ -1661,7 +1661,10 @@ What else happens depends on how far the lights changed (2026-12-27):
   at once as the histories start over. A gain above a quarter of the current total light restarts the
   affected signal too. Smaller detected gains fade in over 8 frames to limit grain. When lost direct
   light exceeds the total remaining light, indirect histories in the same tile restart too. The cache
-  keeps a tenth of its samples then, and fades for 10 frames.
+  normally keeps a tenth of its samples then and fades for 10 frames. If the switch removes more than
+  half of total finite emitter power, even that tenth can dominate the remaining light. Drop pending
+  deposits and give old cell samples zero weight on that frame. Resolve before sparse GI reads the
+  cache, keeping the slots, training density and requested GI rate. Sky and sun are outside this power sum.
   Before, nothing noticed. A room of a realistic scene whose lamps went out stood in 5 times its light
   and took 50 frames to darken; when they came back, a quarter of the light was still missing after 50. The dark is
   there in the first frame now, and of the light 86 % is.
@@ -2135,6 +2138,9 @@ reuse or the residual warm-up lag in indirect light.
   For a glowing surface turning on, frame 3 must reach ≤ 5 % regional error and mean FLIP ≤ 0.08
   against the after-reference. On B390 at native resolution, reducing the restart threshold from
   half to a quarter lowered frame 3 error from 5.49 % to 3.26 % and FLIP from 0.086 to 0.058.
+  When the dominant glowing surface turns off, frame 3 must reach ≤ 0.5 % regional error and
+  mean FLIP ≤ 0.05. On B390, dropping stale cache contributions reduced frame 3 FLIP from 0.139
+  to 0.026 at native resolution and from 0.160 to 0.037 at quarter GI.
   Emitters that keep moving at 1.5 m/s (2026-12-22): the error projected on the change over 16
   frames is 0.11 for a light, 0.14 for a lamp and 0.17 for 144 lamps. Before the renderer marked
   the pixels they light it was 1.41, 0.82 and 0.67: the light pool and the shadows trailed.

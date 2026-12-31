@@ -308,10 +308,10 @@ namespace {
 /// One D-b case: the Temporal sequence switches from `before` to `after` at kSwitch without a
 /// history reset; the affected region is where the two references differ by more than 25 %.
 struct AntilagResult {
+    // Regional lag as a fraction of the reference step.
     double error1 = 0.0;
     double error3 = 0.0;
-    double error8 = 0.0; ///< |region mean - converged region mean| / |reference step|, 8 frames
-                         ///< after the switch.
+    double error8 = 0.0;
     float flip3 = 0.0F;
     float flip30 = 0.0F; ///< Mean FLIP against the after-reference, 30 frames after the switch.
     std::size_t nonFinite = 0;
@@ -499,30 +499,22 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             CHECK(r.error3 <= 0.05);
             CHECK(r.flip3 <= 0.08F);
         }
+        if (c.refBefore == &refLamp) {
+            CHECK(r.error3 <= 0.005);
+            CHECK(r.flip3 <= 0.05F);
+        }
         CHECK(r.error8 <= 0.10);
         CHECK(r.flip30 <= 0.10F);
     };
-    // M5: the same bounds hold through TAAU at the High nominal scale.
-    const std::array<renderer::Upscaling, 2> upscalings{renderer::NoUpscale{},
-                                                        renderer::Taau{.renderScale = 0.75F}};
-    for (const renderer::Upscaling& upscaling : upscalings) {
-        for (Case c : cases) {
-            c.before.upscaling = upscaling;
-            c.after.upscaling = upscaling;
-            checkResponse(c, upscaling.index() == 0 ? "" : " (TAAU 0.75)");
+    // All native GI rates, then full GI through TAAU at the High nominal scale.
+    for (Case c : cases) {
+        for (const GiRateCase& rate : kGiRates) {
+            c.before.giRate = c.after.giRate = rate.rate;
+            checkResponse(c, " (" + std::string(rate.name) + ")");
         }
-    }
-    // The sparse GI rates (§5.2.1) at native resolution: fewer GI samples must not add lag.
-    for (const GiRateCase& rate : kGiRates) {
-        if (rate.rate == renderer::GiRate::Full) {
-            continue;
-        }
-        const std::string rateName(rate.name);
-        for (Case c : cases) {
-            c.before.giRate = rate.rate;
-            c.after.giRate = rate.rate;
-            checkResponse(c, " (" + rateName + ")");
-        }
+        c.before.giRate = c.after.giRate = renderer::GiRate::Full;
+        c.before.upscaling = c.after.upscaling = renderer::Taau{.renderScale = 0.75F};
+        checkResponse(c, " (TAAU 0.75)");
     }
 }
 
