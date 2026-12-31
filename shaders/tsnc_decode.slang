@@ -68,12 +68,16 @@ void tsncDecodeMapsMain(uint3 id : SV_DispatchThreadID, uint localId : SV_GroupI
     {
         x[i] = 0.0;
     }
-    for (uint k = 0u; k < gDecode.latentCount; ++k)
+    [ForceUnroll]
+    for (uint k = 0u; k < kTsncMaxLatents; ++k)
     {
-        float3 c = gSampledTextures[gDecode.latentTextures[k]].SampleLevel(samp, uv, 0.0).rgb;
-        x[k * 3u + 0u] = c.x;
-        x[k * 3u + 1u] = c.y;
-        x[k * 3u + 2u] = c.z;
+        if (k < gDecode.latentCount)
+        {
+            float3 c = gSampledTextures[gDecode.latentTextures[k]].SampleLevel(samp, uv, 0.0).rgb;
+            x[k * 3u + 0u] = c.x;
+            x[k * 3u + 1u] = c.y;
+            x[k * 3u + 2u] = c.z;
+        }
     }
 
     // Layer 1: 16 -> 32 + ReLU
@@ -116,53 +120,57 @@ void tsncDecodeMapsMain(uint3 id : SV_DispatchThreadID, uint localId : SV_GroupI
     }
 
     uint texel = id.y * gDecode.width + id.x;
-    for (uint m = 0u; m < gDecode.mapCount; ++m)
+    [ForceUnroll]
+    for (uint m = 0u; m < kTsncMaxMaps; ++m)
     {
-        uint packed = gDecode.mapPacked[m];
-        uint chOff = packed & 0xFFu;
-        uint chCnt = (packed >> 8u) & 0xFFu;
-        uint flags = packed >> 16u;
+        if (m < gDecode.mapCount)
+        {
+            uint packed = gDecode.mapPacked[m];
+            uint chOff = packed & 0xFFu;
+            uint chCnt = (packed >> 8u) & 0xFFu;
+            uint flags = packed >> 16u;
 
-        float4 rgba = float4(0.0, 0.0, 0.0, 1.0);
-        if (chCnt >= 1u)
-        {
-            rgba.x = y[chOff + 0u];
-        }
-        if (chCnt >= 2u)
-        {
-            rgba.y = y[chOff + 1u];
-        }
-        if (chCnt >= 3u)
-        {
-            rgba.z = y[chOff + 2u];
-        }
-        if (chCnt >= 4u)
-        {
-            rgba.w = y[chOff + 3u];
-        }
-
-        if ((flags & kTsncMapReconstructNormalZ) != 0u)
-        {
-            if (chCnt == 2u)
+            float4 rgba = float4(0.0, 0.0, 0.0, 1.0);
+            if (chCnt >= 1u)
             {
-                float2 nxy = saturate(rgba.xy) * 2.0 - 1.0;
-                float nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));
-                rgba.xyz = float3(nxy, nz) * 0.5 + 0.5;
+                rgba.x = y[chOff + 0u];
             }
-            else
+            if (chCnt >= 2u)
             {
-                float3 n = saturate(rgba.xyz) * 2.0 - 1.0;
-                float len = length(n);
-                n = len > 1e-4 ? (n / len) : float3(0.0, 0.0, 1.0);
-                rgba.xyz = n * 0.5 + 0.5;
+                rgba.y = y[chOff + 1u];
             }
-        }
-        if ((flags & kTsncMapLinearToSrgb) != 0u)
-        {
-            rgba.rgb = float3(srgbEncode(rgba.x), srgbEncode(rgba.y), srgbEncode(rgba.z));
-        }
+            if (chCnt >= 3u)
+            {
+                rgba.z = y[chOff + 2u];
+            }
+            if (chCnt >= 4u)
+            {
+                rgba.w = y[chOff + 3u];
+            }
 
-        gDecode.outputBuffer[gDecode.mapBaseOffset[m] + texel] = packRgba8(rgba);
+            if ((flags & kTsncMapReconstructNormalZ) != 0u)
+            {
+                if (chCnt == 2u)
+                {
+                    float2 nxy = saturate(rgba.xy) * 2.0 - 1.0;
+                    float nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));
+                    rgba.xyz = float3(nxy, nz) * 0.5 + 0.5;
+                }
+                else
+                {
+                    float3 n = saturate(rgba.xyz) * 2.0 - 1.0;
+                    float len = length(n);
+                    n = len > 1e-4 ? (n / len) : float3(0.0, 0.0, 1.0);
+                    rgba.xyz = n * 0.5 + 0.5;
+                }
+            }
+            if ((flags & kTsncMapLinearToSrgb) != 0u)
+            {
+                rgba.rgb = float3(srgbEncode(rgba.x), srgbEncode(rgba.y), srgbEncode(rgba.z));
+            }
+
+            gDecode.outputBuffer[gDecode.mapBaseOffset[m] + texel] = packRgba8(rgba);
+        }
     }
 }
 
