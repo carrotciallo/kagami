@@ -39,7 +39,8 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
     std::vector<renderer::Upscaler> upscalers{Fsr3, Taau, Fsr3};
     for (const auto& [upscaler, require] :
          {std::pair{Dlss, "KAGAMI_REQUIRE_DLSS"}, std::pair{DlssRr, "KAGAMI_REQUIRE_DLSS"},
-          std::pair{Fsr4, "KAGAMI_REQUIRE_FSR4"}, std::pair{Xess, "KAGAMI_REQUIRE_XESS"}}) {
+          std::pair{Fsr4, "KAGAMI_REQUIRE_FSR4"}, std::pair{Xess, "KAGAMI_REQUIRE_XESS"},
+          std::pair{Oidn, "KAGAMI_REQUIRE_OIDN"}}) {
         const bool available = f.renderer->upscalerAvailable(upscaler);
         if (environmentValue(require) == "1") {
             REQUIRE(available);
@@ -61,6 +62,7 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
     constexpr std::uint32_t kFrames = 24;
     // The second is smaller than one tile of the pyramids. It is too small for DLSS: TAAU runs. The
     // network of FSR 4 sees mostly its border: up to 0.04 darker, 0.11 under dynamic resolution.
+    // OIDN has a ray of indirect light for one in 16 of the 36 pixels that the quad covers there.
     for (const platform::Extent extent : {platform::Extent{.width = 333, .height = 187},
                                           platform::Extent{.width = 40, .height = 27}}) {
         CAPTURE(extent.width);
@@ -68,7 +70,7 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
         frame.upscaling = renderer::NoUpscale{};
         const double native = meanRadiance(f.render(frame, target, kFrames));
         const auto tolerance = [&](renderer::Upscaler upscaler) {
-            return upscaler == Fsr4 && extent.width == 40 ? 0.15 : 0.02;
+            return (upscaler == Fsr4 || upscaler == Oidn) && extent.width == 40 ? 0.15 : 0.02;
         };
         for (const auto upscaler : upscalers) {
             CAPTURE(static_cast<int>(upscaler));

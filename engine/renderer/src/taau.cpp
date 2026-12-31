@@ -50,6 +50,14 @@ constexpr double kProportional = 0.8;
 constexpr double kIntegral = 0.2;
 constexpr double kIntegralLimit = 1.0;
 constexpr float kMinScale = 0.5F;
+/// The lowest that the controller goes to with a network, which takes the detail of the surfaces
+/// from tint_upscale.
+constexpr float kMinNetworkScale = 0.375F;
+/// Of the native extent, what a network writes: the light alone is smooth, and at the native extent
+/// it took four times as long for the same image.
+constexpr float kNetworkScale = 2.0F / 3.0F;
+/// What FitMemory lets a network have at most: rays buy more than pixels do beyond it.
+constexpr float kNetworkInputScale = 0.5F;
 
 /// Readbacks at the internal extent, which upscaled frames do not offer.
 constexpr Readback kInternalReadbacks = Readback::Motion | Readback::Visibility | Readback::Depth;
@@ -155,8 +163,9 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     const double error = 0.5 * std::log(kAim * budget / ms);
     state.integral = std::clamp(state.integral + error, -kIntegralLimit, kIntegralLimit);
     const double step = (kProportional * error) + (kIntegral * state.integral);
+    const float least = std::min(neural() ? kMinNetworkScale : kMinScale, state.nominal);
     const float scale =
-        std::clamp(static_cast<float>(state.scale * std::exp(step)), kMinScale, state.nominal);
+        std::clamp(static_cast<float>(state.scale * std::exp(step)), least, state.nominal);
     const platform::Extent n = nativeExtent;
     if (internalSize(n.width, scale) != internalSize(n.width, state.scale) ||
         internalSize(n.height, scale) != internalSize(n.height, state.scale)) {
@@ -249,9 +258,14 @@ std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
     if (!fitsMemory(frame, target) || (fitSteps == kNativeFitSteps && !holdsFrameTime(frame))) {
         return std::nullopt;
     }
-    return Taau{.renderScale = fitScale(fitSteps),
-                .frameBudgetMs = std::get<FitMemory>(frame.upscaling).frameBudgetMs,
-                .upscaler = std::get<FitMemory>(frame.upscaling).upscaler};
+    const auto& fit = std::get<FitMemory>(frame.upscaling);
+    const bool network = fit.upscaler == Upscaler::Oidn &&
+                         device->upscalerAvailable(rhi::VendorUpscaler::Oidn) &&
+                         frame.camera.orthographicHeight == 0.0F;
+    const float scale = fitScale(fitSteps);
+    return Taau{.renderScale = network ? std::min(scale, kNetworkInputScale) : scale,
+                .frameBudgetMs = fit.frameBudgetMs,
+                .upscaler = fit.upscaler};
 }
 
 bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& target) {
@@ -269,6 +283,7 @@ bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& ta
 Result<void> Renderer::Impl::ensureUpscalerHistory() {
     if (upscaler != historyUpscaler) {
         taauValid = false; // Another meaning of the same colour textures.
+        diHistoryValid = diHistoryValid && historyUpscaler != Upscaler::Oidn; // Not written then.
         retireFsr3History();
         if (const auto vendor = vendorOf(historyUpscaler)) {
             if (auto released = device->releaseUpscaler(*vendor); !released) {
@@ -277,7 +292,7 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
         }
         historyUpscaler = upscaler;
     }
-    if (vendorOf(upscaler)) { // Keeps its own.
+    if (vendorOf(upscaler) && upscaler != Upscaler::Oidn) { // Keeps its own.
         retireHistoryTextures(*device, taauHistory);
         return {};
     }
@@ -294,13 +309,19 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
 }
 
 Result<void> Renderer::Impl::prepareUpscaler(const FrameDesc& frame, Readback readbacks) {
-    // Ray Reconstruction derives positions from the depth of a perspective view.
-    if (upscaler == Upscaler::DlssRr &&
+    // They derive positions from the depth of a perspective view.
+    if ((upscaler == Upscaler::DlssRr || upscaler == Upscaler::Oidn) &&
         (has(readbacks, Readback::Denoiser) || frame.camera.orthographicHeight > 0.0F)) {
         upscaler = Upscaler::Taau;
     }
     if (const auto vendor = vendorOf(upscaler)) {
-        const auto prepared = device->prepareUpscaler(*vendor, allocExtent, nativeExtent);
+        vendorExtent = nativeExtent;
+        if (upscaler == Upscaler::Oidn) {
+            vendorExtent = {
+                std::max(internalSize(nativeExtent.width, kNetworkScale), allocExtent.width),
+                std::max(internalSize(nativeExtent.height, kNetworkScale), allocExtent.height)};
+        }
+        const auto prepared = device->prepareUpscaler(*vendor, allocExtent, vendorExtent);
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
@@ -308,7 +329,7 @@ Result<void> Renderer::Impl::prepareUpscaler(const FrameDesc& frame, Readback re
             upscaler = Upscaler::Taau;
         }
     }
-    reconstructs = upscaler == Upscaler::DlssRr;
+    reconstructs = upscaler == Upscaler::DlssRr || upscaler == Upscaler::Oidn;
     return {};
 }
 
@@ -382,7 +403,8 @@ void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset, bool 
     ids.output = createNativeTarget(radianceFormat,
                                     rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                     "radiance_native");
-    if (!solid && vendorOf(upscaler)) {
+    const bool vendor = !solid && vendorOf(upscaler);
+    if (vendor && !neural()) {
         declareVendorUpscale(camera, valid);
         return;
     }
@@ -394,48 +416,57 @@ void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset, bool 
     ids.taauHistoryOut = graph.importTexture(
         out.texture, rg::ImportDesc{.state = out.written ? kSampled : rg::ResourceState{},
                                     .name = "taau_history"});
-    if (!solid && upscaler == Upscaler::Fsr3) {
+    if (vendor) {
+        declareVendorUpscale(camera, valid);
+    } else if (!solid && upscaler == Upscaler::Fsr3) {
         declareFsr3(valid);
     } else {
-        declareTaau(valid, solid);
+        declareTaau(valid, solid ? TaauInput::Solid : TaauInput::Radiance);
     }
     graph.exportTexture(ids.taauHistoryIn, kSampled);
     graph.exportTexture(ids.taauHistoryOut, kSampled);
 }
 
-void Renderer::Impl::declareTaau(bool valid, bool solid) {
-    auto pass =
-        graph.addPass("taau", rhi::QueueType::Graphics, [this, valid, solid](rg::PassContext& c) {
+void Renderer::Impl::declareTaau(bool valid, TaauInput input) {
+    const bool tint = input == TaauInput::Tint;
+    const bool plain = input != TaauInput::Radiance;
+    const rg::TextureId source = tint ? ids.tint : ids.radiance;
+    const rg::TextureId motion = tint ? ids.vendorMotion : ids.motion;
+    auto pass = graph.addPass(
+        tint ? "tint_upscale" : "taau", rhi::QueueType::Graphics,
+        [this, valid, tint, plain, source, motion](rg::PassContext& c) {
             c.commands().bindPipeline(pipelines.taau);
             c.commands().pushConstants(gpu::TaauParams{
                 .frame = frameAddress,
-                .radiance = storageSlot(c, ids.radiance),
-                .motion = storageSlot(c, ids.motion),
+                .radiance = storageSlot(c, source),
+                .motion = storageSlot(c, motion),
                 .reactive = storageSlot(c, ids.reactive),
                 .depth = c.device().sampledIndex(c.texture(ids.depth)),
-                .dynamic = solid ? 0U : storageSlot(c, ids.denoiserOut[kDnDynamic]),
-                .surfaceHistory = solid ? 0U : storageSlot(c, ids.denoiserOut[kDnSlow]),
+                .dynamic = plain ? 0U : storageSlot(c, ids.denoiserOut[kDnDynamic]),
+                .surfaceHistory = plain ? 0U : storageSlot(c, ids.denoiserOut[kDnSlow]),
                 .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
                 .historyOut = storageSlot(c, ids.taauHistoryOut),
-                .output = storageSlot(c, ids.output),
+                .output = tint ? gpu::kNoSignal : storageSlot(c, ids.output),
                 .historyValid = valid ? 1U : 0U,
                 .maxHistory = taauMaxHistory,
-                .solid = solid ? 1U : 0U,
+                .solid = plain ? 1U : 0U,
                 .lightingDivisor = lightingDivisor});
             c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
         });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-    for (const rg::TextureId t : {ids.radiance, ids.motion, ids.reactive}) {
+    for (const rg::TextureId t : {source, motion, ids.reactive}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
-    if (!solid) {
+    if (!plain) {
         pass.read(ids.denoiserOut[kDnDynamic], rg::Access::StorageRead, kCompute);
         pass.read(ids.denoiserOut[kDnSlow], rg::Access::StorageRead, kCompute);
     }
     pass.read(ids.depth, rg::Access::SampledRead, kCompute);
     pass.read(ids.taauHistoryIn, rg::Access::SampledRead, kCompute);
     ids.taauHistoryOut = pass.write(ids.taauHistoryOut, rg::Access::StorageWrite, kCompute);
-    ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
+    if (!tint) {
+        ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
+    }
 }
 
 } // namespace kagami::renderer

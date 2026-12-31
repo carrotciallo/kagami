@@ -1,0 +1,414 @@
+diff --git a/core/autoexposure.h b/core/autoexposure.h
+index 76f4830..54e988c 100644
+--- a/core/autoexposure.h
++++ b/core/autoexposure.h
+@@ -33,9 +33,12 @@ OIDN_NAMESPACE_BEGIN
+ 
+     void setSrc(const Ref<Image>& src)
+     {
+-      if (!src || src->getW() != srcDesc.getW() || src->getH() != srcDesc.getH())
++      // The scratch memory holds the bins of srcDesc, so a smaller image fits, too
++      if (!src || src->getW() > srcDesc.getW() || src->getH() > srcDesc.getH())
+         throw std::invalid_argument("invalid autoexposure source");
+       this->src = src;
++      numBinsH = ceil_div(src->getH(), maxBinSize);
++      numBinsW = ceil_div(src->getW(), maxBinSize);
+     }
+ 
+     void setDst(const Ref<Record<float>>& dst) { this->dst = dst; }
+diff --git a/core/disocclusion.h b/core/disocclusion.h
+index c7124cb..ea03ac9 100644
+--- a/core/disocclusion.h
++++ b/core/disocclusion.h
+@@ -44,6 +44,9 @@ OIDN_NAMESPACE_BEGIN
+     TensorDesc getDilatedDepthDesc() const { return dilatedDepthDesc; }
+ 
+     void setSrc(const Ref<Image>& motionBack, const Ref<Image>& depth);
++    // Input resolution of the previous frame, whose dilated depth is read; 0: the same as this frame's.
++    // The tensors may be larger than either.
++    void setPrevSize(int H, int W) { prevH = H; prevW = W; }
+     void setDilatedMotionDisoccSlope(const Ref<Tensor>& dilatedMotionDisoccSlope);
+     // Ping-pong dilated-depth history: dilatedDepthRead holds the previous frame's dilated depth
+     // (bilinearly warped here), dilatedDepthWrite receives this frame's dilated depth. Swapped by
+@@ -67,6 +70,7 @@ OIDN_NAMESPACE_BEGIN
+     Ref<Tensor> dilatedDepthRead;
+     Ref<Tensor> dilatedDepthWrite;
+ 
++    int prevH = 0, prevW = 0;
+     float jitterX = 0.f, jitterY = 0.f;
+     float prevJitterX = 0.f, prevJitterY = 0.f;
+     float nearZ = 0.f;
+diff --git a/core/kpunet_filter.cpp b/core/kpunet_filter.cpp
+index c0c87d4..bda84c8 100644
+--- a/core/kpunet_filter.cpp
++++ b/core/kpunet_filter.cpp
+@@ -33,6 +33,19 @@ OIDN_NAMESPACE_BEGIN
+     dirty = true;
+   }
+ 
++  void KPUNetFilter::setInput(Ref<Image>& dst, const Ref<Image>& src)
++  {
++    if (dynamicResolution && dst && src && *src && dst->getFormat() == src->getFormat() &&
++        dst->isTexture() == src->isTexture() && src->getH() <= inputCapacityH && src->getW() <= inputCapacityW)
++    {
++      checkImageAccess(src);
++      dirtyInputSize |= dst->getH() != src->getH() || dst->getW() != src->getW();
++      dst = src;
++      return;
++    }
++    setParam(dst, src);
++  }
++
+   void KPUNetFilter::setInt(const std::string& name, int value)
+   {
+     /*
+@@ -52,6 +65,8 @@ OIDN_NAMESPACE_BEGIN
+     */
+     if (name == "hwDepth" && temporal)
+       setParam(hwDepth, value);
++    else if (name == "dynamicResolution" && temporal)
++      setParam(dynamicResolution, value);
+     else if (name == "invertedDepth" && temporal)
+       // Selects only the coefficients of the depth conversion, so it does not rebuild the filter
+       invertedDepth = bool(value);
+@@ -282,15 +297,19 @@ OIDN_NAMESPACE_BEGIN
+         device->trimScratch();
+       prevMaxMemoryMB = maxMemoryMB;
+     }
++    else if (dirtyInputSize)
++      checkParams();
+ 
+     dirty = false;
+     dirtyParam = false;
++    dirtyInputSize = false;
+   }
+ 
+   void KPUNetFilter::resetHistoryState()
+   {
+     frameIndex = 0;
+     prevJitterX = prevJitterY = 0.f;
++    prevInputH = prevInputW = 0;
+     prevAutoexposure = false;
+ 
+     if (temporal)
+@@ -426,6 +445,7 @@ OIDN_NAMESPACE_BEGIN
+           // this frame's). Near/far planes and depth direction are used only with hardware depth,
+           // for which they are always set.
+           instance.disocclusionOp->setSrc(motionBack, depth);
++          instance.disocclusionOp->setPrevSize(prevInputH, prevInputW);
+           const bool even = (frameIndex % 2 == 0);
+           instance.disocclusionOp->setDilatedDepth(even ? instance.prevDepthA : instance.prevDepthB,
+                                                    even ? instance.prevDepthB : instance.prevDepthA);
+@@ -500,6 +520,8 @@ OIDN_NAMESPACE_BEGIN
+       {
+         prevJitterX = jitterX;
+         prevJitterY = jitterY;
++        prevInputH = color->getH();
++        prevInputW = color->getW();
+         prevAutoexposure = hdr && !hasExposure;
+         ++frameIndex;
+       }
+@@ -580,6 +602,8 @@ OIDN_NAMESPACE_BEGIN
+       H = scaled(color->getH(), H);
+       W = scaled(color->getW(), W);
+     }
++    inputCapacityH = dynamicResolution ? H : color ? color->getH() : 0;
++    inputCapacityW = dynamicResolution ? W : color ? color->getW() : 0;
+     tileH = round_up(H, minTileAlignment); // add minimum device-independent padding
+     tileW = max(round_up(W, minTileAlignment), minPaddedTileW);
+     tilePadH = tileH % tileAlignment; // increase the overlap on the bottom to align offsets
+@@ -955,7 +979,8 @@ OIDN_NAMESPACE_BEGIN
+     // Create global operations (not part of any model instance or graph)
+     Ref<Autoexposure> autoexposure;
+     if (hdr)
+-      autoexposure = device->getEngine()->newAutoexposure(color->getDesc());
++      autoexposure = device->getEngine()->newAutoexposure(ImageDesc(color->getFormat(), max(color->getW(), inputCapacityW),
++                                                                  max(color->getH(), inputCapacityH)));
+ 
+     const bool snorm = directional || (!color && normal);
+     TensorDims inputDims{inputC, tileH, tileW};
+@@ -972,7 +997,7 @@ OIDN_NAMESPACE_BEGIN
+       Ref<Disocclusion> disocclusionOp;
+       if (temporal)
+         disocclusionOp = graph->addDisocclusion("disocclusion",
+-                                                TensorDims{1, color->getH(), color->getW()},
++                                                TensorDims{1, inputCapacityH, inputCapacityW},
+                                                 hwDepth);
+ 
+       // Create the model graph. The pyramid is added AFTER the U-Net because the temporal variant's
+diff --git a/core/kpunet_filter.h b/core/kpunet_filter.h
+index 3eabdcc..a3b70c7 100644
+--- a/core/kpunet_filter.h
++++ b/core/kpunet_filter.h
+@@ -43,6 +43,10 @@ OIDN_NAMESPACE_BEGIN
+     explicit KPUNetFilter(const Ref<Device>& device);
+     virtual std::shared_ptr<TransferFunction> newTransferFunc() = 0;
+ 
++    // Sets an input image. With dynamicResolution, one of another size than before does not rebuild the
++    // filter as long as it fits into what the filter was built for.
++    void setInput(Ref<Image>& dst, const Ref<Image>& src);
++
+     // Network constants
+     // TODO: autodetect these values from the model
+     static constexpr int receptiveField       = 284; // largest receptive field of the U-Net in pixels
+@@ -71,6 +75,9 @@ OIDN_NAMESPACE_BEGIN
+     bool hdr = false;
+     bool directional = false;
+     bool temporal = false; // temporal + upscaling variant (RTViewportTemporalDenoiseUpscale)
++    bool dynamicResolution = false; // temporal variant: the input resolution may change from frame to frame
++    int inputCapacityH = 0, inputCapacityW = 0; // largest input resolution without a rebuild
++    bool dirtyInputSize = false;                // the input resolution has changed within that
+     bool hwDepth = false;  // temporal variant: the depth image is hardware depth instead of linear depth
+     std::optional<bool> invertedDepth; // the hardware depth is inverted (reverse-Z); never touches dirtyParam
+     // Exposure scale for color inputs, either a value or a 1x1 image; unset = automatic (autoexposure);
+@@ -94,6 +101,7 @@ OIDN_NAMESPACE_BEGIN
+     // (fed to the disocclusion mask); frame 0 zeroes the history and does not smooth the autoexposure.
+     int frameIndex = 0;
+     float prevJitterX = 0.f, prevJitterY = 0.f;
++    int prevInputH = 0, prevInputW = 0; // 0 on frame 0
+     bool prevAutoexposure = false; // the previous frame of the sequence used the autoexposure
+     bool resetHistory = false; // if true, the next execute() restarts the temporal sequence from frame 0
+     bool cleanAux = false;
+diff --git a/core/rtviewport_filter.cpp b/core/rtviewport_filter.cpp
+index 22d51fe..391d158 100644
+--- a/core/rtviewport_filter.cpp
++++ b/core/rtviewport_filter.cpp
+@@ -51,19 +51,19 @@ OIDN_NAMESPACE_BEGIN
+   {
+     // Each variant accepts only the images of its own models
+     if (name == "color")
+-      setParam(color, image);
++      setInput(color, image);
+     else if (name == (temporal ? "diffuseAlbedo" : "albedo"))
+-      setParam(albedo, image);
++      setInput(albedo, image);
+     else if (name == "specularAlbedo" && temporal)
+-      setParam(specularAlbedo, image);
++      setInput(specularAlbedo, image);
+     else if (name == "normal")
+-      setParam(normal, image);
++      setInput(normal, image);
+     else if (name == "roughness" && temporal)
+-      setParam(roughness, image);
++      setInput(roughness, image);
+     else if (name == "depth" && temporal)
+-      setParam(depth, image);
++      setInput(depth, image);
+     else if ((name == "motion" || name == "motionBack") && temporal) // motion aliases motionBack
+-      setParam(motionBack, image);
++      setInput(motionBack, image);
+     else if (name == "output")
+       setParam(output, image);
+     else
+diff --git a/devices/vulkan/compile_shaders.py b/devices/vulkan/compile_shaders.py
+index 11bf1f9..90f7fb2 100644
+--- a/devices/vulkan/compile_shaders.py
++++ b/devices/vulkan/compile_shaders.py
+@@ -85,6 +85,7 @@ def generate_conv(M, K, N, tile_h):
+   assert N == 16 # STORE_ACCUM stores 32 output channels as two matrices, as which the weights are stored too
+   CW, CN = 16 // M, 32 // N # matrices per row of the tile, and per 32 output channels
+   layout = 'gl_CooperativeMatrixLayoutRowMajor'
++  weight_layout = 'gl_CooperativeMatrixLayoutColumnMajor' # all input channels of an output channel are contiguous
+   accum = lambda y, cw, n: f'accum{(y * CW + cw) * CN + n}'
+   macros = ''
+   for kernel in (1, 3):
+@@ -98,21 +99,29 @@ def generate_conv(M, K, N, tile_h):
+     lines += [f'[[unroll]] for (int kx = 0; kx < {kernel}; ++kx)',
+               f'[[unroll]] for (int ik = 0; ik < (INC) / {K}; ++ik)', '{',
+               f'const int block = (ob * ((INC) / 32) + ik * {K} / 32) * {kernel * kernel} + kx;']
+-    for ky in range(kernel):
+-      for n in range(CN):
+-        lines += [f'WeightMat b{ky}_{n};',
+-                  f'coopMatLoad(b{ky}_{n}, WEIGHT.d, uint((block + {ky * kernel}) * 256 + '
+-                  f'{n * 32 * N // 4} + (ik * {K} % 32) * {N // 4}), {N // 4}u, {layout});']
+-    for y in range(tile_h + kernel - 1):
+-      for cw in range(CW):
+-        lines += ['{', f'const int k = kx, x = {cw * M}, y = {y};', 'ActMat a;',
+-                  f'coopMatLoad(a, SRC, localIndex(X, Y, ik * {K // 4}, W, INC), 8u, {layout});']
+-        for ky in range(kernel):
+-          if 0 <= y - ky < tile_h:
+-            for n in range(CN):
+-              c = accum(y - ky, cw, n)
+-              lines += [f'{c} = coopMatMulAdd(a, b{ky}_{n}, {c});']
+-        lines += ['}']
++    # Pruning removes the corners and then the sides of the spatial kernels of some blocks of input channels
++    variants = [('', range(1))]
++    if kernel == 3:
++      variants = [(f'if (kx == 1 || ik * {K} / 32 < FULL_BLOCKS)', range(3)),
++                  (f'else if (ik * {K} / 32 < SIDE_BLOCKS)', range(1, 2))]
++    for condition, taps in variants:
++      lines += [condition, '{']
++      for ky in taps:
++        for n in range(CN):
++          lines += [f'WeightMat b{ky}_{n};',
++                    f'coopMatLoad(b{ky}_{n}, WEIGHT.d, uint((block + {ky * kernel}) * 256 + '
++                    f'{n * 32 * N // 4} + (ik * {K} % 32) * {N // 4}), {K // 4}u, {weight_layout});']
++      for y in range(taps[0], tile_h + taps[-1]):
++        for cw in range(CW):
++          lines += ['{', f'const int k = kx, x = {cw * M}, y = {y};', 'ActMat a;',
++                    f'coopMatLoad(a, SRC, localIndex(X, Y, ik * {K // 4}, W, INC), 8u, {layout});']
++          for ky in taps:
++            if 0 <= y - ky < tile_h:
++              for n in range(CN):
++                c = accum(y - ky, cw, n)
++                lines += [f'{c} = coopMatMulAdd(a, b{ky}_{n}, {c});']
++          lines += ['}']
++      lines += ['}']
+     lines += ['}']
+     for y in range(tile_h):
+       for cw in range(CW):
+diff --git a/devices/vulkan/shaders/conv_block_coopmat.comp b/devices/vulkan/shaders/conv_block_coopmat.comp
+index 154cc10..cdafec6 100644
+--- a/devices/vulkan/shaders/conv_block_coopmat.comp
++++ b/devices/vulkan/shaders/conv_block_coopmat.comp
+@@ -41,6 +41,8 @@ layout(constant_id = 10) const int  FEAT_WORDS_B = 4;
+ layout(constant_id = 11) const int  TW = 8;     // tile
+ layout(constant_id = 12) const int  TH = 4;
+   layout(constant_id = 13) const int NUM_SUBGROUPS = 4;
++  layout(constant_id = 14) const int FULL_BLOCKS = 4; // leading blocks of 32 input channels with nonzero corners
++  layout(constant_id = 15) const int SIDE_BLOCKS = 4; // and with nonzero sides, the others have only the middle column
+   // Cooperative matrix sizes: COOPMAT_M pixels, COOPMAT_K input channels, COOPMAT_N output channels
+   const int MM = COOPMAT_M, KK = COOPMAT_K, NN = COOPMAT_N;
+ 
+diff --git a/devices/vulkan/shaders/disocclusion.comp b/devices/vulkan/shaders/disocclusion.comp
+index 6534b9d..d658199 100644
+--- a/devices/vulkan/shaders/disocclusion.comp
++++ b/devices/vulkan/shaders/disocclusion.comp
+@@ -20,11 +20,12 @@ layout(push_constant, std430) uniform Params
+   Floats dilatedDepthRead;      // previous dilated depth
+   Words dilatedMotionDisoccSlope; // 4 x FP16 per pixel: mx, my, disocclusion, slope
+   Floats dilatedDepthWrite;     // current dilated depth
+-  vec2 deltaJitter;             // previous - current jitter
++  vec2 prevOffset;              // of the previous frame's pixels to this one's, jitter included
+   vec2 motionScale;             // 0 on frame 0
+   float disoccThreshold;        // 0 on frame 0
+   float depthM22, depthM32;     // hardware depth of the current frame
+   int H, W;                     // input resolution
++  int prevH, prevW;             // of the previous frame
+   int pitch;                    // of the tensors, in pixels
+ } P;
+ 
+@@ -110,7 +111,7 @@ void main()
+   const float depthSlope = (rawDepth * depthScale - dilatedDepth * depthScale) / max(rawDepth * depthScale, FLT_MIN);
+ 
+   // 3. Warp of the previous dilated depth
+-  const vec2 pos = vec2(w, h) + (m + P.deltaJitter);
++  const vec2 pos = (vec2(w, h) + m) * (vec2(P.prevW, P.prevH) / vec2(P.W, P.H)) + P.prevOffset;
+   const vec2 posFloor = floor(pos);
+   const vec2 f = pos - posFloor;
+   const ivec2 p0 = ivec2(posFloor);
+@@ -120,7 +121,7 @@ void main()
+   {
+     const ivec2 o = ivec2(i & 1, i >> 1);
+     const ivec2 t = p0 + o;
+-    if (t.x >= 0 && t.x < P.W && t.y >= 0 && t.y < P.H)
++    if (t.x >= 0 && t.x < P.prevW && t.y >= 0 && t.y < P.prevH)
+     {
+       const float prev = P.dilatedDepthRead.d[t.y * P.pitch + t.x];
+       // Relative difference below the threshold, without dividing by a huge depth (see above). Always false
+diff --git a/devices/vulkan/vulkan_device.cpp b/devices/vulkan/vulkan_device.cpp
+index 1968249..59db9f6 100644
+--- a/devices/vulkan/vulkan_device.cpp
++++ b/devices/vulkan/vulkan_device.cpp
+@@ -393,6 +393,8 @@ OIDN_NAMESPACE_BEGIN
+         if (props.vendorID == 0x8086 && sizeProps.minSubgroupSize <= 16)
+           coopMat.subgroupSize = 16; // the native one of the matrix units
+       }
++      if (coopMat.requireSubgroupSize)
++        getEnvVar("OIDN_VULKAN_SUBGROUP_SIZE", coopMat.subgroupSize); // for testing
+       if (coopMat.subgroupSize % 8 != 0) // an invocation requantizes 4 of 32 channels
+         coopMat = {};
+     }
+diff --git a/devices/vulkan/vulkan_ops.cpp b/devices/vulkan/vulkan_ops.cpp
+index bf9c73f..aa23dd4 100644
+--- a/devices/vulkan/vulkan_ops.cpp
++++ b/devices/vulkan/vulkan_ops.cpp
+@@ -213,6 +213,8 @@ OIDN_NAMESPACE_BEGIN
+       pipelineDesc.constants[0]  = uint32_t(numSubgroups * config.subgroupSize);
+       pipelineDesc.constants[12] = uint32_t(tileH);
+       pipelineDesc.constants.push_back(uint32_t(numSubgroups));
++      if (!isDirect)
++        pipelineDesc.constants.resize(16); // the last two depend on the weights, see finalize()
+       if (isDirect)
+       {
+         fastMode = engine->isFastModeEnabled();
+@@ -337,7 +339,9 @@ OIDN_NAMESPACE_BEGIN
+                   getMatrixWeightIndex(int(i % blockSize / 32), int(o % 16))] = weight[i];
+           continue;
+         }
+-        weights[begin + i / blockSize * blockSize + (o / 16) * 512 + (i % blockSize / 32) * 16 + o % 16] = weight[i];
++        // Contiguous columns of K input channels
++        const size_t in = i % blockSize / 32, K = size_t(engine->getVulkanDevice()->getCoopMatConfig().K);
++        weights[begin + i / blockSize * blockSize + (o / 16) * 512 + in / K * K * 16 + (o % 16) * K + in % K] = weight[i];
+       }
+     }
+     else
+@@ -379,7 +383,7 @@ OIDN_NAMESPACE_BEGIN
+     std::vector<int8_t> weights;
+     hasFloatSums = isDirect;
+     appendConv(consts, weights, spatConv, spatConvDesc, 255.f);
+-    if (isDirect)
++    if (isCoopMat)
+     {
+       // Classify the spatial weights in blocks of 32 input channels. After the last nonzero
+       // corner we need at most a cross. After the last nonzero side tap only the middle column remains.
+@@ -399,11 +403,19 @@ OIDN_NAMESPACE_BEGIN
+             full = ib + 1;
+         }
+       }
+-      pipelineDesc.constants[15] = uint32_t(blocks - full);
+-      pipelineDesc.constants[17] = uint32_t(sides - full);
++      if (isDirect)
++      {
++        pipelineDesc.constants[15] = uint32_t(blocks - full);
++        pipelineDesc.constants[17] = uint32_t(sides - full);
++      }
++      else
++      {
++        pipelineDesc.constants[14] = uint32_t(full);
++        pipelineDesc.constants[15] = uint32_t(std::max(full, sides));
++      }
+ 
+       // Unroll a short spatial loop only when the accumulators fit alongside the prefetched rows.
+-      if (tileH == 10 && full == 0 && blocks == 4 && spatConvDesc.weightDesc.getPaddedO() == 64)
++      if (isDirect && tileH == 10 && full == 0 && blocks == 4 && spatConvDesc.weightDesc.getPaddedO() == 64)
+         pipelineDesc.shader = &vkshaders::convBlockCoopMatDirectH10P2Short;
+ 
+       // The tiles of a large level compete for the weights, so they should start at different ones
+@@ -1110,11 +1122,12 @@ OIDN_NAMESPACE_BEGIN
+       VulkanPtr dilatedDepthRead;
+       VulkanPtr dilatedMotionDisoccSlope;
+       VulkanPtr dilatedDepthWrite;
+-      float deltaJitter[2];
++      float prevOffset[2];
+       float motionScale[2];
+       float disoccThreshold;
+       float depthM22, depthM32;
+       int32_t H, W;
++      int32_t prevH, prevW;
+       int32_t pitch;
+     };
+   }
+@@ -1152,13 +1165,18 @@ OIDN_NAMESPACE_BEGIN
+     params.dilatedDepthRead         = toVulkanPtr(dilatedDepthRead);
+     params.dilatedMotionDisoccSlope = toVulkanPtr(dilatedMotionDisoccSlope);
+     params.dilatedDepthWrite        = toVulkanPtr(dilatedDepthWrite);
+-    params.deltaJitter[0]           = prevJitterX - jitterX;
+-    params.deltaJitter[1]           = prevJitterY - jitterY;
+     params.motionScale[0]           = motionScaleX;
+     params.motionScale[1]           = motionScaleY;
+     params.disoccThreshold          = disoccThreshold;
+-    params.H                        = dilatedMotionDisoccSlope->getH();
+-    params.W                        = dilatedMotionDisoccSlope->getW();
++    params.H                        = depth->getH();
++    params.W                        = depth->getW();
++    params.prevH                    = prevH > 0 ? prevH : params.H;
++    params.prevW                    = prevW > 0 ? prevW : params.W;
++    // Pixel centers of this frame to pixels of the previous one, both without their jitters
++    const float scaleX              = float(params.prevW) / float(params.W);
++    const float scaleY              = float(params.prevH) / float(params.H);
++    params.prevOffset[0]            = 0.5f * (scaleX - 1.f) + prevJitterX - jitterX * scaleX;
++    params.prevOffset[1]            = 0.5f * (scaleY - 1.f) + prevJitterY - jitterY * scaleY;
+     params.pitch                    = dilatedMotionDisoccSlope->getDesc().getPaddedW();
+ 
+     // Non-inverted hardware depth is 1 - reverse-Z hardware depth (see ReverseZProjection)

@@ -528,6 +528,9 @@ enum class Upscaler : std::uint8_t {
     Fsr4,
     /// Intel XeSS (§7.8), a neural upscaler for GPUs of all vendors. Taau where unavailable.
     Xess,
+    /// Open Image Denoise 3: denoises as well, like DlssRr, on GPUs of all vendors. Reads noise
+    /// that is independent between pixels (GiRate::Full, no lighting grid). Taau where unavailable.
+    Oidn,
 };
 /// Temporal upscaling (docs/rendering.md §7): jittered internal frames at `renderScale` per axis,
 /// in [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation

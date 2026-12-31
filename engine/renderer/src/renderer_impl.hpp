@@ -253,6 +253,8 @@ struct Renderer::Impl {
     bool upscaled = false;      ///< This frame runs `upscaler`.
     bool reconstructs = false;  ///< `upscaler` denoises this frame as well.
     Upscaler upscaler = Upscaler::Taau;
+    /// A network denoises and wants its input unfiltered, with noise that pixels do not share.
+    [[nodiscard]] bool neural() const { return reconstructs && upscaler == Upscaler::Oidn; }
     Upscaler historyUpscaler = Upscaler::Taau; ///< The one that wrote the histories.
     /// Of the radiance from compose to bloom: f16 with a lighting grid unless a sun shows.
     rhi::Format radianceFormat = rhi::Format::Rgba32Float;
@@ -354,7 +356,9 @@ struct Renderer::Impl {
     bool dynamicLighting = false;
     HistoryTexture presentUi; ///< The UI of a swapchain with generated frames.
     platform::Extent presentUiExtent;
-    bool menuShown = false; ///< Menu-only frames followed the last 3D frame.
+    platform::Extent vendorExtent{}; ///< What a vendor's upscaler writes; a network only the light.
+    bool menuShown = false;          ///< Menu-only frames followed the last 3D frame.
+    bool ultraTransmission = false;  ///< FrameDesc::ultraTransmission of this frame.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
     /// GI sampling rate of this frame (§5.2.1).
@@ -805,6 +809,7 @@ private:
     void importDirectHistory();
     void declareDirectCandidates();
     void declareDirectReuse();
+    void declareNetworkDirect(); ///< In place of both where a network denoises.
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareCacheClear(bool table);
     /// The share of their samples that the cells of the radiance cache keep in this frame.
@@ -820,7 +825,8 @@ private:
     void readSeenLight(rg::PassBuilder& pass) const;
     void declareSpecTrace();
     void declareSubsurface();
-    void declareGiFull(); ///< gi_trace per pixel (GiRate::Full).
+    void declareGiFull();    ///< gi_trace per pixel (GiRate::Full).
+    void declareNetworkGi(); ///< For one pixel of each block, where a network denoises.
     void declareGiRay(std::uint32_t ray, std::uint32_t rays);
     // §5.2.1: gi_trace runs once per cell at its receiver pixel, gi_trace_glass goes on where it
     // met glass, and gi_upsample shades every pixel from the cells around it.
@@ -883,13 +889,17 @@ private:
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its native upscale.
     void declareUpscaler(const CameraDesc& camera, bool reset, bool solid = false);
-    void declareTaau(bool valid, bool solid);
+    /// What TAAU upscales; all but the radiance is free of light and noise.
+    enum class TaauInput : std::uint8_t { Radiance, Solid, Tint };
+    void declareTaau(bool valid, TaauInput input);
     /// FSR 3.1 (fsr3.cpp): `ids.radiance` to `ids.output`, with TAAU's colour histories.
     void declareFsr3(bool valid);
     /// An upscaler of rhi::CommandList (vendor_upscale.cpp): `ids.radiance` to `ids.output`.
     void declareVendorUpscale(const CameraDesc& camera, bool valid);
     /// Sets ids.vendorDepth and ids.vendorMotion. Returns `color` once written, if it is valid.
     rg::TextureId declareVendorInputs(rg::TextureId color);
+    /// Takes the albedo out of `color`, after declareVendorInputs(). Sets ids.guides and ids.tint.
+    rg::TextureId declareNetworkGuides(rg::TextureId color);
     // frame_generation.cpp
     [[nodiscard]] bool generatesFrames(const FrameTarget& target) const;
     void declareFrameGeneration(const FrameDesc& frame, const FrameTarget& target);
@@ -911,8 +921,11 @@ private:
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);
+    void declareTranslucentComposite(rg::TextureId translucent);
+    void declareGlassImage();
     void declareRefractionPrepass();
     void declareRefractionTrace(rg::TextureId layer);
+    void recordRefractionTrace(rg::PassContext& c);
     void declareGlassGain();
     void importRefractionHistory();
     [[nodiscard]] gpu::TranslucentDenoiseParams refractionDenoiseParams(const rg::PassContext& c,
@@ -920,7 +933,7 @@ private:
                                                                         std::uint32_t slotCount,
                                                                         std::uint32_t step) const;
     void declareRefraction(rg::TextureId& translucent, bool reset);
-    void declareBlending(rg::TextureId& translucent);
+    void declareBlending(rg::TextureId& translucent, bool over);
     /// Chooses the frame's EV100 (Manual, or the adapted auto-exposure) before writeScene().
     void updateExposure(const FrameDesc& frame, std::uint32_t slotIndex);
     /// Auto-exposure histogram of the final radiance, read back by updateExposure().

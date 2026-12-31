@@ -23,17 +23,15 @@ namespace test = kagami::test;
 using rhi::PipelineStage;
 using rhi::QueueType;
 
-TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX device") {
-    if (test::environmentValue("KAGAMI_REQUIRE_DLSS") != "1") {
-        return;
-    }
+namespace {
+
+/// Denoises and upscales a field of constant radiance, which has to stay.
+void reconstructConstantField(rhi::VendorUpscaler upscaler) {
     auto device = test::createDevice();
     constexpr std::uint32_t kWidth = 1280;
     constexpr std::uint32_t kHeight = 720;
     constexpr kagami::platform::Extent kExtent{.width = kWidth, .height = kHeight};
-    REQUIRE(test::value(
-        device->prepareUpscaler(rhi::VendorUpscaler::DlssRayReconstruction, kExtent, kExtent),
-        "prepareUpscaler"));
+    REQUIRE(test::value(device->prepareUpscaler(upscaler, kExtent, kExtent), "prepareUpscaler"));
     constexpr std::size_t kPixels = static_cast<std::size_t>(kWidth) * kHeight;
     constexpr auto kBytes = kPixels * 4 * sizeof(float);
     const auto upload = test::value(device->createBuffer({.size = kBytes * 7,
@@ -50,7 +48,7 @@ TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX 
     using Layout = rhi::TextureLayout;
     using rhi::Access;
     constexpr std::array kFormats{Format::Rgba32Float, Format::Rgba32Float, Format::Rgba32Float,
-                                  Format::Rgba32Float, Format::R32Float,    Format::Rg32Float,
+                                  Format::Rgba32Float, Format::R32Float,    Format::Rgba32Float,
                                   Format::R32Float,    Format::Rgba32Float};
     std::array<rhi::TextureHandle, 8> textures{};
     for (std::size_t i = 0; i < textures.size(); ++i) {
@@ -92,6 +90,7 @@ TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX 
                  std::array{rhi::TextureBarrier{
                      textures[7], {}, kStorage, Layout::Undefined, Layout::General}});
     REQUIRE(list.tryRayReconstruction(
+        upscaler,
         {.color = textures[0],
          .depth = textures[4],
          .motion = textures[5],
@@ -124,8 +123,7 @@ TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX 
     }
     const double mean = total / (3.0 * kPixels);
     CHECK(std::abs(mean - 0.2) < 0.04);
-    test::unwrap(device->releaseUpscaler(rhi::VendorUpscaler::DlssRayReconstruction),
-                 "releaseUpscaler");
+    test::unwrap(device->releaseUpscaler(upscaler), "releaseUpscaler");
     for (const auto texture : textures) {
         device->destroyTexture(texture);
     }
@@ -133,6 +131,20 @@ TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX 
     device->destroyBuffer(readback);
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
+}
+
+} // namespace
+
+TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX device") {
+    if (test::environmentValue("KAGAMI_REQUIRE_DLSS") == "1") {
+        reconstructConstantField(rhi::VendorUpscaler::DlssRayReconstruction);
+    }
+}
+
+TEST_CASE("OIDN reads back a constant HDR field in a build that has it") {
+    if (test::environmentValue("KAGAMI_REQUIRE_OIDN") == "1") {
+        reconstructConstantField(rhi::VendorUpscaler::Oidn);
+    }
 }
 
 TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue") {

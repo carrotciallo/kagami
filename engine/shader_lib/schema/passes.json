@@ -26,6 +26,8 @@
     {"name": "kAcousticSamples", "type": "uint32", "value": 8704, "doc": "AcousticSample records per frame: kMaxAcousticSources * kAcousticPoints of the direct rays, then kAcousticPaths * kAcousticBounces."},
     {"name": "kAcousticBins", "type": "uint32", "value": 150, "doc": "Time bins of the reflected energy."},
     {"name": "kAcousticBinSeconds", "type": "float", "value": 0.01},
+    {"name": "kLightBlock", "type": "uint32", "value": 4, "doc": "Edge of the blocks of pixels of which one traces a GI ray, where a network denoises (BlockLight)."},
+    {"name": "kNoBlockLight", "type": "uint32", "value": 4294967295, "doc": "BlockLight::pixel of a block without a ray."},
     {
       "name": "kCullFrustum",
       "type": "uint32",
@@ -211,7 +213,8 @@
        {"name": "TranslucentResolve"}, {"name": "Subsurface"}, {"name": "CacheResolve"},
        {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
        {"name": "DenoisePreBlur"}, {"name": "GiUpsample"}, {"name": "ToonTemporal"},
-       {"name": "FogCells"}, {"name": "DiDirectional"}
+       {"name": "FogCells"}, {"name": "DiDirectional"}, {"name": "GiPixel"},
+       {"name": "GlassPixel"}, {"name": "GiShare"}
      ]}
   ],
   "structs": [
@@ -966,6 +969,15 @@
       ]
     },
     {
+      "name": "BlockLight",
+      "gpu": true,
+      "doc": "Indirect light that one pixel found for its block, where a network denoises (shaders/common/pixel_pick.slang).",
+      "fields": [
+        {"name": "light", "type": "float3", "doc": "Of both lobes, as a white surface would reflect it."},
+        {"name": "pixel", "type": "uint32", "doc": "x | y << 16 of that pixel; kNoBlockLight: none."}
+      ]
+    },
+    {
       "name": "GiTraceParams",
       "gpu": true,
       "push_constant": true,
@@ -1012,6 +1024,7 @@
           "type": "float",
           "doc": "Weight of the ray's light."
         },
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "Of networkGiMain, which writes this alone: one per block of kLightBlock x kLightBlock pixels."},
         {"name": "seen", "type": "SeenLight"}
       ]
     },
@@ -1611,7 +1624,8 @@
         {"name": "motion", "type": "uint32", "doc": "With `lighting`: Rg32Float motion of the frame, which takes that of mirror images (written)."},
         {"name": "litMotion", "type": "uint32", "doc": "With `lighting`: that of the lighting grid (read)."},
         {"name": "maxRadiance", "type": "float", "doc": "With `lighting`: the largest value that `radiance` holds."},
-        {"name": "samples", "type": "uint32", "doc": "With `lighting`: SpecularGatherParams::samples (read)."}
+        {"name": "samples", "type": "uint32", "doc": "With `lighting`: SpecularGatherParams::samples (read)."},
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "Where a network denoises: GiTraceParams::blockLights (read); else 0."}
       ]
     },
     {
@@ -2022,7 +2036,7 @@
         {"name": "surfaceHistory", "type": "uint32", "doc": "Internal diffuse history of dn_temporal (storage slot): a is its length, 1 where the previous frame did not show the surface, 0 in the sky."},
         {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a."},
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
-        {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},
+        {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot), or kNoSignal."},
         {"name": "historyValid", "type": "uint32", "doc": "0 restarts every pixel (resetHistory or a new history)."},
         {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."},
         {"name": "solid", "type": "uint32", "doc": "Nonzero in solid view: skip denoiser dynamic/surfaceHistory reads and use neutral exposure 1.0."},
@@ -2077,11 +2091,50 @@
         {"name": "position", "type": "uint32", "doc": "G-buffer position: w > 0 marks geometry."},
         {"name": "color", "type": "uint32", "doc": "Internal Rgba16Float pre-exposed radiance."},
         {"name": "depth", "type": "uint32", "doc": "Internal R32Float reversed infinite depth, 0 for the sky."},
-        {"name": "vendorMotion", "type": "uint32", "doc": "Internal Rg16Float motion, pixels, with that of the sky."},
-        {"name": "result", "type": "uint32", "doc": "Native Rgba16Float pre-exposed output of the upscaler."},
+        {"name": "vendorMotion", "type": "uint32", "doc": "Internal motion, pixels, with that of the sky; z: previous minus current linear depth, for a format that holds it."},
+        {"name": "result", "type": "uint32", "doc": "Rgba16Float pre-exposed output of the upscaler, native; with `tint` of any extent and a sampled slot."},
         {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits."},
         {"name": "upscaled", "type": "uint32", "doc": "0: the upscaler did not run and result is undefined."},
-        {"name": "padding", "type": "uint32", "doc": "Keeps the size a multiple of 8."}
+        {"name": "tint", "type": "uint32", "doc": "Native Rgba16Float albedo that `result` lacks, or kNoSignal."}
+      ]
+    },
+    {
+      "name": "NetworkDirectParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Direct light where a network denoises (shaders/network_direct.slang, docs/rendering.md §7.11).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiCandidatesParams::tiles."},
+        {"name": "gbuffer", "type": "GBufferSlots"},
+        {"name": "signals", "type": "SignalSlots"}
+      ]
+    },
+    {
+      "name": "NetworkGuidesParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "What a network that denoises reads of the surfaces of the frame, with those that glass shows in its place, and their light without their albedo (shaders/vendor_upscale.slang). All are storage slots.",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint of the refracting surfaces (read), or kNoSignal, and then the next four hold nothing."},
+        {"name": "guide", "type": "uint32", "doc": "TranslucentResolveParams::guide (read)."},
+        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
+        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "glassMotion", "type": "uint32", "doc": "Motion of the refracting surfaces (read)."},
+        {"name": "motion", "type": "uint32", "doc": "That of the opaque ones (read)."},
+        {"name": "position", "type": "uint32", "doc": "GBufferSlots::position (read)."},
+        {"name": "normal", "type": "uint32", "doc": "GBufferSlots::normal (read)."},
+        {"name": "diffuseAlbedo", "type": "uint32", "doc": "SignalSlots::diffuseAlbedo (read)."},
+        {"name": "specularAlbedo", "type": "uint32", "doc": "SignalSlots::specularAlbedo (read)."},
+        {"name": "outNormal", "type": "uint32", "doc": "As `normal` (written), like the next two."},
+        {"name": "outDiffuseAlbedo", "type": "uint32", "doc": "As `diffuseAlbedo`."},
+        {"name": "outSpecularAlbedo", "type": "uint32", "doc": "As `specularAlbedo`."},
+        {"name": "color", "type": "uint32", "doc": "VendorUpscaleParams::color (read, and written divided by `tint`)."},
+        {"name": "tint", "type": "uint32", "doc": "Rgba16Float sum of both albedos (written)."},
+        {"name": "depth", "type": "uint32", "doc": "VendorUpscaleParams::depth (written where there is glass)."},
+        {"name": "vendorMotion", "type": "uint32", "doc": "VendorUpscaleParams::vendorMotion (likewise)."},
+        {"name": "padding", "type": "uint32", "doc": "Explicit padding; always 0."}
       ]
     },
     {
@@ -2272,6 +2325,21 @@
       ]
     },
     {
+      "name": "GlassImageParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Sum of what the glass shows, where a network denoises (shaders/translucent_composite.slang, docs/rendering.md §9.2).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "visibility", "type": "uint32", "doc": "TranslucentResolveParams::visibility."},
+        {"name": "translucent", "type": "uint32", "doc": "TranslucentResolveParams::translucent, changed in place."},
+        {"name": "reflection", "type": "uint32", "doc": "TranslucentResolveParams::reflection (read)."},
+        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
+        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "radiance", "type": "uint32", "doc": "Storage slot of the opaque radiance (read)."}
+      ]
+    },
+    {
       "name": "TranslucentResolveParams",
       "gpu": true,
       "push_constant": true,
@@ -2315,10 +2383,11 @@
           "doc": "Texture feedback (docs/geometry.md \u00a76.3): one word per sampled slot, minimized; null while no image streams."
         },
         {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiCandidatesParams::tiles."},
-        {"name": "whole", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame beside a lighting grid, else null."},
-        {"name": "opaque", "type": "uint32", "doc": "With a grid, Rg32Uint visibility of the opaque surfaces of the whole frame."},
-        {"name": "through", "type": "uint32", "doc": "With a grid, Rgba16Float (written): what the glass lets pass of the opaque image at `place`; alpha 1 where the pixel was traced."},
-        {"name": "place", "type": "uint32", "doc": "With a grid, Rg32Float (written): pixel of the whole frame that the pixel shows, negative for none."},
+        {"name": "whole", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame beside a lighting grid or with kFrameReconstructed, else null."},
+        {"name": "opaque", "type": "uint32", "doc": "With `whole`, Rg32Uint visibility of the opaque surfaces of the whole frame."},
+        {"name": "through", "type": "uint32", "doc": "With `whole`, Rgba16Float (written): what the glass lets pass of the opaque image at `place`; alpha 1 where the pixel was traced. With kFrameReconstructed where `place` is none, the albedo that the pixel shows, and alpha is the share of the light that the glass reflects."},
+        {"name": "place", "type": "uint32", "doc": "With `whole`, pixel of the whole frame that the pixel shows (written), negative for none. With kFrameReconstructed, z is the distance of the glass, and w is 1 where the glass is smooth."},
+        {"name": "block", "type": "uint32", "doc": "With kFrameReconstructed, edge of the blocks of which one pixel follows the reflections."},
         {"name": "seen", "type": "SeenLight"}
       ]
     },

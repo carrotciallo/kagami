@@ -274,5 +274,8 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         historyLength = 0.0;
     }
     gStorageTextures[gParams.historyOut][id.xy] = float4(min(result, float3(6e4)), historyLength);
-    gStorageTextures[gParams.output][id.xy] = float4(result / exposure, 1.0);
+    if (gParams.output != kNoSignal)
+    {
+        gStorageTextures[gParams.output][id.xy] = float4(result / exposure, 1.0);
+    }
 }

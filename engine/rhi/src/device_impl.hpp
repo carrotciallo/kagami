@@ -17,6 +17,7 @@
 //   fsr4.cpp              AMD FSR 4 (optional)
 //   fsr_frame_generation.cpp  AMD FSR frame generation (optional)
 //   xess.cpp              Intel XeSS (optional)
+//   oidn.cpp              Open Image Denoise 3 on Vulkan (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
 
@@ -480,7 +481,10 @@ struct Device::Impl {
     std::shared_ptr<XessState> xess; ///< Null if the build, GPU or driver has no XeSS.
     /// Loads XeSS before the device exists: adds what it needs to the feature chain and extensions.
     void openXess(void* features, std::vector<const char*>& extensions);
-    std::array<VendorFeature, 4> vendorFeatures;
+    struct OidnState;
+    std::shared_ptr<OidnState> oidn;
+    bool oidnFeatures = false; ///< The device enables what the kernels of OIDN use.
+    std::array<VendorFeature, 5> vendorFeatures;
     [[nodiscard]] VendorFeature& vendorFeature(VendorUpscaler upscaler) {
         return vendorFeatures.at(static_cast<std::size_t>(upscaler));
     }

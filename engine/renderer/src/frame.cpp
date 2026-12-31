@@ -300,6 +300,11 @@ void Renderer::Impl::declareBsdfLuts() {
 void Renderer::Impl::declareResolve() {
     const auto record = [this](rg::PassContext& c) {
         const bool lit = !ids.signals[4].isValid();
+        // The network finds the detail of the native pixels in the jittered samples, if they hold
+        // it.
+        const float lod = neural() ? std::log2(static_cast<float>(frameExtent.width) /
+                                               static_cast<float>(nativeExtent.width))
+                                   : 0.0F;
         c.commands().bindPipeline(pipelines.resolve);
         c.commands().pushConstants(gpu::ResolveParams{
             .frame = frameAddress,
@@ -309,7 +314,7 @@ void Renderer::Impl::declareResolve() {
             .motion = storageSlot(c, ids.motion),
             .reactive = storageSlot(c, ids.reactive),
             .feedback = lit ? 0 : textureFeedbackAddress(c),
-            .textureLod = lit ? -std::log2(static_cast<float>(lightingDivisor)) : 0.0F});
+            .textureLod = lit ? -std::log2(static_cast<float>(lightingDivisor)) : lod});
         c.commands().dispatch(groups[0], groups[1], 1);
     };
     // At the same time as the lighting where a grid has its own surfaces already.
@@ -414,7 +419,8 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         }
     }
     taauValid = upscaled;
-    if (refracting) {
+    translucentValid = refracting && !neural();
+    if (translucentValid) {
         translucentHistory[out].written = true;
         translucentInstances[out].written = true;
         translucentAnchors[out].written = true;
@@ -422,7 +428,6 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         glassSamples[out].written = lightingDivisor > 1;
         translucentGain.written = true;
     }
-    translucentValid = refracting;
     if (toonPass) {
         toonHistory[out].written = true;
     }

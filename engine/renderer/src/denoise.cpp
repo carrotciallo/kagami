@@ -409,9 +409,10 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 4>& filtered
     swapGrids(); // Back to every pixel of the frame.
     const bool sparse = lightingDivisor > 1;
     const bool shafts = fog.shaftSuns + fog.shaftMirrors > 0;
+    const bool blocks = neural();
     auto pass = graph.addPass(
         "dn_compose", rhi::QueueType::Graphics,
-        [this, filtered, guide, sparse, shafts](rg::PassContext& c) {
+        [this, filtered, guide, sparse, shafts, blocks](rg::PassContext& c) {
             c.commands().bindPipeline(sparse ? pipelines.dnComposeSparse : pipelines.dnCompose);
             gpu::DenoiseComposeParams params{
                 .frame = frameAddress,
@@ -420,7 +421,8 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 4>& filtered
                 .filtered = signalSet(c, filtered),
                 .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0,
                 .dynamic = storageSlot(c, ids.denoiserOut[kDnDynamic]),
-                .radiance = storageSlot(c, ids.radiance)};
+                .radiance = storageSlot(c, ids.radiance),
+                .blockLights = blocks ? device->bufferAddress(c.buffer(ids.blockLights)) : 0};
             if (sparse) {
                 params.lighting = otherGrid.address;
                 params.guide = storageSlot(c, guide);
@@ -437,6 +439,9 @@ void Renderer::Impl::declareCompose(const std::array<rg::TextureId, 4>& filtered
         });
     if (shafts) {
         pass.read(ids.shafts, rg::Access::StorageRead, kCompute);
+    }
+    if (blocks) {
+        pass.read(ids.blockLights, rg::Access::StorageRead, kCompute);
     }
     readGuides(pass);
     for (const rg::TextureId t :
@@ -480,7 +485,7 @@ Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
         return r;
     }
     refracting = std::ranges::any_of(translucentDraws, std::not_fn(&TranslucentDraw::blend));
-    if (refracting) {
+    if (refracting && !neural()) {
         if (auto r = ensureTranslucentHistory(lightingAlloc()); !r) {
             return r;
         }

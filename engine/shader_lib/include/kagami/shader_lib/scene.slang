@@ -35,6 +35,7 @@ static const uint kFrameDynamicLighting = 1u << 7;
 static const uint kFrameLampsChanged = 1u << 8;
 static const uint kFrameLampsSwitched = 1u << 9;
 static const uint kFrameLightingGrid = 1u << 10;
+static const uint kFrameReconstructed = 1u << 11;
 static const uint kMaxShaftSuns = 2u;
 static const uint kShaftSunTexels = 1024u;
 static const uint kShaftMirrorTexels = 256u;

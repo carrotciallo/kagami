@@ -66,6 +66,7 @@ struct FrameIds {
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
     rg::BufferId diReservoirs;  ///< gpu::DiReservoir per pixel: initial plus temporal.
     rg::BufferId giSamples;     ///< gpu::GiSample per cell (sparse GiRate only).
+    rg::BufferId blockLights;   ///< gpu::BlockLight per block, where a network denoises.
     rg::BufferId giGlassArgs;   ///< gi_trace_glass dispatch (GiTraceParams::glassArgs).
     rg::BufferId giGlassQueue;  ///< Pixels for gi_trace_glass (GiTraceParams::glassQueue).
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
@@ -79,6 +80,9 @@ struct FrameIds {
     rg::TextureId taauHistoryOut;
     rg::TextureId vendorDepth;  ///< What vendors' libraries read (vendor_upscale.cpp).
     rg::TextureId vendorMotion; ///< Like vendorDepth.
+    /// What the network reads (Impl::neural): normal and roughness, diffuse and specular albedo.
+    std::array<rg::TextureId, 3> guides;
+    rg::TextureId tint; ///< The albedo that its input lacks.
     /// FSR 3.1 (fsr3.cpp); slots of gpu::Fsr3Params.
     struct Fsr3 {
         std::array<rg::TextureId, kFsr3TextureCount> previous;

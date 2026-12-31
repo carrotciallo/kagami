@@ -203,7 +203,7 @@ struct CommandListState;
 } // namespace detail
 
 /// Upscalers from optional libraries of GPU vendors; each keeps its own history.
-enum class VendorUpscaler : std::uint8_t { Dlss, DlssRayReconstruction, Fsr4, Xess };
+enum class VendorUpscaler : std::uint8_t { Dlss, DlssRayReconstruction, Fsr4, Xess, Oidn };
 
 /// Records commands for one queue within the current frame. Obtained from
 /// Device::beginCommandList(); valid until it is submitted or the frame ends. Barriers follow
@@ -276,7 +276,7 @@ public:
     };
     /// After a Device::prepareUpscaler() that returned true for this frame. False leaves `output`
     /// undefined, and prepareUpscaler() returns false until the extents change. Record outside
-    /// rendering; rebind state after it. Not for DlssRayReconstruction.
+    /// rendering; rebind state after it. Not for DlssRayReconstruction and Oidn.
     [[nodiscard]] bool tryUpscale(VendorUpscaler upscaler, const Upscale& frame);
 
     /// The surfaces of a noisy `Upscale::color`. Textures like its inputs.
@@ -287,8 +287,9 @@ public:
         std::array<float, 16> worldToView{};
         std::array<float, 16> viewToClip{};
     };
-    /// Denoises and upscales; otherwise like tryUpscale(), with DlssRayReconstruction.
-    [[nodiscard]] bool tryRayReconstruction(const Upscale& frame,
+    /// Denoises and upscales; otherwise like tryUpscale(). For DlssRayReconstruction and Oidn,
+    /// which also reads the change of the linear depth, previous minus current, in motion.z.
+    [[nodiscard]] bool tryRayReconstruction(VendorUpscaler upscaler, const Upscale& frame,
                                             const ReconstructionGuides& guides);
 
     struct FrameGeneration {

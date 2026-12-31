@@ -13,6 +13,8 @@ static const uint kAcousticStart = 2147483648u;
 static const uint kAcousticSamples = 8704u;
 static const uint kAcousticBins = 150u;
 static const float kAcousticBinSeconds = 0.01;
+static const uint kLightBlock = 4u;
+static const uint kNoBlockLight = 4294967295u;
 static const uint kCullFrustum = 0u;
 static const uint kCullPhase1 = 1u;
 static const uint kCullPhase2 = 2u;
@@ -65,6 +67,9 @@ static const uint kRandomGiUpsample = 18u;
 static const uint kRandomToonTemporal = 19u;
 static const uint kRandomFogCells = 20u;
 static const uint kRandomDiDirectional = 21u;
+static const uint kRandomGiPixel = 22u;
+static const uint kRandomGlassPixel = 23u;
+static const uint kRandomGiShare = 24u;
 
 struct OcclusionParams
 {
@@ -295,6 +300,12 @@ struct GiSample
     float weight;
 };
 
+struct BlockLight
+{
+    float3 light;
+    uint pixel;
+};
+
 struct GiTraceParams
 {
     FrameConstants* frame;
@@ -305,6 +316,7 @@ struct GiTraceParams
     uint* glassQueue;
     uint ray;
     float share;
+    BlockLight* blockLights;
     SeenLight seen;
 };
 
@@ -488,6 +500,7 @@ struct DenoiseComposeParams
     uint litMotion;
     float maxRadiance;
     uint samples;
+    BlockLight* blockLights;
 };
 
 struct LightingInputsParams
@@ -714,6 +727,37 @@ struct VendorUpscaleParams
     uint result;
     uint output;
     uint upscaled;
+    uint tint;
+};
+
+struct NetworkDirectParams
+{
+    FrameConstants* frame;
+    DiTileSample* tiles;
+    GBufferSlots gbuffer;
+    SignalSlots signals;
+};
+
+struct NetworkGuidesParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint guide;
+    uint through;
+    uint place;
+    uint glassMotion;
+    uint motion;
+    uint position;
+    uint normal;
+    uint diffuseAlbedo;
+    uint specularAlbedo;
+    uint outNormal;
+    uint outDiffuseAlbedo;
+    uint outSpecularAlbedo;
+    uint color;
+    uint tint;
+    uint depth;
+    uint vendorMotion;
     uint padding;
 };
 
@@ -789,6 +833,17 @@ struct TranslucentCompositeParams
     uint radiance;
 };
 
+struct GlassImageParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint translucent;
+    uint reflection;
+    uint through;
+    uint place;
+    uint radiance;
+};
+
 struct TranslucentResolveParams
 {
     FrameConstants* frame;
@@ -797,14 +852,14 @@ struct TranslucentResolveParams
     uint guide;
     uint reflection;
     uint anchor;
-    uint padding0;
+    uint padding;
     uint* feedback;
     DiTileSample* tiles;
     FrameConstants* whole;
     uint opaque;
     uint through;
     uint place;
-    uint padding1;
+    uint block;
     SeenLight seen;
 };
 

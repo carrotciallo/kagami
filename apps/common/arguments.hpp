@@ -64,6 +64,9 @@ namespace kagami::app {
     if (text == "xess") {
         return renderer::Upscaler::Xess;
     }
+    if (text == "oidn") {
+        return renderer::Upscaler::Oidn;
+    }
     return std::nullopt;
 }
 

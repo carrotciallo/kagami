@@ -84,6 +84,8 @@ inline constexpr std::uint32_t kFrameLampsChanged = 1U << 8U;
 inline constexpr std::uint32_t kFrameLampsSwitched = 1U << 9U;
 /// These are the constants of a lighting grid coarser than the frame (docs/rendering.md §6.4): each of its pixels shows another point of its block every frame.
 inline constexpr std::uint32_t kFrameLightingGrid = 1U << 10U;
+/// A neural network denoises the frame (Upscaler::Oidn): it needs one independent sample per pixel, not a quiet one.
+inline constexpr std::uint32_t kFrameReconstructed = 1U << 11U;
 /// Directional lights with a shaft map; the froxels hold the light of others.
 inline constexpr std::uint32_t kMaxShaftSuns = 2U;
 /// Edge of the shaft map of a directional light.

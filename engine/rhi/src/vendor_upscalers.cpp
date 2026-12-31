@@ -26,6 +26,11 @@ constexpr const VendorBackend* kXess = &kXessBackend;
 #else
 constexpr const VendorBackend* kXess = nullptr;
 #endif
+#ifdef KAGAMI_HAS_OIDN
+constexpr const VendorBackend* kOidn = &kOidnBackend;
+#else
+constexpr const VendorBackend* kOidn = nullptr;
+#endif
 
 [[nodiscard]] const VendorBackend* backendOf(VendorUpscaler upscaler) {
     switch (upscaler) {
@@ -36,6 +41,8 @@ constexpr const VendorBackend* kXess = nullptr;
         return kFsr4;
     case VendorUpscaler::Xess:
         return kXess;
+    case VendorUpscaler::Oidn:
+        return kOidn;
     }
     return nullptr;
 }
@@ -108,7 +115,7 @@ Result<void> Device::releaseUpscaler(VendorUpscaler upscaler) {
 
 void Device::Impl::releaseUpscalers() {
     for (const auto upscaler : {VendorUpscaler::Dlss, VendorUpscaler::DlssRayReconstruction,
-                                VendorUpscaler::Fsr4, VendorUpscaler::Xess}) {
+                                VendorUpscaler::Fsr4, VendorUpscaler::Xess, VendorUpscaler::Oidn}) {
         if (vendorFeature(upscaler).created) {
             backendOf(upscaler)->release(*this, upscaler);
         }
@@ -120,9 +127,9 @@ bool CommandList::tryUpscale(VendorUpscaler upscaler, const Upscale& frame) {
     return record(detail::openCommandList(state_, frame_), upscaler, frame, nullptr);
 }
 
-bool CommandList::tryRayReconstruction(const Upscale& frame, const ReconstructionGuides& guides) {
-    return record(detail::openCommandList(state_, frame_), VendorUpscaler::DlssRayReconstruction,
-                  frame, &guides);
+bool CommandList::tryRayReconstruction(VendorUpscaler upscaler, const Upscale& frame,
+                                       const ReconstructionGuides& guides) {
+    return record(detail::openCommandList(state_, frame_), upscaler, frame, &guides);
 }
 
 } // namespace kagami::rhi

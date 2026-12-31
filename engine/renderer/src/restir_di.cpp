@@ -92,6 +92,26 @@ void Renderer::Impl::declareDirectCandidates() {
     }
 }
 
+void Renderer::Impl::declareNetworkDirect() {
+    auto pass = addLightingPass("network_direct", [this](rg::PassContext& c) {
+        const gpu::NetworkDirectParams params{.frame = frameAddress,
+                                              .tiles = device->bufferAddress(c.buffer(ids.diTiles)),
+                                              .gbuffer = gbufferSlots(c),
+                                              .signals = signalSlots(c)};
+        // Each pixel belongs to one of them.
+        for (const auto pipeline : {lighting.networkDirect, lighting.networkDirectSmooth}) {
+            c.commands().bindPipeline(pipeline);
+            c.commands().pushConstants(params);
+            c.commands().dispatch(groups[0], groups[1], 1);
+        }
+    });
+    readShading(pass);
+    pass.read(ids.diTiles, rg::Access::StorageRead, kCompute);
+    pass.read(ids.signals[2], rg::Access::StorageRead, kCompute);
+    pass.read(ids.signals[3], rg::Access::StorageRead, kCompute);
+    ids.signals[5] = pass.write(ids.signals[5], rg::Access::StorageWrite, kCompute);
+}
+
 void Renderer::Impl::declareDirectReuse() {
     const bool blockersKnown = diHistoryValid && diHistoryInstances == instanceCount;
     const std::uint64_t pixels = std::uint64_t{allocExtent.width} * allocExtent.height;

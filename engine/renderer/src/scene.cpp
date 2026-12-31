@@ -482,12 +482,14 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
     constants.tlas = device->accelerationStructureAddress(slot.tlas);
     constants.tlasTransmissive = device->accelerationStructureAddress(slot.tlasTransmissive);
     trackLighting(frame.environment);
+    ultraTransmission = frame.ultraTransmission;
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
                       (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
-                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
+                      (ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
                       (dynamicLighting ? gpu::kFrameDynamicLighting : 0U) |
+                      (neural() ? gpu::kFrameReconstructed : 0U) |
                       (emitterTable.powerChanged ? gpu::kFrameLampsChanged : 0U) |
                       (lampsSwitch ? gpu::kFrameLampsSwitched : 0U);
     return prepareFog(frame, constants);

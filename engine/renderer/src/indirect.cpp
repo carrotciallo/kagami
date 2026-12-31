@@ -29,6 +29,8 @@ constexpr std::uint64_t kCacheStagingBytes =
 // kColdCacheFrames frames of an empty cache, whose cells hold too few samples to hide their noise.
 constexpr std::uint32_t kTrainingTile = 8;
 constexpr std::uint32_t kColdTrainingTile = 4;
+constexpr std::uint32_t kNetworkTrainingTile =
+    12; // A network's light is as good with half the paths.
 constexpr std::uint32_t kColdCacheFrames = 8;
 
 // While instances move, and for kCacheFadeFrames frames after, a cache cell keeps kCacheFadeKept of
@@ -44,6 +46,10 @@ constexpr std::uint32_t kWarmGiRays = 2;
 constexpr std::uint32_t kWarmGiFrames = 4;
 
 // gi_trace launches 8x4 threads, over pixels or sparse cells.
+constexpr std::uint32_t blocksOf(std::uint32_t pixels) {
+    return (pixels + gpu::kLightBlock - 1) / gpu::kLightBlock;
+}
+
 constexpr std::array<std::uint32_t, 2> giDispatch(std::uint32_t width, std::uint32_t height) {
     return {(width + 7) / 8, (height + 3) / 4};
 }
@@ -154,6 +160,29 @@ void Renderer::Impl::declareGiRay(std::uint32_t ray, std::uint32_t rays) {
         pass.read(ids.giGlassArgs, rg::Access::IndirectRead);
         pass.read(ids.giGlassQueue, rg::Access::StorageRead, kCompute);
     }
+}
+
+void Renderer::Impl::declareNetworkGi() {
+    auto pass = addLightingPass("gi_trace", [this](rg::PassContext& c) {
+        c.commands().bindPipeline(pipelines.networkGi);
+        c.commands().pushConstants(
+            gpu::GiTraceParams{.frame = frameAddress,
+                               .gbuffer = gbufferSlots(c),
+                               .signals = signalSlots(c),
+                               .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                               .blockLights = device->bufferAddress(c.buffer(ids.blockLights)),
+                               .seen = seenLight(c)});
+        const auto giGroups = giDispatch(blocksOf(frameExtent.width), blocksOf(frameExtent.height));
+        c.commands().dispatch(giGroups[0], giGroups[1], 1);
+    });
+    readShading(pass);
+    readFog(pass);
+    readSeenLight(pass);
+    pass.read(ids.signals[2], rg::Access::StorageRead, kCompute);
+    pass.read(ids.signals[3], rg::Access::StorageRead, kCompute);
+    ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageShared, kCompute);
+    ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageShared, kCompute);
+    ids.blockLights = pass.write(ids.blockLights, rg::Access::StorageWrite, kCompute);
 }
 
 void Renderer::Impl::declareGiFull() {
@@ -295,8 +324,9 @@ Renderer::Impl::CacheFrame Renderer::Impl::beginRadianceCache() {
     // A light that steps in every frame clears the cache every frame: it gets no extra training,
     // which would cost each of its frames.
     const bool warm = coldCacheFrames == 0;
+    const std::uint32_t warmTile = neural() ? kNetworkTrainingTile : kTrainingTile;
     const std::uint32_t tile =
-        warm || (clearCache && lightingStepped) ? kTrainingTile : kColdTrainingTile;
+        warm || (clearCache && lightingStepped) ? warmTile : kColdTrainingTile;
     coldCacheFrames -= std::min(coldCacheFrames, 1U);
     const float kept = fadeCache(clearTable);
     // The sums of one frame share one exposure: that of the deposits they start from, or this
@@ -347,6 +377,11 @@ void Renderer::Impl::declareCacheUpdate(const CacheFrame& cache) {
         for (const rg::TextureId t : trainingFog) {
             pass.read(t, rg::Access::SampledRead, kCompute);
         }
+    }
+    if (neural()) {
+        // Not for its own sake: network_direct would wait for them behind this pass, and for its
+        // longest path, too.
+        pass.read(ids.diTiles, rg::Access::StorageRead, kCompute);
     }
     ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageShared, kCompute);
     ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageShared, kCompute);
@@ -459,12 +494,20 @@ void Renderer::Impl::beginLighting() {
             declareGlassQueue(count);
         }
     }
+    if (neural()) {
+        ids.blockLights = create(std::uint64_t{blocksOf(allocExtent.width)} *
+                                     blocksOf(allocExtent.height) * sizeof(gpu::BlockLight),
+                                 "block_lights");
+    }
     auto pass = addLightingPass("marks_clear", [this, markBytes](rg::PassContext& c) {
         c.commands().fillBuffer(c.buffer(ids.marks), 0, markBytes, 0);
     });
     ids.marks = pass.write(ids.marks, rg::Access::TransferDst);
     if (sparse) {
         ids.giSamples = pass.write(ids.giSamples, rg::Access::TransferDst);
+    }
+    if (neural()) {
+        ids.blockLights = pass.write(ids.blockLights, rg::Access::TransferDst);
     }
     ids.imageMotion = pass.write(ids.imageMotion, rg::Access::StorageWrite, kCompute);
 }
@@ -476,16 +519,22 @@ void Renderer::Impl::declareDirectAndIndirect() {
     // Beside a lighting grid the glass joins the lighting passes, and only the image needs the
     // surfaces of the whole frame.
     const bool gridGlass = lightingDivisor > 1 && refracting;
+    const bool networkGlass = neural() && refracting;
     if (gridGlass) {
         // Ahead of the passes that wait for the TLAS, and of compute, which the hardware does not
         // overlap with it.
         swapGrids();
         declareRefractionPrepass();
         swapGrids();
+    } else if (networkGlass) {
+        declareRefractionPrepass();
     }
     declareLightTiles();
     const CacheFrame cache = beginRadianceCache();
-    const auto traceGlass = [this, gridGlass] {
+    const auto traceGlass = [this, gridGlass, networkGlass] {
+        if (networkGlass) {
+            declareRefractionTrace({});
+        }
         if (gridGlass) {
             swapGrids();
             declareRefractionTrace({});
@@ -499,7 +548,17 @@ void Renderer::Impl::declareDirectAndIndirect() {
             swapGrids();
         }
     };
-    if (giRate != GiRate::Full && cache.settled) {
+    if (neural() && cache.settled) {
+        // Each writes a signal of its own, so that they run at once, as below.
+        declareFog();
+        declareShaftMaps();
+        traceGlass();
+        declareCacheUpdate(cache);
+        declareSpecTrace();
+        declareNetworkDirect();
+        declareNetworkGi();
+        lateCache = cache;
+    } else if (giRate != GiRate::Full && cache.settled) {
         // Few of the rays go on for long, and each pass waits for the last of them. So the passes
         // that need nothing of each other run at once, GI rays with the cache as the frame before
         // left it.
@@ -517,14 +576,20 @@ void Renderer::Impl::declareDirectAndIndirect() {
         declareGiUpsample();
         lateCache = cache;
     } else {
-        declareDirectCandidates();
-        declareDirectReuse();
+        if (neural()) {
+            declareNetworkDirect();
+        } else {
+            declareDirectCandidates();
+            declareDirectReuse();
+        }
         declareCacheUpdate(cache);
         declareCacheResolve(cache);
         if (!cache.fogFirst) {
             declareFog();
         }
-        if (giRate == GiRate::Full) {
+        if (neural()) {
+            declareNetworkGi();
+        } else if (giRate == GiRate::Full) {
             declareGiFull();
         } else {
             declareSparseTrace();

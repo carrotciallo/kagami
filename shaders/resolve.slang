@@ -124,6 +124,11 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     Surface s = visBufferSurface(frame, vis, id.xy);
+    if ((frame.flags & kFrameReconstructed) != 0)
+    {
+        s.uvDdx *= exp2(gParams.textureLod); // sampleTexture() takes these where it can.
+        s.uvDdy *= exp2(gParams.textureLod);
+    }
     gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
     MaterialSample m = evaluateMaterial(frame, s, gParams.textureLod);
     gStorageTextures[gParams.reactive][id.xy] = float4(turnedReflection(frame, id.xy, s.position, m), 0.0, 0.0, 0.0);

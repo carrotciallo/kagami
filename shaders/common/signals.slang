@@ -39,6 +39,12 @@ void addDiffuse(SignalSlots s, uint2 pixel, float3 value, float hitDistance, flo
     addSignal(s.diffuse, s.diffuseAlbedo, pixel, value, hitDistance, exposure);
 }
 
+// What a pixel reflects of the light that reaches it.
+float3 pixelTint(SignalSlots s, uint2 pixel)
+{
+    return gStorageTextures[s.diffuseAlbedo][pixel].rgb + gStorageTextures[s.specularAlbedo][pixel].rgb;
+}
+
 void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, float exposure)
 {
     addSignal(s.specular, s.specularAlbedo, pixel, value, hitDistance, exposure);

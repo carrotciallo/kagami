@@ -426,6 +426,10 @@ Result<void> Device::Impl::selectAdapter() {
                         vk::hasExtension(extensions, "VK_NVX_image_view_handle") &&
                         vk::hasExtension(extensions, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
 #endif
+#ifdef KAGAMI_HAS_OIDN
+        oidnFeatures =
+            features.v12.shaderInt8 != VK_FALSE && features.v13.shaderIntegerDotProduct != VK_FALSE;
+#endif
 #ifdef KAGAMI_HAS_FSR4
         fsr4Features = true;
         forEachFsr4Feature(features, [this](VkBool32 supported) {
@@ -518,6 +522,10 @@ Result<void> Device::Impl::createDevice() {
         enable.enableCooperativeMatrix();
     }
     enableVendorUpscalers(ngxExtensions, fsr4Features, enable, extensions);
+    if (oidnFeatures) {
+        enable.v12.shaderInt8 = VK_TRUE;
+        enable.v13.shaderIntegerDotProduct = VK_TRUE;
+    }
 #ifdef KAGAMI_HAS_XESS
     openXess(&enable.core, extensions);
 #endif

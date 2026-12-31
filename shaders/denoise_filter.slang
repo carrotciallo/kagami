@@ -15,6 +15,7 @@ import "common/color.slang";
 import "common/denoise.slang";
 import "common/restir_di.slang";
 import "common/pixel_samples.slang";
+import "common/pixel_pick.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseAtrousParams> gAtrous;
@@ -290,8 +291,13 @@ void dnComposeMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+    float3 direct = gStorageTextures[p.filtered.direct][id.xy].rgb;
+    if (p.blockLights != nullptr)
+    {
+        direct += p.frame.exposure * gatherBlockLight(p.frame, p.gbuffer, p.blockLights, id.xy);
+    }
     composePixel(p, id.xy, gStorageTextures[p.filtered.diffuse][id.xy].rgb,
-                 gStorageTextures[p.filtered.specular][id.xy].rgb, gStorageTextures[p.filtered.direct][id.xy].rgb,
+                 gStorageTextures[p.filtered.specular][id.xy].rgb, direct,
                  gStorageTextures[p.dynamic][id.xy].x, kUnbounded);
 }
 

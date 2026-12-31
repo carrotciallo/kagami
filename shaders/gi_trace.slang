@@ -19,6 +19,7 @@ import "common/fog.slang";
 import "common/geometry.slang";
 import "common/indirect.slang";
 import "common/path.slang";
+import "common/pixel_pick.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
@@ -204,6 +205,10 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     Random random = Random(pixel, frame.frameIndex, kRandomGiTrace + (gParams.ray << 8u));
     BsdfLobes gi = indirectLobes(frame, r);
     float pGlossy = glossyShare(r, gi);
+    if (pGlossy <= 0.0 && all(diffuseAlbedo(gi) + sheenAlbedo(gi, dot(r.material.normal, r.v)) <= 0.0))
+    {
+        return; // Smooth metal: spec_trace has all of its light.
+    }
     GiRay ray = traceGi<kGlass>(frame, gParams.seen, r, gi, pGlossy, gParams.cacheStaging, random);
     if (ray.deferred)
     {
@@ -276,6 +281,42 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
     {
         giTrace<false>(id.xy);
     }
+}
+
+// For a network, the ray of one pixel of each block, whose light the pixels around share (common/pixel_pick.slang).
+// So few that a queue would cost more than the registers it saves, as a pass of its own has to wait for the longest
+// path of this one.
+[shader("compute")]
+[numthreads(8, 4, 1)]
+void networkGiMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    uint2 blocks = lightBlocks(frame);
+    if (any(id.xy >= blocks))
+    {
+        return;
+    }
+    BlockLight light = {};
+    light.pixel = kNoBlockLight;
+    uint2 pixel;
+    if ((frame.flags & kFrameIndirectLighting) != 0 &&
+        pickPixel(frame, gParams.signals, id.xy, kRandomGiPixel, pixel))
+    {
+        DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, pixel));
+        if (r.valid)
+        {
+            Random random = Random(pixel, frame.frameIndex, kRandomGiTrace);
+            BsdfLobes gi = indirectLobes(frame, r);
+            float pGlossy = glossyShare(r, gi);
+            GiRay ray = traceGi<true>(frame, gParams.seen, r, gi, pGlossy, gParams.cacheStaging, random);
+            BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
+            bool subsurface = any(r.material.subsurfaceRadius > 0.0); // Its pass brings the diffuse light.
+            light.light = (subsurface ? value.specular : value.diffuse + value.specular) /
+                          pixelTint(gParams.signals, pixel);
+            light.pixel = pixel.x | (pixel.y << 16);
+        }
+    }
+    gParams.blockLights[id.y * blocks.x + id.x] = light;
 }
 
 [shader("compute")]

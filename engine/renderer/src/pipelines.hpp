@@ -12,6 +12,8 @@ namespace kagami::renderer {
 struct LightingPipelines {
     rhi::PipelineHandle diCandidates;
     rhi::PipelineHandle diReuse;
+    rhi::PipelineHandle networkDirect; ///< In place of both where a network denoises.
+    rhi::PipelineHandle networkDirectSmooth;
     rhi::PipelineHandle cacheUpdate;
     rhi::PipelineHandle giTrace;
     /// Frames with transmissive instances: gi_trace_glass over the pixels gi_trace queued.
@@ -47,10 +49,14 @@ struct Pipelines {
     /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentPrepass;
     rhi::PipelineHandle translucentResolve;
+    /// The same for a network that denoises: what is behind the glass, and its reflections.
+    rhi::PipelineHandle networkGlass, networkReflection;
     rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentSpatial;
     rhi::PipelineHandle translucentGain;
+    rhi::PipelineHandle networkGuides;
     rhi::PipelineHandle translucentComposite;
+    rhi::PipelineHandle glassImage; ///< Joins the parts of networkGlass and networkReflection.
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
     rhi::PipelineHandle diPresample;
@@ -60,6 +66,7 @@ struct Pipelines {
     rhi::PipelineHandle cacheUpdateGlass;
     rhi::PipelineHandle giTraceGlass;
     rhi::PipelineHandle giTraceSparseGlass;
+    rhi::PipelineHandle networkGi; ///< One ray per block, for a network that denoises.
     rhi::PipelineHandle subsurface;
     rhi::PipelineHandle toonVisibility; ///< Key light of toon surfaces (docs/rendering.md §4.6).
     rhi::PipelineHandle toonTemporal;
@@ -122,9 +129,9 @@ struct Pipelines {
     rhi::PipelineHandle probe;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 100;
+    static constexpr std::size_t kPipelineCount = 109;
 #else
-    static constexpr std::size_t kPipelineCount = 98;
+    static constexpr std::size_t kPipelineCount = 107;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
@@ -142,10 +149,14 @@ struct Pipelines {
                 translucent,
                 translucentPrepass,
                 translucentResolve,
+                networkGlass,
+                networkReflection,
                 translucentTemporal,
                 translucentSpatial,
                 translucentGain,
+                networkGuides,
                 translucentComposite,
+                glassImage,
                 particles,
                 resolve,
                 subsurface,
@@ -155,6 +166,8 @@ struct Pipelines {
                 diPresample,
                 base.diCandidates,
                 base.diReuse,
+                base.networkDirect,
+                base.networkDirectSmooth,
                 base.cacheUpdate,
                 base.giTrace,
                 base.specTrace,
@@ -162,6 +175,8 @@ struct Pipelines {
                 base.giUpsample,
                 extended.diCandidates,
                 extended.diReuse,
+                extended.networkDirect,
+                extended.networkDirectSmooth,
                 extended.cacheUpdate,
                 extended.giTrace,
                 extended.specTrace,
@@ -171,6 +186,7 @@ struct Pipelines {
                 cacheUpdateGlass,
                 giTraceGlass,
                 giTraceSparseGlass,
+                networkGi,
                 dnDynamic,
                 dnSpread,
                 dnGuide,

@@ -80,8 +80,13 @@ float3 unpackOctahedral(uint packed)
 
 // Of `rays` for a noisy pixel, those it takes: half on a lighting grid, which shows another point of its block
 // every frame, so that its pixels at outlines are always young and TAAU averages them anyway.
+// A network that denoises needs none.
 uint extraRays(FrameConstants* frame, uint rays)
 {
+    if ((frame.flags & kFrameReconstructed) != 0)
+    {
+        return 1;
+    }
     return (frame.flags & kFrameLightingGrid) != 0 ? rays / 2 : rays;
 }
 

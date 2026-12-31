@@ -46,6 +46,15 @@ if(KAGAMI_NGX_ROOT)
         "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlssd.so.*")
     kagami_vendor_runtime(DLSS FILES ${kagami_ngx_runtimes} LICENSES "${KAGAMI_NGX_ROOT}/LICENSE.txt")
 endif()
+# A build of github.com/ZDisket/oidn3-vulkan (Apache-2.0): its source and its build directory.
+set(KAGAMI_OIDN_SOURCE "" CACHE PATH "Optional Open Image Denoise 3 for Vulkan: source directory")
+set(KAGAMI_OIDN_BUILD "" CACHE PATH "Optional Open Image Denoise 3 for Vulkan: build directory")
+if(KAGAMI_OIDN_BUILD)
+    target_include_directories(kagami_rhi SYSTEM PRIVATE "${KAGAMI_OIDN_SOURCE}/include"
+        "${KAGAMI_OIDN_BUILD}/include" "${KAGAMI_OIDN_BUILD}/include/OpenImageDenoise")
+    target_link_libraries(kagami_rhi PRIVATE "${KAGAMI_OIDN_BUILD}/libOpenImageDenoise.so")
+    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_OIDN=1)
+endif()
 # External SDK only, like the one above. AMD ships FSR as signed Windows DLLs.
 set(KAGAMI_FSR_SDK_ROOT "" CACHE PATH "Optional AMD FSR SDK root, 2.4.0 or later (Windows x86-64)")
 if(KAGAMI_FSR_SDK_ROOT)

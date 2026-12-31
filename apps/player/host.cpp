@@ -161,8 +161,8 @@ Result<std::unique_ptr<Host>> openHost(const RunOptions& options) {
     if (!options.game.menu.empty() && host->fonts) {
         using enum renderer::Upscaler;
         std::vector<renderer::Upscaler> upscalers{Taau, Fsr3};
-        std::ranges::copy_if(std::array{Dlss, DlssRr, Fsr4, Xess}, std::back_inserter(upscalers),
-                             [&](renderer::Upscaler upscaler) {
+        std::ranges::copy_if(std::array{Dlss, DlssRr, Fsr4, Xess, Oidn},
+                             std::back_inserter(upscalers), [&](renderer::Upscaler upscaler) {
                                  return host->renderer->upscalerAvailable(upscaler);
                              });
         std::optional<runtime::SaveSlots> slots;
