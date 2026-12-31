@@ -37,6 +37,7 @@ void lightingInputsMain(uint3 id : SV_DispatchThreadID)
 }
 
 static const float kGlassPrior = 2.0; // What the grid's filtered layer counts for, in samples.
+static const float kClearRoughness = 0.1; // Of glass, below which it shows single pixels.
 static const float kPanePrior = 512.0; // The same where the glass is sliding().
 
 // Whether `instance` shows at `q` (lit pixels) what lies behind it neither magnified nor bent, as a flat pane does: 1,
@@ -311,6 +312,9 @@ void translucentUpsampleMain(uint3 id : SV_DispatchThreadID)
     float flat = flatness(p.litVisibility, p.place, instance, int2(nearest), last, float(p.divisor));
     float prior = lerp(kGlassPrior, kPanePrior, sliding(flat, motion));
     float3 light = withSamples(frame, p.samples, id.xy, instance, filtered.rgb, prior).rgb;
+    // A sliding pane shows the frame's own detail, and frosted glass has been filtered (translucent_denoise.slang).
+    bool clear = frame.materials[frame.instances[instance].material].roughness < kClearRoughness;
+    light = clear && prior < 2.0 * kGlassPrior ? smoothSamples(frame, p.samples, id.xy, instance, light) : light;
     gStorageTextures[p.layer][id.xy] = float4(light * sampleGain(frame, p.samples, id.xy, instance), filtered.a);
     gStorageTextures[p.motion][id.xy] = float4(motion, 0.0, 0.0);
     // Where the frame of the window hid what shows here now, TAAU would draw that frame out over the glass.

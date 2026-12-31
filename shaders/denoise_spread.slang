@@ -20,10 +20,12 @@ static const uint kGroup = 16;
 static const uint kTile = 2 * kGroup;
 static const uint kPixels = kTile * kTile;
 // Pixels of a tile share light with those of one key: the instance and the axis that the surface faces.
-// The upper half of the keys are metals, all of whose light is a reflection: there a key is one cell of their normals.
-static const uint kKeys = 64;
-static const uint kMetalKeys = kKeys / 2;
+// From kMetalKeys on they are metals, all of whose light is a reflection: there a key is one cell of their normals in one
+// patch of the tile. Across a whole tile the light filled in what a metal reflects dark.
+static const uint kKeys = 96;
+static const uint kMetalKeys = 32;
 static const float kMetalCell = 0.35; // Width.
+static const uint kMetalPatch = 8;    // Pixels.
 static const uint kNoKey = kKeys;
 static const uint kSignals = 3; // Diffuse, direct, specular.
 static const uint kDirectSignal = 1;
@@ -89,12 +91,14 @@ uint surfaceKey(uint instance, float3 n)
 }
 
 // The cells lie elsewhere in every frame, as the tiles do.
-uint metalKey(uint instance, float3 n, uint frameIndex)
+uint metalKey(uint instance, float3 n, uint2 at, uint frameIndex)
 {
     uint seed = pcgHash(frameIndex);
     float3 shift = float3(uint3(seed, seed >> 10, seed >> 20) & 1023u) / 1024.0;
     uint3 cell = uint3((n + 1.0) / kMetalCell + shift);
-    return kMetalKeys + (pcgHash(cell.x ^ pcgHash(cell.y ^ pcgHash(cell.z ^ pcgHash(instance ^ seed)))) >> 27);
+    uint2 patch = at / kMetalPatch;
+    return kMetalKeys + 4 * (patch.y * (kTile / kMetalPatch) + patch.x) +
+           (pcgHash(cell.x ^ pcgHash(cell.y ^ pcgHash(cell.z ^ pcgHash(instance ^ seed)))) >> 30);
 }
 
 // The share of the light that a pixel of the tile takes falls to 0 at the border, which would show otherwise.
@@ -106,11 +110,11 @@ float window(uint2 at)
 
 // What a pixel whose history holds `held` takes beside others, where samples keep `limit` (kKept means). Those that hold
 // the mean or more take the same: in full proportion the brighter ones grew at the cost of the others. Never nothing,
-// for light that is new.
-float sharing(uint signal, float held, float limit)
+// for light that is new. In the small patches of a metal the square made clouds out of noise.
+float sharing(uint sum, float held, float limit)
 {
-    float share = saturate(held * kKept[signal] / max(limit, 1e-12));
-    return max(share * share, 0.01);
+    float share = saturate(held * kKept[sum / kKeys] / max(limit, 1e-12));
+    return max(sum % kKeys >= kMetalKeys ? share : share * share, 0.01);
 }
 
 [shader("compute")]
@@ -124,13 +128,13 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
     int2 origin = int2(group.xy * kTile) - int2(shift * float(kTile));
     uint slots[kSignals] = { p.diffuse, p.direct, p.specular };
     uint histories[kSignals] = { p.slowDiffuse, p.slowDirect, p.slowSpecular };
-    if (index < kSums)
+    for (uint sum = index; sum < kSums; sum += kGroup * kGroup)
     {
-        gCount[index] = 0;
-        gTotal[index] = 0;
-        gCapped[index] = 0;
-        gWindows[index] = 0;
-        gExcess[index] = { 0, 0, 0 };
+        gCount[sum] = 0;
+        gTotal[sum] = 0;
+        gCapped[sum] = 0;
+        gWindows[sum] = 0;
+        gExcess[sum] = { 0, 0, 0 };
     }
     if (index < kSignals)
     {
@@ -164,7 +168,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
                 float4 normal = gStorageTextures[p.normals][uint2(pixel)];
                 rough = normal.w >= kSpreadMinRoughness;
                 metal = gStorageTextures[p.geometric][uint2(pixel)].w > kSpreadMaxMetallic;
-                key = metal ? metalKey(instance, normal.xyz, frame.frameIndex) : surfaceKey(instance, normal.xyz);
+                key = metal ? metalKey(instance, normal.xyz, at, frame.frameIndex) : surfaceKey(instance, normal.xyz);
             }
         }
         uint i = at.y * kTile + at.x;
@@ -224,7 +228,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
         uint sum = s * kKeys + gKey[i];
         float limit = keptLight(sum, gCapped[sum]);
         float light = lightOf(s, i);
-        float share = window(uint2(i % kTile, i / kTile)) * sharing(s, heldOf(s, i), limit);
+        float share = window(uint2(i % kTile, i / kTile)) * sharing(sum, heldOf(s, i), limit);
         InterlockedAdd(gWindows[sum], uint(share * kFixedOne + 0.5));
         if (light > limit)
         {
@@ -251,7 +255,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
             if (any(spread > 0.0))
             {
                 float limit = keptLight(sum, gCapped[sum]);
-                float share = window(at) * sharing(s, heldOf(s, pixelIndex), limit) * kFixedOne / float(max(gWindows[sum], 1));
+                float share = window(at) * sharing(sum, heldOf(s, pixelIndex), limit) * kFixedOne / float(max(gWindows[sum], 1));
                 float4 v = values[s][k];
                 float l = luminance(v.rgb);
                 float kept = l > limit ? limit / l : 1.0;

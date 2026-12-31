@@ -238,6 +238,41 @@ float4 withSamples(FrameConstants* frame, uint texture, uint2 pixel, uint instan
     return float4(sum / weights, own);
 }
 
+static const int kSmoothReach = 2;            // Pixels.
+static const float kSampleVariance = 1.5;    // Of one sample, relative to the square of the mean.
+
+// `light`, which withSamples() found for `pixel`, with the samples of a wider area that differ from it by no more than
+// so few of them are off: noise goes, edges stay, and with every further sample the area shrinks.
+float3 smoothSamples(FrameConstants* frame, uint texture, uint2 pixel, uint instance, float3 light)
+{
+    uint identity = frame.instances[instance].historyId & kInstanceMask;
+    float middle = luminance(light);
+    float weights = 1.0;
+    float3 sum = light;
+    for (int y = -kSmoothReach; y <= kSmoothReach; ++y)
+    {
+        for (int x = -kSmoothReach; x <= kSmoothReach; ++x)
+        {
+            int2 q = int2(pixel) + int2(x, y);
+            if (any(q < 0) || any(q >= int2(frame.extent)))
+            {
+                continue;
+            }
+            PixelSamples s = loadSamples(texture, uint2(q));
+            if (s.instance != identity || s.count <= 0.0)
+            {
+                continue;
+            }
+            float tap = luminance(s.mean);
+            float apart = (tap - middle) / max(tap + middle, 1e-5);
+            float w = min(s.count, 4.0) * 0.25 * exp(-apart * apart * s.count / kSampleVariance);
+            sum += s.mean * w;
+            weights += w;
+        }
+    }
+    return sum / weights;
+}
+
 // What the light that withSamples() left out as outliers makes the surface about `pixel` brighter by: a mean over some
 // distance, as each of them alone is the dot it was left out for.
 float sampleGain(FrameConstants* frame, uint texture, uint2 pixel, uint instance)

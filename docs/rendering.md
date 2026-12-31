@@ -2179,10 +2179,11 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
 - **`dn_spread`** (`denoise_spread.slang`, before `dn_temporal`): one outlier on the grid covers k² pixels. Within
   tiles of 32 × 32 lit pixels that shift every frame, a sample too bright for the capped mean of its surface (instance
   and facing axis) gives the excess to the other pixels of that surface. The sum stays the same. A metal shows something
-  else at every turn of its normal, so it shares only within cells of its normals (0.35 wide, elsewhere in every frame):
-  across a whole bowl its highlights went dark and the dark parts beside them bright. A pixel's
-  share follows the square of the light that its history holds, so shadows stay dark; in proportion without a cap,
-  bright pixels grew at the cost of the others until they were white.
+  else at every turn of its normal, so it shares only within cells of its normals (0.35 wide, elsewhere in every frame) and
+  patches of 8 × 8 lit pixels: across a whole bowl its highlights went dark, and across a tile the dark image of a bottle
+  in it filled up. A pixel's share follows the square of the light that its history holds, so shadows stay dark; in
+  proportion without a cap, bright pixels grew at the cost of the others until they were white. On metals the share is
+  linear, as in small patches the square made clouds out of noise.
 - **`dn_compose`** (`dnComposeSparseMain`) gives every pixel the light of the four lit pixels around it on its plane and
   with its orientation, or of the next five on its side where none fits, and its own material.
 - **Seen light** (`shaders/common/seen_light.slang`). A reflection or GI ray that ends on a surface which the previous
@@ -2194,8 +2195,9 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   to 24 (6 in motion), in 8 bytes: glass (`glass_gather`), reflections of opaque surfaces smoother than 0.4, with
   the direct light of metals, and all light of pixels beside an edge (`specular_gather`). `translucent_upsample` and
   `dn_compose` weigh them against the grid's filtered value, which counts as a few samples. Bright outliers weigh less
-  in the mean; a gain shared by neighbors returns their energy. A switched lamp or a moving instance cuts the count
-  to 1.
+  in the mean; a gain shared by neighbors returns their energy. On clear glass `translucent_upsample` also takes in the
+  samples up to 2 pixels away (`smoothSamples`) that differ by no more than the noise of so few samples explains, so
+  the area shrinks as they add up. A switched lamp or a moving instance cuts the count to 1.
   The samples of a mirror move with its image. A flat pane that moves over what it shows drops its samples, as the
   frame has that image in full detail; carried along with the pane, they drew the room behind a door out into streaks.
   Where the pane's frame hid the image before, the layer is reactive for TAAU.
@@ -2224,10 +2226,10 @@ references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
-| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .44/.72/.86 | .41/.66/.81 → .46/.70/.85 | .59/.78/.90 → .59/.78/.88 |
-| Bright dots per Mpx | 2629 → 1486 | 2039 → 751 | 1446 → 491 |
-| Dark dots per Mpx | 4331 → 2057 | 3513 → 1505 | 1989 → 1251 |
-| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 35 | 2315 → 693 | 1600 → 94 |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .43/.71/.86 | .41/.66/.81 → .46/.70/.85 | .59/.78/.90 → .59/.78/.88 |
+| Bright dots per Mpx | 2629 → 1598 | 2039 → 786 | 1446 → 501 |
+| Dark dots per Mpx | 4331 → 1758 | 3513 → 1458 | 1989 → 1238 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 31 | 2315 → 693 | 1600 → 137 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.57 in the
 left half of the picture, 0.93 → 0.53 at the door windows. References of 256 samples show the dark parts of this place 12 %
