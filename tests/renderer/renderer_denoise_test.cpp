@@ -357,7 +357,9 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
     constexpr std::uint32_t kAt8 = kSwitch + 7;
     constexpr std::uint32_t kAt30 = kSwitch + 29;
     constexpr std::uint32_t kConverged = kSwitch + 63;
-    std::vector<double> at1, at3, at8;
+    std::vector<double> at1;
+    std::vector<double> at3;
+    std::vector<double> at8;
     runTemporal(
         *f.device, *f.renderer, target, kConverged + 1,
         [&](std::uint32_t i) { return i < kSwitch ? before : after; },
