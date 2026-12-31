@@ -30,9 +30,9 @@ static const float kSampleOutlier = 0.25; // One over the exposed luminance that
 static const float kFewSamples = 8.0; // Up to which the mean of a pixel may itself be an outlier among its neighbours'.
 static const uint kInstanceMask = 0xfff;
 static const float kGainSteps = 256.0;   // Per doubling, 12 bits.
-static const float kMaxGlint = 16.0;     // Exposed luminance that a sample adds to the gain at most.
-static const float kMaxGain = 4.0;
-static const uint kGainTaps = 8;
+static const float kMaxGlint = 128.0;    // Exposed luminance that a sample adds to the gain at most.
+static const float kMaxGain = 8.0;
+static const uint kGainTaps = 16;
 static const float kGainReach = 8.0; // Pixels.
 static const float kSampledRoughness = 0.4; // Of opaque surfaces, up to which their reflections have samples.
 static const float kMetalShare = 0.1; // Of the specular albedo: the most that a metal's diffuse albedo may be.
@@ -100,6 +100,12 @@ void storeSamples(uint texture, uint2 pixel, PixelSamples s)
 float sampleWeight(float3 light)
 {
     return 1.0 / (1.0 + luminance(light) * kSampleOutlier);
+}
+
+// The same for the mean, of luminance `y`, of `count` samples, among those of the pixels around.
+float outlierWeight(float y, float count)
+{
+    return 1.0 / (1.0 + y * kSampleOutlier * (1.0 + kFewSamples / max(count, 0.125)));
 }
 
 // Where the previous frame showed the sky that `pixel` does, in its pixels without the jitter.
@@ -227,8 +233,8 @@ float4 withSamples(FrameConstants* frame, uint texture, uint2 pixel, uint instan
                 continue;
             }
             PixelSamples s = loadSamples(texture, uint2(q));
-            float w = (x == 0 ? 1.0 : spread) * (y == 0 ? 1.0 : spread) * s.count /
-                      (1.0 + luminance(s.mean) * kSampleOutlier * (1.0 + kFewSamples / max(s.count, 0.125)));
+            float w = (x == 0 ? 1.0 : spread) * (y == 0 ? 1.0 : spread) * s.count *
+                      outlierWeight(luminance(s.mean), s.count);
             w = s.instance == identity ? w : 0.0;
             own = x == 0 && y == 0 && w > 0.0 ? s.count : own;
             sum += s.mean * w;
@@ -273,14 +279,17 @@ float3 smoothSamples(FrameConstants* frame, uint texture, uint2 pixel, uint inst
     return sum / weights;
 }
 
-// What the light that withSamples() left out as outliers makes the surface about `pixel` brighter by: a mean over some
-// distance, as each of them alone is the dot it was left out for.
-float sampleGain(FrameConstants* frame, uint texture, uint2 pixel, uint instance)
+// `light` of `pixel` with what addSample(), withSamples() and smoothSamples() left out as outliers: the surface about
+// it gets that much brighter, as each outlier alone is a dot. What is brighter than its surroundings gains no more
+// than they do.
+float3 withOutliers(FrameConstants* frame, uint texture, uint2 pixel, uint instance, float3 light)
 {
     uint identity = frame.instances[instance].historyId & kInstanceMask;
     float turn = float(pcgHash(pixel.x ^ pcgHash(pixel.y ^ pcgHash(frame.frameIndex))) & 0xffff) * (2.0 * kPi / 65536.0);
-    float all = 1e-3;
-    float kept = 1e-3;
+    float all = 0.0;
+    float kept = 0.0;
+    float counts = 0.0;
+    float weights = 0.0;
     for (uint i = 0; i < kGainTaps; ++i)
     {
         float angle = turn + 2.4 * float(i);
@@ -291,9 +300,19 @@ float sampleGain(FrameConstants* frame, uint texture, uint2 pixel, uint instance
             continue;
         }
         PixelSamples s = loadSamples(texture, uint2(q));
-        float y = s.instance == identity ? luminance(s.mean) * s.count : 0.0;
-        kept += y;
-        all += y * s.gain;
+        float count = s.instance == identity ? s.count : 0.0;
+        float y = luminance(s.mean);
+        float w = count * outlierWeight(y, s.count) * sampleWeight(s.mean);
+        all += y * s.gain * count;
+        counts += count;
+        kept += y * w;
+        weights += w;
     }
-    return min(all / kept, kMaxGain);
+    if (kept <= 0.0)
+    {
+        return light;
+    }
+    kept /= weights;
+    float gain = clamp(all / (counts * kept), 1.0, kMaxGain);
+    return light * (1.0 + (gain - 1.0) * min(1.0, kept / max(luminance(light), 1e-6)));
 }
