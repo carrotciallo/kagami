@@ -44,6 +44,14 @@ public:
         add(text.size());
         bytes_.append(text);
     }
+    void add(const rhi::AdapterInfo& adapter) {
+        add(std::string_view(adapter.name));
+        add(std::string_view(adapter.driverInfo));
+        add(adapter.apiVersion);
+        for (const auto byte : adapter.pipelineCacheUuid) {
+            add(byte);
+        }
+    }
     void addFile(const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);
         REQUIRE_MESSAGE(file.good(), "reference cache input missing: " << path.string());
@@ -335,9 +343,7 @@ inline renderer::FrameReadback cachedReference(const rhi::Device& device,
     key.add(std::string_view(reference_cache::engineInputs()));
     key.addFile(where.file_name());
     key.add(where.line());
-    key.add(std::string_view(device.adapter().name));
-    key.add(std::string_view(device.adapter().driverInfo));
-    key.add(device.adapter().apiVersion);
+    key.add(device.adapter());
     key.add(frames);
     reference_cache::addFrame(key, frame, target);
     return reference_cache::get(
