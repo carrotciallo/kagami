@@ -150,7 +150,11 @@ struct RendererFixture {
 
     ~RendererFixture() {
         renderer.reset();
-        unwrap(device->waitIdle(), "waitIdle");
+        // A failed readback can already be unwinding a fatal doctest assertion. Report
+        // teardown failures without throwing a second exception from this destructor.
+        if (const auto idle = device->waitIdle(); !idle) {
+            FAIL_CHECK("waitIdle: " << idle.error().message);
+        }
         requireCleanValidation(*device);
     }
     RendererFixture(const RendererFixture&) = delete;
