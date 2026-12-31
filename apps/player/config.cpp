@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "config.hpp"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <optional>
@@ -48,6 +49,25 @@ Result<runtime::ActionMap> buildActionMap(const exporter::GameDescription& game)
             runtime::ActionDesc{.name = spec.name, .kind = *kind, .bindings = std::move(bindings)});
     }
     return runtime::ActionMap::create(std::move(actions));
+}
+
+Result<Guid> startScene(const exporter::GameDescription& game, const runtime::Manifest& manifest,
+                        const std::optional<std::string>& selected) {
+    std::string_view name = game.start;
+    if (selected) {
+        name = *selected;
+        if (name.empty() || !std::ranges::contains(game.roots, name)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("the game has no selectable level \"{}\"", name));
+        }
+    } else if (name.empty() && !game.roots.empty()) {
+        name = game.roots.front();
+    }
+    const auto* entry = manifest.findByName(name);
+    if (entry == nullptr || entry->type != runtime::cooked::AssetType::Scene) {
+        return makeError(ErrorCode::NotFound, std::format("the assets have no scene \"{}\"", name));
+    }
+    return entry->guid;
 }
 
 std::vector<ControlSlot> deriveControls(const runtime::ActionMap& map) {

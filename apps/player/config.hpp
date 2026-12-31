@@ -8,8 +8,10 @@
 
 #include <kagami/core/error.hpp>
 #include <kagami/runtime/actions.hpp>
+#include <kagami/runtime/manifest.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,11 @@ struct ControlSlot {
 
 /// Converts `game.actions` into a validated runtime ActionMap using `runtime::parseBinding()`.
 [[nodiscard]] Result<runtime::ActionMap> buildActionMap(const exporter::GameDescription& game);
+
+/// Resolves a default or explicitly selected scene in the game and cooked manifest.
+[[nodiscard]] Result<Guid> startScene(const exporter::GameDescription& game,
+                                      const runtime::Manifest& manifest,
+                                      const std::optional<std::string>& selected = {});
 
 /// Derives control-rebinding rows dynamically from `map`.
 [[nodiscard]] std::vector<ControlSlot> deriveControls(const runtime::ActionMap& map);

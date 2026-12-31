@@ -63,17 +63,13 @@ void saveOnLeaving(Host& host) {
     }
 }
 
-[[nodiscard]] Result<void> requestStart(Host& host, bool play) {
-    const auto& game = host.session->game();
-    std::string_view name = game.start;
-    if (name.empty() && !game.roots.empty()) {
-        name = game.roots.front();
+[[nodiscard]] Result<void> requestStart(Host& host, bool play,
+                                        const std::optional<std::string>& selected = {}) {
+    const auto scene = startScene(host.session->game(), host.assets->manifest(), selected);
+    if (!scene) {
+        return std::unexpected(scene.error());
     }
-    const auto* entry = host.assets->manifest().findByName(name);
-    if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound, std::format("the assets have no \"{}\"", name));
-    }
-    host.session->requestLevel({.scene = entry->guid, .keep = {}});
+    host.session->requestLevel({.scene = *scene, .keep = {}});
     host.arrival = Arrival{.play = play, .save = {}};
     return {};
 }
@@ -227,11 +223,15 @@ void lockPointer(Host& host, bool loading) {
         host.arrival = Arrival{.play = true, .save = load->save};
         return true;
     }
-    const bool play = std::holds_alternative<NewGame>(*request);
-    if (!play) {
-        saveOnLeaving(host);
+    if (const auto* start = std::get_if<NewGame>(&*request)) {
+        if (const auto queued = requestStart(host, true, start->scene); !queued) {
+            logError("start: {}", queued.error().message);
+            menu->report("load.failed");
+        }
+        return true;
     }
-    return requestStart(host, play).transform([] { return true; });
+    saveOnLeaving(host);
+    return requestStart(host, false).transform([] { return true; });
 }
 
 [[nodiscard]] Result<void> loadProgress(Host& host) {

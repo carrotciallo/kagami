@@ -36,7 +36,9 @@ enum class MenuPage : std::uint8_t { None, Title, Pause, Settings, Controls, Sav
 /// By its name in the document, such as "title".
 [[nodiscard]] std::optional<MenuPage> menuPageNamed(std::string_view name);
 
-struct NewGame {};
+struct NewGame {
+    std::optional<std::string> scene; ///< Absent starts the game at its default scene.
+};
 struct LoadGame {
     runtime::SaveFile save;
 };
