@@ -18,6 +18,7 @@ kagami_add_slang_spirv(kagami_shaders
     SOURCES
         skin.slang
         instance_cull.slang
+        meshlet_cull.slang
         hiz.slang
         resolve.slang
         ${_editor_shaders}
@@ -53,7 +54,7 @@ kagami_add_slang_spirv(kagami_shaders
 
 # Single-entry stage modules for the mesh-shading pipelines (#148, #231).
 set(_stage_targets)
-foreach(_entry IN ITEMS taskMain meshMain meshMaskedMain meshTranslucentMain
+foreach(_entry IN ITEMS meshMain meshMaskedMain meshTranslucentMain
                        fragmentMain fragmentMaskedMain fragmentTranslucentMain)
     kagami_add_slang_spirv(kagami_visbuffer_${_entry}
         SOURCES visbuffer.slang

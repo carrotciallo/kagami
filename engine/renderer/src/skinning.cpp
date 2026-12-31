@@ -26,8 +26,8 @@
 namespace kagami::renderer {
 namespace {
 
-constexpr auto kAllShaders = rg::ShaderStages::Task | rg::ShaderStages::Mesh |
-                             rg::ShaderStages::Fragment | rg::ShaderStages::Compute;
+constexpr auto kAllShaders =
+    rg::ShaderStages::Mesh | rg::ShaderStages::Fragment | rg::ShaderStages::Compute;
 /// A refit keeps the tree of the pose it was built in, and rays slow down as the pose moves away:
 /// a structure is rebuilt after this many refits *(calibrate)*.
 constexpr std::uint32_t kMaxRefits = 32;

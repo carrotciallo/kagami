@@ -94,7 +94,7 @@ through `meshes[instance.mesh]`, so rays, resolve, alpha tests and picks see the
 without a change. `prevPositions`, null for rigid meshes, changes three places:
 - the mesh shader and `resolve` take last frame's position from it for motion vectors;
 - ReSTIR DI takes the previous position of an emissive triangle from it;
-- the task shader replaces the meshlet's rest-pose sphere by the instance's sphere and skips the
+- `meshlet_cull` replaces the meshlet's rest-pose sphere by the instance's sphere and skips the
   normal cone.
 
 The record also holds the axes of the head, from `PoseDesc::headUp` and `headForward`; those of a

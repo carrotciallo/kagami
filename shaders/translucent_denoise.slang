@@ -30,6 +30,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 import "common/geometry.slang";
+import "common/pixel_samples.slang";
 
 [[vk::push_constant]] ConstantBuffer<TranslucentDenoiseParams> gParams;
 
@@ -59,6 +60,7 @@ static const float kRoughnessEdge = 0.1; // Path roughness difference that stops
 // pixels' anchor distance per pixel of offset. Taps more than 4 times brighter or darker
 // (relative difference 0.6) take no part: a refracted sun would otherwise spread over 5 pixels.
 static const float kAnchorSpread = 2.0;
+static const float kThroughEdge = 4.0; // One over the difference of what the glass lets through that stops the filter.
 static const float kSmoothLuminanceEdge = 0.6;
 // Fireflies (glass the spatial pass filters): a sample keeps at most kFireflyRatio times the
 // brightest traced neighbor on its instance. What it loses goes back as a per-instance gain
@@ -105,11 +107,6 @@ float brightestNeighbor(uint2 pixel, uint instance, uint2 extent)
     return brightest;
 }
 
-int anchorSpacing(FrameConstants* frame)
-{
-    return (frame.flags & kFrameLightingGrid) != 0 ? 2 : 1;
-}
-
 // The previous anchor at `q`, if it is on the anchor instance `id` (abs of the w channel).
 bool previousAnchor(int2 q, float id, out float3 anchor)
 {
@@ -123,21 +120,19 @@ bool previousAnchor(int2 q, float id, out float3 anchor)
     return abs(a.w) == id;
 }
 
-// The derivative of the previous anchors along `axis` at `q` (one pixel), forward or backward. The traced pixels
-// of a lighting grid's checkerboard lie two apart.
+// The derivative of the previous anchors along `axis` at `q` (one pixel), forward or backward.
 bool anchorDerivative(int2 q, int2 axis, float id, float3 centre, out float3 derivative)
 {
     float3 a;
     derivative = float3(0.0);
-    int apart = anchorSpacing(gParams.frame);
-    if (previousAnchor(q + axis * apart, id, a))
+    if (previousAnchor(q + axis, id, a))
     {
-        derivative = (a - centre) / float(apart);
+        derivative = a - centre;
         return true;
     }
-    if (previousAnchor(q - axis * apart, id, a))
+    if (previousAnchor(q - axis, id, a))
     {
-        derivative = (centre - a) / float(apart);
+        derivative = centre - a;
         return true;
     }
     return false;
@@ -240,6 +235,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     float roughness = gStorageTextures[gParams.guide][pixel].w;
     float rough = roughShare(roughness);
     float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
+    bool grid = (frame.flags & kFrameLightingGrid) != 0;
     if (current.a > 0.0 && roughness >= kSpatialRoughness)
     {
         float y = luminance(current.rgb);
@@ -287,6 +283,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         }
     }
     float3 history = float3(0.0);
+    float3 throughHistory = float3(0.0);
     float length = 0.0;
     bool fullFootprint = false;
     if (gParams.historyValid != 0)
@@ -302,6 +299,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         int2 base = int2(floor(previous));
         float2 f = previous - float2(base);
         float4 sum = float4(0.0);
+        float3 throughSum = float3(0.0);
         float weightSum = 0.0;
         for (uint k = 0; k < 4; ++k)
         {
@@ -325,6 +323,8 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
             // holes have zero samples. Keep the original bilinear weights behind glass.
             float4 h = gStorageTextures[gParams.historyIn][tap];
             sum += float4(h.rgb * (anchor.w < 0.0 ? h.a : 1.0), h.a) * w;
+            throughSum += grid ? gStorageTextures[gParams.throughIn][tap].rgb * ((anchor.w < 0.0 ? h.a : 1.0) * w)
+                               : float3(0.0);
             weightSum += w;
         }
         if (weightSum > 0.1 && sum.a > 0.0)
@@ -332,6 +332,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
             fullFootprint = weightSum > 0.99;
             // Pre-exposed with the previous frame's exposure.
             history = sum.rgb / (anchor.w < 0.0 ? sum.a : weightSum) * frame.exposureRatio;
+            throughHistory = throughSum / (anchor.w < 0.0 ? sum.a : weightSum);
             length = sum.a / weightSum;
         }
     }
@@ -353,7 +354,22 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         cap = still ? max(cap, kStillHistory) : cap;
         length = (frame.flags & kFrameLampsSwitched) != 0 ? min(length, kSwitchedHistory) : length;
         length = min(length + 1.0, cap);
-        filtered = lerp(history, current.rgb, 1.0 / length);
+        float newest = 1.0 / length;
+        if (grid && roughness < kSpatialRoughness)
+        {
+            // A lamp in a curved wall fills a block of pixels with the one sample that hits it (PixelSamples).
+            float now = newest * sampleWeight(current.rgb);
+            newest = now / (now + (1.0 - newest) * sampleWeight(history));
+        }
+        filtered = lerp(history, current.rgb, newest);
+    }
+    if (grid)
+    {
+        // Averaged like the layer: a pixel at an edge shows the opaque image in some frames and light of its own in
+        // the others.
+        float3 through = gStorageTextures[gParams.through][pixel].rgb;
+        gStorageTextures[gParams.throughOut][pixel] =
+            float4(sampled ? lerp(throughHistory, through, 1.0 / length) : throughHistory, 0.0);
     }
     // The spatial pass reads the filtered value from historyOut.
     gStorageTextures[gParams.historyOut][pixel] = float4(filtered, length);
@@ -400,34 +416,22 @@ float3 tracedReflection(uint2 pixel, uint instance, uint2 extent)
     return sum.a > 0.0 ? sum.rgb / sum.a : float3(0.0);
 }
 
-// The anchor of `pixel`, or beside a lighting grid that of the other pixel of its pair where this one was not
-// traced (translucentResolvePairMain): it lies one pixel off, less than the filter's steps.
-float4 anchorNear(int2 pixel, uint2 extent)
-{
-    float4 own = gStorageTextures[gParams.anchorOut][pixel];
-    int2 other = int2(pixel.x ^ 1, pixel.y);
-    return own.w == 0.0 && (gParams.frame.flags & kFrameLightingGrid) != 0 && other.x < int(extent.x)
-               ? gStorageTextures[gParams.anchorOut][other]
-               : own;
-}
-
 // The anchor distance between adjacent pixels of a smooth refraction at `pixel`: the smaller of
 // the axis neighbors' on the same anchored object, or 0 where it has none.
 float anchorFootprint(int2 pixel, float4 anchor, uint2 extent)
 {
     float footprint = 1e30;
-    int apart = anchorSpacing(gParams.frame);
     for (uint k = 0; k < 4; ++k)
     {
-        int2 tap = pixel + apart * int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0);
+        int2 tap = pixel + int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0);
         if (any(tap < 0) || any(tap >= int2(extent)))
         {
             continue;
         }
-        float4 a = anchorNear(tap, extent);
+        float4 a = gStorageTextures[gParams.anchorOut][tap];
         footprint = a.w == anchor.w ? min(footprint, length(a.xyz - anchor.xyz)) : footprint;
     }
-    return footprint < 1e30 ? footprint / float(apart) : 0.0;
+    return footprint < 1e30 ? footprint : 0.0;
 }
 
 [shader("compute")]
@@ -451,7 +455,7 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
     float4 guide = gStorageTextures[gParams.guide][pixel];
     // The last step adds the reflection back, outside the refraction's wide filter, unless the temporal pass
     // took it in.
-    float4 anchor = anchorNear(int2(pixel), frame.extent);
+    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
     float4 reflection = gParams.step == 4 && !holdsReflection(frame, anchor.w)
                             ? float4(tracedReflection(pixel, instance, frame.extent), 0.0)
                             : float4(0.0);
@@ -495,10 +499,18 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
             // Path roughness edges: smooth glass keeps its sharp refractions beside rough ones.
             float w = kernel * value.a * pow(saturate(dot(normal, guide.xyz)), kNormalPower) *
                       saturate(1.0 - abs(tapGuide.w - guide.w) / kRoughnessEdge);
+            if ((frame.flags & kFrameLightingGrid) != 0)
+            {
+                // What shows the opaque image leaves its light out.
+                float3 apart =
+                    gStorageTextures[gParams.throughOut][tap].rgb - gStorageTextures[gParams.throughOut][pixel].rgb;
+                w *= guide.w < kSpatialRoughness ? sampleWeight(value.rgb) : 1.0;
+                w *= saturate(1.0 - kThroughEdge * max(abs(apart.x), max(abs(apart.y), abs(apart.z))));
+            }
             if (footprint > 0.0)
             {
                 // Same anchored object, and the anchor about where a continuous image puts it.
-                float4 a = anchorNear(tap, frame.extent);
+                float4 a = gStorageTextures[gParams.anchorOut][tap];
                 float expected = kAnchorSpread * footprint * float(stride) * length(float2(x, y));
                 float d = length(a.xyz - anchor.xyz);
                 w *= a.w == anchor.w ? exp(-(d * d) / max(expected * expected, 1e-12)) : 0.0;

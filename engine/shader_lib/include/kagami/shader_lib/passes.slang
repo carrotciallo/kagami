@@ -78,11 +78,21 @@ struct OcclusionParams
 struct VisBufferParams
 {
     FrameConstants* frame;
-    uint taskBase;
-    uint padding0;
+    uint* meshlets;
+    uint* length;
+};
+
+struct MeshletCullParams
+{
+    FrameConstants* frame;
+    uint* meshlets;
+    uint* length;
+    DrawSlot* slot;
     uint* drawnMeshlets;
+    uint taskBase;
+    uint ordered;
     float lodScale;
-    uint padding1;
+    uint padding;
     OcclusionParams occlusion;
 };
 
@@ -197,6 +207,15 @@ struct DiHistory
     DiSurface surface;
 };
 
+struct SeenLight
+{
+    DiHistory* surfaces;
+    uint diffuse;
+    uint specular;
+    uint direct;
+    uint padding;
+};
+
 struct DiBlockers
 {
     uint instance[kDiBlockerLights];
@@ -286,6 +305,7 @@ struct GiTraceParams
     uint* glassQueue;
     uint ray;
     float share;
+    SeenLight seen;
 };
 
 struct GiSparseParams
@@ -300,6 +320,7 @@ struct GiSparseParams
     CacheStaging* cacheStaging;
     uint* glassArgs;
     uint* glassQueue;
+    SeenLight seen;
 };
 
 struct SpecTraceParams
@@ -310,6 +331,7 @@ struct SpecTraceParams
     uint imageMotion;
     uint fogSourceSoft;
     ShaftTexel* shafts;
+    SeenLight seen;
 };
 
 struct SubsurfaceParams
@@ -391,12 +413,16 @@ struct DenoiseSpreadParams
     FrameConstants* frame;
     uint visibility;
     uint normals;
+    uint geometric;
     uint diffuse;
+    uint specular;
     uint direct;
     uint direction;
     uint motion;
     uint slowDiffuse;
+    uint slowSpecular;
     uint slowDirect;
+    uint padding;
 };
 
 struct DenoiseDynamicParams
@@ -461,7 +487,7 @@ struct DenoiseComposeParams
     uint motion;
     uint litMotion;
     float maxRadiance;
-    uint padding;
+    uint samples;
 };
 
 struct LightingInputsParams
@@ -479,6 +505,45 @@ struct LightingInputsParams
     uint padding;
 };
 
+struct GlassGatherParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint motion;
+    uint litVisibility;
+    uint layer;
+    uint reflection;
+    uint through;
+    uint place;
+    uint radiance;
+    uint samplesIn;
+    uint samples;
+    uint2 pick;
+    uint divisor;
+    uint historyValid;
+};
+
+struct SpecularGatherParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint normal;
+    uint diffuseAlbedo;
+    uint specularAlbedo;
+    uint motion;
+    uint litMotion;
+    uint specular;
+    uint direct;
+    DenoiseSignals filtered;
+    uint dynamic;
+    uint samplesIn;
+    uint samples;
+    uint2 pick;
+    uint divisor;
+    uint historyValid;
+    uint padding;
+};
+
 struct TranslucentUpsampleParams
 {
     FrameConstants* frame;
@@ -492,7 +557,11 @@ struct TranslucentUpsampleParams
     uint litReactive;
     uint reactive;
     uint divisor;
-    uint padding;
+    uint through;
+    uint place;
+    uint radiance;
+    uint samples;
+    uint samplesIn;
 };
 
 struct BloomParams
@@ -727,9 +796,15 @@ struct TranslucentResolveParams
     uint guide;
     uint reflection;
     uint anchor;
-    uint padding;
+    uint padding0;
     uint* feedback;
     DiTileSample* tiles;
+    FrameConstants* whole;
+    uint opaque;
+    uint through;
+    uint place;
+    uint padding1;
+    SeenLight seen;
 };
 
 struct TranslucentDenoiseParams
@@ -753,6 +828,10 @@ struct TranslucentDenoiseParams
     uint step;
     uint anchorIn;
     uint anchorOut;
+    uint through;
+    uint throughIn;
+    uint throughOut;
+    uint padding;
 };
 
 struct PickParams

@@ -35,8 +35,10 @@ inline constexpr std::uint32_t kMaxMirrorBounces = 3U;
 /// Meshlet limits (meshoptimizer recommendations for mesh shaders).
 inline constexpr std::uint32_t kMeshletMaxVertices = 64U;
 inline constexpr std::uint32_t kMeshletMaxTriangles = 124U;
-/// Meshlets one task workgroup culls; also the task workgroup size.
+/// Meshlets one meshlet_cull workgroup tests; also its size.
 inline constexpr std::uint32_t kTaskMeshlets = 32U;
+/// Mesh workgroups per row of a meshlet draw: DrawSlot::groupCountX of one that is not empty.
+inline constexpr std::uint32_t kMeshGroupRow = 64U;
 /// BLAS LOD0 (the full index list) to LOD3 (docs/geometry.md §3.2).
 inline constexpr std::uint32_t kBlasLods = 4U;
 /// VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet.
@@ -44,6 +46,8 @@ inline constexpr std::uint32_t kTriangleBits = 7U;
 /// CullItem::visibility of an instance outside the two-phase occlusion cull (docs/geometry.md §4.2):
 /// a translucent prepass draw, culled against the frustum only.
 inline constexpr std::uint32_t kNoVisibility = 4294967295U;
+/// A culled entry of an ordered meshlet list (MeshletCullParams::ordered).
+inline constexpr std::uint32_t kNoMeshlet = 4294967295U;
 /// VisBuffer x value of pixels no geometry covered.
 inline constexpr std::uint32_t kInvalidInstance = 4294967295U;
 /// Added to the levels of the texture feedback, which are relative to the resident image's
@@ -657,7 +661,7 @@ static_assert(offsetof(ShaftTexel, glassDepth) == 4);
 static_assert(offsetof(ShaftTexel, light) == 8);
 static_assert(offsetof(ShaftTexel, tint) == 12);
 
-/// One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.
+/// One meshlet_cull workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.
 struct TaskItem {
     std::uint32_t instance;
     std::uint32_t meshletBase;
@@ -689,7 +693,9 @@ static_assert(offsetof(CullItem, taskBase) == 8);
 static_assert(offsetof(CullItem, visibility) == 12);
 
 /// VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw
-/// whose group count instance_cull accumulates.
+/// whose group count a culling pass accumulates. instance_cull counts task items in groupCountX, which
+/// also makes them the arguments of the meshlet_cull dispatch; that one counts rows of kMeshGroupRow
+/// mesh workgroups in groupCountY.
 struct DrawSlot {
     std::uint32_t groupCountX;
     std::uint32_t groupCountY;

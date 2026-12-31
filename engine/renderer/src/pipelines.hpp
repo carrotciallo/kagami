@@ -40,13 +40,13 @@ struct Pipelines {
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
     rhi::PipelineHandle skin;            ///< GPU skinning (docs/animation.md §4.1).
     rhi::PipelineHandle instanceCull;    ///< Task list and indirect counts (docs/geometry.md §4.1).
+    rhi::PipelineHandle meshletCull;     ///< Meshlet lists of the draws.
     rhi::PipelineHandle hizTiles;        ///< Hi-Z levels 0 to 5 (docs/geometry.md §4.2).
     rhi::PipelineHandle hizTop;          ///< Hi-Z levels 6 and up.
     rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
     /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentPrepass;
     rhi::PipelineHandle translucentResolve;
-    rhi::PipelineHandle translucentResolvePair;
     rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentSpatial;
     rhi::PipelineHandle translucentGain;
@@ -73,6 +73,8 @@ struct Pipelines {
     rhi::PipelineHandle dnCompose;
     rhi::PipelineHandle dnComposeSparse;
     rhi::PipelineHandle lightingInputs;
+    rhi::PipelineHandle glassGather;
+    rhi::PipelineHandle specularGather;
     rhi::PipelineHandle translucentUpsample;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
@@ -120,9 +122,9 @@ struct Pipelines {
     rhi::PipelineHandle probe;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 98;
+    static constexpr std::size_t kPipelineCount = 100;
 #else
-    static constexpr std::size_t kPipelineCount = 96;
+    static constexpr std::size_t kPipelineCount = 98;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
@@ -134,12 +136,12 @@ struct Pipelines {
                 visbufferMasked,
                 skin,
                 instanceCull,
+                meshletCull,
                 hizTiles,
                 hizTop,
                 translucent,
                 translucentPrepass,
                 translucentResolve,
-                translucentResolvePair,
                 translucentTemporal,
                 translucentSpatial,
                 translucentGain,
@@ -178,6 +180,8 @@ struct Pipelines {
                 dnCompose,
                 dnComposeSparse,
                 lightingInputs,
+                glassGather,
+                specularGather,
                 translucentUpsample,
                 accumulate,
                 spatial,

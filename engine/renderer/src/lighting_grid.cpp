@@ -4,7 +4,7 @@
 // one each frame. To them it is a frame of its own, k times smaller, whose jitter moves its samples
 // onto the picked pixels.
 
-#include "renderer_impl.hpp"
+#include "history_textures.hpp"
 
 #include <kagami/core/math.hpp>
 
@@ -18,11 +18,23 @@ namespace kagami::renderer {
 namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
+constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
 constexpr std::uint32_t kMaxLightingDivisor = 4;
 
 [[nodiscard]] platform::Extent divided(platform::Extent e, std::uint32_t divisor) {
     return {.width = (e.width + divisor - 1) / divisor,
             .height = (e.height + divisor - 1) / divisor};
+}
+
+FrameIds::PixelSamples importSamples(rg::RenderGraph& graph,
+                                     std::span<const HistoryTexture, 2> samples,
+                                     std::uint32_t parity, std::string_view name) {
+    const auto import = [&](const HistoryTexture& h) {
+        return graph.importTexture(
+            h.texture,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    return {.in = import(samples[parity]), .out = import(samples[1 - parity])};
 }
 
 } // namespace
@@ -179,6 +191,99 @@ void Renderer::Impl::declareGlassInputs() {
     }
 }
 
+Result<void> Renderer::Impl::ensurePixelSamples(std::array<HistoryTexture, 2>& samples,
+                                                std::string_view name) const {
+    const bool sparse = lightingDivisor > 1;
+    auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
+        return rhi::TextureDesc{.width = sparse ? allocExtent.width : 1,
+                                .height = sparse ? allocExtent.height : 1,
+                                .format = rhi::Format::Rg32Uint,
+                                .usage = rhi::TextureUsage::Storage,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = name};
+    });
+    if (!next) {
+        return std::unexpected(next.error());
+    }
+    retireHistoryTextures(*device, samples);
+    samples = *next;
+    return {};
+}
+
+void Renderer::Impl::declareSpecularGather(const std::array<rg::TextureId, 4>& filtered,
+                                           bool reset) {
+    auto& samples = ids.specularSamples;
+    samples = importSamples(graph, specularSamples, historyParity, "specular_samples");
+    const bool valid = !reset && denoiserValid && specularSamples.at(historyParity).written &&
+                       frameExtent == prevInternalExtent;
+    auto pass = graph.addPass(
+        "specular_gather", rhi::QueueType::Graphics, [this, filtered, valid](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.specularGather);
+            c.commands().pushConstants(
+                gpu::SpecularGatherParams{.frame = frameAddress,
+                                          .visibility = storageSlot(c, ids.visibility),
+                                          .normal = storageSlot(c, ids.gbuffer[1]),
+                                          .diffuseAlbedo = storageSlot(c, ids.signals[2]),
+                                          .specularAlbedo = storageSlot(c, ids.signals[3]),
+                                          .motion = storageSlot(c, ids.motion),
+                                          .litMotion = storageSlot(c, otherGrid.motion),
+                                          .specular = storageSlot(c, otherGrid.signals[1]),
+                                          .direct = storageSlot(c, otherGrid.signals[5]),
+                                          .filtered = {.diffuse = storageSlot(c, filtered[0]),
+                                                       .specular = storageSlot(c, filtered[1]),
+                                                       .direct = storageSlot(c, filtered[2])},
+                                          .dynamic = storageSlot(c, ids.denoiserOut[kDnDynamic]),
+                                          .samplesIn = storageSlot(c, ids.specularSamples.in),
+                                          .samples = storageSlot(c, ids.specularSamples.out),
+                                          .pick = lightingPick,
+                                          .divisor = lightingDivisor,
+                                          .historyValid = valid ? 1U : 0U});
+            c.commands().dispatch(groups[0], groups[1], 1);
+        });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    for (const rg::TextureId t :
+         {ids.visibility, ids.gbuffer[1], ids.signals[2], ids.signals[3], ids.motion,
+          otherGrid.motion, otherGrid.signals[1], otherGrid.signals[5], ids.denoiserOut[kDnDynamic],
+          samples.in, filtered[0], filtered[1], filtered[2]}) {
+        pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+    samples.out = pass.write(samples.out, rg::Access::StorageWrite, kCompute);
+}
+
+void Renderer::Impl::declareGlassGather(bool reset) {
+    auto& r = ids.refraction;
+    r.samples = importSamples(graph, glassSamples, historyParity, "glass_samples");
+    const bool valid = !reset && translucentValid && glassSamples.at(historyParity).written &&
+                       frameExtent == prevInternalExtent;
+    auto pass =
+        graph.addPass("glass_gather", rhi::QueueType::Graphics, [this, valid](rg::PassContext& c) {
+            const auto& t = ids.refraction;
+            c.commands().bindPipeline(pipelines.glassGather);
+            c.commands().pushConstants(
+                gpu::GlassGatherParams{.frame = frameAddress,
+                                       .visibility = storageSlot(c, t.frameVisibility),
+                                       .motion = storageSlot(c, t.frameMotion),
+                                       .litVisibility = storageSlot(c, t.visibility),
+                                       .layer = storageSlot(c, t.layer),
+                                       .reflection = storageSlot(c, t.reflection),
+                                       .through = storageSlot(c, t.through),
+                                       .place = storageSlot(c, t.place),
+                                       .radiance = storageSlot(c, ids.radiance),
+                                       .samplesIn = storageSlot(c, t.samples.in),
+                                       .samples = storageSlot(c, t.samples.out),
+                                       .pick = lightingPick,
+                                       .divisor = lightingDivisor,
+                                       .historyValid = valid ? 1U : 0U});
+            c.commands().dispatch(groups[0], groups[1], 1);
+        });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    for (const rg::TextureId t : {r.frameVisibility, r.frameMotion, r.visibility, r.layer,
+                                  r.reflection, r.through, r.place, ids.radiance, r.samples.in}) {
+        pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+    r.samples.out = pass.write(r.samples.out, rg::Access::StorageWrite, kCompute);
+}
+
 void Renderer::Impl::declareGlassUpsample(rg::TextureId& layer) {
     auto pass = graph.addPass(
         "translucent_upsample", rhi::QueueType::Graphics, [this, layer](rg::PassContext& c) {
@@ -196,17 +301,25 @@ void Renderer::Impl::declareGlassUpsample(rg::TextureId& layer) {
                                                .litReactive = storageSlot(c, t.reactive),
                                                .reactive = storageSlot(c, ids.reactive),
                                                .divisor = lightingDivisor,
-                                               .padding = 0});
+                                               .through = storageSlot(c, t.throughOut),
+                                               .place = storageSlot(c, t.place),
+                                               .radiance = storageSlot(c, ids.radiance),
+                                               .samples = storageSlot(c, t.samples.out),
+                                               .samplesIn = storageSlot(c, t.samples.in)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     const auto& r = ids.refraction;
-    for (const rg::TextureId t : {r.frameVisibility, r.visibility, r.layer, r.motion, r.reactive}) {
+    for (const rg::TextureId t :
+         {r.frameVisibility, r.visibility, r.layer, r.motion, r.reactive, r.throughOut, r.place,
+          ids.radiance, r.samples.in, r.samples.out}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
     layer = pass.write(layer, rg::Access::StorageWrite, kCompute);
     ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
     ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
+    graph.exportTexture(ids.refraction.samples.in, kComputeRead);
+    graph.exportTexture(ids.refraction.samples.out, kComputeRead);
 }
 
 } // namespace kagami::renderer

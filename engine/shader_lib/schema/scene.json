@@ -30,13 +30,17 @@
      "doc": "Meshlet limits (meshoptimizer recommendations for mesh shaders)."},
     {"name": "kMeshletMaxTriangles", "type": "uint32", "value": 124},
     {"name": "kTaskMeshlets", "type": "uint32", "value": 32,
-     "doc": "Meshlets one task workgroup culls; also the task workgroup size."},
+     "doc": "Meshlets one meshlet_cull workgroup tests; also its size."},
+    {"name": "kMeshGroupRow", "type": "uint32", "value": 64,
+     "doc": "Mesh workgroups per row of a meshlet draw: DrawSlot::groupCountX of one that is not empty."},
     {"name": "kBlasLods", "type": "uint32", "value": 4,
      "doc": "BLAS LOD0 (the full index list) to LOD3 (docs/geometry.md §3.2)."},
     {"name": "kTriangleBits", "type": "uint32", "value": 7,
      "doc": "VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet."},
     {"name": "kNoVisibility", "type": "uint32", "value": 4294967295,
      "doc": "CullItem::visibility of an instance outside the two-phase occlusion cull (docs/geometry.md §4.2):\na translucent prepass draw, culled against the frustum only."},
+    {"name": "kNoMeshlet", "type": "uint32", "value": 4294967295,
+     "doc": "A culled entry of an ordered meshlet list (MeshletCullParams::ordered)."},
     {"name": "kInvalidInstance", "type": "uint32", "value": 4294967295,
      "doc": "VisBuffer x value of pixels no geometry covered."},
     {"name": "kFeedbackBias", "type": "uint32", "value": 16,
@@ -353,7 +357,7 @@
       {"name": "tint", "type": "uint32", "doc": "Transmittance of all the glass before `depth`, R11G11B10 unorm."}
     ]},
     {"name": "TaskItem", "gpu": true,
-     "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",
+     "doc": "One meshlet_cull workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",
      "fields": [
       {"name": "instance", "type": "uint32"},
       {"name": "meshletBase", "type": "uint32"},
@@ -369,7 +373,7 @@
       {"name": "visibility", "type": "uint32", "doc": "Visibility word of the instance (docs/geometry.md §4.2); the words of its meshlet bits follow. kNoVisibility outside the occlusion cull."}
     ]},
     {"name": "DrawSlot", "gpu": true,
-     "doc": "VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw\nwhose group count instance_cull accumulates.",
+     "doc": "VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw\nwhose group count a culling pass accumulates. instance_cull counts task items in groupCountX, which\nalso makes them the arguments of the meshlet_cull dispatch; that one counts rows of kMeshGroupRow\nmesh workgroups in groupCountY.",
      "fields": [
       {"name": "groupCountX", "type": "uint32"},
       {"name": "groupCountY", "type": "uint32"},

@@ -16,12 +16,20 @@ namespace kagami::renderer {
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
+    /// The samples a lighting grid took at each pixel of the frame: those of the previous frame,
+    /// and with this one's.
+    struct PixelSamples {
+        rg::TextureId in;
+        rg::TextureId out;
+    };
     rg::BufferId scene;
     rg::BufferId drawSlots;       ///< FrameSlot::drawSlots (cull.cpp).
     rg::BufferId tasks;           ///< FrameSlot::tasks (cull.cpp).
+    rg::BufferId meshSlots;       ///< DrawSlot[] of the mesh draws, filled by meshlet_cull.
+    rg::BufferId meshlets;        ///< The length of each draw's list, then the lists (cull.cpp).
     rg::BufferId visibilityWords; ///< OcclusionState::visibility (occlusion.cpp).
     rg::BufferId hiz;             ///< Hi-Z pyramid of the phase-1 depth.
-    rg::BufferId drawnMeshlets;   ///< Counter the VisBuffer task shader adds to.
+    rg::BufferId drawnMeshlets;   ///< Counter meshlet_cull adds to.
     /// Finest mip per sampled slot that resolve and translucent ask for (streaming.cpp); invalid
     /// while no streamed image exists.
     rg::BufferId textureFeedback;
@@ -111,7 +119,13 @@ struct FrameIds {
         rg::TextureId reactive;
         rg::TextureId frameVisibility;
         rg::TextureId frameMotion;
+        rg::TextureId through; ///< What the glass lets pass of the opaque image.
+        rg::TextureId throughIn;
+        rg::TextureId throughOut;
+        rg::TextureId place;  ///< Where in that image.
+        PixelSamples samples; ///< Renderer::Impl::glassSamples.
     } refraction;
+    PixelSamples specularSamples; ///< Renderer::Impl's.
     struct {
         rg::TextureId sum;
         float intensity = 0.0F;

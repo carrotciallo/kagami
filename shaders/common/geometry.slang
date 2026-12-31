@@ -121,6 +121,7 @@ struct Surface
     float2 uv;
     float2 uvDdx;           // Texture-coordinate derivatives per pixel (zero for ray hits).
     float2 uvDdy;
+    float normalTurn;       // Of the vertex normals per pixel, squared (zero for ray hits).
     uint material;
     uint entity;
     uint flags;
@@ -148,7 +149,11 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
     s.vertexScale = max(extent.x, max(extent.y, extent.z));
     float3 geometric = normalize(cross(p1 - p0, p2 - p0));
     float3 normal = v0.normal * w.x + v1.normal * w.y + v2.normal * w.z;
-    normal = normalize(mul(instance.normalToWorld, normal));
+    normal = mul(instance.normalToWorld, normal);
+    // Vertex normals that cancel, or are zero, have no direction: one NaN of a pixel spreads over the whole kernel of
+    // the denoiser.
+    float square = dot(normal, normal);
+    normal = square > 0.0 ? normal / sqrt(square) : geometric;
     s.frontFace = dot(geometric, incoming) <= 0.0;
     if (!s.frontFace)
     {
@@ -165,6 +170,7 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
     s.uv = v0.uv * w.x + v1.uv * w.y + v2.uv * w.z;
     s.uvDdx = float2(0.0);
     s.uvDdy = float2(0.0);
+    s.normalTurn = 0.0;
     s.material = instance.material;
     s.entity = instance.entity;
     s.flags = instance.flags;
@@ -314,6 +320,12 @@ Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
     float2 uv2 = mesh.vertices[indices.z].uv;
     s.uvDdx = (uv0 * wx.x + uv1 * wx.y + uv2 * wx.z) - s.uv;
     s.uvDdy = (uv0 * wy.x + uv1 * wy.y + uv2 * wy.z) - s.uv;
+    float3x3 normals = float3x3(mesh.vertices[indices.x].normal, mesh.vertices[indices.y].normal,
+                                mesh.vertices[indices.z].normal);
+    float3 n = normalize(mul(w, normals));
+    float3 nx = normalize(mul(wx, normals)) - n;
+    float3 ny = normalize(mul(wy, normals)) - n;
+    s.normalTurn = dot(nx, nx) + dot(ny, ny);
     return s;
 }
 

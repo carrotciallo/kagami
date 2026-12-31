@@ -36,19 +36,33 @@ float3 unpackGiRadiance(uint v)
     return float3(v & 0x1FF, (v >> 9) & 0x1FF, (v >> 18) & 0x1FF) * (scale * kGiRadianceScale);
 }
 
+// Beside a lighting grid few GI rays are traced, and all light of a metal is a reflection: up to this roughness
+// it keeps a ray of its own per lit pixel.
+static const float kMetalTraceMaxRoughness = 0.6;
+static const float kMetalTraceDiffuse = 0.1; // Of its specular albedo: the most that a metal's diffuse one may be.
+
+// The roughness below which a lobe of `lobes` is spec_trace's.
+float specTraceLimit(FrameConstants* frame, BsdfLobes lobes)
+{
+    bool metal = (frame.flags & kFrameLightingGrid) != 0 &&
+                 luminance(lobes.diffuse + lobes.diffuseTransmission) < kMetalTraceDiffuse * luminance(lobes.f0);
+    return metal ? kMetalTraceMaxRoughness : kSpecTraceMaxRoughness;
+}
+
 // Whether `r` has no specular lobe smooth enough for spec_trace, so the whole of its indirect
 // specular is shaded from the GI sample (§5.3).
-bool roughSpecular(DiReceiver r)
+bool roughSpecular(FrameConstants* frame, DiReceiver r)
 {
-    bool smoothCoat = r.lobes.coat > 0.0 && r.lobes.coatRoughness < kSpecTraceMaxRoughness;
-    return baseRoughness(r.lobes) >= kSpecTraceMaxRoughness && !smoothCoat;
+    float limit = specTraceLimit(frame, r.lobes);
+    bool smoothCoat = r.lobes.coat > 0.0 && r.lobes.coatRoughness < limit;
+    return baseRoughness(r.lobes) >= limit && !smoothCoat;
 }
 
 // The lobes GI shades at `r`: the diffuse, the sheen and every specular lobe too rough for
 // spec_trace (§5.3).
-BsdfLobes indirectLobes(DiReceiver r)
+BsdfLobes indirectLobes(FrameConstants* frame, DiReceiver r)
 {
-    return routeSpecular(r.lobes, kSpecTraceMaxRoughness, 2.0, true);
+    return routeSpecular(r.lobes, specTraceLimit(frame, r.lobes), 2.0, true);
 }
 
 // The share of gi_trace's initial samples drawn from the base GGX lobe of `gi`: its albedo against

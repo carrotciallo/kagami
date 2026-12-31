@@ -36,6 +36,11 @@ static const float kDiProxyMinCosine = 0.05;
 static const uint kDiSkyCandidates = 4; // Of the sky's own sample (di_reuse)
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
 static const float kDiBsdfCandidateMaxRoughness = 0.25;
+// Of a metal, which has no diffuse light to hide the noise of its highlights: the light candidates are chosen without
+// the BSDF, and seldom are the lamp that it reflects.
+static const float kDiBsdfCandidateMaxMetalRoughness = 0.7;
+static const uint kDiMetalBsdfCandidates = 2;
+static const uint kDiMetalLightCandidates = 16; // They cost no rays.
 static const float kDiMaxConfidence = 20.0;
 // The same where a moving instance changes the visibility (dn_dynamic's age, docs/rendering.md §6.2).
 static const float kDiDynamicConfidence = 2.0;
@@ -297,11 +302,10 @@ struct DiEval
     float3 specular;
     float3 direction;
     float distance;
-    // The most that one sample of an emitter with an area may weigh. Beside an emitter that touches the surface
-    // the light of a sample has no bound, and single pixels along the edge outshone the emitter for a frame. No
-    // emitter lights a surface more than one that fills the hemisphere (pi, weighted by the cosine), and no
-    // surface reflects more than that emitter's own radiance.
-    float maxWeight;
+    // How much area of its emitter a sample may stand for at most (boundedWeight()). No emitter lights a surface more
+    // than one that fills the hemisphere (pi, weighted by the cosine), and no surface reflects more than that
+    // emitter's own radiance.
+    float maxArea;
 };
 
 // The light that a sample brings to a position, unshadowed, in the sample's measure.
@@ -400,7 +404,7 @@ DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight inciden
     e.specular = float3(0.0);
     e.direction = incident.direction;
     e.distance = incident.distance;
-    e.maxWeight = 1e30;
+    e.maxArea = 1e30;
     // The toon passes shade the key light on toon receivers (docs/rendering.md §4.6). Leaving it out
     // of the target keeps reuse across the material's border unbiased.
     if (!r.valid || (r.toon && s.light == frame.toonKey) || all(incident.radiance <= 0.0) ||
@@ -416,7 +420,7 @@ DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight inciden
     if (incident.geometry > 0.0)
     {
         float reflected = max(luminance(e.value), 1e-30);
-        e.maxWeight = min(kPi, luminance(incident.radiance) / reflected) / incident.geometry;
+        e.maxArea = min(kPi, luminance(incident.radiance) / reflected) / incident.geometry;
     }
     return e;
 }
@@ -424,6 +428,30 @@ DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight inciden
 DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
 {
     return evaluateIncident(frame, s, incidentLight(frame, s, r.position), r);
+}
+
+// The area of the emitter that `s`, on one with an area, lies on: of a mesh that of its triangle.
+float emitterArea(FrameConstants* frame, DiSample s)
+{
+    if (s.light >= frame.lightCount)
+    {
+        float selection;
+        EmissiveTriangle record = resolveEmitterTriangle(frame, 1.0, s.light, selection);
+        EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
+        return 0.5 * length(cross(t.p1 - t.p0, t.p2 - t.p0));
+    }
+    LightRecord light = frame.lights[s.light];
+    return light.type == kLightRect ? rectArea(light) : 4.0 * kPi * light.radius * light.radius;
+}
+
+// The weight of the reservoir's sample, whose light at the receiver is `e`. Beside an emitter that touches the surface
+// the light of a sample has no bound, and single pixels along the edge outshone the emitter for a frame. The bound is
+// that of the emitter alone: the weight of one that is seldom drawn is large by right, and a bound on the whole weight
+// took most of the light of small lamps from the walls behind them.
+float boundedWeight(FrameConstants* frame, DiReservoir reservoir, DiEval e)
+{
+    return reservoir.weight <= e.maxArea ? reservoir.weight
+                                         : reservoir.weight * min(1.0, e.maxArea / emitterArea(frame, reservoir.sample));
 }
 
 // The target function p̂: luminance of the unshadowed contribution.

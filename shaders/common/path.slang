@@ -189,22 +189,27 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
 // roulette on the throughput ends absorbed paths early. A path still going after the last one takes
 // a terminal ray that skips transmissive instances, which keeps the light rough interfaces trap by
 // internal reflection (a 4-interface cap lost 7 % of it at roughness 0.5) at the cost of the
-// remaining bends, Fresnel and absorption. Indirect paths take it after kMaxIndirectInterfaces.
-static const uint kMaxRefractionInterfaces = 8;
-static const uint kMaxIndirectInterfaces = 2;
+// remaining bends, Fresnel and absorption. Indirect paths take it after kMaxIndirectInterfaces, beside a lighting
+// grid after kGridIndirectInterfaces: fewer cost a twelfth of the light in the shadows of rough glass.
+static const uint kMaxRefractionInterfaces = 16;
+static const uint kMaxIndirectInterfaces = 8;
+static const uint kGridIndirectInterfaces = 2;
 static const uint kRefractionRouletteInterface = 2;
 
 // Between opaque vertices, NEE owns sampled emitters with weight one. After refraction or
 // delta reflection even interface NEE stops (§9.5). A miss still sees the unsampled uniform
 // environment. Return interface light separately from the weight of the next opaque vertex.
+// `emission`: the path came from a mirror, so that no NEE owns what it meets as long as the interfaces are smooth too
+// (mirrorEmission): lamps behind a window in a mirror.
 bool followInterfaces(FrameConstants* frame, float lod, inout Random random, inout PathVertex x,
-                      out float3 light, out float3 throughput)
+                      out float3 light, out float3 throughput, bool emission = false)
 {
     light = float3(0.0);
     throughput = float3(1.0);
     bool caustic = false;
+    uint most = (frame.flags & kFrameLightingGrid) != 0 ? kGridIndirectInterfaces : kMaxIndirectInterfaces;
     [loop]
-    for (uint i = 0; i < kMaxIndirectInterfaces && x.lobes.dielectric > 0.0; ++i)
+    for (uint i = 0; i < most && x.lobes.dielectric > 0.0; ++i)
     {
         bool volume = x.material.thickness > 0.0;
         bool inside = volume && !x.frontFace;
@@ -228,6 +233,7 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
             return false;
         }
         caustic = caustic || bs.transmitted || bs.delta;
+        emission = emission && bs.delta;
         throughput *= bs.weight;
         if (i >= kRefractionRouletteInterface)
         {
@@ -241,10 +247,13 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
         float3 side = bs.transmitted || bs.diffuseTransmitted ? -x.geometric : x.geometric;
         float3 direction = mirrorAbove(bs.transmitted && !volume ? -x.v : bs.direction, side);
         float3 origin = offsetRayOrigin(x.position, side, x.vertexScale);
-        uint mask = i + 1 == kMaxIndirectInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
-        if (!traceVertex(frame, origin, direction, lod, mask, x))
+        uint mask = i + 1 == most ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
+        bool found = traceVertex(frame, origin, direction, lod, mask, x);
+        light += throughput * (emission ? mirrorEmission(frame, origin, direction, found, x, 0.0)
+                               : found  ? float3(0.0)
+                                        : missRadiance(frame, direction));
+        if (!found)
         {
-            light += throughput * missRadiance(frame, direction);
             return false;
         }
     }
@@ -438,6 +447,8 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
     }
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
     float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
+    // A cell holds the light of all surfaces in it: a bottle took that of its label for its own.
+    radiance = any(diffuse > 0.0) ? radiance : float3(0.0);
     bool rough = cacheHoldsSpecular(x.lobes, diffuse);
     if (rough && !missing)
     {
@@ -490,7 +501,8 @@ bool gatherIndirect(FrameConstants* frame, PathVertex y, float3 direct, inout In
     if (y.lobes.dielectric > 0.0)
     {
         float3 cached;
-        if (y.cacheable && cacheLookup(frame, y.position, y.geometric, cached))
+        if (y.cacheable && any(y.lobes.diffuse + y.lobes.diffuseTransmission > 0.0) &&
+            cacheLookup(frame, y.position, y.geometric, cached))
         {
             path.radiance += path.throughput * cached;
         }

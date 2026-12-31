@@ -25,7 +25,7 @@ frozen in this file, as in docs/rendering.md.
 
 | Today | Replaced by |
 | :--- | :--- |
-| CPU builds the task list (`scene.cpp`); task shader culls meshlets by frustum and normal cone | GPU instance culling builds the task list; mesh draws are indirect (§4.1) |
+| CPU builds the task list (`scene.cpp`); a compute pass culls meshlets by frustum and normal cone | GPU instance culling builds the task list; mesh draws are indirect (§4.1) |
 | No occlusion culling | Two-phase Hi-Z occlusion culling (§4.2) |
 | VisBuffer draws LOD0 meshlets (`runtime::buildMeshlets`) | Runtime cluster-LOD selection over the cooked `clodBuild` DAG (§4.3) |
 | The cooker emits a cluster DAG (`cooked::Cluster`, 52 B) and BLAS LODs at 0.5 and 0.25; the renderer reads neither | Both drive raster and RT LOD (§3) |
@@ -234,7 +234,7 @@ Two-phase culling with persistent visibility bits, in the form zeux's niagara us
   keeps the **minimum** depth of its footprint, which is the farthest point under Reverse-Z. Level 0
   is the depth extent rounded down to a power of two, and every level's footprint covers its source
   texels conservatively.
-- **Phase 2** runs `instance_cull` and the task shader over **all** frustum- and LOD-passing
+- **Phase 2** runs `instance_cull` and `meshlet_cull` over **all** frustum- and LOD-passing
   instances and clusters, not only the ones phase 1 skipped. Each is tested against the new Hi-Z
   at the level `m` where the screen rectangle's integer texel bounds satisfy
   `(max >> m) − (min >> m) ≤ 1` on both axes, so at most 2×2 texels are read. It is occluded when its
@@ -271,6 +271,13 @@ meshlets, and `FrameDesc::occlusionCulling` (default on) selects the two phases.
     texel is the exact minimum of its pixels.
   - `hiz_tiles` writes levels 0–5 of a 32 x 32 level-0 tile per workgroup. `hiz_top` reduces
     level 5 to the rest in one workgroup, which caps internal extents at 4096 pixels.
+- **`meshlet_cull`** (`shaders/meshlet_cull.slang`) runs the frustum, cone, LOD and Hi-Z tests of the
+  clusters in a compute pass, dispatched indirectly with one group per task item. It appends the
+  meshlets of a draw to a list and counts mesh workgroups in rows of `kMeshGroupRow`; the mesh stage
+  only reads its entry. Until 2026-12-31 a task shader did this. AMD hardware runs those on a second
+  queue that the driver synchronizes with the graphics queue, and dense scenes lost the device there
+  now and then. The cause is inferred, not proven: no run has lost it since. Blended draws keep the
+  order of their meshlets, with `kNoMeshlet` for culled ones.
 - **Test** (`shaders/common/occlusion.slang`): the bounding sphere's world-axis box is projected
   with the jittered view-projection, so it matches the rasterized depth. A box that reaches the
   near plane is visible.
@@ -286,7 +293,7 @@ meshlets, and `FrameDesc::occlusionCulling` (default on) selects the two phases.
 
 ### 4.3 Cluster LOD selection
 
-The task shader decides per cluster, at internal resolution:
+`meshlet_cull` decides per cluster, at internal resolution:
 
 ```text
 projected(e, c, r) = e * projScale / max(distance(c) - r, zNear)   // pixels
@@ -333,7 +340,7 @@ it.
 - **Level range** (§4.1 step 2): `instance_cull` keeps the levels whose smallest error can pass
   at the instance's farthest distance and whose largest parent error can fail at its nearest. It
   emits task items over that range, starting at a multiple of `kTaskMeshlets` so that each item
-  still owns one visibility word. Without the range, task shaders tested about twice the LOD0
+  still owns one visibility word. Without the range, the cluster tests covered about twice the LOD0
   cluster count in both phases, and Stress-7b's VisBuffer took 37 ms instead of 23 ms.
 - **Threshold**: `FrameDesc::lodPixels` is τ (default 0.5 px; 0 draws level 0). Converge frames
   and the translucent prepass always draw level 0. The default was 1 px until #289: the cluster
@@ -752,7 +759,7 @@ failure status.
 
 | Risk | Mitigation |
 | :--- | :--- |
-| Flat per-level cluster lists cost too much in the task shader at 20k instances | §4.1 level ranges; B3 measures. A cluster BVH is the follow-up if the task stage exceeds 1.0 ms on Stress-7b |
+| Flat per-level cluster lists cost too much in `meshlet_cull` at 20k instances | §4.1 level ranges; B3 measures. A cluster BVH is the follow-up if the pass exceeds 1.0 ms on Stress-7b |
 | `clodBuild` DAG quality on non-manifold or scanned meshes | Cooker asserts monotonic error and bounds; G-lod crack test |
 | Indirect count draws or Hi-Z cost differs across RADV, ANV and NVIDIA | Report per-vendor timings. G-budget gates every GPU at the scale it reaches (§9) |
 | Image reallocation spikes when many mips change at once | 64 MiB per-frame cap; G-io bounds CPU time |
@@ -771,7 +778,7 @@ failure status.
 | B5 | `AsyncReader` (platform), residency manager, texture feedback and mip streaming, geometry page streaming | G-evict, G-io |
 | B6 | Budget closure on Stress-7b, external audit, docs, README | G-budget |
 
-B1 → B2 → B3 are serial because they share `instance_cull` and the task shader. B4's residency
+B1 → B2 → B3 are serial because they share `instance_cull` and the cluster tests. B4's residency
 classification and compaction may start after B1, but G-rotate's FLIP bound is checked only after
 B3: without the §4.4 offset, BLAS LODs self-intersect. The platform part of B5 (`AsyncReader`) may start at B0, and its renderer part follows
 B1.

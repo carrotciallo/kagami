@@ -114,8 +114,8 @@ void checkCull(SceneFixture& f, const renderer::CameraDesc& view, bool occludes)
     return {};
 }
 
-/// One instance's cluster cut at τ, replayed on the CPU as the task shader selects it
-/// (visbuffer.slang clusterSelected), with its triangles in camera-relative world space.
+/// One instance's cluster cut at τ, replayed on the CPU as the cull pass selects it
+/// (meshlet_cull.slang clusterSelected), with its triangles in camera-relative world space.
 struct CutReplay {
     std::set<std::uint32_t> clusters;
     std::vector<std::array<Vec3, 3>> triangles;

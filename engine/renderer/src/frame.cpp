@@ -95,13 +95,14 @@ gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) c
 }
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
-                                           std::string_view name) {
+                                           std::string_view name, bool concurrent) {
     return graph.createTexture(rhi::TextureDesc{.width = allocExtent.width,
                                                 .height = allocExtent.height,
                                                 .format = format,
                                                 .usage = usage,
                                                 .category = rhi::MemoryCategory::TransientTargets,
-                                                .debugName = name});
+                                                .debugName = name,
+                                                .concurrent = concurrent});
 }
 
 rg::TextureId Renderer::Impl::createNativeTarget(rhi::Format format, rhi::TextureUsage usage,
@@ -178,7 +179,8 @@ void Renderer::Impl::declareTlas(const FrameSlot& slot) {
 void Renderer::Impl::declareGeometry(bool readbackDepth) {
     using U = rhi::TextureUsage;
     ids.visibility =
-        createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
+        createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility",
+                     lightingDivisor > 1); // resolve and translucent_resolve.
     ids.motion =
         createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable | U::Sampled, "motion");
     ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage | U::Sampled,
@@ -237,39 +239,25 @@ void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase
                                                        .height = frameExtent.height});
         // Draws by bucket (docs/rendering.md §8.1, §8.2): opaque then alpha cutout, each
         // back-face culled for single-sided and unculled for double-sided instances.
-        // instance_cull fills each draw slot (cull.cpp); empty buckets have no draws. Phase 2
+        // meshlet_cull fills each draw slot (cull.cpp); empty buckets have no draws. Phase 2
         // draws its own copy of the slots and task items.
         const bool late = phase == gpu::kCullPhase2;
         const std::uint32_t slotOffset = late ? drawSlotCount : 0;
         const std::uint32_t taskOffset = late ? taskCapacity : 0;
-        const gpu::OcclusionParams cull = occlusionParams(c, phase);
-        const gpu::DeviceAddress counter = device->bufferAddress(c.buffer(ids.drawnMeshlets));
         for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
             const VisDraw draw = visDraws[slot];
             const bool masked = draw.bucket >= visBucket(true, false);
             const bool doubleSided = (draw.bucket % 2U) != 0U;
             c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
             c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
-            c.commands().pushConstants(gpu::VisBufferParams{.frame = frameAddress,
-                                                            .taskBase = taskOffset + draw.taskBase,
-                                                            .drawnMeshlets = counter,
-                                                            .lodScale = lodScale,
-                                                            .occlusion = cull});
-            drawCullSlot(c, slotOffset + static_cast<std::uint32_t>(slot));
+            drawCullSlot(c, slotOffset + static_cast<std::uint32_t>(slot),
+                         taskOffset + draw.taskBase);
         }
         c.commands().endRendering();
     });
-    constexpr auto kTask = rg::ShaderStages::Task;
     pass.read(ids.scene, rg::Access::StorageRead,
-              kTask | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
+              rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
     readCull(pass);
-    if (phase == gpu::kCullPhase1) {
-        pass.read(ids.visibilityWords, rg::Access::StorageRead, kTask);
-    } else if (phase == gpu::kCullPhase2) {
-        pass.read(ids.hiz, rg::Access::StorageRead, kTask);
-        ids.visibilityWords = pass.write(ids.visibilityWords, rg::Access::StorageWrite, kTask);
-    }
-    ids.drawnMeshlets = pass.write(ids.drawnMeshlets, rg::Access::StorageWrite, kTask);
     ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
     ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
 }
@@ -325,8 +313,8 @@ void Renderer::Impl::declareResolve() {
         c.commands().dispatch(groups[0], groups[1], 1);
     };
     // At the same time as the lighting where a grid has its own surfaces already.
-    const auto queue =
-        lightingDivisor > 1 ? rhi::QueueType::AsyncCompute : rhi::QueueType::Graphics;
+    const auto queue = lightingDivisor > 1 && !refracting ? rhi::QueueType::AsyncCompute
+                                                          : rhi::QueueType::Graphics;
     auto pass = ids.signals[4].isValid() ? graph.addPass("resolve", queue, record)
                                          : addLightingPass("resolve_lit", record);
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -418,6 +406,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         }
     }
     denoiserValid = temporal;
+    specularSamples[out].written = temporal && lightingDivisor > 1 && !reconstructs;
     if (upscaled) {
         taauHistory[out].written = taauHistory[out].texture.isValid();
         for (HistoryTexture& h : fsr3History.at(out)) {
@@ -429,6 +418,8 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         translucentHistory[out].written = true;
         translucentInstances[out].written = true;
         translucentAnchors[out].written = true;
+        translucentThrough[out].written = lightingDivisor > 1;
+        glassSamples[out].written = lightingDivisor > 1;
         translucentGain.written = true;
     }
     translucentValid = refracting;

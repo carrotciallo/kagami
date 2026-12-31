@@ -62,7 +62,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
         offsets[2] = int2(0, down);
         offsets[3] = int2(side, down);
     }
-    BsdfLobes gi = indirectLobes(r);
+    BsdfLobes gi = indirectLobes(frame, r);
     Random random = Random(id.xy, frame.frameIndex, kRandomGiUpsample);
     float depth = viewDistance(frame, r.position);
     float tolerance = kDiDepthThreshold * footprintDistance(frame, r.position);

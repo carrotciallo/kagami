@@ -218,7 +218,7 @@
     {
       "name": "OcclusionParams",
       "gpu": true,
-      "doc": "Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.",
+      "doc": "Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and meshlet_cull.",
       "fields": [
         {
           "name": "visibility",
@@ -260,9 +260,48 @@
           "doc": "FrameConstants"
         },
         {
-          "name": "taskBase",
-          "type": "uint32",
-          "doc": "First FrameConstants::tasks entry of this draw; task workgroup i reads tasks[taskBase + i]."
+          "name": "meshlets",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "The draw's meshlet list: a TaskItem index << 5 | the meshlet within it, or kNoMeshlet."
+        },
+        {
+          "name": "length",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Entries of the list."
+        }
+      ]
+    },
+    {
+      "name": "MeshletCullParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "meshlet_cull: tests the meshlets of one draw's task items and lists the ones to draw.",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "meshlets",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "VisBufferParams::meshlets"
+        },
+        {
+          "name": "length",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "VisBufferParams::length, reset to 0 before the pass."
+        },
+        {
+          "name": "slot",
+          "type": "address",
+          "pointee": "DrawSlot",
+          "doc": "The mesh draw's DrawSlot, reset to zero groups before the pass."
         },
         {
           "name": "drawnMeshlets",
@@ -271,9 +310,23 @@
           "doc": "Counter of the meshlets this draw emits (GpuStats::drawnMeshlets); null: not counted."
         },
         {
+          "name": "taskBase",
+          "type": "uint32",
+          "doc": "First FrameConstants::tasks entry of this draw; workgroup i reads tasks[taskBase + i]."
+        },
+        {
+          "name": "ordered",
+          "type": "uint32",
+          "doc": "1: the list keeps the order of the meshlets, with kNoMeshlet for culled ones, as blending needs."
+        },
+        {
           "name": "lodScale",
           "type": "float",
           "doc": "Cluster LOD selection (docs/geometry.md §4.3): pixels per meter at 1 m divided by the threshold in pixels, so an error e at distance d passes when e * lodScale <= d. 0 draws level 0 only."
+        },
+        {
+          "name": "padding",
+          "type": "uint32"
         },
         {
           "name": "occlusion",
@@ -375,7 +428,7 @@
         {
           "name": "lodScale",
           "type": "float",
-          "doc": "VisBufferParams::lodScale of the VisBuffer draws; kNoVisibility items use 0."
+          "doc": "MeshletCullParams::lodScale of the VisBuffer draws; kNoVisibility items use 0."
         },
         {
           "name": "occlusion",
@@ -644,6 +697,18 @@
           "name": "surface",
           "type": "DiSurface"
         }
+      ]
+    },
+    {
+      "name": "SeenLight",
+      "gpu": true,
+      "doc": "The light of the surfaces that the previous frame showed, for rays that end on them (shaders/common/seen_light.slang, docs/rendering.md §6.4).",
+      "fields": [
+        {"name": "surfaces", "type": "address", "pointee": "DiHistory", "doc": "Of the previous frame; null without a lighting grid or a history."},
+        {"name": "diffuse", "type": "uint32", "doc": "Rgba16Float history of the indirect light, demodulated."},
+        {"name": "specular", "type": "uint32", "doc": "The same of the indirect specular light."},
+        {"name": "direct", "type": "uint32", "doc": "The same of the direct light."},
+        {"name": "padding", "type": "uint32", "doc": "0."}
       ]
     },
     {
@@ -946,7 +1011,8 @@
           "name": "share",
           "type": "float",
           "doc": "Weight of the ray's light."
-        }
+        },
+        {"name": "seen", "type": "SeenLight"}
       ]
     },
     {
@@ -1002,7 +1068,8 @@
           "type": "address",
           "pointee": "uint",
           "doc": "uint[1 + cells]: the count, then x | y << 16 of each cell whose GI ray hit a dielectric, as GiTraceParams::glassQueue."
-        }
+        },
+        {"name": "seen", "type": "SeenLight"}
       ]
     },
     {
@@ -1039,7 +1106,8 @@
           "type": "address",
           "pointee": "ShaftTexel",
           "doc": "With kFrameLightShafts: the shaft maps."
-        }
+        },
+        {"name": "seen", "type": "SeenLight"}
       ]
     },
     {
@@ -1309,12 +1377,16 @@
         {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
         {"name": "visibility", "type": "uint32", "doc": "Rg32Uint visibility (read)."},
         {"name": "normals", "type": "uint32", "doc": "GBufferSlots::normal (read)."},
+        {"name": "geometric", "type": "uint32", "doc": "GBufferSlots::geometric (read)."},
         {"name": "diffuse", "type": "uint32", "doc": "SignalSlots::diffuse (read and written)."},
+        {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular (read and written)."},
         {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct (read and written)."},
         {"name": "direction", "type": "uint32", "doc": "SignalSlots::direction (read and written)."},
         {"name": "motion", "type": "uint32", "doc": "Rg32Float, pixels (read)."},
         {"name": "slowDiffuse", "type": "uint32", "doc": "The previous frame's slow histories (read): what each pixel held decides its share. kNoSignal after a reset."},
-        {"name": "slowDirect", "type": "uint32", "doc": "The same of the direct light."}
+        {"name": "slowSpecular", "type": "uint32", "doc": "The same of the specular light."},
+        {"name": "slowDirect", "type": "uint32", "doc": "The same of the direct light."},
+        {"name": "padding", "type": "uint32", "doc": "0."}
       ]
     },
     {
@@ -1538,7 +1610,8 @@
         {"name": "divisor", "type": "uint32", "doc": "With `lighting`: edge of a block, pixels."},
         {"name": "motion", "type": "uint32", "doc": "With `lighting`: Rg32Float motion of the frame, which takes that of mirror images (written)."},
         {"name": "litMotion", "type": "uint32", "doc": "With `lighting`: that of the lighting grid (read)."},
-        {"name": "maxRadiance", "type": "float", "doc": "With `lighting`: the largest value that `radiance` holds."}
+        {"name": "maxRadiance", "type": "float", "doc": "With `lighting`: the largest value that `radiance` holds."},
+        {"name": "samples", "type": "uint32", "doc": "With `lighting`: SpecularGatherParams::samples (read)."}
       ]
     },
     {
@@ -1560,6 +1633,53 @@
       ]
     },
     {
+      "name": "GlassGatherParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "The samples of the refracting layer that a lighting grid took at each pixel of the frame (docs/rendering.md §6.4; shaders/lighting_grid.slang).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame."},
+        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint translucent visibility of the whole frame (read)."},
+        {"name": "motion", "type": "uint32", "doc": "Rg32Float of the refracting surfaces (read)."},
+        {"name": "litVisibility", "type": "uint32", "doc": "The lighting grid's translucent visibility (read)."},
+        {"name": "layer", "type": "uint32", "doc": "TranslucentResolveParams::translucent (read)."},
+        {"name": "reflection", "type": "uint32", "doc": "TranslucentResolveParams::reflection (read)."},
+        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
+        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "radiance", "type": "uint32", "doc": "Opaque radiance of the whole frame (read)."},
+        {"name": "samplesIn", "type": "uint32", "doc": "Rg32Uint: PixelSamples (shaders/common/pixel_samples.slang) of the previous frame (read)."},
+        {"name": "samples", "type": "uint32", "doc": "The same of this frame (written)."},
+        {"name": "pick", "type": "uint2", "doc": "LightingInputsParams::pick."},
+        {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
+        {"name": "historyValid", "type": "uint32", "doc": "0: samplesIn holds nothing."}
+      ]
+    },
+    {
+      "name": "SpecularGatherParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "The reflections that a lighting grid sampled at each smooth opaque pixel of the frame (docs/rendering.md §6.4; shaders/lighting_grid.slang).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame."},
+        {"name": "visibility", "type": "uint32", "doc": "Of the whole frame (read), as the next four."},
+        {"name": "normal", "type": "uint32", "doc": "GBufferSlots::normal."},
+        {"name": "diffuseAlbedo", "type": "uint32", "doc": "SignalSlots::diffuseAlbedo."},
+        {"name": "specularAlbedo", "type": "uint32", "doc": "SignalSlots::specularAlbedo."},
+        {"name": "motion", "type": "uint32", "doc": "Rg32Float."},
+        {"name": "litMotion", "type": "uint32", "doc": "That of the grid, which in mirrors is their image's (dn_temporal; read)."},
+        {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular of the grid (read)."},
+        {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct of the grid (read)."},
+        {"name": "filtered", "type": "DenoiseSignals", "doc": "DenoiseComposeParams::filtered (read)."},
+        {"name": "dynamic", "type": "uint32", "doc": "DenoiseDynamicParams::ageOut (read)."},
+        {"name": "samplesIn", "type": "uint32", "doc": "Rg32Uint: PixelSamples of the previous frame (read)."},
+        {"name": "samples", "type": "uint32", "doc": "The same of this frame (written)."},
+        {"name": "pick", "type": "uint2", "doc": "LightingInputsParams::pick."},
+        {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
+        {"name": "historyValid", "type": "uint32", "doc": "0: samplesIn holds nothing."},
+        {"name": "padding", "type": "uint32", "doc": "Explicit padding; always 0."}
+      ]
+    },
+    {
       "name": "TranslucentUpsampleParams",
       "gpu": true,
       "push_constant": true,
@@ -1576,7 +1696,11 @@
         {"name": "litReactive", "type": "uint32", "doc": "R8Unorm (read)."},
         {"name": "reactive", "type": "uint32", "doc": "R8Unorm (read, written)."},
         {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
-        {"name": "padding", "type": "uint32", "doc": "0."}
+        {"name": "through", "type": "uint32", "doc": "TranslucentDenoiseParams::throughOut (read)."},
+        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "radiance", "type": "uint32", "doc": "Opaque radiance of the whole frame (read)."},
+        {"name": "samples", "type": "uint32", "doc": "GlassGatherParams::samples (read)."},
+        {"name": "samplesIn", "type": "uint32", "doc": "GlassGatherParams::samplesIn (read)."}
       ]
     },
     {
@@ -2185,7 +2309,12 @@
           "pointee": "uint",
           "doc": "Texture feedback (docs/geometry.md \u00a76.3): one word per sampled slot, minimized; null while no image streams."
         },
-        {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiCandidatesParams::tiles."}
+        {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiCandidatesParams::tiles."},
+        {"name": "whole", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame beside a lighting grid, else null."},
+        {"name": "opaque", "type": "uint32", "doc": "With a grid, Rg32Uint visibility of the opaque surfaces of the whole frame."},
+        {"name": "through", "type": "uint32", "doc": "With a grid, Rgba16Float (written): what the glass lets pass of the opaque image at `place`; alpha 1 where the pixel was traced."},
+        {"name": "place", "type": "uint32", "doc": "With a grid, Rg32Float (written): pixel of the whole frame that the pixel shows, negative for none."},
+        {"name": "seen", "type": "SeenLight"}
       ]
     },
     {
@@ -2291,7 +2420,11 @@
           "name": "anchorOut",
           "type": "uint32",
           "doc": "Storage slot of this frame's refraction anchors, from the resolve."
-        }
+        },
+        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
+        {"name": "throughIn", "type": "uint32", "doc": "With a lighting grid, Rgba16Float history of `through` (read)."},
+        {"name": "throughOut", "type": "uint32", "doc": "The same, of this frame (written)."},
+        {"name": "padding", "type": "uint32", "doc": "0."}
       ]
     },
     {

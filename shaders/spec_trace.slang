@@ -27,6 +27,7 @@ import "common/random.slang";
 import "common/restir_di.slang";
 import "common/indirect.slang";
 import "common/sampling.slang";
+import "common/seen_light.slang";
 
 [[vk::push_constant]] ConstantBuffer<SpecTraceParams> gParams;
 
@@ -86,7 +87,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
-    if (!r.valid || roughSpecular(r))
+    if (!r.valid || roughSpecular(frame, r))
     {
         return;
     }
@@ -95,8 +96,9 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     BsdfLobes lobes = r.lobes;
     float3 n = r.material.normal;
     float nv = dot(n, r.v);
-    bool baseSmooth = baseRoughness(lobes) < kSpecTraceMaxRoughness && nv > kBsdfMinCos;
-    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness &&
+    float limit = specTraceLimit(frame, lobes);
+    bool baseSmooth = baseRoughness(lobes) < limit && nv > kBsdfMinCos;
+    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < limit &&
                       dot(lobes.coatNormal, r.v) > kBsdfMinCos;
     float baseWeight = baseSmooth ? luminance(baseSpecularAlbedo(lobes, nv)) : 0.0;
     float coatWeight = coatSmooth ? coatAlbedo(lobes) : 0.0;
@@ -160,7 +162,21 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
             markSignal(gParams.frame, gParams.signals.marks, id.xy, kSignalMirrored);
         }
         float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
-        if (found)
+        // What a reflection shows behind glass, a window or a bottle; the glass itself sends back next to nothing.
+        float3 through = float3(1.0);
+        bool shade = found;
+        if (found && x.lobes.dielectric > 0.0)
+        {
+            float3 light;
+            shade = followInterfaces(frame, kSpecTextureLod, random, x, light, through, mirror);
+            radiance += light;
+        }
+        float3 known;
+        if (shade && seenLight(frame, gParams.seen, x, known))
+        {
+            radiance += through * known;
+        }
+        else if (shade)
         {
             // Mirrors skip spatial filtering (§6.1), so the light selection of a single NEE sample
             // (sun, sky or emitter) shows as grain in the reflection; average kMirrorNeeSamples.
@@ -171,9 +187,10 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
                 direct += vertexDirect(frame, x, random, continuationSpecularShare(x));
             }
             float jitter = lookupJitter(frame, id.xy, r, x, lobeSpread);
-            radiance += direct / float(samples) + vertexIndirect(frame, x, kSpecTextureLod, jitter, random, true);
+            radiance += through * (direct / float(samples) +
+                                   vertexIndirect(frame, x, kSpecTextureLod, jitter, random, true));
         }
-        else if (!mirror)
+        else if (!found && !mirror)
         {
             // Lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out, but for its
             // share of an environment map (§4.3).

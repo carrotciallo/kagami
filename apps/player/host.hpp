@@ -58,6 +58,8 @@ struct Host {
     float aloneMs = 0.0F; ///< Smoothed time of a frame whose CPU part does not overlap the GPU's.
     bool drainGpu = true; ///< For Device::waitForInput().
     bool playing = false;
+    bool turnsWithMouse = false; ///< Playing takes the pointer: an action reads its motion.
+    bool takesPointer = false;   ///< As last asked of the window.
     bool keepPipelines = false;
     bool pipelinesReady = false;
 };

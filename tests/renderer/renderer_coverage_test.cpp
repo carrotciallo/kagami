@@ -38,6 +38,7 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "sky_importance",
                                                           "aerial_perspective",
                                                           "visbuffer",
+                                                          "meshlet_cull",
                                                           "resolve",
                                                           "di_presample",
                                                           "di_candidates",
@@ -63,6 +64,13 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "translucent_gain",
                                                           "translucent",
                                                           "translucent_composite",
+                                                          "lighting_inputs",
+                                                          "lighting_inputs_glass",
+                                                          "resolve_lit",
+                                                          "dn_spread",
+                                                          "specular_gather",
+                                                          "glass_gather",
+                                                          "translucent_upsample",
                                                           "dn_temporal",
                                                           "dn_atrous",
                                                           "dn_atrous_wide",
@@ -439,6 +447,13 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
         (void)renderOne(Readback::Radiance);
         frame.accumulation = Accumulation::Temporal;
     }
+    // The lighting grid (§6.4) with the glass of `still`: the first frame and one with history.
+    frame.instances = still;
+    frame.upscaling = renderer::Taau{.renderScale = 1.0F};
+    frame.lightingDivisor = 2;
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+    frame.lightingDivisor = 1;
     // The upscalers of vendors, on an extent they accept.
     target.extent = {.width = 320, .height = 180};
     for (const auto upscaler : {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr,

@@ -120,7 +120,7 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
     {
         direct += e.diffuse * weight;
     }
-    if (roughSpecular(r))
+    if (roughSpecular(frame, r))
     {
         direct += e.specular * weight;
     }
@@ -268,7 +268,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
     GroupMemoryBarrierWithGroupSync();
     uint count = active ? frame.directionalCount + frame.mirrorLightCount : 0;
     // The rays after the first need the signal that has one writer (shadeDirect).
-    bool more = active && roughSpecular(r) && all(r.material.subsurfaceRadius <= 0.0);
+    bool more = active && roughSpecular(frame, r) && all(r.material.subsurfaceRadius <= 0.0);
     // One loop, as each shadow ray query of the source is a traversal of its own on the GPU.
     [loop]
     for (uint round = 0; round < 2; ++round)
@@ -481,7 +481,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
             }
         }
     }
-    float beside = luminance(e.value * transmittance) * min(reservoir.weight, e.maxWeight);
+    float weight = any(transmittance > 0.0) ? boundedWeight(frame, reservoir, e) : 0.0;
+    float beside = luminance(e.value * transmittance) * weight;
     uint shadows;
     uint reachedMask;
     uint lostMask;
@@ -495,7 +496,6 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         shadeSky(frame, id.xy, r, random);
         if (any(transmittance > 0.0))
         {
-            float weight = min(reservoir.weight, e.maxWeight);
             direct += shadeDirect(frame, id.xy, r, e, transmittance * weight);
         }
         else

@@ -577,11 +577,12 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         dynamicLighting |= moving;
         const InstanceRouting routing = routeInstance(material->record.flags, moving);
         const bool pinned = mesh->skin || rtPinned(desc, material->record, routing);
+        const std::uint64_t batchKey = (std::uint64_t{desc.entity} << 32U) | occurrence;
         const bool batched =
-            !solid && desc.stationary && !pinned && !desc.cameraHidden && !moving &&
+            !solid && desc.stationary && !pinned && !desc.cameraHidden &&
+            !restless(batchKey, moving) &&
             routing.tlasMask == (gpu::kTlasMaskOpaque | gpu::kTlasMaskStill) &&
-            joinBatch((std::uint64_t{desc.entity} << 32U) | occurrence, desc, *mesh,
-                      routing.tlasFlags == rhi::kInstanceForceOpaque, index);
+            joinBatch(batchKey, desc, *mesh, routing.tlasFlags == rhi::kInstanceForceOpaque, index);
         // Skinned meshes have LOD0 only and stay in the TLAS.
         const std::optional<std::uint32_t> blasLod =
             solid || batched ? std::nullopt

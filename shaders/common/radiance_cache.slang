@@ -21,6 +21,8 @@ static const uint kCacheYoungSamples = 16;
 // Fog cells (cacheFogLookup) have one level, this many above the surface cells': 0.2 m up to 8 m away.
 static const uint kCacheFogLevel = 3;
 static const uint kCacheFogAxis = 6; // In place of normalAxis; 7: the directions of the same cell.
+// Added to normalAxis: the cells of the direct light (cacheDirectLookup).
+static const uint kCacheDirect = 8;
 static const uint kCacheEvictFrames = 64;
 // A new cell whose probe window is full takes the window's slot unused for longest, if no frame
 // used it for this long.
@@ -82,11 +84,6 @@ CacheKey cacheKeyOnAxis(FrameConstants* frame, float3 p, uint axis, uint level)
     return k;
 }
 
-CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
-{
-    return cacheKeyOnAxis(frame, p, normalAxis(n), level);
-}
-
 CacheKey cacheFogKey(FrameConstants* frame, float3 p, uint part)
 {
     return cacheKeyOnAxis(frame, p, kCacheFogAxis + part, cacheBaseLevel(frame, p) + kCacheFogLevel);
@@ -133,7 +130,7 @@ uint cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
 // The cached indirect diffuse radiance at (p, n): the fine cell once it holds kCacheYoungSamples,
 // as only fine cells keep thin-wall boundaries. A younger cell is mostly noise that every ray
 // ending in it repeats, so the coarser cells around it make up for the missing samples.
-bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
+bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance, uint kind = 0)
 {
     uint base = cacheBaseLevel(frame, p);
     float3 sum = float3(0.0);
@@ -141,7 +138,7 @@ bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
     for (uint i = 0; i < kCacheLevels && samples < kCacheYoungSamples; ++i)
     {
         float3 mean;
-        uint count = min(cacheLookupKey(frame, cacheKeyAtLevel(frame, p, n, base + i), mean),
+        uint count = min(cacheLookupKey(frame, cacheKeyOnAxis(frame, p, normalAxis(n) + kind, base + i), mean),
                          kCacheYoungSamples - samples);
         sum += mean * float(count);
         samples += count;
@@ -261,7 +258,8 @@ void cacheFogDeposit(FrameConstants* frame, CacheStaging* staging, float exposur
 // Adds one estimate of the indirect diffuse radiance at (p, n), exposed with `exposure`, to its cell
 // and the kCacheLevels - 1 next coarser ones. Before cache_resolve in the frame, `exposure` is
 // CacheUpdateParams::stagingExposure; after it, the frame's own.
-void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 n, float3 radiance)
+void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 n, float3 radiance,
+                  uint kind = 0)
 {
     if (!all(isfinite(radiance)))
     {
@@ -271,6 +269,6 @@ void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, 
     uint base = cacheBaseLevel(frame, p);
     for (uint i = 0; i < kCacheLevels; ++i)
     {
-        cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, base + i), fixed);
+        cacheDepositKey(frame, staging, cacheKeyOnAxis(frame, p, normalAxis(n) + kind, base + i), fixed);
     }
 }

@@ -26,7 +26,7 @@
 namespace kagami::cooker {
 
 /// Bump when cooking output changes for unchanged inputs (invalidates every cache entry).
-inline constexpr std::uint32_t kCookerVersion = 10; // 10: long edges are split.
+inline constexpr std::uint32_t kCookerVersion = 11; // 11: clusters keep their UVs.
 
 struct CookOptions {
     std::filesystem::path sourceRoot;

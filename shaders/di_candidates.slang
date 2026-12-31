@@ -54,12 +54,17 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
     moving = false;
     blocker = kInvalidInstance;
     uint groups = young ? extraRays(frame, kYoungShadowRays) : 1;
-    const float lightCount = float(groups * kDiLightCandidates * kDiCandidateDraws);
-    float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
+    bool metal = r.material.metallic > 0.5;
+    uint candidates = metal ? kDiMetalLightCandidates : kDiLightCandidates;
+    const float lightCount = float(groups * candidates * kDiCandidateDraws);
+    uint bsdfCandidates = r.material.roughness < kDiBsdfCandidateMaxRoughness                ? 1
+                          : metal && r.material.roughness < kDiBsdfCandidateMaxMetalRoughness ? kDiMetalBsdfCandidates
+                                                                                              : 0;
+    float bsdfCount = float(bsdfCandidates);
     // The MIS weights are those of all candidates, so that the sums of the groups add up to the light.
     DiStream stream = DiStream();
     float clear = 0.0; // What of the light of the sample chosen so far arrives, where its shadow ray is known.
-    if (bsdfCount > 0.0)
+    for (uint i = 0; i < bsdfCandidates; ++i)
     {
         float bsdfPdf;
         DiSample s = traceBsdfCandidate(frame, r, float3(random.next(), random.next2()), bsdfPdf);
@@ -67,14 +72,14 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
         {
             // Its own ray already tested its visibility.
             float target = targetPdf(frame, s, r);
-            float mixture = lightCount * lightSamplePdf(frame, s, r.position) + bsdfPdf;
+            float mixture = lightCount * lightSamplePdf(frame, s, r.position) + bsdfCount * bsdfPdf;
             stream.add(s, target / mixture, target, 0.0, random.next());
         }
     }
     for (uint g = 0; g < groups; ++g)
     {
         DiStream lights = DiStream();
-        for (uint i = 0; i < kDiLightCandidates; ++i)
+        for (uint i = 0; i < candidates; ++i)
         {
             tile = young ? min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1) : tile;
             addLightCandidate(frame, gParams.tiles, r, tile, lightCount, bsdfCount, lights, random);

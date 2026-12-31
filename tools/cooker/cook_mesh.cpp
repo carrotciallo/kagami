@@ -11,6 +11,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <limits>
 #include <span>
@@ -96,6 +97,49 @@ struct ClusterSink {
     }
 };
 
+/// MeshVertex from its normal on, as the attributes of the cluster simplifier.
+constexpr std::size_t kUvAttribute =
+    (offsetof(gpu::MeshVertex, uv) - offsetof(gpu::MeshVertex, normal)) / sizeof(float);
+constexpr std::size_t kAttributes = kUvAttribute + 2;
+/// What a normal that is off by one counts, in extents of the group of clusters that is simplified:
+/// with the edges of such a group two pixels long, half a radian is the error of half a pixel that
+/// LOD selection allows.
+constexpr float kNormalWeight = 0.02F;
+/// Edges across such a group.
+constexpr float kGroupEdges = 32.0F;
+
+/// A UV counts as the distance on the surface that it is off by. Without it whatever is flat went
+/// at no error, and took the carving and the seams of its textures along.
+[[nodiscard]] std::array<float, kAttributes>
+attributeWeights(const std::vector<gpu::MeshVertex>& vertices,
+                 const std::vector<std::uint32_t>& indices) {
+    double area = 0.0;
+    double uvArea = 0.0;
+    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const gpu::MeshVertex& a = vertices[indices[i]];
+        const gpu::MeshVertex& b = vertices[indices[i + 1]];
+        const gpu::MeshVertex& c = vertices[indices[i + 2]];
+        const Vec3 ab{b.position.x - a.position.x, b.position.y - a.position.y,
+                      b.position.z - a.position.z};
+        const Vec3 ac{c.position.x - a.position.x, c.position.y - a.position.y,
+                      c.position.z - a.position.z};
+        const Vec3 n = cross(ab, ac);
+        area += 0.5 * std::sqrt(dot(n, n));
+        uvArea += 0.5 * std::abs(((b.uv.x - a.uv.x) * (c.uv.y - a.uv.y)) -
+                                 ((b.uv.y - a.uv.y) * (c.uv.x - a.uv.x)));
+    }
+    std::array<float, kAttributes> weights{kNormalWeight, kNormalWeight, kNormalWeight};
+    const double edge = std::sqrt(6.0 * area / static_cast<double>(indices.size()));
+    const double extent = std::min<double>(
+        meshopt_simplifyScale(positions(vertices), vertices.size(), kStride), kGroupEdges * edge);
+    if (uvArea > 0.0 && extent > 0.0) {
+        const auto weight = static_cast<float>(std::sqrt(area / uvArea) / extent);
+        weights[kUvAttribute] = weight;
+        weights[kUvAttribute + 1] = weight;
+    }
+    return weights;
+}
+
 [[nodiscard]] std::vector<RawCluster> buildClusters(const std::vector<gpu::MeshVertex>& vertices,
                                                     const std::vector<std::uint32_t>& indices) {
     clodConfig config = clodDefaultConfig(gpu::kMeshletMaxTriangles);
@@ -103,17 +147,22 @@ struct ClusterSink {
     // Level 1 rotates triangles for compressibility. The VisBuffer resolve interpolates in the
     // stored vertex order, so keep the source order: LOD0 then shades exactly as before B1.
     config.optimize_clusters_level = 0;
+    // The error of a flat relief or picture is all in its attributes.
+    config.simplify_error_clamped = false;
+    config.simplify_error_factor_sloppy = 4.0F; // Knows of no attributes.
+    const std::array<float, kAttributes> weights = attributeWeights(vertices, indices);
     const clodMesh source{.indices = indices.data(),
                           .index_count = indices.size(),
                           .vertex_count = vertices.size(),
                           .vertex_positions = positions(vertices),
                           .vertex_positions_stride = kStride,
-                          .vertex_attributes = nullptr,
-                          .vertex_attributes_stride = 0,
+                          .vertex_attributes = &vertices[0].normal.x,
+                          .vertex_attributes_stride = kStride,
                           .vertex_lock = nullptr,
-                          .attribute_weights = nullptr,
-                          .attribute_count = 0,
-                          .attribute_protect_mask = 0};
+                          .attribute_weights = weights.data(),
+                          .attribute_count = weights.size(),
+                          // Seams of the UVs stay, which the simplifier else welds.
+                          .attribute_protect_mask = 3U << kUvAttribute};
     std::vector<RawCluster> clusters;
     ClusterSink sink{.out = &clusters, .groups = {}};
     clodBuild(config, source,

@@ -13,6 +13,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace kagami::player {
@@ -188,6 +189,12 @@ Result<std::unique_ptr<Host>> openHost(const RunOptions& options) {
         return std::unexpected(session.error());
     }
     host->session = std::move(*session);
+    for (const runtime::ActionDesc& action : host->session->mapper().map().actions()) {
+        host->turnsWithMouse |=
+            std::ranges::any_of(action.bindings, [](const runtime::Binding& binding) {
+                return std::holds_alternative<runtime::MouseMotionBinding>(binding);
+            });
+    }
     if (!options.input.empty()) {
         auto track =
             platform::readFile(options.input).and_then([&](const std::vector<std::byte>& bytes) {

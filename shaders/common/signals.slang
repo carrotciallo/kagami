@@ -7,6 +7,8 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 
+// Alpha of the composed radiance where the lighting grid lit no surface like that of the pixel (dn_compose).
+static const float kUnlitSample = 0.5;
 static const float kMinHitDistance = 1e-3;
 // Directional lights, the sky and misses: reprojected by direction only.
 static const float kMaxHitDistance = 1e4;
