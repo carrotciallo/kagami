@@ -4,8 +4,10 @@
 
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/cooked_assets.hpp>
+#include <kagami/runtime/tsnc.hpp>
 
 #include <array>
+#include <format>
 #include <span>
 #include <string>
 #include <utility>
@@ -69,11 +71,72 @@ namespace {
             .throughHair = toon.throughHair};
 }
 
+[[nodiscard]] Result<void> bindNeuralSlots(const cooked::Material& material,
+                                           std::span<const renderer::ImageId> ids,
+                                           renderer::MaterialDesc& desc) {
+    for (std::size_t i = 0; i < material.neuralMapSlots.size(); ++i) {
+        const std::uint32_t slot = material.neuralMapSlots.at(i);
+        if (slot == cooked::kNeuralSlotNone) {
+            continue;
+        }
+        if (i >= ids.size()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("material neural map index {} exceeds .ktsnc map count {}",
+                                         i, ids.size()));
+        }
+        if (slot == cooked::kNeuralSlotBaseColor) {
+            desc.baseColor = ids[i];
+        } else if (slot == cooked::kNeuralSlotNormal) {
+            desc.normal = ids[i];
+        } else if (slot == cooked::kNeuralSlotMetalRough) {
+            desc.metalRough = ids[i];
+        } else if (slot == cooked::kNeuralSlotEmissive) {
+            desc.emissiveImage = ids[i];
+        } else {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("unknown material neural map slot {}", slot));
+        }
+    }
+    return {};
+}
+
 } // namespace
+
+Result<std::span<const renderer::ImageId>>
+AssetLibrary::uploadNeuralTextureSet(renderer::Renderer& renderer, const Guid& guid,
+                                     Hash128* outHash) {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return makeError(ErrorCode::NotFound,
+                         "neural texture set not in the manifest: " + toString(guid));
+    }
+    const Hash128 content = Manifest::hashOf(*entry);
+    if (outHash != nullptr) {
+        *outHash = content;
+    }
+    if (const auto it = neuralSets_.find(content); it != neuralSets_.end()) {
+        return std::span<const renderer::ImageId>(it->second);
+    }
+    auto bytes = readArtifact(directory_, *entry, cooked::AssetType::NeuralTextureSet);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    auto set = readTsnc(*bytes);
+    if (!set) {
+        return std::unexpected(set.error());
+    }
+    auto ids = uploadTsncTextureSet(renderer, *set, {}, Manifest::nameOf(*entry));
+    if (!ids) {
+        return std::unexpected(ids.error());
+    }
+    const auto [it, inserted] = neuralSets_.emplace(content, std::move(*ids));
+    return std::span<const renderer::ImageId>(it->second);
+}
 
 Result<renderer::MaterialDesc> AssetLibrary::buildMaterialDesc(renderer::Renderer& renderer,
                                                                const cooked::Material& material,
-                                                               const cooked::ToonMaterial* toon) {
+                                                               const cooked::ToonMaterial* toon,
+                                                               Hash128* outNeuralSet) {
     const auto bindTextures =
         [&](std::span<const std::pair<Guid, renderer::ImageId*>> slots) -> Result<void> {
         for (const auto& [guid, slot] : slots) {
@@ -148,6 +211,15 @@ Result<renderer::MaterialDesc> AssetLibrary::buildMaterialDesc(renderer::Rendere
     if (auto bound = bindTextures(textureSlots); !bound) {
         return std::unexpected(bound.error());
     }
+    if (!material.neuralTextureSet.isNull()) {
+        auto neuralIds = uploadNeuralTextureSet(renderer, material.neuralTextureSet, outNeuralSet);
+        if (!neuralIds) {
+            return std::unexpected(neuralIds.error());
+        }
+        if (auto bound = bindNeuralSlots(material, *neuralIds, desc); !bound) {
+            return std::unexpected(bound.error());
+        }
+    }
     if (toon != nullptr) {
         renderer::ToonDesc& t = desc.toon.emplace(toonDesc(*toon));
         std::vector slots{std::pair{toon->shadeMultiplyTexture, &t.shadeMultiply},
@@ -184,8 +256,9 @@ Result<renderer::MaterialId> AssetLibrary::loadMaterial(renderer::Renderer& rend
     if (!cooked) {
         return std::unexpected(cooked.error());
     }
-    auto desc =
-        buildMaterialDesc(renderer, cooked->material, cooked->toon ? &*cooked->toon : nullptr);
+    Hash128 neuralHash{};
+    auto desc = buildMaterialDesc(renderer, cooked->material,
+                                  cooked->toon ? &*cooked->toon : nullptr, &neuralHash);
     if (!desc) {
         releaseUnused(renderer);
         return std::unexpected(desc.error());
@@ -195,8 +268,9 @@ Result<renderer::MaterialId> AssetLibrary::loadMaterial(renderer::Renderer& rend
         releaseUnused(renderer);
         return std::unexpected(id.error());
     }
-    materials_.emplace(guid,
-                       StandaloneMaterial{.version = versionOf(*entry), .id = *id, .desc = *desc});
+    materials_.emplace(
+        guid, StandaloneMaterial{
+                  .version = versionOf(*entry), .neuralSet = neuralHash, .id = *id, .desc = *desc});
     return *id;
 }
 
@@ -207,10 +281,14 @@ Result<void> AssetLibrary::editMaterial(renderer::Renderer& renderer, const Guid
         return makeError(ErrorCode::NotFound, "material not resident: " + toString(guid));
     }
     StandaloneMaterial& resident = it->second;
-    return buildMaterialDesc(renderer, material.material, material.toon ? &*material.toon : nullptr)
+    Hash128 neuralHash{};
+    return buildMaterialDesc(renderer, material.material, material.toon ? &*material.toon : nullptr,
+                             &neuralHash)
         .and_then([&](const renderer::MaterialDesc& desc) {
             return renderer.updateMaterial(resident.id, desc).transform([&] {
+                resident.neuralSet = neuralHash;
                 resident.desc = desc;
+                releaseUnused(renderer);
             });
         });
 }

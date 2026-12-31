@@ -155,6 +155,25 @@ void AssetLibrary::releaseUnused(renderer::Renderer& renderer) {
         streamed_.erase(id);
         return true;
     });
+    std::set<Hash128> activeNeural;
+    for (const Asset& asset : assets_) {
+        activeNeural.insert(asset.neuralSets.begin(), asset.neuralSets.end());
+    }
+    for (const auto& [guid, mat] : materials_) {
+        if (mat.neuralSet != Hash128{}) {
+            activeNeural.insert(mat.neuralSet);
+        }
+    }
+    std::erase_if(neuralSets_, [&](const auto& loaded) {
+        if (activeNeural.contains(loaded.first)) {
+            return false;
+        }
+        for (const renderer::ImageId id : loaded.second) {
+            const Result<void> removed = renderer.removeImage(id);
+            KAGAMI_ASSERT(removed.has_value(), "unused neural texture set image still sampled");
+        }
+        return true;
+    });
 }
 
 } // namespace kagami::runtime

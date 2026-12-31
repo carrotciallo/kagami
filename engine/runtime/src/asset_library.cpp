@@ -164,12 +164,15 @@ const LightProfileAsset* AssetLibrary::findLightProfile(const Guid& guid) const 
 Result<void> AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
                                            std::span<const cooked::Material> materials,
                                            std::span<const cooked::ToonMaterial> toon,
-                                           std::vector<renderer::MaterialId>& uploaded) {
+                                           std::vector<renderer::MaterialId>& uploaded,
+                                           std::vector<Hash128>& neuralSets) {
     uploaded.reserve(materials.size());
     for (const cooked::Material& material : materials) {
         const auto style =
             std::ranges::find(toon, uploaded.size(), &cooked::ToonMaterial::material);
-        auto desc = buildMaterialDesc(renderer, material, style != toon.end() ? &*style : nullptr);
+        Hash128 neuralHash{};
+        auto desc = buildMaterialDesc(renderer, material, style != toon.end() ? &*style : nullptr,
+                                      &neuralHash);
         if (!desc) {
             return std::unexpected(desc.error());
         }
@@ -178,6 +181,9 @@ Result<void> AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             return std::unexpected(id.error());
         }
         uploaded.push_back(*id);
+        if (neuralHash != Hash128{}) {
+            neuralSets.push_back(neuralHash);
+        }
     }
     return {};
 }
@@ -325,8 +331,8 @@ Result<void> AssetLibrary::uploadModel(renderer::Renderer& renderer,
     if (!cooked) {
         return std::unexpected(cooked.error());
     }
-    if (auto materials =
-            uploadMaterials(renderer, cooked->materials, cooked->toon, asset.materials);
+    if (auto materials = uploadMaterials(renderer, cooked->materials, cooked->toon, asset.materials,
+                                         asset.neuralSets);
         !materials) {
         return materials;
     }
@@ -478,7 +484,8 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
             case cooked::AssetType::Font: // Loaded for a UI, like the two below.
             case cooked::AssetType::FontSet:
             case cooked::AssetType::UiDocument:
-            case cooked::AssetType::CameraTrack: // Loaded by a player of films.
+            case cooked::AssetType::CameraTrack:      // Loaded by a player of films.
+            case cooked::AssetType::NeuralTextureSet: // Loaded on demand by its referencing .kmat.
                 break;
             case cooked::AssetType::Animation:
             case cooked::AssetType::Mesh:
@@ -560,18 +567,21 @@ AssetLibrary::stageReloadMaterials(renderer::Renderer& renderer) {
         if (entry == nullptr || versionOf(*entry) == mat.version) {
             continue;
         }
-        auto desc = readArtifact(directory_, *entry, cooked::AssetType::Material)
-                        .and_then([](const std::vector<std::byte>& matBytes) {
-                            return readCookedMaterial(matBytes);
-                        })
-                        .and_then([&](const CookedMaterial& cooked) {
-                            return buildMaterialDesc(renderer, cooked.material,
-                                                     cooked.toon ? &*cooked.toon : nullptr);
-                        });
+        Hash128 neuralHash{};
+        auto desc =
+            readArtifact(directory_, *entry, cooked::AssetType::Material)
+                .and_then([](const std::vector<std::byte>& matBytes) {
+                    return readCookedMaterial(matBytes);
+                })
+                .and_then([&](const CookedMaterial& cooked) {
+                    return buildMaterialDesc(renderer, cooked.material,
+                                             cooked.toon ? &*cooked.toon : nullptr, &neuralHash);
+                });
         if (!desc) {
             return std::unexpected(desc.error());
         }
-        stagedMaterials.push_back({.guid = guid, .version = versionOf(*entry), .desc = *desc});
+        stagedMaterials.push_back(
+            {.guid = guid, .version = versionOf(*entry), .neuralSet = neuralHash, .desc = *desc});
     }
     return stagedMaterials;
 }
@@ -667,6 +677,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         logInfo("hot reload: {}", Manifest::nameOf(*manifest_.find(staged.guid)));
         StandaloneMaterial& mat = materials_.at(staged.guid);
         mat.version = staged.version;
+        mat.neuralSet = staged.neuralSet;
         mat.desc = staged.desc;
     }
     if (reloaded > 0) {
