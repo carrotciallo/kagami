@@ -30,7 +30,6 @@ static const uint kNoKey = kKeys;
 static const uint kSignals = 3; // Diffuse, direct, specular.
 static const uint kDirectSignal = 1;
 static const uint kSpecularSignal = 2;
-// Highlights are all that a metal shows of its lamps. Spread over it they lost their shape.
 static const float kSpreadMaxMetallic = 0.5;
 // Smoother surfaces keep their reflections, which have a shape and come from rays of their own (spec_trace).
 static const float kSpreadMinRoughness = 0.3;
@@ -183,7 +182,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
         for (uint s = 0; s < kSignals; ++s)
         {
             float held = known ? luminance(gStorageTextures[histories[s]][q].rgb) * frame.exposureRatio : 1.0;
-            bool kept = (s == kSpecularSignal && !rough) || (s == kDirectSignal && metal);
+            bool kept = s == kSpecularSignal && !rough;
             float2 light = min(float2(luminance(values[s][k].rgb), held), 65504.0);
             gLight[s][i] = kept ? kNotShared : packHalfPair(light);
             if (shares(s, i))

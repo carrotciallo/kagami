@@ -2183,7 +2183,8 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   patches of 8 × 8 lit pixels: across a whole bowl its highlights went dark, and across a tile the dark image of a bottle
   in it filled up. A pixel's share follows the square of the light that its history holds, so shadows stay dark; in
   proportion without a cap, bright pixels grew at the cost of the others until they were white. On metals the share is
-  linear, as in small patches the square made clouds out of noise.
+  linear, as in small patches the square made clouds out of noise. Direct light is shared there too: without that a
+  brushed counter under glasses broke up into black and white blocks while the camera rested.
 - **`dn_compose`** (`dnComposeSparseMain`) gives every pixel the light of the four lit pixels around it on its plane and
   with its orientation, or of the next five on its side where none fits, and its own material.
 - **Seen light** (`shaders/common/seen_light.slang`). A reflection or GI ray that ends on a surface which the previous
@@ -2227,10 +2228,10 @@ references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
-| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .40/.68/.84 | .41/.66/.81 → .46/.69/.84 | .59/.78/.90 → .59/.77/.88 |
-| Bright dots per Mpx | 2629 → 1332 | 2039 → 689 | 1446 → 509 |
-| Dark dots per Mpx | 4331 → 1236 | 3513 → 1381 | 1989 → 1233 |
-| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 30 | 2315 → 693 | 1600 → 78 |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .40/.68/.83 | .41/.66/.81 → .46/.69/.84 | .59/.78/.90 → .59/.77/.88 |
+| Bright dots per Mpx | 2629 → 1328 | 2039 → 689 | 1446 → 518 |
+| Dark dots per Mpx | 4331 → 1208 | 3513 → 1371 | 1989 → 1229 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 18 | 2315 → 692 | 1600 → 67 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.56 in the
 left half of the picture, 0.93 → 0.52 at the door windows. References of 256 samples show the dark parts of this place 12 %
