@@ -2185,6 +2185,8 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   proportion without a cap, bright pixels grew at the cost of the others until they were white. On metals the share is
   linear, as in small patches the square made clouds out of noise. Direct light is shared there too: without that a
   brushed counter under glasses broke up into black and white blocks while the camera rested.
+  From roughness 0.6 on, where metals have no ray of their own, their indirect light is shared across the whole tile
+  like that of other surfaces: it varies slowly there, and the few GI rays of a patch left gray clouds on the counter.
 - **Histories.** The lit pixel of a block changes every frame, and with it the surface. Without a fitting history there or in
   the 8 blocks around, `dn_temporal` takes one of those whose normal is up to 41° off (`standsIn`) instead of
   starting over; up to 60° gave fewer dark dots yet, but blurred more. So does the light of another instance on the same
@@ -2234,8 +2236,8 @@ references of 512 samples:
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
 | Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .39/.67/.83 | .41/.66/.81 → .45/.68/.84 | .59/.78/.90 → .58/.76/.87 |
-| Bright dots per Mpx | 2629 → 1358 | 2039 → 701 | 1446 → 532 |
-| Dark dots per Mpx | 4331 → 1014 | 3513 → 1093 | 1989 → 986 |
+| Bright dots per Mpx | 2629 → 1360 | 2039 → 691 | 1446 → 540 |
+| Dark dots per Mpx | 4331 → 1006 | 3513 → 1090 | 1989 → 988 |
 | Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 13 | 2315 → 669 | 1600 → 11 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.56 in the

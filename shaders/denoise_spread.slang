@@ -26,7 +26,9 @@ static const uint kKeys = 96;
 static const uint kMetalKeys = 32;
 static const float kMetalCell = 0.35; // Width.
 static const uint kMetalPatch = 8;    // Pixels.
-static const uint kNoKey = kKeys;
+// From here on its indirect light changes little across a tile, and has only the few GI rays (specTraceLimit).
+static const float kMetalWideRoughness = 0.6;
+static const uint kNoKey = 0xFFFFFFFFu;
 static const uint kSignals = 3; // Diffuse, direct, specular.
 static const uint kDirectSignal = 1;
 static const uint kSpecularSignal = 2;
@@ -41,7 +43,7 @@ static const float kKept[kSignals] = { 8.0, 16.0, 6.0 };
 // one. kNotShared for a signal that the pixel keeps to itself.
 groupshared uint gLight[kSignals][kPixels];
 static const uint kNotShared = 0xFFFFFFFFu;
-groupshared uint gKey[kPixels];
+groupshared uint gKey[kPixels]; // Of diffuse and direct light; from bit 8 on, of specular light.
 // Sums per signal and key, in fixed point: a tile has 2^10 terms, none above kFixedOne.
 static const uint kSums = kSignals * kKeys;
 static const float kFixedOne = 1048576.0;
@@ -52,6 +54,12 @@ groupshared uint gTotal[kSums];
 groupshared uint gCapped[kSums];
 groupshared uint gWindows[kSums];
 groupshared uint gExcess[kSums][3];
+
+// The key's sums for `signal`.
+uint sumOf(uint signal, uint i)
+{
+    return signal * kKeys + (signal == kSpecularSignal ? gKey[i] >> 8 : gKey[i] & 255u);
+}
 
 float lightOf(uint signal, uint i)
 {
@@ -167,7 +175,9 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
                 float4 normal = gStorageTextures[p.normals][uint2(pixel)];
                 rough = normal.w >= kSpreadMinRoughness;
                 metal = gStorageTextures[p.geometric][uint2(pixel)].w > kSpreadMaxMetallic;
-                key = metal ? metalKey(instance, normal.xyz, at, frame.frameIndex) : surfaceKey(instance, normal.xyz);
+                uint surface = surfaceKey(instance, normal.xyz);
+                key = metal ? metalKey(instance, normal.xyz, at, frame.frameIndex) : surface;
+                key |= (normal.w < kMetalWideRoughness ? key : surface) << 8;
             }
         }
         uint i = at.y * kTile + at.x;
@@ -199,7 +209,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
         uint i = pixels[k & 3];
         if (shares(s, i))
         {
-            uint sum = s * kKeys + gKey[i];
+            uint sum = sumOf(s, i);
             InterlockedAdd(gCount[sum], 1);
             InterlockedAdd(gTotal[sum], uint(lightOf(s, i) * unitsOf(s) + 0.5));
         }
@@ -211,7 +221,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
         uint i = pixels[k & 3];
         if (shares(s, i))
         {
-            uint sum = s * kKeys + gKey[i];
+            uint sum = sumOf(s, i);
             InterlockedAdd(gCapped[sum], uint(min(lightOf(s, i), keptLight(sum, gTotal[sum])) * unitsOf(s) + 0.5));
         }
     }
@@ -224,7 +234,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
         {
             continue;
         }
-        uint sum = s * kKeys + gKey[i];
+        uint sum = sumOf(s, i);
         float limit = keptLight(sum, gCapped[sum]);
         float light = lightOf(s, i);
         float share = window(uint2(i % kTile, i / kTile)) * sharing(sum, heldOf(s, i), limit);
@@ -249,7 +259,7 @@ void dnSpreadMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
             {
                 continue;
             }
-            uint sum = s * kKeys + key;
+            uint sum = sumOf(s, pixelIndex);
             float3 spread = float3(gExcess[sum][0], gExcess[sum][1], gExcess[sum][2]) * (kExcessRange / unitsOf(s));
             if (any(spread > 0.0))
             {
