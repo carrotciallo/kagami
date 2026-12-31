@@ -214,7 +214,11 @@ struct EmitterTable {
     bool meshTableDirty = false;
     std::vector<gpu::EmissiveInstance> instances;
     double power = 0.0;        ///< Total power of the finite emitters.
-    bool powerChanged = false; ///< Since the previous frame.
+    double powerChange = 0.0;  ///< Since the previous frame.
+    bool powerChanged = false; ///< By more than rounding.
+    /// The share of the power that is in lights that changed, came or went.
+    double changedShare = 0.0;
+    bool powerSwitched = false; ///< Far more than in the frame before: a lamp went on or off.
     /// How many equal lights and emissive instances would spread the power as evenly.
     double effectiveCount = 0.0;
     /// The emitters in table order, without their instance indices, orientations and scales: light

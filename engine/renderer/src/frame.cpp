@@ -17,8 +17,11 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <iterator>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace kagami::renderer {
 namespace {
@@ -28,6 +31,16 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 // Effective emitter count above which ReSTIR DI reuses reservoirs over time and space (§4.2).
 constexpr double kDiReuseEmitters = 128.0;
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
+
+/// A lamp with less than this share of the power of all lamps is one among many.
+constexpr double kLampAmongMany = 0.5;
+
+[[nodiscard]] std::vector<LightDesc> directionalOf(std::span<const LightDesc> lights) {
+    std::vector<LightDesc> result;
+    std::ranges::copy_if(lights, std::back_inserter(result),
+                         [](const LightDesc& l) { return l.type == LightType::Directional; });
+    return result;
+}
 
 } // namespace
 
@@ -568,13 +581,18 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
 void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
     frameLighting = lightingKey(frameLightKeys, environment);
     const bool same = frameLighting == historyLighting;
-    dynamicLighting |= !same;
     // The keys of the previous lights with this environment: whether that is the same.
-    const bool glides = lightingKey(historyLightKeys, environment) == historyLighting &&
-                        lightsGlide(historyLights, frameLights);
+    const bool sameSky = lightingKey(historyLightKeys, environment) == historyLighting;
+    const bool glides = same || (sameSky && lightsGlide(historyLights, frameLights));
     // Light that glides follows by the marks of what it reaches (dn_dynamic) and by the shorter
-    // memory of the cache (kCacheFadeKept). Starting over shook everything else in view.
-    frameLightingSteps = !same && !glides;
+    // memory of the cache (kCacheFadeKept). Starting over shook everything else in view. So does a
+    // lamp among many that steps: only what it lights starts over (kFrameLampsSwitched).
+    const bool among = !glides && sameSky && emitterTable.changedShare < kLampAmongMany &&
+                       lightsGlide(directionalOf(historyLights), directionalOf(frameLights));
+    const bool lampSteps = std::exchange(lampStepped, among);
+    lampsSwitch = emitterTable.powerSwitched || (among && !lampSteps);
+    dynamicLighting |= !same || lampsSwitch;
+    frameLightingSteps = !glides && !among;
 }
 
 Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget& target,

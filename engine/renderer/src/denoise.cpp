@@ -219,18 +219,26 @@ void Renderer::Impl::declareDynamicAge(bool reset) {
         auto pass = graph.addPass(
             "dn_dynamic", rhi::QueueType::Graphics, [this, resetFlag](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.dnDynamic);
-                c.commands().pushConstants(
-                    gpu::DenoiseDynamicParams{.frame = frameAddress,
-                                              .motion = storageSlot(c, ids.motion),
-                                              .emission = storageSlot(c, ids.signals[4]),
-                                              .ageIn = storageSlot(c, ids.denoiserIn[kDnDynamic]),
-                                              .ageOut = storageSlot(c, ids.denoiserOut[kDnDynamic]),
-                                              .reset = resetFlag});
+                c.commands().pushConstants(gpu::DenoiseDynamicParams{
+                    .frame = frameAddress,
+                    .motion = storageSlot(c, ids.motion),
+                    .emission = storageSlot(c, ids.signals[4]),
+                    .direct = storageSlot(c, ids.signals[5]),
+                    .diffuse = storageSlot(c, ids.signals[0]),
+                    .directHistory = reconstructs ? gpu::kNoDirectHistory
+                                                  : storageSlot(c, ids.denoiserIn[kDnSlow + 2]),
+                    .diffuseHistory = reconstructs ? gpu::kNoDirectHistory
+                                                   : storageSlot(c, ids.denoiserIn[kDnSlow]),
+                    .ageIn = storageSlot(c, ids.denoiserIn[kDnDynamic]),
+                    .ageOut = storageSlot(c, ids.denoiserOut[kDnDynamic]),
+                    .reset = resetFlag});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        for (const rg::TextureId t : {ids.motion, ids.signals[4], ids.denoiserIn[kDnDynamic]}) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
+        read(pass, std::array{ids.motion, ids.signals[0], ids.signals[4], ids.signals[5],
+                              ids.denoiserIn[kDnDynamic]});
+        if (!reconstructs) {
+            read(pass, std::array{ids.denoiserIn[kDnSlow], ids.denoiserIn[kDnSlow + 2]});
         }
         ids.denoiserOut[kDnDynamic] =
             pass.write(ids.denoiserOut[kDnDynamic], rg::Access::StorageWrite, kCompute);
@@ -303,12 +311,13 @@ void Renderer::Impl::declareFilters(bool reset) {
                     .imageMotion = storageSlot(c, ids.imageMotion),
                     .diffuseAlbedo = storageSlot(c, ids.signals[2]),
                     .specularAlbedo = storageSlot(c, ids.signals[3]),
-                    .reactive = storageSlot(c, ids.reactive)});
+                    .reactive = storageSlot(c, ids.reactive),
+                    .emission = storageSlot(c, ids.signals[4])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
-        read(pass, std::array{ids.visibility, ids.signals[2], ids.signals[3], ids.imageMotion,
-                              ids.reactive, next[kDnDynamic]});
+        read(pass, std::array{ids.visibility, ids.signals[2], ids.signals[3], ids.signals[4],
+                              ids.imageMotion, ids.reactive, next[kDnDynamic]});
         ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
         read(pass, inputOf(ids));
         read(pass, std::span(previous).first(kDnDynamic));

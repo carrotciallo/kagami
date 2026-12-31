@@ -364,7 +364,7 @@ struct DenoiseTemporalParams
     uint momentsIn;
     uint momentsOut;
     DenoiseSignals filtered;
-    uint padding0;
+    uint padding;
     DiHistory* surfaces;
     uint dynamic;
     uint directIn;
@@ -375,7 +375,7 @@ struct DenoiseTemporalParams
     uint diffuseAlbedo;
     uint specularAlbedo;
     uint reactive;
-    uint padding1;
+    uint emission;
 };
 
 struct DenoiseDynamicParams
@@ -383,6 +383,10 @@ struct DenoiseDynamicParams
     FrameConstants* frame;
     uint motion;
     uint emission;
+    uint direct;
+    uint diffuse;
+    uint directHistory;
+    uint diffuseHistory;
     uint ageIn;
     uint ageOut;
     uint reset;

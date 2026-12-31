@@ -371,6 +371,9 @@ therefore add no emission and no sky on their first hit or miss. See §4.3 for m
    a small lamp is most of the light of what stands beside it, however little of the power of all lamps it
    has. One that opened between brighter ones was drawn once in a thousand samples there, and showed as
    dots.
+   Cut-out emitters (§8.2) are in the table too (2026-12-30); a sample that lands in one of their holes
+   carries no light. Before, only rays that hit them by chance found them: the lanterns of a bar lit nothing.
+   Blended and transmissive emitters are still left to such rays.
 
 This avoids mixing lumens and lux in one table. The mesh tables are shared by all instances of a
 mesh and are rebuilt only when the set of emissive meshes changes; the CPU rebuilds the outer table
@@ -1628,8 +1631,26 @@ What else happens depends on how far the lights changed (2026-12-27):
   the radiance cache, whose cells kept a removed light's contribution far beyond the D-b window.
   Since M4b it also restarts the denoiser histories, and since M6 (#58) the TAAU history too, unless
   the previous frame was a step as well: a light that steps in every frame keeps them.
+- **A step of a lamp among many** (2026-12-30): the finite lights that changed, came or went hold less than
+  half of the power of all lamps, and the sun and the sky are the same. Only what it lights starts over, as
+  for a glowing surface below. Before, the headlight of a scooter restarted a street of thousands of lamps,
+  and the noise of the whole view rose from 11.5 to 38 %; it is 17 % now, on the walls that the headlight reaches.
 - **A glide**, any smaller movement: nothing starts over. The cache fades as for moving instances
   (§5.1), and the marks of dynamic light shorten the histories where the light really changes.
+
+- **A glowing surface** that goes on or off (2026-12-30) is no light of the scene, and starts nothing over
+  everywhere: with thousands of lamps in view, one more or less is a small thing. `EmitterTable::powerSwitched`
+  tells it from a lamp that grows or fades: the power changes by more than 4 times what it did in the frame
+  before. In that frame (`kFrameLampsSwitched`) `dn_dynamic` compares, for each 8×8 pixels, 512 samples from the
+  40×40 around them with their histories. One sample says little among thousands of lamps: with 24 per pixel, 40 %
+  of the pixels started over by mistake. Where one of the two is twice the other, or they differ by a tenth and
+  by 4 standard errors, and that is an eighth of all the light there, the change counts. Light that is gone goes
+  at once: the histories start over. They do so too for light that has come if it is over half of all the light;
+  less than that fades in over 8 frames, since the grain of new histories showed more than the fade. The cache
+  keeps a tenth of its samples then, and fades for 10 frames.
+  Before, nothing noticed. A room of a realistic scene whose lamps went out stood in 5 times its light
+  and took 50 frames to darken; when they came back, a quarter of the light was still missing after 50. The dark is
+  there in the first frame now, and of the light 86 % is.
 
 Before, a glide was treated as a step. In a room lit by a lamp and a moon that turned by 1.25° per
 frame, the light of the whole room shook when the moon set off: the noise from one frame to the next
@@ -1687,6 +1708,9 @@ from cancelling two rounded values.
        - `n·n_prev > cos 25°`;
        - the instance id matches;
        - `history_reset` is clear.
+     - For these tests the surface goes back by the motion of its instance (`beforeMotion`, 2026-12-30). Before,
+       one that came towards the camera by more than 1 % of its distance per frame had no history: a board under
+       sky light showed 6 times the noise of the same board at rest (now 0.93 times).
      - Weights are renormalized over the valid taps.
      - Slow history is capped at 128, and shorter where the light changes (2026-12-27; 32 before, and 6 wherever
        a ray met something that moves). One texel per 8×8 pixels (`dn_change`) averages over 12 frames the
@@ -1847,6 +1871,10 @@ from cancelling two rounded values.
        random. Edges are now 2.1–2.7 px wide, and the RMS error around them fell from 8.7 to 5.5 %
        (still) and from 11.4 to 9.0 % (moving). Without jitter nothing averages the samples, and the
        history stays.
+       The raw signal also holds the grain of the lamps there. Along the mouldings of a front in moonlight
+       that street lamps light, TAAU kept only the dark of it: 0.47 nits against 1.29. So the raw signal now
+       counts by `d² / (d² + 16 σ²)` (2026-12-30), with `d` the light of the directional lights, whose share
+       `di_reuse` stores above the marks (`setDirectionalShare`), and σ² the variance of the rest: 1.15 nits.
      - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
        reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
        the energy at frame 2, now 98 %.
@@ -2063,13 +2091,14 @@ reuse or the residual warm-up lag in indirect light.
 | Gate | Scene | Pass criteria *(calibrate)* |
 | :--- | :--- | :--- |
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
-| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving; a sun that turns above a roof | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains. Below the roof the change from frame to frame is ≤ 1.25 times that under a still sun |
+| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a glowing surface toggled; a light, a lamp and 144 lamps that keep moving; a sun that turns above a roof | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains. Below the roof the change from frame to frame is ≤ 1.25 times that under a still sun |
 | **D-d** Outdoor motion | A figure of boxes runs at 4 m/s, with swinging limbs, over a floor in sun and sky light with three small lamps, at 165 fps | Relative to the lit floor, at frame 119: 8×8 block RMS on floor that stays lit ≤ 0.015; 4×4 in shadow ≤ 0.020; ≤ 5 % of the shadows 16 frames earlier remains |
 | **D-d** Edges upscaled | The same figure, TAAU from scale 0.65; and the figure at rest under a camera that moves at 1.5 m/s | RMS error of the floor within 2 px of an edge of a shadow, relative to the lit floor, at frame 119: running ≤ 0.165 (0.15; 0.24 before `moved`, §7.2, and 0.17 before the raw edges of §6.2), at rest ≤ 0.12 (0.09; 0.21 before the raw edges) |
 | **D-d** Still penumbrae | The shadow of a board 12 m up, beside a slab that swings, TAAU from scale 0.65 | RMS error of the penumbrae, relative to the lit floor, at frame 119 ≤ 0.05 (0.042; 0.062 while GI rays that met the slab cut the history of direct light) |
 | **D-d** Uncovered lamp | A lamp whose cover shrinks in one frame, after 40 frames in the dark, direct light only | Radiance in the 4th frame over the reference within 5 % (0.995; 0.15 before the restart) |
 | **D-d** Uncovered sun | A finely tessellated board that moves off the floor after 64 frames, in one step and going on, beside a second light that a wall keeps off; native and TAAU from scale 0.65 | Radiance of the uncovered floor in the 4th frame over the reference within 5 % (0.99; 0.22 before the restart). Floor always lit within 5 %, always in shadow below 2 % |
 | **D-d** Shade before a mirror | A floor in the shade of a mirror, seen flat, beside a sphere that turns on the spot | Mean radiance of frames 49 to 64 over the reference within 2.5 % (0.997; 0.951 with the clamp on specular light) |
+| **D-d** Approaching board | A board under sky light that comes 6 cm closer per frame, from 4.3 to 2 m | RMS variation over the view, against the board at rest: ≤ 2 times (0.93; 6.1 without the motion of the instance) |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and

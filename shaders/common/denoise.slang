@@ -106,6 +106,22 @@ bool sameSurface(FrameConstants* frame, DnSurface current, DnSurface previous)
            dot(previous.normal, current.normal) > kDnCosNormal;
 }
 
+// Where `s` was in the previous frame, relative to the current camera, if its instance moves as a rigid body. Without
+// this, what came towards the camera by more than kDnPlaneThreshold per frame had no history at all.
+DnSurface beforeMotion(FrameConstants* frame, DnSurface s)
+{
+    InstanceRecord record = frame.instances[s.instance];
+    if ((record.flags & kInstanceMoving) != 0)
+    {
+        float3x4 now = record.objectToWorld;
+        float3x3 toObject = transpose(record.normalToWorld);
+        float3 local = mul(toObject, s.position - float3(now[0][3], now[1][3], now[2][3]));
+        s.position = transformPoint(record.prevObjectToWorld, local);
+        s.normal = normalize(mul(float3x3(record.prevObjectToWorld), mul(toObject, s.normal)));
+    }
+    return s;
+}
+
 // Bilinear history taps around `prevPixel` (continuous pixel coordinates), keeping only taps that
 // pass sameSurface; weights are renormalized over the valid taps. `count` is 0 without history.
 struct DnTaps
@@ -120,6 +136,7 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
 {
     DnTaps t;
     t.count = 0;
+    DnSurface before = beforeMotion(frame, current);
     float2 p = prevPixel - 0.5;
     int2 base = int2(floor(p));
     float2 f = p - float2(base);
@@ -134,7 +151,7 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         {
             continue;
         }
-        if (!sameSurface(frame, current, previousSurface(frame, surfaces, guide, uint2(q))))
+        if (!sameSurface(frame, before, previousSurface(frame, surfaces, guide, uint2(q))))
         {
             continue;
         }

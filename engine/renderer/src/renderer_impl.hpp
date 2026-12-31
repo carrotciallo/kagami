@@ -64,6 +64,9 @@ struct Renderer::Impl {
     bool pipelinesReady = false;
     /// The previous frame's dn_dynamic age is bound and not known to be 0 everywhere.
     bool dynamicAgeValid = false;
+    /// A lamp among many stepped, or a glowing surface went on or off: what it lights starts over.
+    bool lampsSwitch = false;
+    bool lampStepped = false; ///< A lamp among many did, in the last frame that was drawn.
     /// Temporal frames since the last moving instance or denoiser reset (dn_dynamic, denoise.cpp).
     std::uint32_t framesSinceMoving = 0;
     rhi::SamplerHandle sampler;
@@ -665,6 +668,8 @@ private:
     void declareDirectLighting();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareCacheClear(bool table);
+    /// The share of their samples that the cells of the radiance cache keep in this frame.
+    [[nodiscard]] float fadeCache(bool cleared);
     void declareRadianceCache(); ///< Clear, training and resolve; and the fog around them.
     void declareIndirectLighting();
     [[nodiscard]] bool giDeposits() const;

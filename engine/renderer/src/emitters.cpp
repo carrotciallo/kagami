@@ -56,10 +56,12 @@ constexpr float kLargestLift = 1000.0F;
     return 0.0F;
 }
 
-/// Luminance of an NEE-sampled emissive material, or 0 when NEE leaves it to BSDF hits: blended,
-/// cut-out and transmissive surfaces are not opaque emitters.
+/// Luminance of an NEE-sampled emissive material, or 0 when NEE leaves it to BSDF hits: blended
+/// and transmissive surfaces are not opaque emitters. A cut-out one is: samples that land in its
+/// holes carry no light (`surfaceEmission`).
 [[nodiscard]] float emitterLuminance(const gpu::MaterialRecord& m) {
-    if ((m.flags & (gpu::kMaterialAlphaModeMask | gpu::kMaterialTransmission)) != 0) {
+    if ((m.flags & gpu::kMaterialAlphaModeMask) == gpu::kAlphaModeBlend ||
+        (m.flags & gpu::kMaterialTransmission) != 0) {
         return 0.0F;
     }
     return std::max((m.emissive.x * kRec709Luminance[0]) + (m.emissive.y * kRec709Luminance[1]) +
@@ -303,7 +305,20 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
 
     // Rebuilds for emitters that only came or went by index leave it as it was.
     constexpr double kPowerTolerance = 1e-3;
-    emitterTable.powerChanged = std::abs(emitterTable.power - before) > kPowerTolerance * before;
+    const double lastChange =
+        std::exchange(emitterTable.powerChange, std::abs(emitterTable.power - before));
+    emitterTable.powerChanged = emitterTable.powerChange > kPowerTolerance * before;
+    // A lamp that grows or fades changes about as much in every frame.
+    constexpr double kSwitchRatio = 4.0;
+    emitterTable.powerSwitched =
+        emitterTable.powerChanged && emitterTable.powerChange > kSwitchRatio * lastChange;
+    double changed = 0.0;
+    for (const gpu::LightRecord& light : lights) {
+        changed += light.changed != 0 ? double{lightPower(light)} : 0.0;
+    }
+    const double most = std::max(emitterTable.power, before);
+    emitterTable.changedShare =
+        most > 0.0 ? std::max(emitterTable.powerChange, changed) / most : 0.0;
 
     const auto directional =
         static_cast<std::uint32_t>(std::ranges::count_if(lights, [](const gpu::LightRecord& l) {

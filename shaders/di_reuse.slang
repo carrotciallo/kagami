@@ -433,7 +433,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
     uint shadows;
     uint reachedMask;
     DiBlockers blockers;
-    float3 direct = shadeDirectional(frame, id.xy, local == 0, active, r, blockers, reachedMask, shadows);
+    float3 directional = shadeDirectional(frame, id.xy, local == 0, active, r, blockers, reachedMask, shadows);
+    float3 direct = directional;
     if (active)
     {
         markUncovered(frame, id.xy, r, reachedMask);
@@ -453,6 +454,10 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         if (any(direct > 0.0) || shadows != 0)
         {
             addDirect(gParams.signals, id.xy, direct, shadows, frame.exposure);
+        }
+        if (any(directional > 0.0))
+        {
+            setDirectionalShare(gParams.signals.emission, id.xy, luminance(directional) / luminance(direct));
         }
     }
     if (inside)

@@ -15,7 +15,6 @@ import "common/random.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseTemporalParams> gTemporal;
-[[vk::push_constant]] ConstantBuffer<DenoiseDynamicParams> gDynamic;
 
 static const float kDiffuseMaxLength = 32.0;
 // Diffuse light keeps this many frames where it does not change: 32 left slow patches in evenly lit rooms.
@@ -52,13 +51,8 @@ static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
 static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
-// Marks in the 3x3 pixels that make direct light dynamic. Where a dim emitter moves, few of the samples pick
-// it: with one mark enough, the glowing rim of a turning mirror kept the light of a still lamp grainy.
-static const uint kDirectMarks = 3;
-// The marks of kSignalBrightened that do so, of the pixels drawn from a disk around it.
-static const uint kBrightenedMarks = 2;
-static const uint kBrightenedTaps = 24;
-static const float kBrightenedRadius = 10.0; // Pixels.
+// How much the noise of lamps counts against the raw signal at the edge of a shadow of a directional light.
+static const float kLampNoise = 16.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -397,9 +391,11 @@ float3 spreadOutliers(DenoiseTemporalParams p, int2 pixel, uint neighbors)
 // How far, in [0, 1], `pixel` lies at the narrow edge of a shadow of a directional light: a lit and an
 // occluded sample within 2 px, and a narrow penumbra (common/signals.slang shadowCode). The history of the
 // direct signal there is a blur of the edge, as wide as the jitter and the resampling under motion make it,
-// while TAAU puts the raw samples where the jitter had them. Beside the edge the raw signal has no noise,
-// unless another light has a wide penumbra there.
-float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
+// while TAAU puts the raw samples where the jitter had them. Beside the edge the light of directional lights has
+// no noise, unless another one has a wide penumbra there. That of lamps has: under the moon it was all grain, of
+// which TAAU kept the dark, along every moulding of a front that street lamps light. So the raw signal counts by
+// how the directional light compares with that noise, over the pixels and in the history (`variance`).
+float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance, float variance)
 {
     const uint kLights = 0x155; // The lower bit of each code.
     int2 last = int2(p.frame.extent) - 1;
@@ -421,6 +417,8 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
     uint wide = 0;
     uint medium = 0;
     uint narrow = 0;
+    float directional = 0.0;
+    float3 lamps = float3(0.0); // Sum of the light, of its square, and count.
     for (uint i = 0; i < 25; ++i)
     {
         int2 q = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0), last);
@@ -432,10 +430,20 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance)
             wide |= low & ~high;
             medium |= high & ~low;
             narrow |= high & low;
+            float light = luminance(gStorageTextures[p.input.direct][uint2(q)].rgb);
+            float share = directionalShare(p.emission, uint2(q));
+            directional = max(directional, light * share);
+            light *= 1.0 - share;
+            lamps += float3(light, light * light, 1.0);
         }
     }
     lit &= kLights;
-    return (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
+    float edge = (lit & wide) != 0 ? 0.0 : (lit & medium) != 0 ? 0.5 : (lit & narrow) != 0 ? 1.0 : 0.0;
+    // An edge that comes and goes under the jitter varies by a quarter of its square.
+    float square = directional * directional;
+    float mean = lamps.x / lamps.z;
+    float noise = max(lamps.y / lamps.z - mean * mean, variance - 0.25 * square);
+    return edge * square / max(square + kLampNoise * max(noise, 0.0), 1e-12);
 }
 
 // Per 8x8 pixels: by how much this frame's diffuse samples differ from the histories that they join (x),
@@ -600,13 +608,14 @@ float4 temporalPixel(uint3 id)
     float directLength = dynamicDirect ? kDynamicDirectLength : ages.x > 0 ? kMovingEmitterLength : kDiffuseMaxLength;
     // Length 0 also starts the antilag reference over, which otherwise pulls the new light back to the dark.
     float directScale = ages.x == kUncoveredAge ? 0.0 : lengthScale;
+    float indirectScale = ages.y == kUncoveredAge ? 0.0 : lengthScale;
     bool dynamic = any(ages > 0); // What changes the direct light also changes the light it reflects.
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   steadyLength(id.xy), lengthScale, false,
+                                   steadyLength(id.xy), indirectScale, false,
                                    r, random);
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
                                    dynamic && !image ? min(specularMaxLength, kDynamicSpecularLength) : specularMaxLength,
-                                   lengthScale, dynamic && image, r, random);
+                                   indirectScale, dynamic && image, r, random);
     PreparedSignal directInput = prepareSignal(p.input.direct, neighbors, int2(id.xy), depth, false);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);
@@ -627,7 +636,8 @@ float4 temporalPixel(uint3 id)
     // Only with jitter: the upscaler then averages the raw samples.
     if (any(frame.jitter != 0.0) && !directInput.restart)
     {
-        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0), shadowEdge(p, int2(id.xy), current.instance));
+        t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0),
+                          shadowEdge(p, int2(id.xy), current.instance, t.moments.y * t.moments.y));
     }
     gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
     gStorageTextures[p.directOut][id.xy] = float4(t.fast, t.moments);
@@ -681,74 +691,4 @@ void dnGuideMain(uint3 id : SV_DispatchThreadID)
         gStorageTexturesUint[gTemporal.guideOut][id.xy] =
             uint4(gStorageTexturesUint[gTemporal.gbuffer.visibility][id.xy].x, 0, 0, 0);
     }
-}
-
-// dn_dynamic (§6.2): the ages of dynamic light (common/signals.slang), kDynamicFrames where a ray of this frame
-// met a moving instance or a changed emitter in the 3×3 neighborhood (GI rays find them sparsely, so one is
-// enough; shadow rays need kDirectMarks), otherwise
-// those of the reprojected pixel minus 1. A shadow ray and a GI ray mark their own light alone: beside
-// something that moves, still shadows keep their long history. Unblocked light from a moving emitter has ages
-// of its own (kSmoothFrames), under which it averages more frames.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void dnDynamicMain(uint3 id : SV_DispatchThreadID)
-{
-    FrameConstants* frame = gDynamic.frame;
-    if (any(id.xy >= frame.extent))
-    {
-        return;
-    }
-    DenoiseDynamicParams p = gDynamic;
-    int2 extent = int2(frame.extent);
-    bool indirect = false;
-    uint edges = 0;
-    uint smooth = 0;
-    uint uncovered = 0;
-    for (int dy = -1; dy <= 1; ++dy)
-    {
-        for (int dx = -1; dx <= 1; ++dx)
-        {
-            int2 q = int2(id.xy) + int2(dx, dy);
-            if (all(q >= 0) && all(q < extent))
-            {
-                uint marks = uint(gStorageTextures[p.emission][uint2(q)].a);
-                edges += (marks & kSignalDynamicDirect) != 0 ? 1 : 0;
-                smooth += (marks & kSignalMovingEmitter) != 0 ? 1 : 0;
-                uncovered += (marks & kSignalUncovered) != 0 ? 1 : 0;
-                indirect = indirect || (marks & kSignalDynamicIndirect) != 0;
-            }
-        }
-    }
-    // Few pixels draw an emitter that lights up while it is small, and those that do not would stay dark dots
-    // under their long histories: the marks of the brightened ones reach further.
-    uint brightened = 0;
-    for (uint i = 0; i < kBrightenedTaps && (frame.flags & kFrameLampsChanged) != 0; ++i)
-    {
-        float angle = 2.39996323 * float(i);
-        int2 q = int2(id.xy) + int2(round(kBrightenedRadius * sqrt(float(i) / float(kBrightenedTaps)) * float2(cos(angle), sin(angle))));
-        brightened += all(q >= 0) && all(q < extent) && signalMarked(p.emission, uint2(q), kSignalBrightened) ? 1 : 0;
-    }
-    uint2 ages = uint2(0);
-    int2 previous = int2(floor(previousUnjitteredPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy)));
-    if (p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent)))
-    {
-        ages = unpackAges(gStorageTextures[p.ageIn][uint2(previous)].x);
-        ages.x = ages.x == kUncoveredAge || ages.x == kUncoveredAge + 1 ? 0 : max(ages.x, 1) - 1;
-        ages.y = max(ages.y, 1) - 1;
-    }
-    // What moves also shades the light of other, dimmer emitters: a few such rays do not make an edge.
-    bool2 marked = bool2(edges >= kDirectMarks && 3 * edges >= smooth, indirect);
-    // A restarted filter holds no light from before the motion.
-    ages = select(marked && p.reset == 0, uint2(kDynamicFrames), ages);
-    if ((smooth >= kDirectMarks || brightened >= kBrightenedMarks) && p.reset == 0 && !shadowsMove(ages.x))
-    {
-        ages.x = kSmoothFrames;
-    }
-    // The light is new here, and still from now on: its history starts over instead of growing out of the
-    // dark one, which took 100 frames. The light that it reflects follows over some frames.
-    if (uncovered >= kDirectMarks && p.reset == 0 && !shadowsMove(ages.x))
-    {
-        ages = uint2(kUncoveredAge, kDynamicFrames);
-    }
-    gStorageTextures[p.ageOut][id.xy] = float4(packAges(ages), 0.0, 0.0, 0.0);
 }
