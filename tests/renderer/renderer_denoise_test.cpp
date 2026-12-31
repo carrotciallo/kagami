@@ -308,6 +308,8 @@ namespace {
 /// One D-b case: the Temporal sequence switches from `before` to `after` at kSwitch without a
 /// history reset; the affected region is where the two references differ by more than 25 %.
 struct AntilagResult {
+    double error1 = 0.0;
+    double error3 = 0.0;
     double error8 = 0.0; ///< |region mean - converged region mean| / |reference step|, 8 frames
                          ///< after the switch.
     float flip30 = 0.0F; ///< Mean FLIP against the after-reference, 30 frames after the switch.
@@ -334,11 +336,11 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
         counts.at(side) += changed ? 1U : 0U;
     }
     // Sides smaller than 1 % of the frame are dominated by edge pixels; skip them.
-    // Lag only: frame 8 against the same sequence once converged (64 frames after the switch),
-    // relative to the reference step. The steady-state bias of the region (filtered shadow
+    // Lag only: frames 1, 3 and 8 against the same sequence once converged (64 frames after the
+    // switch), relative to the reference step. The steady-state bias of the region (filtered shadow
     // edges) is FLIP's and the R gates' business.
-    const auto relativeError = [&](const renderer::FrameReadback& r,
-                                   const renderer::FrameReadback& converged) {
+    const auto relativeError = [&](const std::vector<double>& sample,
+                                   const std::vector<double>& converged) {
         double worst = 0.0;
         for (std::size_t side = 0; side < 2; ++side) {
             if (counts.at(side) * 100 < lb.size()) {
@@ -346,8 +348,7 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
             }
             const std::vector<bool>& region = regions.at(side);
             const double step = maskedMean(la, region) - maskedMean(lb, region);
-            const double lag = maskedMean(radianceLuminance(r), region) -
-                               maskedMean(radianceLuminance(converged), region);
+            const double lag = maskedMean(sample, region) - maskedMean(converged, region);
             worst = std::max(worst, std::abs(lag) / std::abs(step));
         }
         return worst;
@@ -356,24 +357,34 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
     constexpr std::uint32_t kAt8 = kSwitch + 7;
     constexpr std::uint32_t kAt30 = kSwitch + 29;
     constexpr std::uint32_t kConverged = kSwitch + 63;
-    renderer::FrameReadback at8;
+    std::vector<double> at1, at3, at8;
     runTemporal(
         *f.device, *f.renderer, target, kConverged + 1,
         [&](std::uint32_t i) { return i < kSwitch ? before : after; },
         [&](std::uint32_t i) {
+            if (i == kSwitch || i == kSwitch + 2) {
+                return renderer::Readback::Radiance;
+            }
             return i == kAt8 || i == kAt30 || i == kConverged
                        ? renderer::Readback::Radiance | renderer::Readback::Display
                        : renderer::Readback::None;
         },
         [&](std::uint32_t i, const renderer::FrameReadback& r) {
             result.nonFinite += nonFinite(r);
-            if (i == kAt8) {
-                at8 = r;
+            if (i == kSwitch) {
+                at1 = radianceLuminance(r);
+            } else if (i == kSwitch + 2) {
+                at3 = radianceLuminance(r);
+            } else if (i == kAt8) {
+                at8 = radianceLuminance(r);
             } else if (i == kAt30) {
                 result.flip30 = static_cast<float>(meanFlip(displayBytes(refAfter), displayBytes(r),
                                                             kGateExtent.width, kGateExtent.height));
             } else {
-                result.error8 = relativeError(at8, r);
+                const auto converged = radianceLuminance(r);
+                result.error1 = relativeError(at1, converged);
+                result.error3 = relativeError(at3, converged);
+                result.error8 = relativeError(at8, converged);
             }
         });
     return result;
@@ -481,7 +492,8 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             c.after.upscaling = upscaling;
             const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
             const std::string suffix = upscaling.index() == 0 ? "" : " (TAAU 0.75)";
-            MESSAGE("D-b light " << c.name << suffix << ": region error after 8 frames " << r.error8
+            MESSAGE("D-b light " << c.name << suffix << ": region error at frames 1/3/8 "
+                                 << r.error1 << "/" << r.error3 << "/" << r.error8
                                  << " of the step, FLIP after 30 frames " << r.flip30);
             CHECK(r.nonFinite == 0);
             CHECK(r.error8 <= 0.10);
@@ -498,8 +510,9 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             c.before.giRate = rate.rate;
             c.after.giRate = rate.rate;
             const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
-            MESSAGE("D-b light " << c.name << " (" << rateName << "): region error after 8 frames "
-                                 << r.error8 << " of the step, FLIP after 30 frames " << r.flip30);
+            MESSAGE("D-b light " << c.name << " (" << rateName << "): region error at frames 1/3/8 "
+                                 << r.error1 << "/" << r.error3 << "/" << r.error8
+                                 << " of the step, FLIP after 30 frames " << r.flip30);
             CHECK(r.nonFinite == 0);
             CHECK(r.error8 <= 0.10);
             CHECK(r.flip30 <= 0.10F);
