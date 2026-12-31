@@ -312,7 +312,7 @@ Result<rhi::BufferHandle> Renderer::Impl::createStaging(std::uint64_t size, std:
     // A bulk load (scene load before the first frame) can queue more than the Staging budget
     // (#237): upload what is queued, release its staging and try once more.
     const bool queued =
-        !pendingImages.empty() ||
+        !pendingImages.empty() || !pendingNeuralSets.empty() ||
         std::ranges::any_of(pendingBuffers, [](const PendingBuffer& p) { return !p.copied; });
     if (staging || staging.error().code != ErrorCode::OutOfMemory || !queued) {
         return staging;
@@ -324,13 +324,22 @@ Result<rhi::BufferHandle> Renderer::Impl::createStaging(std::uint64_t size, std:
 }
 
 Result<void> Renderer::Impl::flushUploads() {
+    if (!pendingNeuralSets.empty()) {
+        if (auto r = device->waitPipeline(pipelines.tsncDecode); !r) {
+            return r;
+        }
+        if (auto r = device->waitPipeline(pipelines.tsncMipDownsample); !r) {
+            return r;
+        }
+    }
     // The upload graph needs a frame of its own: a graph executes once per device frame.
     if (auto begun = device->beginFrame(); !begun) {
         return begun;
     }
     graph.reset();
     ids = {};
-    const UploadIds uploads = declareCopies(*this);
+    UploadIds uploads = declareCopies(*this);
+    declareNeuralDecodes(uploads.textures);
     // Mesh buffers stay unpublished: the next frame's BLAS build and publish import them as
     // copy destinations. Images are complete once published, skins once handed over.
     declarePublish(*this, UploadIds{.textures = uploads.textures});
@@ -357,6 +366,10 @@ Result<void> Renderer::Impl::flushUploads() {
         releasePendingImage(p);
     }
     pendingImages.clear();
+    for (const PendingNeuralSet& p : pendingNeuralSets) {
+        releasePendingNeuralSet(p);
+    }
+    pendingNeuralSets.clear();
     // Retires the staging buffers, which returns their budget.
     return device->waitIdle();
 }
@@ -368,8 +381,12 @@ void Renderer::Impl::releaseUploads() {
     for (const PendingImage& p : pendingImages) {
         releasePendingImage(p);
     }
+    for (const PendingNeuralSet& p : pendingNeuralSets) {
+        releasePendingNeuralSet(p);
+    }
     pendingBuffers.clear();
     pendingImages.clear();
+    pendingNeuralSets.clear();
 }
 
 void Renderer::Impl::releasePendingBuffer(const PendingBuffer& pending) {
@@ -434,7 +451,8 @@ void Renderer::Impl::beginCompaction() {
 }
 
 Result<void> Renderer::Impl::declareUploads(bool buildBlas) {
-    const UploadIds uploads = declareCopies(*this);
+    UploadIds uploads = declareCopies(*this);
+    declareNeuralDecodes(uploads.textures);
     // Every BLAS is read by this frame's TLAS build; pending ones are built and compacted ones
     // filled first. Solid view skips acceleration structure builds and keeps queues intact.
     scratchBlas.clear();

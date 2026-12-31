@@ -367,6 +367,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
         ComputeEntry{"froxel_fog", "fogCellsMain", &pipelines.fogCells},
         ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},
+        ComputeEntry{"tsnc_decode", "tsncDecodeMapsMain", &pipelines.tsncDecode},
+        ComputeEntry{"tsnc_decode", "tsncMipDownsampleMain", &pipelines.tsncMipDownsample},
     };
     for (const ComputeEntry& e : entries) {
         auto spirv = rhi::loadSpirv(shaderDirectory, e.module);
