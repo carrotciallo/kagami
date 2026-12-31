@@ -120,11 +120,13 @@ struct Pipelines {
     rhi::PipelineHandle pickVisBuffer;
 #endif
     rhi::PipelineHandle probe;
+    rhi::PipelineHandle tsncDecode;
+    rhi::PipelineHandle tsncMipDownsample;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 100;
+    static constexpr std::size_t kPipelineCount = 102;
 #else
-    static constexpr std::size_t kPipelineCount = 98;
+    static constexpr std::size_t kPipelineCount = 100;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
@@ -233,7 +235,9 @@ struct Pipelines {
                 solid,
                 pickVisBuffer,
 #endif
-                probe};
+                probe,
+                tsncDecode,
+                tsncMipDownsample};
     }
 };
 

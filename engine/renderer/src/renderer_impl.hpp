@@ -127,6 +127,7 @@ struct Renderer::Impl {
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
+    std::vector<PendingNeuralSet> pendingNeuralSets;
     ResidencyState streaming;
     /// One BLAS LOD of a mesh, or a static batch.
     struct BlasRef {
@@ -470,6 +471,7 @@ struct Renderer::Impl {
     [[nodiscard]] Result<PipelineProgress> pollPipelines();
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
+    [[nodiscard]] Result<std::vector<ImageId>> addNeuralTextureSet(const NeuralTextureSetDesc& set);
 
     /// Recreates the slot's TLAS and instance buffers when they hold fewer than `count` instances.
     [[nodiscard]] Result<void> reserveTlas(FrameSlot& slot, std::uint32_t count) const;
@@ -604,6 +606,9 @@ struct Renderer::Impl {
     /// Releases a queued upload's staging and the buffer or image a resize replaces.
     void releasePendingBuffer(const PendingBuffer& pending);
     void releasePendingImage(const PendingImage& pending);
+    void releasePendingNeuralSet(const PendingNeuralSet& pending);
+    void cancelPendingNeuralImage(ImageId id);
+    void declareNeuralDecodes(std::vector<rg::TextureId>& publishedTextures);
     /// Releases every queued upload: after the frame that ran them, or unused with the renderer.
     void releaseUploads();
     /// streaming.cpp (docs/geometry.md §6.3): reads the slot's texture feedback, fits the wanted

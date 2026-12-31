@@ -13,6 +13,12 @@ static const uint kAcousticStart = 2147483648u;
 static const uint kAcousticSamples = 8704u;
 static const uint kAcousticBins = 150u;
 static const float kAcousticBinSeconds = 0.01;
+static const uint kTsncMaxLatents = 5u;
+static const uint kTsncMaxMaps = 4u;
+static const uint kTsncWeightCount = 2128u;
+static const uint kTsncMapSrgb = 1u;
+static const uint kTsncMapReconstructNormalZ = 2u;
+static const uint kTsncMapLinearToSrgb = 4u;
 static const uint kCullFrustum = 0u;
 static const uint kCullPhase1 = 1u;
 static const uint kCullPhase2 = 2u;
@@ -898,4 +904,30 @@ struct AcousticsParams
     uint sourceCount;
     uint seed;
     uint restart;
+};
+
+struct TsncDecodeParams
+{
+    uint* weightsFp16;
+    uint* outputBuffer;
+    uint latentTextures[kTsncMaxLatents];
+    uint samplerSlot;
+    uint width;
+    uint height;
+    uint latentCount;
+    uint mapCount;
+    uint mapBaseOffset[kTsncMaxMaps];
+    uint mapPacked[kTsncMaxMaps];
+};
+
+struct TsncMipParams
+{
+    uint* src;
+    uint* dst;
+    uint srcWidth;
+    uint srcHeight;
+    uint dstWidth;
+    uint dstHeight;
+    uint flags;
+    uint padding;
 };

@@ -33,6 +33,18 @@ inline constexpr std::uint32_t kAcousticSamples = 8704U;
 /// Time bins of the reflected energy.
 inline constexpr std::uint32_t kAcousticBins = 150U;
 inline constexpr float kAcousticBinSeconds = 0.01F;
+/// Maximum BC1 latent planes in one TSNC neural texture set.
+inline constexpr std::uint32_t kTsncMaxLatents = 5U;
+/// Maximum RGBA8 target images unpacked from one TSNC neural texture set.
+inline constexpr std::uint32_t kTsncMaxMaps = 4U;
+/// FP16 weights and biases of the 16 -> 32 -> 32 -> 16 TSNC decoder MLP.
+inline constexpr std::uint32_t kTsncWeightCount = 2128U;
+/// Bit of TsncDecodeParams::mapPacked flags: color map encoded in sRGB (linearize during mip downsample).
+inline constexpr std::uint32_t kTsncMapSrgb = 1U;
+/// Bit of TsncDecodeParams::mapPacked flags: 2-channel XY tangent normal; reconstruct Z and renormalize mips.
+inline constexpr std::uint32_t kTsncMapReconstructNormalZ = 2U;
+/// Bit of TsncDecodeParams::mapPacked flags: apply sRGB OETF to MLP RGB output before packing RGBA8.
+inline constexpr std::uint32_t kTsncMapLinearToSrgb = 4U;
 /// OcclusionParams::phase: frustum and cone culling only, no visibility words (occlusion off, translucent prepass).
 inline constexpr std::uint32_t kCullFrustum = 0U;
 /// Draw what was visible last frame (docs/geometry.md §4.2).
@@ -1736,6 +1748,58 @@ static_assert(offsetof(AcousticsParams, seed) == 48);
 static_assert(offsetof(AcousticsParams, restart) == 52);
 static_assert(sizeof(AcousticsParams) <= kPushConstantSize);
 
+/// Runtime TSNC neural texture set GPU decode pass (shaders/tsnc_decode.slang tsncDecodeMapsMain).
+struct TsncDecodeParams {
+    DeviceAddress weightsFp16; ///< Packed pairs of FP16 MLP weights (kTsncWeightCount / 2 uints).
+    DeviceAddress outputBuffer; ///< Packed RGBA8 mip-0 destination buffer shared by all target maps.
+    std::array<std::uint32_t, kTsncMaxLatents> latentTextures; ///< gSampledTextures slots of the BC1_RGB_UNORM latent planes.
+    std::uint32_t samplerSlot; ///< gSamplers slot of the linear repeat sampler.
+    std::uint32_t width; ///< Decoded mip-0 width in texels.
+    std::uint32_t height; ///< Decoded mip-0 height in texels.
+    std::uint32_t latentCount; ///< Active BC1 latent planes [1, kTsncMaxLatents].
+    std::uint32_t mapCount; ///< Target RGBA8 maps to unpack [1, kTsncMaxMaps].
+    std::array<std::uint32_t, kTsncMaxMaps> mapBaseOffset; ///< uint32 texel offset of each map's mip 0 inside outputBuffer.
+    std::array<std::uint32_t, kTsncMaxMaps> mapPacked; ///< Per-map packing: channelOffset | (channelCount << 8) | (flags << 16).
+};
+
+static_assert(kIsGpuPod<TsncDecodeParams>);
+static_assert(sizeof(TsncDecodeParams) == 88 && alignof(TsncDecodeParams) == 8);
+static_assert(offsetof(TsncDecodeParams, weightsFp16) == 0);
+static_assert(offsetof(TsncDecodeParams, outputBuffer) == 8);
+static_assert(offsetof(TsncDecodeParams, latentTextures) == 16);
+static_assert(offsetof(TsncDecodeParams, samplerSlot) == 36);
+static_assert(offsetof(TsncDecodeParams, width) == 40);
+static_assert(offsetof(TsncDecodeParams, height) == 44);
+static_assert(offsetof(TsncDecodeParams, latentCount) == 48);
+static_assert(offsetof(TsncDecodeParams, mapCount) == 52);
+static_assert(offsetof(TsncDecodeParams, mapBaseOffset) == 56);
+static_assert(offsetof(TsncDecodeParams, mapPacked) == 72);
+static_assert(sizeof(TsncDecodeParams) <= kPushConstantSize);
+
+/// GPU 2x2 mip-chain box downsample for TSNC decoded RGBA8 maps (shaders/tsnc_decode.slang tsncMipDownsampleMain).
+struct TsncMipParams {
+    DeviceAddress src; ///< Source mip packed RGBA8 texels.
+    DeviceAddress dst; ///< Destination mip packed RGBA8 texels.
+    std::uint32_t srcWidth;
+    std::uint32_t srcHeight;
+    std::uint32_t dstWidth;
+    std::uint32_t dstHeight;
+    std::uint32_t flags; ///< kTsncMapSrgb / kTsncMapReconstructNormalZ bits.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<TsncMipParams>);
+static_assert(sizeof(TsncMipParams) == 40 && alignof(TsncMipParams) == 8);
+static_assert(offsetof(TsncMipParams, src) == 0);
+static_assert(offsetof(TsncMipParams, dst) == 8);
+static_assert(offsetof(TsncMipParams, srcWidth) == 16);
+static_assert(offsetof(TsncMipParams, srcHeight) == 20);
+static_assert(offsetof(TsncMipParams, dstWidth) == 24);
+static_assert(offsetof(TsncMipParams, dstHeight) == 28);
+static_assert(offsetof(TsncMipParams, flags) == 32);
+static_assert(offsetof(TsncMipParams, padding) == 36);
+static_assert(sizeof(TsncMipParams) <= kPushConstantSize);
+
 namespace reflection {
 
 inline constexpr std::array<reflect::EnumValue, 22> kRandomStreamValues{{
@@ -2598,8 +2662,34 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 10> kTsncDecodeParamsFields{{
+    {.name = "weightsFp16", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "outputBuffer", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "latentTextures", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 20, .count = 5},
+    {.name = "samplerSlot", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "width", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "height", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "latentCount", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "mapCount", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "mapBaseOffset", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 16, .count = 4},
+    {.name = "mapPacked", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 16, .count = 4},
+}};
+inline constexpr reflect::TypeInfo kTsncDecodeParamsInfo{.name = "TsncDecodeParams", .size = 88, .alignment = 8, .fields = kTsncDecodeParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 8> kTsncMipParamsFields{{
+    {.name = "src", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "dst", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "srcWidth", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "srcHeight", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "dstWidth", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "dstHeight", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kTsncMipParamsInfo{.name = "TsncMipParams", .size = 40, .alignment = 8, .fields = kTsncMipParamsFields};
+
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 68> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 70> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kMeshletCullParamsInfo,
@@ -2668,6 +2758,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 68> kPassesTypes{{
     &kAcousticSampleInfo,
     &kAcousticPathInfo,
     &kAcousticsParamsInfo,
+    &kTsncDecodeParamsInfo,
+    &kTsncMipParamsInfo,
 }};
 
 } // namespace reflection
