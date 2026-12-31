@@ -119,6 +119,35 @@ endif()
 
 target_sources(kagami_cooker PRIVATE cooker/terrain_mesh.cpp cooker/stress7b.cpp)
 
+# --- Neural Texture Set Compression (TSNC: Vulkan 1.4 + Slang Auto-Diff) -------------------------
+
+kagami_add_slang_spirv(kagami_tsnc_shaders
+    SOURCES
+        tsnc/shaders/tsnc_train.slang
+        tsnc/shaders/tsnc_decode.slang
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/tsnc/shaders")
+
+kagami_add_slang_spirv(kagami_tsnc_wmma_shaders
+    SOURCES tsnc/shaders/tsnc_decode_wmma.slang
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/tsnc/shaders"
+    CAPABILITIES spvCooperativeMatrixKHR)
+
+add_library(kagami_tsnc_lib STATIC
+    tsnc/tsnc_common.cpp
+    tsnc/tsnc_encode.cpp
+    tsnc/tsnc_decode.cpp)
+target_include_directories(kagami_tsnc_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/tsnc")
+target_link_libraries(kagami_tsnc_lib
+    PUBLIC kagami::render_graph kagami::rhi kagami::core)
+add_dependencies(kagami_tsnc_lib kagami_tsnc_shaders kagami_tsnc_wmma_shaders)
+kagami_configure_target(kagami_tsnc_lib)
+
+add_executable(kagami_tsnc tsnc/main.cpp)
+target_link_libraries(kagami_tsnc PRIVATE kagami_tsnc_lib kagami_stb)
+target_compile_definitions(kagami_tsnc PRIVATE
+    KAGAMI_TSNC_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv/tsnc/shaders")
+kagami_configure_target(kagami_tsnc)
+
 if(NOT CMAKE_CROSSCOMPILING)
     add_custom_target(kagami_stress7b_assets
         COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/tests/renderer/stress7b"
