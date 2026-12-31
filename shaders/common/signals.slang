@@ -3,6 +3,7 @@
 // the stored demodulation factor and the denoiser's remodulate multiplies by the same value.
 // Values are pre-exposed (radiance * exposure) to stay inside the f16 range.
 import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 
@@ -61,7 +62,7 @@ void addDirect(SignalSlots s, uint2 pixel, float3 value, uint shadows, float exp
     gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), float(shadows));
 }
 
-// Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::emission w.
+// Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::marks.
 static const uint kSignalDynamicIndirect = 1; // A GI ray met a moving instance: histories stay responsive.
 static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, whose own image is noisy.
 static const uint kSignalDynamicDirect = 4; // A shadow ray did, or an emitter changed.
@@ -69,29 +70,34 @@ static const uint kSignalMovingEmitter = 8; // The light comes, unblocked, from 
 static const uint kSignalUncovered = 16; // What blocked the light in the previous frame has moved.
 static const uint kSignalBrightened = 32; // The light of a moving emitter outshines what the pixel held before.
 
-void markSignal(uint emission, uint2 pixel, uint mark)
+// `marks`: SignalSlots::marks, one word per pixel. Passes that run at the same time mark the same pixels.
+void markSignal(FrameConstants* frame, uint* marks, uint2 pixel, uint mark)
 {
-    float4 e = gStorageTextures[emission][pixel];
-    gStorageTextures[emission][pixel] = float4(e.rgb, float(uint(e.a) | mark));
+    InterlockedOr(marks[pixel.y * frame.extent.x + pixel.x], mark);
 }
 
-bool signalMarked(uint emission, uint2 pixel, uint mark)
+uint signalMarks(FrameConstants* frame, uint* marks, uint2 pixel)
 {
-    return (uint(gStorageTextures[emission][pixel].a) & mark) != 0;
+    return marks[pixel.y * frame.extent.x + pixel.x];
+}
+
+bool signalMarked(FrameConstants* frame, uint* marks, uint2 pixel, uint mark)
+{
+    return (signalMarks(frame, marks, pixel) & mark) != 0;
 }
 
 // How much of SignalSlots::direct comes from directional lights, 0 to 1 in 32 steps, above the marks.
 static const uint kShareShift = 6;
 static const float kShareSteps = 31.0;
 
-void setDirectionalShare(uint emission, uint2 pixel, float share)
+void setDirectionalShare(FrameConstants* frame, uint* marks, uint2 pixel, float share)
 {
-    markSignal(emission, pixel, uint(round(saturate(share) * kShareSteps)) << kShareShift);
+    markSignal(frame, marks, pixel, uint(round(saturate(share) * kShareSteps)) << kShareShift);
 }
 
-float directionalShare(uint emission, uint2 pixel)
+float directionalShare(FrameConstants* frame, uint* marks, uint2 pixel)
 {
-    return float(uint(gStorageTextures[emission][pixel].a) >> kShareShift) / kShareSteps;
+    return float(signalMarks(frame, marks, pixel) >> kShareShift) / kShareSteps;
 }
 
 // The ages that dn_dynamic keeps in an R8Unorm texture: how many more frames the direct (x) and the indirect

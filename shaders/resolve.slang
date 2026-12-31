@@ -19,12 +19,22 @@ import "common/signals.slang";
 void writeSignals(uint2 pixel, float3 diffuseAlbedo, float3 specularAlbedo, float3 emission)
 {
     SignalSlots s = gParams.signals;
-    gStorageTextures[s.diffuse][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
-    gStorageTextures[s.specular][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
-    gStorageTextures[s.direct][pixel] = float4(0.0);
+    if (s.diffuse != kNoSignal) // Else the lighting grid has them.
+    {
+        gStorageTextures[s.diffuse][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
+        gStorageTextures[s.specular][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
+        gStorageTextures[s.direct][pixel] = float4(0.0);
+        if (s.direction != kNoSignal)
+        {
+            gStorageTextures[s.direction][pixel] = float4(0.0);
+        }
+    }
     gStorageTextures[s.diffuseAlbedo][pixel] = float4(diffuseAlbedo, 1.0);
     gStorageTextures[s.specularAlbedo][pixel] = float4(specularAlbedo, 1.0);
-    gStorageTextures[s.emission][pixel] = float4(emission, 0.0);
+    if (s.emission != kNoSignal) // Else this is the lighting grid.
+    {
+        gStorageTextures[s.emission][pixel] = float4(emission, 0.0);
+    }
 }
 
 // Roughness written to the G-buffer as the specular guide of the denoiser and of ray
@@ -102,9 +112,12 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[gParams.reactive][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.position][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(0.0);
-        gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(0.0);
-        gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(0.0);
-        gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(0.0);
+        if (gParams.gbuffer.geometric != kNoSignal)
+        {
+            gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(0.0);
+            gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(0.0);
+            gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(0.0);
+        }
         float3 d = cameraRay(frame, float2(id.xy) + 0.5);
         float3 background = environmentRadiance(frame, d) + directionalDisks(frame, d);
         writeSignals(id.xy, float3(1.0), float3(1.0), background * frame.exposure);
@@ -112,7 +125,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     }
     Surface s = visBufferSurface(frame, vis, id.xy);
     gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
-    MaterialSample m = evaluateMaterial(frame, s, 0.0);
+    MaterialSample m = evaluateMaterial(frame, s, gParams.textureLod);
     gStorageTextures[gParams.reactive][id.xy] = float4(turnedReflection(frame, id.xy, s.position, m), 0.0, 0.0, 0.0);
     writeTextureFeedback(frame, gParams.feedback, s, id.xy);
     float3 v = directionToViewer(frame, s.position);
@@ -125,6 +138,13 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     }
     gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, viewDistance(frame, s.position));
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
+    BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
+    writeSignals(id.xy, max(diffuseAlbedo(lobes), float3(1e-3)), max(specularAlbedo(lobes, dot(m.normal, v)), float3(1e-3)),
+                 m.emission * frame.exposure);
+    if (gParams.gbuffer.geometric == kNoSignal)
+    {
+        return; // What only lighting reads is written for the lighting grid.
+    }
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
     // docs/geometry.md §4.4: the raster cluster and the BLAS LOD the instance's rays hit each lie
     // near their error from the LOD0 surface, possibly on opposite sides. meshoptimizer derives
@@ -144,7 +164,4 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     float lodOffset = kLodOffsetScale * (clusterError + mesh.blasErrors[instance.blasLod]) *
                       maxScale(instance.objectToWorld);
     gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(lodOffset, 0.0, 0.0, 0.0);
-    BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
-    writeSignals(id.xy, max(diffuseAlbedo(lobes), float3(1e-3)), max(specularAlbedo(lobes, dot(m.normal, v)), float3(1e-3)),
-                 m.emission * frame.exposure);
 }

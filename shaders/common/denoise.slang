@@ -123,7 +123,8 @@ DnSurface beforeMotion(FrameConstants* frame, DnSurface s)
 }
 
 // Bilinear history taps around `prevPixel` (continuous pixel coordinates), keeping only taps that
-// pass sameSurface; weights are renormalized over the valid taps. `count` is 0 without history.
+// pass sameSurface; weights are renormalized over the valid taps. `count` is 0 without history. On a lighting
+// grid, whose pixels at an outline show the surfaces there in turn, those around them stand in.
 struct DnTaps
 {
     uint2 pixel[4];
@@ -158,6 +159,22 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         t.weight[i] = w;
         total += w;
         ++t.count;
+    }
+    if (total <= 0.0 && (frame.flags & kFrameLightingGrid) != 0)
+    {
+        int2 middle = int2(floor(prevPixel));
+        for (uint i = 0; i < 9 && t.count < 4; ++i)
+        {
+            int2 q = middle + int2(int(i % 3), int(i / 3)) - 1;
+            if (i != 4 && all(q >= 0) && all(q < int2(frame.prevInternalExtent)) &&
+                sameSurface(frame, before, previousSurface(frame, surfaces, guide, uint2(q))))
+            {
+                t.pixel[t.count] = uint2(q);
+                t.weight[t.count] = 1.0;
+                total += 1.0;
+                ++t.count;
+            }
+        }
     }
     t.coverage = total;
     for (uint i = 0; i < 4; ++i)

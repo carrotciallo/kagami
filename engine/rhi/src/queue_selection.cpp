@@ -43,19 +43,19 @@ Result<QueueMapping> selectQueues(std::span<const QueueFamilyDesc> families) {
         transferFamily = *dedicatedCompute;
     }
 
-    // Hand out queue indices family by family, in logical-queue order.
-    std::array<std::uint32_t, kQueueTypeCount> assigned{*graphics, computeFamily, transferFamily};
+    // Hand out queue indices family by family. Transfer goes before compute: RADV runs the task
+    // shaders of a graphics queue on the first compute queue, where they would wait for
+    // asynchronous work.
+    const std::array<std::uint32_t, kQueueTypeCount> assigned{*graphics, computeFamily,
+                                                              transferFamily};
+    std::vector<std::uint32_t> taken(families.size());
     QueueMapping mapping{};
-    for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
-        std::uint32_t taken = 0;
-        for (std::size_t prior = 0; prior < q; ++prior) {
-            if (assigned[prior] == assigned[q]) {
-                ++taken;
-            }
-        }
-        const std::uint32_t available = families[assigned[q]].queueCount;
-        mapping[q] =
-            QueueAssignment{.family = assigned[q], .index = std::min(taken, available - 1)};
+    for (const QueueType type :
+         {QueueType::Graphics, QueueType::Transfer, QueueType::AsyncCompute}) {
+        const auto q = static_cast<std::size_t>(type);
+        const std::uint32_t family = assigned.at(q);
+        mapping.at(q) = QueueAssignment{
+            .family = family, .index = std::min(taken[family]++, families[family].queueCount - 1)};
     }
     return mapping;
 }

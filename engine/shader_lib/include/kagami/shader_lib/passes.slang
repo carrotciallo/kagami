@@ -138,6 +138,9 @@ struct SignalSlots
     uint specularAlbedo;
     uint emission;
     uint direct;
+    uint direction;
+    uint padding;
+    uint* marks;
 };
 
 struct ResolveParams
@@ -145,11 +148,13 @@ struct ResolveParams
     FrameConstants* frame;
     uint visibility;
     GBufferSlots gbuffer;
+    uint padding0;
     SignalSlots signals;
     uint motion;
     uint reactive;
-    uint padding;
     uint* feedback;
+    float textureLod;
+    uint padding1;
 };
 
 struct BsdfLutParams
@@ -204,9 +209,10 @@ struct DiCandidatesParams
     uint motion;
     uint dynamic;
     uint directHistory;
-    uint emission;
+    uint padding0;
+    uint* marks;
     uint reuse;
-    uint padding;
+    uint padding1;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;
@@ -345,6 +351,7 @@ struct DenoiseSignals
     uint diffuse;
     uint specular;
     uint direct;
+    uint direction;
 };
 
 struct DenoiseTemporalParams
@@ -364,7 +371,7 @@ struct DenoiseTemporalParams
     uint momentsIn;
     uint momentsOut;
     DenoiseSignals filtered;
-    uint padding;
+    uint padding0;
     DiHistory* surfaces;
     uint dynamic;
     uint directIn;
@@ -375,14 +382,29 @@ struct DenoiseTemporalParams
     uint diffuseAlbedo;
     uint specularAlbedo;
     uint reactive;
-    uint emission;
+    uint padding1;
+    uint* marks;
+};
+
+struct DenoiseSpreadParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint normals;
+    uint diffuse;
+    uint direct;
+    uint direction;
+    uint motion;
+    uint slowDiffuse;
+    uint slowDirect;
 };
 
 struct DenoiseDynamicParams
 {
     FrameConstants* frame;
     uint motion;
-    uint emission;
+    uint padding0;
+    uint* marks;
     uint direct;
     uint diffuse;
     uint directHistory;
@@ -390,7 +412,7 @@ struct DenoiseDynamicParams
     uint ageIn;
     uint ageOut;
     uint reset;
-    uint padding;
+    uint padding1;
 };
 
 struct DenoiseAtrousParams
@@ -402,8 +424,7 @@ struct DenoiseAtrousParams
     uint step;
     float strength;
     float smoothNoise;
-    uint emission;
-    uint padding;
+    uint* marks;
 };
 
 struct ToonParams
@@ -431,10 +452,47 @@ struct DenoiseComposeParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     DenoiseSignals filtered;
-    uint padding;
     ShaftTexel* shafts;
     uint dynamic;
     uint radiance;
+    FrameConstants* lighting;
+    uint guide;
+    uint divisor;
+    uint motion;
+    uint litMotion;
+    float maxRadiance;
+    uint padding;
+};
+
+struct LightingInputsParams
+{
+    FrameConstants* frame;
+    FrameConstants* lighting;
+    uint sourceVisibility;
+    uint targetVisibility;
+    uint2 pick;
+    uint divisor;
+    uint glass;
+    uint sourceMotion;
+    uint targetMotion;
+    uint targetReactive;
+    uint padding;
+};
+
+struct TranslucentUpsampleParams
+{
+    FrameConstants* frame;
+    FrameConstants* lighting;
+    uint visibility;
+    uint litVisibility;
+    uint litLayer;
+    uint layer;
+    uint litMotion;
+    uint motion;
+    uint litReactive;
+    uint reactive;
+    uint divisor;
+    uint padding;
 };
 
 struct BloomParams
@@ -538,6 +596,8 @@ struct TaauParams
     uint historyValid;
     float maxHistory;
     uint solid;
+    uint lightingDivisor;
+    uint padding;
 };
 
 struct Fsr3Params
@@ -669,6 +729,7 @@ struct TranslucentResolveParams
     uint anchor;
     uint padding;
     uint* feedback;
+    DiTileSample* tiles;
 };
 
 struct TranslucentDenoiseParams

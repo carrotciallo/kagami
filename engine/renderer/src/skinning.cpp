@@ -296,7 +296,8 @@ Result<void> Renderer::Impl::preparePoses(const FrameDesc& frame, std::uint32_t 
                                rhi::BufferDesc{.size = previousAt + positionBytes,
                                                .usage = rhi::BufferUsage::Storage,
                                                .category = rhi::MemoryCategory::Geometry,
-                                               .debugName = "posed_vertices"});
+                                               .debugName = "posed_vertices",
+                                               .concurrent = true});
         !r) {
         return r;
     }

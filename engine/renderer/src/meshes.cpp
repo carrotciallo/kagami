@@ -389,6 +389,40 @@ void retainEmitterGeometry(MeshResource& mesh, std::span<const gpu::MeshVertex> 
     mesh.indices.assign(indices.begin(), indices.end());
 }
 
+/// MeshResource::boxes.
+[[nodiscard]] BoxAreas boxAreasOf(const MeshData& data, float radius) {
+    // Smaller triangles have about a tenth of the area and take most of the time.
+    const float least = 1e-5F * radius * radius;
+    BoxAreas areas{};
+    for (std::size_t i = 0; i + 2 < data.indices.size(); i += 3) {
+        std::array<Vec3, 3> p;
+        for (std::size_t j = 0; j < 3; ++j) {
+            const gpu::Float3& at = data.vertices[data.indices[i + j]].position;
+            p.at(j) = {at.x, at.y, at.z};
+        }
+        const Vec3 a = p[1] - p[0];
+        const Vec3 b = p[2] - p[0];
+        if (std::max(dot(a, a), dot(b, b)) < least) {
+            continue;
+        }
+        const float y = std::max({0.0F, a.y, b.y}) - std::min({0.0F, a.y, b.y});
+        for (std::size_t k = 0; k < areas.size(); ++k) {
+            const float turn = 0.5F * std::numbers::pi_v<float> * static_cast<float>(k) /
+                               static_cast<float>(areas.size());
+            const float c = std::cos(turn);
+            const float s = std::sin(turn);
+            const float ax = (c * a.x) + (s * a.z);
+            const float bx = (c * b.x) + (s * b.z);
+            const float az = (c * a.z) - (s * a.x);
+            const float bz = (c * b.z) - (s * b.x);
+            const float x = std::max({0.0F, ax, bx}) - std::min({0.0F, ax, bx});
+            const float z = std::max({0.0F, az, bz}) - std::min({0.0F, az, bz});
+            areas.at(k) += (x * y) + (y * z) + (z * x);
+        }
+    }
+    return areas;
+}
+
 } // namespace
 
 Result<void> Renderer::enableMeshEmission(MeshId id, std::span<const gpu::MeshVertex> vertices,
@@ -423,6 +457,7 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     MeshResource mesh;
     mesh.name = data.name;
     mesh.boundsCenter = bounds.center;
+    mesh.boxes = boxAreasOf(data, bounds.radius);
     if (!data.finePage && data.mayEmit) {
         retainEmitterGeometry(mesh, data.vertices, data.indices);
     }
@@ -465,7 +500,8 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
                  rhi::BufferUsage::AccelerationStructureInput |
                  (mesh.paging ? rhi::BufferUsage::TransferSrc : rhi::BufferUsage::None),
         .category = rhi::MemoryCategory::Geometry,
-        .debugName = mesh.name});
+        .debugName = mesh.name,
+        .concurrent = true});
     if (!buffer) {
         return fail(buffer.error());
     }

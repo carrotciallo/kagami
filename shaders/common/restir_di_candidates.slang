@@ -7,10 +7,12 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/random.slang";
 import "common/restir_di.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
@@ -174,3 +176,87 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     return s;
 }
 
+// The random numbers of draw `j` within a light, from those of its candidate: a shifted lattice.
+float2 drawOffset(float2 u, uint j)
+{
+    return frac(u + float2(float(j) / float(kDiCandidateDraws), 0.5 * float(j & 1)));
+}
+
+// The light of a tile's sample `s` at `r` without the BSDF, to choose between draws by: positive wherever
+// incidentLight and the surface have some. Up to a factor for a triangle, whose stored normal is not normalized.
+float lightProxy(FrameConstants* frame, DiSample s, DiReceiver r)
+{
+    float3 toLight = s.point - r.position;
+    float d2 = max(dot(toLight, toLight), 1e-12);
+    float emitted;
+    if (s.light >= frame.lightCount)
+    {
+        emitted = -dot(octahedralAxis(s.normal), toLight);
+        emitted = luminance(s.radiance) * ((s.normal & 1u) != 0 ? abs(emitted) : max(emitted, 0.0));
+    }
+    else if (frame.lights[s.light].type == kLightRect)
+    {
+        LightRecord light = frame.lights[s.light];
+        emitted = luminance(light.color) * light.intensity * max(-dot(light.direction, toLight), 0.0);
+    }
+    else
+    {
+        IncidentLight l = incidentLight(frame, s, r.position);
+        return luminance(l.radiance) * max(dot(l.direction, r.material.normal), kDiProxyMinCosine);
+    }
+    return emitted * max(dot(r.material.normal, toLight), kDiProxyMinCosine * sqrt(d2)) / (d2 * d2);
+}
+
+// One light candidate at `r` from light tile `tile` of `tiles`, streamed into `stream`. Tile entries are independent draws of
+// the light-sampling distribution, so a uniform pick among them is a light-sampling candidate. `lightCount` and
+// `bsdfCount`: of all candidates of the pixel, for their MIS weights.
+void addLightCandidate(FrameConstants* frame, DiTileSample* tiles, DiReceiver r, uint tile, float lightCount, float bsdfCount,
+                       inout DiStream stream, inout Random random)
+{
+    // Resampling within resampling (Talbot 2005): the chosen entry stands for its draws with the weight
+    // sum / proxy, whatever the proxy is, as long as it is positive wherever the target is. The draws are
+    // neighbors in the tile, whose entries are independent: one read of the cache and one random entry
+    // serve them all.
+    const uint kGroups = kDiTileSize / kDiCandidateDraws;
+    DiTileSample* entries =
+        &tiles[tile * kDiTileSize + min(uint(random.next() * float(kGroups)), kGroups - 1) * kDiCandidateDraws];
+    float2 u = random.next2();
+    float v = random.next(); // Uniform again after each choice, for the next one.
+    DiSample chosen = noSample();
+    float chosenPdf = 0.0;
+    float chosenProxy = 0.0;
+    float sum = 0.0;
+    for (uint j = 0; j < kDiCandidateDraws; ++j)
+    {
+        float pdf;
+        DiSample s = finishLightCandidate(frame, entries[j], r.position, drawOffset(u, j), pdf);
+        if (!(pdf > 0.0))
+        {
+            continue;
+        }
+        float proxy = lightProxy(frame, s, r);
+        float weight = proxy / pdf;
+        sum += weight;
+        v *= sum;
+        if (v < weight)
+        {
+            v /= weight;
+            chosen = s;
+            chosenPdf = pdf;
+            chosenProxy = proxy;
+        }
+        else
+        {
+            v = (v - weight) / max(sum - weight, 1e-30);
+        }
+    }
+    if (!(chosenProxy > 0.0))
+    {
+        return;
+    }
+    IncidentLight light = incidentLight(frame, chosen, r.position);
+    float target = luminance(evaluateIncident(frame, chosen, light, r).value);
+    float bsdfPdf = bsdfCount > 0.0 ? bsdfSamplePdf(frame, chosen, r, light.direction) : 0.0;
+    float mixture = lightCount + bsdfPdf / chosenPdf;
+    stream.add(chosen, target * sum / (chosenProxy * mixture), target, 0.0, random.next());
+}

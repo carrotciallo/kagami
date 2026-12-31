@@ -17,6 +17,12 @@ namespace kagami::cooker {
 /// LOD0 index list, for meshes that stay fully resident (emitters, docs/geometry.md §3.2).
 enum class MeshPages : std::uint8_t { Split, Single };
 
+/// Halves every edge longer than the limit until none is left (docs/geometry.md §3.1), for a mesh
+/// in meters. The box of a large or long triangle that is not parallel to the axes is nearly empty,
+/// and rays test it and its parents for nothing. An edge is halved for its length alone, so the
+/// triangles on both sides of it agree, also across the seams and parts of a model.
+void splitLongEdges(std::vector<gpu::MeshVertex>& vertices, std::vector<std::uint32_t>& indices);
+
 /// `indices` is a non-empty triangle list into `vertices`. Fails when the cluster DAG is deeper
 /// than cooked::kMaxClusterLevels or breaks error/bounds monotonicity.
 [[nodiscard]] Result<runtime::CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,

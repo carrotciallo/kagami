@@ -427,7 +427,8 @@ Result<void> Renderer::Impl::uploadEmitterMeshes() {
                             .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
                             .location = rhi::MemoryLocation::Device,
                             .category = rhi::MemoryCategory::Geometry,
-                            .debugName = "emitter_mesh_table"});
+                            .debugName = "emitter_mesh_table",
+                            .concurrent = true});
         if (!target) {
             return std::unexpected(target.error());
         }

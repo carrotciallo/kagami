@@ -98,7 +98,8 @@ constexpr std::array<std::array<double, 3>, 3> kRec709ToRec2020{{
                          .depth = depth,
                          .format = rhi::Format::Rgba16Float,
                          .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage,
-                         .debugName = name});
+                         .debugName = name,
+                         .concurrent = true});
 }
 
 } // namespace
@@ -172,7 +173,8 @@ Result<void> Renderer::Impl::ensureAtmosphere() {
                         .usage = rhi::BufferUsage::Storage,
                         .location = rhi::MemoryLocation::Device,
                         .category = rhi::MemoryCategory::Textures,
-                        .debugName = "sky_importance"});
+                        .debugName = "sky_importance",
+                        .concurrent = true});
     if (!importance) {
         return rollBack(importance.error());
     }

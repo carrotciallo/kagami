@@ -143,6 +143,53 @@ TEST_CASE("a part thinner than the BLAS LOD error bound keeps a finer list inste
     }
 }
 
+TEST_CASE("long edges are split alike on both sides of a seam") {
+    // Two 40 m x 1 m strips that share an edge but not its vertices, as at a seam.
+    std::vector<gpu::MeshVertex> vertices;
+    for (const float z : {0.0F, 1.0F, 1.0F, 2.0F}) {
+        for (const float x : {0.0F, 40.0F}) {
+            vertices.push_back({.position = {x, 0, z},
+                                .normal = {0, 1, 0},
+                                .tangent = {1, 0, 0, 1},
+                                .uv = {x / 40.0F, z / 2.0F}});
+        }
+    }
+    std::vector<std::uint32_t> indices{0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7};
+    cooker::splitLongEdges(vertices, indices);
+    float longest = 0.0F;
+    double area = 0.0;
+    std::vector<float> seam; // The x of every vertex between the strips.
+    for (std::size_t i = 0; i < indices.size(); i += 3) {
+        const std::array t{indices[i], indices[i + 1], indices[i + 2]};
+        std::array<Vec3, 3> p{};
+        std::ranges::transform(t, p.begin(), [&](std::uint32_t v) {
+            const gpu::Float3& at = vertices[v].position;
+            return Vec3{at.x, at.y, at.z};
+        });
+        for (std::size_t e = 0; e < 3; ++e) {
+            const Vec3 d = p.at((e + 1) % 3) - p.at(e);
+            longest = std::max(longest, std::sqrt(dot(d, d)));
+        }
+        const Vec3 n = cross(p[1] - p[0], p[2] - p[0]);
+        CHECK(n.y > 0.0F); // The winding is kept.
+        area += 0.5 * n.y;
+    }
+    for (const gpu::MeshVertex& v : vertices) {
+        CHECK(v.uv.x == doctest::Approx(v.position.x / 40.0F));
+        if (v.position.z == 1.0F) {
+            seam.push_back(v.position.x);
+        }
+    }
+    CHECK(longest <= 2.0F);
+    CHECK(area == doctest::Approx(80.0));
+    // Both strips have the same vertices along the seam.
+    std::ranges::sort(seam);
+    REQUIRE(seam.size() % 2 == 0);
+    for (std::size_t i = 0; i < seam.size(); i += 2) {
+        CHECK(seam[i] == seam[i + 1]);
+    }
+}
+
 TEST_CASE("tangents follow u and bitangents point to smaller v, as in glTF") {
     const runtime::MeshBuffers sphere = runtime::makeSphere(1.0F, 64, 128);
     std::vector<gpu::MeshVertex> vertices = sphere.vertices;

@@ -38,6 +38,7 @@ struct GlassView {
         .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.9F)),
         .intensity = 6.0F,
         .angularRadius = 0.004654F}};
+    std::uint32_t lightingDivisor = 1; ///< Of the frames; more than 1 with GiRate::Quarter.
 
     explicit GlassView(float transmission = 1.0F) {
         const renderer::MeshId quad = f.addMesh(makeQuad());
@@ -82,7 +83,9 @@ struct GlassView {
                 .accumulation = mode,
                 .upscaling = mode == Accumulation::Temporal
                                  ? renderer::Upscaling{renderer::Taau{.renderScale = 1.0F}}
-                                 : renderer::Upscaling{}};
+                                 : renderer::Upscaling{},
+                .giRate = lightingDivisor > 1 ? renderer::GiRate::Quarter : renderer::GiRate::Full,
+                .lightingDivisor = lightingDivisor};
     }
 
     [[nodiscard]] renderer::FrameReadback reference(const renderer::CameraDesc& camera) const {
@@ -306,6 +309,28 @@ TEST_CASE("M6 glass view: real time matches the reference per object, steadily")
         CHECK(stats.at(i).ratio >= 0.90);
         CHECK(stats.at(i).ratio <= 1.05);
         CHECK(stats.at(i).noise <= 0.02);
+    }
+}
+
+TEST_CASE("Lighting grid: one lit pixel in sixteen keeps the mean of every object") {
+    // docs/rendering.md §6.4, for the frosted view and its opaque twin.
+    constexpr std::uint32_t kFrames = 96;
+    constexpr std::uint32_t kTail = 32;
+    for (const float transmission : {0.0F, 1.0F}) {
+        GlassView view(transmission);
+        const renderer::FrameReadback reference = view.reference(glassCamera());
+        view.lightingDivisor = 4;
+        const Run run =
+            runRealtime(view, [](std::uint32_t) { return glassCamera(); }, kFrames, kTail);
+        const auto stats = perObject(reference, run.sum, run.sum2, kTail);
+        for (std::size_t i = 0; i < kObjects; ++i) {
+            CAPTURE(transmission);
+            CAPTURE(kObjectNames.at(i));
+            MESSAGE("mean ratio " << stats.at(i).ratio << ", temporal noise " << stats.at(i).noise);
+            CHECK(stats.at(i).ratio >= 0.88);
+            CHECK(stats.at(i).ratio <= 1.08);
+            CHECK(stats.at(i).noise <= 0.05);
+        }
     }
 }
 

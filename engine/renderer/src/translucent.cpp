@@ -120,23 +120,30 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
 }
 
 // The nearest refracting surface of each pixel (docs/rendering.md §9.2): the prepass writes its
-// visibility and motion and joins its depth to the opaque depth, the resolve shades it into
-// `translucent` (clearing the pixels without one), and the translucent denoiser filters it.
-void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
+// visibility and motion and joins its depth to the opaque depth.
+void Renderer::Impl::declareRefractionPrepass() {
     using U = rhi::TextureUsage;
     auto& r = ids.refraction;
-    r.layer = translucent;
-    r.visibility = createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | U::Storage,
-                                "translucent_visibility");
+    const bool sparse = lightingDivisor > 1;
+    rg::TextureId visibility = createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | U::Storage,
+                                            "translucent_visibility");
+    if (sparse) {
+        // resolve writes ids.motion at the same time.
+        r.frameMotion = createTarget(rhi::Format::Rg32Float, U::ColorAttachment | U::Storage,
+                                     "translucent_motion");
+    }
+    rg::TextureId& motion = sparse ? r.frameMotion : ids.motion;
     {
         auto pass = graph.addPass(
-            "translucent_prepass", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+            "translucent_prepass", rhi::QueueType::Graphics,
+            [this, visibility, sparse](rg::PassContext& c) {
                 const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
                 const std::array colors{
-                    rhi::ColorAttachment{.texture = c.texture(ids.refraction.visibility),
+                    rhi::ColorAttachment{.texture = c.texture(visibility),
                                          .clearColor = {invalid, invalid, 0.0F, 0.0F}},
-                    rhi::ColorAttachment{.texture = c.texture(ids.motion),
-                                         .load = rhi::LoadOp::Load}};
+                    rhi::ColorAttachment{
+                        .texture = c.texture(sparse ? ids.refraction.frameMotion : ids.motion),
+                        .load = sparse ? rhi::LoadOp::Clear : rhi::LoadOp::Load}};
                 const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth),
                                                            .load = rhi::LoadOp::Load};
                 c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
@@ -160,10 +167,29 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         pass.read(ids.scene, rg::Access::StorageRead,
                   rg::ShaderStages::Task | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
         readCull(pass);
-        r.visibility = pass.write(r.visibility, rg::Access::ColorAttachmentWrite);
-        ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
+        visibility = pass.write(visibility, rg::Access::ColorAttachmentWrite);
+        motion = pass.write(motion, rg::Access::ColorAttachmentWrite);
         ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
     }
+    r.frameVisibility = visibility;
+    if (sparse) {
+        swapGrids();
+        declareGlassInputs();
+        swapGrids();
+    } else {
+        r.visibility = visibility;
+    }
+}
+
+// Shades that surface into `layer`, clearing the pixels without one; into a target of its own with
+// a lighting grid.
+void Renderer::Impl::declareRefractionTrace(rg::TextureId layer) {
+    using U = rhi::TextureUsage;
+    auto& r = ids.refraction;
+    swapGrids();
+    r.layer = lightingDivisor > 1
+                  ? createTarget(rhi::Format::Rgba16Float, U::Storage, "lit_translucent")
+                  : layer;
     const auto import = [&](const HistoryTexture& h, std::string_view name) {
         return graph.importTexture(
             h.texture,
@@ -171,30 +197,42 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
     };
     const std::uint32_t out = 1 - historyParity;
     r.anchorsIn = import(translucentAnchors.at(historyParity), "translucent_anchors");
-    r.anchorsOut = import(translucentAnchors.at(out), "translucent_anchors");
+    // Written whole: what it held needs no hand-over between queues.
+    r.anchorsOut = graph.importTexture(translucentAnchors.at(out).texture,
+                                       rg::ImportDesc{.name = "translucent_anchors"});
     r.guide = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_guide");
     r.reflection = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_reflection");
     {
-        auto pass = graph.addPass(
-            "translucent_resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        auto pass = addLightingPass(
+            "translucent_resolve",
+            [this](rg::PassContext& c) {
                 const auto& t = ids.refraction;
-                c.commands().bindPipeline(pipelines.translucentResolve);
-                c.commands().pushConstants(
-                    gpu::TranslucentResolveParams{.frame = frameAddress,
-                                                  .visibility = storageSlot(c, t.visibility),
-                                                  .translucent = storageSlot(c, t.layer),
-                                                  .guide = storageSlot(c, t.guide),
-                                                  .reflection = storageSlot(c, t.reflection),
-                                                  .anchor = storageSlot(c, t.anchorsOut),
-                                                  .feedback = textureFeedbackAddress(c)});
-                c.commands().dispatch(groups[0], groups[1], 1);
-            });
+                const bool pairs = lightingDivisor > 1;
+                c.commands().bindPipeline(pairs ? pipelines.translucentResolvePair
+                                                : pipelines.translucentResolve);
+                c.commands().pushConstants(gpu::TranslucentResolveParams{
+                    .frame = frameAddress,
+                    .visibility = storageSlot(c, t.visibility),
+                    .translucent = storageSlot(c, t.layer),
+                    .guide = storageSlot(c, t.guide),
+                    .reflection = storageSlot(c, t.reflection),
+                    .anchor = storageSlot(c, t.anchorsOut),
+                    .feedback = textureFeedbackAddress(c),
+                    .tiles = device->bufferAddress(c.buffer(ids.diTiles))});
+                c.commands().dispatch(pairs ? (groups[0] + 1) / 2 : groups[0], groups[1], 2);
+            },
+            lightingDivisor > 1 ? rhi::QueueType::AsyncCompute : rhi::QueueType::Graphics);
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
         pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
         pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
-        pass.read(ids.radianceCache, rg::Access::StorageRead, kCompute);
+        // As the lighting passes declare it: a plain read would hold back the ones that write it.
+        ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageShared, kCompute);
+        pass.read(ids.diTiles, rg::Access::StorageRead, kCompute);
         readSky(pass, kCompute);
+        if (!posing.instances.empty()) {
+            pass.read(ids.posedVertices, rg::Access::StorageRead, kCompute);
+        }
         pass.read(r.visibility, rg::Access::StorageRead, kCompute);
         r.layer = pass.write(r.layer, rg::Access::StorageWrite, kCompute);
         r.guide = pass.write(r.guide, rg::Access::StorageWrite, kCompute);
@@ -202,7 +240,46 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         r.anchorsOut = pass.write(r.anchorsOut, rg::Access::StorageWrite, kCompute);
         writeTextureFeedback(pass);
     }
+    swapGrids();
+}
 
+// Each instance's gain of the previous frame; 1 in the first.
+void Renderer::Impl::declareGlassGain() {
+    auto& r = ids.refraction;
+    r.gain = graph.importBuffer(
+        translucentGain.buffer,
+        rg::ImportDesc{.state = translucentGain.written ? kComputeRead : rg::ResourceState{},
+                       .name = "translucent_gain"});
+    if (translucentGain.written) {
+        return;
+    }
+    const std::uint64_t gainBytes = std::uint64_t{translucentGainCapacity} * sizeof(float);
+    auto pass = graph.addPass(
+        "translucent_gain_init", rhi::QueueType::Graphics, [this, gainBytes](rg::PassContext& c) {
+            c.commands().fillBuffer(c.buffer(ids.refraction.gain), 0, gainBytes,
+                                    std::bit_cast<std::uint32_t>(1.0F));
+        });
+    r.gain = pass.write(r.gain, rg::Access::TransferDst);
+}
+
+// The translucent denoiser: filters what declareRefractionTrace left into `translucent`.
+void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
+    using U = rhi::TextureUsage;
+    auto& r = ids.refraction;
+    const bool sparse = lightingDivisor > 1;
+    if (!sparse) {
+        declareRefractionPrepass();
+        declareRefractionTrace(translucent);
+    }
+    swapGrids();
+    rg::TextureId& motion = sparse ? r.motion : ids.motion;
+    rg::TextureId& reactive = sparse ? r.reactive : ids.reactive;
+    const auto import = [&](const HistoryTexture& h, std::string_view name) {
+        return graph.importTexture(
+            h.texture,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    const std::uint32_t out = 1 - historyParity;
     r.historyIn = import(translucentHistory.at(historyParity), "translucent_history");
     r.historyOut = import(translucentHistory.at(out), "translucent_history");
     r.instancesIn = import(translucentInstances.at(historyParity), "translucent_instances");
@@ -215,48 +292,34 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
                         .category = rhi::MemoryCategory::TransientTargets,
                         .debugName = "translucent_energy"});
-    r.gain = graph.importBuffer(
-        translucentGain.buffer,
-        rg::ImportDesc{.state = translucentGain.written ? kComputeRead : rg::ResourceState{},
-                       .name = "translucent_gain"});
+    declareGlassGain();
     // A dynamic-resolution step moves every pixel's footprint: restart the history.
-    const std::uint32_t valid = !reset && translucentValid &&
-                                        frameExtent.width == prevInternalExtent.width &&
-                                        frameExtent.height == prevInternalExtent.height
-                                    ? 1U
-                                    : 0U;
-    const auto params = [this, valid, slotCount](const rg::PassContext& c, std::uint32_t step) {
+    const platform::Extent previous = sparse ? prevLightingExtent : prevInternalExtent;
+    const std::uint32_t valid = !reset && translucentValid && frameExtent == previous ? 1U : 0U;
+    const auto params = [this, valid, slotCount, sparse](const rg::PassContext& c,
+                                                         std::uint32_t step) {
         const auto& t = ids.refraction;
-        return gpu::TranslucentDenoiseParams{.frame = frameAddress,
-                                             .visibility = storageSlot(c, t.visibility),
-                                             .guide = storageSlot(c, t.guide),
-                                             .layer = storageSlot(c, t.layer),
-                                             .scratch = storageSlot(c, t.scratch),
-                                             .motion = storageSlot(c, ids.motion),
-                                             .reactive = storageSlot(c, ids.reactive),
-                                             .historyIn = storageSlot(c, t.historyIn),
-                                             .historyOut = storageSlot(c, t.historyOut),
-                                             .instancesIn = storageSlot(c, t.instancesIn),
-                                             .instancesOut = storageSlot(c, t.instancesOut),
-                                             .historyValid = valid,
-                                             .reflection = storageSlot(c, t.reflection),
-                                             .energy = device->bufferAddress(c.buffer(t.energy)),
-                                             .gain = device->bufferAddress(c.buffer(t.gain)),
-                                             .instanceCount = slotCount,
-                                             .step = step,
-                                             .anchorIn = storageSlot(c, t.anchorsIn),
-                                             .anchorOut = storageSlot(c, t.anchorsOut)};
+        return gpu::TranslucentDenoiseParams{
+            .frame = frameAddress,
+            .visibility = storageSlot(c, t.visibility),
+            .guide = storageSlot(c, t.guide),
+            .layer = storageSlot(c, t.layer),
+            .scratch = storageSlot(c, t.scratch),
+            .motion = storageSlot(c, sparse ? t.motion : ids.motion),
+            .reactive = storageSlot(c, sparse ? t.reactive : ids.reactive),
+            .historyIn = storageSlot(c, t.historyIn),
+            .historyOut = storageSlot(c, t.historyOut),
+            .instancesIn = storageSlot(c, t.instancesIn),
+            .instancesOut = storageSlot(c, t.instancesOut),
+            .historyValid = valid,
+            .reflection = storageSlot(c, t.reflection),
+            .energy = device->bufferAddress(c.buffer(t.energy)),
+            .gain = device->bufferAddress(c.buffer(t.gain)),
+            .instanceCount = slotCount,
+            .step = step,
+            .anchorIn = storageSlot(c, t.anchorsIn),
+            .anchorOut = storageSlot(c, t.anchorsOut)};
     };
-    if (!translucentGain.written) {
-        const std::uint64_t gainBytes = std::uint64_t{translucentGainCapacity} * sizeof(float);
-        auto pass =
-            graph.addPass("translucent_gain_init", rhi::QueueType::Graphics,
-                          [this, gainBytes](rg::PassContext& c) {
-                              c.commands().fillBuffer(c.buffer(ids.refraction.gain), 0, gainBytes,
-                                                      std::bit_cast<std::uint32_t>(1.0F));
-                          });
-        r.gain = pass.write(r.gain, rg::Access::TransferDst);
-    }
     {
         auto pass = graph.addPass("translucent_energy_clear", rhi::QueueType::Graphics,
                                   [this, energyBytes](rg::PassContext& c) {
@@ -266,20 +329,19 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         r.energy = pass.write(r.energy, rg::Access::TransferDst);
     }
     {
-        auto pass = graph.addPass("translucent_temporal", rhi::QueueType::Graphics,
-                                  [this, params](rg::PassContext& c) {
-                                      c.commands().bindPipeline(pipelines.translucentTemporal);
-                                      c.commands().pushConstants(params(c, 0));
-                                      c.commands().dispatch(groups[0], groups[1], 1);
-                                  });
+        auto pass = addLightingPass("translucent_temporal", [this, params](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.translucentTemporal);
+            c.commands().pushConstants(params(c, 0));
+            c.commands().dispatch(groups[0], groups[1], 1);
+        });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         for (const rg::TextureId t : {r.visibility, r.guide, r.layer, r.reflection, r.historyIn,
                                       r.instancesIn, r.anchorsIn, r.anchorsOut}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
         // Refracting pixels whose anchor is found take its motion (TAAU reads it too).
-        ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
-        ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
+        motion = pass.write(motion, rg::Access::StorageWrite, kCompute);
+        reactive = pass.write(reactive, rg::Access::StorageWrite, kCompute);
         r.historyOut = pass.write(r.historyOut, rg::Access::StorageWrite, kCompute);
         r.instancesOut = pass.write(r.instancesOut, rg::Access::StorageWrite, kCompute);
         r.energy = pass.write(r.energy, rg::Access::StorageWrite, kCompute);
@@ -297,12 +359,12 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
     // Steps 1, 2 and 4 filter the temporal result (historyOut) into the layer, scratch and the
     // layer again; step 4 adds the reflection.
     for (const std::uint32_t step : {1U, 2U, 4U}) {
-        auto pass = graph.addPass("translucent_spatial", rhi::QueueType::Graphics,
-                                  [this, params, step](rg::PassContext& c) {
-                                      c.commands().bindPipeline(pipelines.translucentSpatial);
-                                      c.commands().pushConstants(params(c, step));
-                                      c.commands().dispatch(groups[0], groups[1], 1);
-                                  });
+        auto pass =
+            addLightingPass("translucent_spatial", [this, params, step](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.translucentSpatial);
+                c.commands().pushConstants(params(c, step));
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(r.visibility, rg::Access::StorageRead, kCompute);
         pass.read(r.guide, rg::Access::StorageRead, kCompute);
@@ -324,7 +386,12 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
          {r.historyIn, r.historyOut, r.instancesIn, r.instancesOut, r.anchorsIn, r.anchorsOut}) {
         graph.exportTexture(t, kComputeRead);
     }
-    translucent = r.layer;
+    swapGrids();
+    if (sparse) {
+        declareGlassUpsample(translucent);
+    } else {
+        translucent = r.layer;
+    }
 }
 
 // Blended instances and particles, back to front over the refracting layer (or a cleared one),

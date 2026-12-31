@@ -187,7 +187,8 @@ std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native, bool nat
         const auto requirements = device->memoryRequirements(taauHistoryDesc(extent));
         return requirements ? static_cast<double>(requirements->size) : 0.0;
     };
-    const auto& [internal, measured] = fitUse.extents;
+    const platform::Extent internal = fitUse.extents.internal;
+    const platform::Extent measured = fitUse.extents.native;
     const double taauBytes = fitUse.taau ? 2.0 * textureBytes(measured) : 0.0;
     const double perByte =
         (static_cast<double>(fitUse.bytes) - kFitFixedBytes - taauBytes) / textureBytes(internal);
@@ -378,7 +379,7 @@ void Renderer::Impl::declareUpscaler(const CameraDesc& camera, bool reset, bool 
         return;
     }
     const bool valid = !reset && taauValid;
-    ids.output = createNativeTarget(rhi::Format::Rgba32Float,
+    ids.output = createNativeTarget(radianceFormat,
                                     rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                     "radiance_native");
     if (!solid && vendorOf(upscaler)) {
@@ -419,7 +420,8 @@ void Renderer::Impl::declareTaau(bool valid, bool solid) {
                 .output = storageSlot(c, ids.output),
                 .historyValid = valid ? 1U : 0U,
                 .maxHistory = taauMaxHistory,
-                .solid = solid ? 1U : 0U});
+                .solid = solid ? 1U : 0U,
+                .lightingDivisor = lightingDivisor});
             c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
         });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);

@@ -47,6 +47,8 @@ static const float kAntilagMature = 12.0;
 static const float kYoungWiden = 4.0;
 static const float kSpecularSettled = 12.0;
 static const float kFastLength = 6.0;
+// Frames of direct light on a lighting grid whose own variance counts; over as many more it takes over.
+static const float kTrustedLength = 24.0;
 static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
 static const float kAntilagSensitivity = 12.0;
@@ -237,7 +239,7 @@ struct TemporalOut
 // neighborhood alone: a moving shadow edge stays where its rays put it.
 TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn,
                            DnTaps taps, float maxLength, float lengthScale, bool dynamic, float exposureRatio,
-                           inout Random random)
+                           bool lightingGrid, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -270,6 +272,12 @@ TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2
     float2 m = newLength < kFixLength || (dynamic && signal == kDirect) ? spatial : moments;
     float sampleVariance = max(m.y - m.x * m.x, 0.0);
     float spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
+    if (lightingGrid && signal == kDirect)
+    {
+        // Few frames of a lamp that one sample in several finds may all be dark, which is no proof of shadow: a
+        // pixel that came into view stayed a black dot, as wide as a block of the grid.
+        sampleVariance = max(sampleVariance, spatialVariance * saturate(2.0 - newLength / kTrustedLength));
+    }
     // The antilag reference is the 3×3 mean averaged over kFastLength frames, not one raw sample:
     // a raw sample of a heavy-tailed signal sits below the mean most frames.
     // The brightest of the 3×3 pixels is capped at kOutlierCap times the mean of the others: one
@@ -431,7 +439,7 @@ float shadowEdge(DenoiseTemporalParams p, int2 pixel, uint instance, float varia
             medium |= high & ~low;
             narrow |= high & low;
             float light = luminance(gStorageTextures[p.input.direct][uint2(q)].rgb);
-            float share = directionalShare(p.emission, uint2(q));
+            float share = directionalShare(p.frame, p.marks, uint2(q));
             directional = max(directional, light * share);
             light *= 1.0 - share;
             lamps += float3(light, light * light, 1.0);
@@ -531,6 +539,11 @@ float4 temporalPixel(uint3 id)
         gStorageTextures[p.filtered.diffuse][id.xy] = float4(0.0);
         gStorageTextures[p.filtered.specular][id.xy] = float4(0.0);
         gStorageTextures[p.slowOut.direct][id.xy] = float4(0.0);
+        if ((frame.flags & kFrameLightingGrid) != 0)
+        {
+            gStorageTextures[p.slowOut.direction][id.xy] = float4(0.0);
+            gStorageTextures[p.filtered.direction][id.xy] = float4(0.0);
+        }
         gStorageTextures[p.directOut][id.xy] = float4(0.0);
         gStorageTextures[p.filtered.direct][id.xy] = float4(0.0);
         gStorageTexturesUint[p.filterGuide][id.xy] = uint4(0);
@@ -603,6 +616,7 @@ float4 temporalPixel(uint3 id)
     Random random = Random(id.xy, frame.frameIndex, kRandomDenoise);
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
     float lengthScale = all(frame.extent == frame.prevInternalExtent) ? 1.0 : 0.5;
+    bool lightingGrid = (frame.flags & kFrameLightingGrid) != 0;
     uint2 ages = unpackAges(gStorageTextures[p.dynamic][id.xy].x);
     bool dynamicDirect = shadowsMove(ages.x);
     float directLength = dynamicDirect ? kDynamicDirectLength : ages.x > 0 ? kMovingEmitterLength : kDiffuseMaxLength;
@@ -612,10 +626,10 @@ float4 temporalPixel(uint3 id)
     bool dynamic = any(ages > 0); // What changes the direct light also changes the light it reflects.
     TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
                                    steadyLength(id.xy), indirectScale, false,
-                                   r, random);
+                                   r, lightingGrid, random);
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
                                    dynamic && !image ? min(specularMaxLength, kDynamicSpecularLength) : specularMaxLength,
-                                   indirectScale, dynamic && image, r, random);
+                                   indirectScale, dynamic && image, r, lightingGrid, random);
     PreparedSignal directInput = prepareSignal(p.input.direct, neighbors, int2(id.xy), depth, false);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);
@@ -632,12 +646,24 @@ float4 temporalPixel(uint3 id)
         directInput.value.rgb = spreadOutliers(p, int2(id.xy), neighbors);
     }
     TemporalOut t = temporalSignal(kDirect, directInput, p.slowIn.direct, directIn.xy, directIn.zw, diffuseTaps,
-                                   directLength, directScale, dynamicDirect, r, random);
+                                   directLength, directScale, dynamicDirect, r, lightingGrid, random);
     // Only with jitter: the upscaler then averages the raw samples.
     if (any(frame.jitter != 0.0) && !directInput.restart)
     {
         t.filtered = lerp(t.filtered, float4(directInput.value.rgb, 0.0),
                           shadowEdge(p, int2(id.xy), current.instance, t.moments.y * t.moments.y));
+    }
+    if (lightingGrid)
+    {
+        // The direction of the direct light follows it, as the means of both have to belong together.
+        float4 now = gStorageTextures[p.input.direction][id.xy];
+        float4 before = diffuseTaps.count > 0 ? fetchTaps(p.slowIn.direction, diffuseTaps) * r : float4(0.0);
+        float4 direction = all(isfinite(now)) ? lerp(before, now, 1.0 / max(t.slow.a, 1.0)) : before;
+        // The pixel's own normal gets exactly that light. Histories pass light on between normals up to
+        // kDnCosNormal apart, which darkened surfaces that lamps graze to nothing.
+        direction.xyz += current.normal * (direction.w - dot(current.normal, direction.xyz));
+        gStorageTextures[p.slowOut.direction][id.xy] = direction;
+        gStorageTextures[p.filtered.direction][id.xy] = direction;
     }
     gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
     gStorageTextures[p.directOut][id.xy] = float4(t.fast, t.moments);

@@ -57,7 +57,7 @@ float3 passedEnergy(FrameConstants* frame, float3 origin, float3 direction, floa
         {
             continue;
         }
-        uint2 id = uint2(query.CandidateInstanceID(), query.CandidatePrimitiveIndex());
+        uint2 id = uint2(tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex()), query.CandidatePrimitiveIndex());
         InstanceRecord instance = frame.instances[id.x];
         if ((instance.flags & kInstanceLightProxy) != 0 || instance.entity == entity)
         {

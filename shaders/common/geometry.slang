@@ -274,6 +274,8 @@ float2 previousRaster(FrameConstants* frame, float2 uv)
 // Refraction anchor w of a path that leaves the scene (translucent.slang, refractionAnchor):
 // 2^24 - 1, above any instance + 1 and exact in float.
 static const float kSkyAnchor = 16777215.0;
+// Alpha of a sample of the refracting layer whose path met a moving instance; that of others is 1, or 0 for none.
+static const float kMovingAlpha = 0.5;
 
 // Where internal pixel `pixel` was in the previous frame's internal grid, from its unjittered
 // motion (current internal pixels): the sample sits at pixel + 0.5 + jitter.
@@ -313,6 +315,13 @@ Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
     s.uvDdx = (uv0 * wx.x + uv1 * wx.y + uv2 * wx.z) - s.uv;
     s.uvDdy = (uv0 * wy.x + uv1 * wy.y + uv2 * wy.z) - s.uv;
     return s;
+}
+
+// The instances[] index of a ray query's hit or candidate, from its custom instance index and its
+// geometry index (docs/geometry.md §5.3).
+uint tracedInstance(FrameConstants* frame, uint customIndex, uint geometry)
+{
+    return frame.traceInstances[customIndex + geometry];
 }
 
 // Ray origin pushed off a surface along its geometric normal (Wächter & Binder, Ray Tracing

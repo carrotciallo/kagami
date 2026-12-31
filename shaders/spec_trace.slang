@@ -156,8 +156,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         }
         if (mirrored && i == 0)
         {
-            rays = kMirroredRays;
-            markSignal(gParams.signals.emission, id.xy, kSignalMirrored);
+            rays = extraRays(frame, kMirroredRays);
+            markSignal(gParams.frame, gParams.signals.marks, id.xy, kSignalMirrored);
         }
         float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
         if (found)

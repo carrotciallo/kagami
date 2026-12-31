@@ -36,13 +36,14 @@ struct FrameIds {
     rg::TextureId reactive;
     std::array<rg::TextureId, 5> gbuffer; ///< position, normal, geometric, albedo, lodOffset
     /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission, direct (gpu::SignalSlots).
-    std::array<rg::TextureId, 6> signals;
+    std::array<rg::TextureId, 7> signals;
+    rg::BufferId marks;            ///< SignalSlots::marks.
     rg::TextureId direct;          ///< Converge: the reference_pt sample.
     rg::BufferId denoiserReadback; ///< Readback::Denoiser planes (readback.cpp).
     std::array<rg::TextureId, kDenoiserTextureCount> denoiserIn;  ///< Previous frame.
     std::array<rg::TextureId, kDenoiserTextureCount> denoiserOut; ///< This frame.
     /// À-Trous ping-pong: [buffer][diffuse, specular]; dn_temporal writes buffer 0.
-    std::array<std::array<rg::TextureId, 3>, 2> dnScratch;
+    std::array<std::array<rg::TextureId, 4>, 2> dnScratch;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
     rg::BufferId diHistoryIn;  ///< gpu::DiHistory per pixel, previous frame.
@@ -104,6 +105,12 @@ struct FrameIds {
         rg::TextureId anchorsOut; ///< This frame's, from the resolve.
         rg::BufferId energy;      ///< Per instance: kept and clamped-off luminance (uint2).
         rg::BufferId gain;        ///< Per instance: the firefly energy gain (float).
+        // With a lighting grid the glass has its own motion and reactive mask there, and the
+        // prepass writes those of the whole frame.
+        rg::TextureId motion;
+        rg::TextureId reactive;
+        rg::TextureId frameVisibility;
+        rg::TextureId frameMotion;
     } refraction;
     struct {
         rg::TextureId sum;

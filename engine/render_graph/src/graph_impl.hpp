@@ -35,12 +35,18 @@ struct Resource {
     rhi::BufferHandle buffer;
     rhi::AccelerationStructureHandle structure;
     rhi::SwapchainHandle swapchain;
+    bool concurrentImport = false; ///< Imports carry no description; the device knows.
     ResourceState initial;
     std::optional<rhi::SyncPoint> wait;
     ResourceState final;
     std::uint32_t version = 0;                 ///< Current version while declaring.
     std::uint32_t lastUsePass = kInvalidIndex; ///< Most recent pass declaring this resource.
     std::uint32_t exportBatch = kInvalidIndex; ///< Final batch index after compile().
+
+    [[nodiscard]] bool concurrent() const {
+        return kind == ResourceKind::AccelerationStructure || concurrentImport ||
+               textureDesc.concurrent || bufferDesc.concurrent;
+    }
 };
 
 struct Use {
@@ -62,14 +68,45 @@ struct Pass {
 /// GPU state of a resource while barriers are derived.
 struct Track {
     bool touched = false;
-    bool allVisible = false; ///< After a cross-queue semaphore wait on a concurrent resource.
     rhi::QueueType queue = rhi::QueueType::Graphics;
     rhi::TextureLayout layout = rhi::TextureLayout::Undefined;
     rhi::StageAccess lastWrite;
     rhi::PipelineStage readers = rhi::PipelineStage::None;
     rhi::StageAccess visible;
-    std::uint32_t lastPass = kInvalidIndex;  ///< Index into the temporary pass list.
+    /// The stages of the StorageShared passes since the last other use; None after another.
+    rhi::PipelineStage shared = rhi::PipelineStage::None;
+    std::uint32_t lastPass = kInvalidIndex; ///< Index into the temporary pass list.
+    /// The first pass that a barrier on the resource may precede: past lastPass, and past the last
+    /// uses of what the memory held before.
+    std::uint32_t earliest = 0;
     std::uint32_t lastBatch = kInvalidIndex; ///< Creation index of that pass's batch.
+};
+
+/// GPU state of a concurrent resource. Its uses form epochs: reads of one layout, StorageShared
+/// uses, or one other write. The queues of an epoch do not wait for each other, only for the epoch
+/// before.
+struct ConcurrentTrack {
+    enum class Mode : std::uint8_t { Exclusive, Read, Shared };
+    static constexpr std::uint32_t kImported = 1; ///< The epoch before the frame's first use.
+    struct Local {
+        std::uint32_t epoch = 0;    ///< Of the queue's last use; 0 for none.
+        std::uint32_t earliest = 0; ///< As Track::earliest.
+        bool waited = false;        ///< Has the import's wait.
+        rhi::StageAccess lastWrite;
+        rhi::PipelineStage readers = rhi::PipelineStage::None;
+        rhi::StageAccess visible;
+    };
+    using Batches = std::array<std::uint32_t, rhi::kQueueTypeCount>;
+    static constexpr Batches kNoBatches{kInvalidIndex, kInvalidIndex, kInvalidIndex};
+    bool touched = false;
+    Mode mode = Mode::Exclusive;
+    rhi::TextureLayout layout = rhi::TextureLayout::Undefined;
+    std::uint32_t epoch = kImported;
+    std::array<Local, rhi::kQueueTypeCount> queues{};
+    Batches current = kNoBatches;               ///< Each queue's last batch in the epoch.
+    Batches previous = kNoBatches;              ///< The same of the epoch before.
+    std::uint32_t transitioned = kInvalidIndex; ///< The batch whose layout transition opened it.
+    std::uint32_t lastBatch = kInvalidIndex;
 };
 
 /// Batch bookkeeping during compile(), indexed by creation order.
@@ -95,6 +132,7 @@ struct PassBuild {
     std::uint32_t batch = kInvalidIndex; ///< Creation index.
     std::uint32_t firstBarrier = 0;
     std::uint32_t barrierCount = 0;
+    rhi::PipelineStage barrierSources = rhi::PipelineStage::None; ///< What they wait for.
     std::uint32_t firstRelease = 0;
     std::uint32_t releaseCount = 0;
     std::uint32_t releaseCursor = 0;
@@ -158,9 +196,10 @@ struct RenderGraph::Impl {
     std::vector<std::uint32_t> liveOrder;
     std::vector<Lifetime> lifetimes;
     std::vector<Track> tracks;
+    std::vector<ConcurrentTrack> concurrentTracks; ///< Of the resources that are concurrent().
     std::vector<BatchBuild> batchBuilds;
     std::vector<PassBuild> passBuilds;
-    std::vector<PlannedBarrier> preBarriers;
+    std::vector<Deferred> preBarriers; ///< Owned by passes; finalizePlan() groups them.
     std::vector<Deferred> releases;
     std::vector<Deferred> trailing;
     std::vector<std::pair<std::uint32_t, rhi::SyncPoint>> externalWaits; ///< (batch, point)
@@ -171,6 +210,8 @@ struct RenderGraph::Impl {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> aliasPredecessors;
     std::array<std::uint32_t, rhi::kQueueTypeCount> openBatch{kInvalidIndex, kInvalidIndex,
                                                               kInvalidIndex};
+    /// [queue][source]: the last batch of `source` that a batch of `queue` waits on so far.
+    std::array<std::array<std::uint32_t, rhi::kQueueTypeCount>, rhi::kQueueTypeCount> waitedBatch{};
     std::uint32_t closedCount = 0;
 
     // execute() state.
@@ -200,11 +241,25 @@ struct RenderGraph::Impl {
     void applyUse(std::uint32_t resource, std::uint32_t livePass, rhi::QueueType queue,
                   const Use& use);
     void applyExport(std::uint32_t resource);
+    /// Places a barrier before the pass being planned, or before an earlier one that has some.
+    /// `earliest`: Track::earliest.
+    void addBarrier(std::uint32_t earliest, const PlannedBarrier& barrier);
     void initTrack(std::uint32_t resource, rhi::QueueType queue, std::uint32_t batch);
     /// Moves `resource` to the state `mapping` on `queue`. Acquire-side barriers go to
     /// `acquire` (pre-pass barriers when null); releases follow the last pass on the old queue.
     void transition(std::uint32_t resource, rhi::QueueType queue, const Mapping& mapping,
-                    bool write, std::vector<Deferred>* acquire, std::uint32_t acquireOwner);
+                    bool write, bool shared, std::vector<Deferred>* acquire,
+                    std::uint32_t acquireOwner);
+    // Concurrent resources (concurrent.cpp): the batches a use waits for, then its barriers, which
+    // go to `trailingTo` when it is an export.
+    void initConcurrent(std::uint32_t resource);
+    [[nodiscard]] bool joins(std::uint32_t resource, const Use& use) const;
+    void waitConcurrent(std::uint32_t resource, rhi::QueueType queue, const Use& use);
+    /// Before the first use of an import: `batch` waits for what the application asked for.
+    void waitImported(std::uint32_t resource, rhi::QueueType queue, std::uint32_t batch);
+    void applyConcurrent(std::uint32_t resource, rhi::QueueType queue, const Use& use,
+                         std::uint32_t batch, std::vector<Deferred>* trailingTo);
+    void exportConcurrent(std::uint32_t resource);
     void requireWait(rhi::QueueType queue, std::uint32_t batch);
     std::uint32_t ensureOpenBatch(rhi::QueueType queue);
     void closeBatch(std::uint32_t batch);
@@ -232,6 +287,9 @@ struct RenderGraph::Impl {
     [[nodiscard]] const Resource& resource(std::uint32_t index, ResourceKind kind) const;
 };
 
+[[nodiscard]] bool covers(rhi::StageAccess visible, rhi::StageAccess wanted);
+[[nodiscard]] rhi::StageAccess merge(rhi::StageAccess lhs, rhi::StageAccess rhs);
+[[nodiscard]] PlannedBarrier::Kind barrierKind(ResourceKind kind);
 /// Stages, accesses and layout of a graph access for a resource kind.
 [[nodiscard]] Mapping mapAccess(Access access, ShaderStages stages, ResourceKind kind);
 

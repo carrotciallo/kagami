@@ -35,7 +35,14 @@ import "common/geometry.slang";
 
 static const float kSmoothHistory = 2.0;
 static const float kTrackedSmoothHistory = 8.0;
+static const float kGridSmoothHistory = 16.0; // The same on a lighting grid, which gives TAAU a 32nd of the samples.
 static const float kGuessedHistory = 4.0;
+// Glass that stays within kStillMotion pixels of its place, and shows nothing that moves, reads its history where it
+// was, which blurs nothing, so that grows until the noise of the lamps behind the glass is gone. Whatever the anchors
+// say: a wine glass shows another instance with every jitter, and had no history at all.
+static const float kStillHistory = 48.0;
+static const float kStillMotion = 0.1;
+static const float kSwitchedHistory = 2.0; // What a history counts for where lamps have come on or gone out.
 // Anchor search: Gauss-Newton steps over the previous anchors, each at most kAnchorStep pixels;
 // found when the linearized anchor is within kAnchorTolerance pixel footprints of the target.
 static const uint kAnchorIterations = 4;
@@ -61,6 +68,14 @@ static const float kFireflyRatio = 4.0;
 static const float kEnergyScale = 16.0;
 static const float kMaxEnergy = 32.0;
 static const float kGainBlend = 1.0 / 16.0;
+
+// Whether the history takes the reflection in with the refraction. Rough glass anchors on itself (`anchor` < 0):
+// its reflection is as rough and noisy as its refraction, and unfiltered it left a band of grain along the frosted
+// sphere's silhouette. A lighting grid hits the small reflections of lamps in one frame of many.
+bool holdsReflection(FrameConstants* frame, float anchor)
+{
+    return anchor < 0.0 || (frame.flags & kFrameLightingGrid) != 0;
+}
 
 float roughShare(float roughness)
 {
@@ -90,6 +105,11 @@ float brightestNeighbor(uint2 pixel, uint instance, uint2 extent)
     return brightest;
 }
 
+int anchorSpacing(FrameConstants* frame)
+{
+    return (frame.flags & kFrameLightingGrid) != 0 ? 2 : 1;
+}
+
 // The previous anchor at `q`, if it is on the anchor instance `id` (abs of the w channel).
 bool previousAnchor(int2 q, float id, out float3 anchor)
 {
@@ -103,19 +123,21 @@ bool previousAnchor(int2 q, float id, out float3 anchor)
     return abs(a.w) == id;
 }
 
-// The derivative of the previous anchors along `axis` at `q` (one pixel), forward or backward.
+// The derivative of the previous anchors along `axis` at `q` (one pixel), forward or backward. The traced pixels
+// of a lighting grid's checkerboard lie two apart.
 bool anchorDerivative(int2 q, int2 axis, float id, float3 centre, out float3 derivative)
 {
     float3 a;
     derivative = float3(0.0);
-    if (previousAnchor(q + axis, id, a))
+    int apart = anchorSpacing(gParams.frame);
+    if (previousAnchor(q + axis * apart, id, a))
     {
-        derivative = a - centre;
+        derivative = (a - centre) / float(apart);
         return true;
     }
-    if (previousAnchor(q - axis, id, a))
+    if (previousAnchor(q - axis * apart, id, a))
     {
-        derivative = centre - a;
+        derivative = (centre - a) / float(apart);
         return true;
     }
     return false;
@@ -226,11 +248,9 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         addEnergy(historyId, kept, y - kept);
         current.rgb *= y > 0.0 ? kept / y : 0.0;
     }
-    if (current.a > 0.0 && anchor.w < 0.0)
+    if (current.a > 0.0 && holdsReflection(frame, anchor.w))
     {
-        // Rough glass anchors on itself: its reflection is as rough and noisy as its refraction,
-        // and unfiltered it left a band of grain along the frosted sphere's silhouette. Added
-        // after the firefly clamp, whose gain spreads what it removes over the whole instance.
+        // After the firefly clamp, whose gain spreads what it removes over the whole instance.
         current.rgb += gStorageTextures[gParams.reflection][pixel].rgb;
     }
     // Anchored on the surface itself (w < 0), the surface motion is the image's. Without an anchor
@@ -249,8 +269,11 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         }
     }
     float2 previous = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
-    bool tracked = anchor.w < 0.0;
-    if (gParams.historyValid != 0 && anchor.w > 0.0)
+    float2 unjitter = frame.jitter * float2(frame.prevInternalExtent) / float2(frame.extent) - frame.prevJitter;
+    bool still = all(frame.extent == frame.prevInternalExtent) && current.a != kMovingAlpha &&
+                 distance(previous - unjitter - 0.5, float2(pixel)) < kStillMotion;
+    bool tracked = anchor.w < 0.0 || still;
+    if (gParams.historyValid != 0 && !tracked && anchor.w > 0.0)
     {
         float2 found;
         tracked = trackAnchor(anchor, previous + float2(offset), found);
@@ -275,8 +298,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         // anchors are in the previous frame's jittered samples. Without this shift a still
         // camera resampled every frame by the jitter delta, which spread a refracted sun over
         // ±5 pixels.
-        previous -= frame.jitter * float2(frame.prevInternalExtent) / float2(frame.extent) - frame.prevJitter;
-        previous -= 0.5;
+        previous = still ? float2(pixel) : previous - unjitter - 0.5;
         int2 base = int2(floor(previous));
         float2 f = previous - float2(base);
         float4 sum = float4(0.0);
@@ -290,7 +312,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
             {
                 continue;
             }
-            if (anchor.w > 0.0)
+            if (anchor.w > 0.0 && !still)
             {
                 float previousId = gStorageTextures[gParams.anchorIn][tap].w;
                 if (previousId != 0.0 && previousId != anchor.w)
@@ -319,7 +341,8 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     float3 filtered = history;
     if (sampled)
     {
-        float cap = lerp(tracked ? kTrackedSmoothHistory : kSmoothHistory, kRoughHistory, rough);
+        float smooth = (frame.flags & kFrameLightingGrid) != 0 ? kGridSmoothHistory : kTrackedSmoothHistory;
+        float cap = lerp(tracked ? smooth : kSmoothHistory, kRoughHistory, rough);
         if (!tracked && anchor.w > 0.0)
         {
             // Surface motion is only a guess. Keep kGuessedHistory frames on a continuous
@@ -327,6 +350,8 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
             // trail for 32.
             cap = fullFootprint ? kGuessedHistory : kSmoothHistory;
         }
+        cap = still ? max(cap, kStillHistory) : cap;
+        length = (frame.flags & kFrameLampsSwitched) != 0 ? min(length, kSwitchedHistory) : length;
         length = min(length + 1.0, cap);
         filtered = lerp(history, current.rgb, 1.0 / length);
     }
@@ -375,22 +400,34 @@ float3 tracedReflection(uint2 pixel, uint instance, uint2 extent)
     return sum.a > 0.0 ? sum.rgb / sum.a : float3(0.0);
 }
 
+// The anchor of `pixel`, or beside a lighting grid that of the other pixel of its pair where this one was not
+// traced (translucentResolvePairMain): it lies one pixel off, less than the filter's steps.
+float4 anchorNear(int2 pixel, uint2 extent)
+{
+    float4 own = gStorageTextures[gParams.anchorOut][pixel];
+    int2 other = int2(pixel.x ^ 1, pixel.y);
+    return own.w == 0.0 && (gParams.frame.flags & kFrameLightingGrid) != 0 && other.x < int(extent.x)
+               ? gStorageTextures[gParams.anchorOut][other]
+               : own;
+}
+
 // The anchor distance between adjacent pixels of a smooth refraction at `pixel`: the smaller of
 // the axis neighbors' on the same anchored object, or 0 where it has none.
 float anchorFootprint(int2 pixel, float4 anchor, uint2 extent)
 {
     float footprint = 1e30;
+    int apart = anchorSpacing(gParams.frame);
     for (uint k = 0; k < 4; ++k)
     {
-        int2 tap = pixel + int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0);
+        int2 tap = pixel + apart * int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0);
         if (any(tap < 0) || any(tap >= int2(extent)))
         {
             continue;
         }
-        float4 a = gStorageTextures[gParams.anchorOut][tap];
+        float4 a = anchorNear(tap, extent);
         footprint = a.w == anchor.w ? min(footprint, length(a.xyz - anchor.xyz)) : footprint;
     }
-    return footprint < 1e30 ? footprint : 0.0;
+    return footprint < 1e30 ? footprint / float(apart) : 0.0;
 }
 
 [shader("compute")]
@@ -412,10 +449,10 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
     uint target = gParams.step == 2 ? gParams.scratch : gParams.layer;
     float4 center = spatialSource(int2(pixel), instance);
     float4 guide = gStorageTextures[gParams.guide][pixel];
-    // The last step adds the reflection back, outside the refraction's wide filter, except on
-    // rough glass (anchored on itself), whose reflection the temporal pass took in.
-    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
-    float4 reflection = gParams.step == 4 && anchor.w >= 0.0
+    // The last step adds the reflection back, outside the refraction's wide filter, unless the temporal pass
+    // took it in.
+    float4 anchor = anchorNear(int2(pixel), frame.extent);
+    float4 reflection = gParams.step == 4 && !holdsReflection(frame, anchor.w)
                             ? float4(tracedReflection(pixel, instance, frame.extent), 0.0)
                             : float4(0.0);
     // Smooth glass shows a sharp refraction: filter it only along its anchors. A refraction of the
@@ -424,7 +461,11 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
     float footprint = guide.w < kSpatialRoughness && anchor.w > 0.0 && anchor.w != kSkyAnchor
                           ? anchorFootprint(int2(pixel), anchor, frame.extent)
                           : 0.0;
-    if (guide.w < kSpatialRoughness * float(min(gParams.step, 2u)) && footprint <= 0.0)
+    // Neither traced nor known before, as at the edge of what the glass shows: any neighbor on the glass is better
+    // than black.
+    bool empty = center.a <= 0.0 && (frame.flags & kFrameLightingGrid) != 0;
+    footprint = empty ? 0.0 : footprint;
+    if (guide.w < kSpatialRoughness * float(min(gParams.step, 2u)) && footprint <= 0.0 && !empty)
     {
         gStorageTextures[target][pixel] = center + reflection;
         return;
@@ -457,7 +498,7 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
             if (footprint > 0.0)
             {
                 // Same anchored object, and the anchor about where a continuous image puts it.
-                float4 a = gStorageTextures[gParams.anchorOut][tap];
+                float4 a = anchorNear(tap, frame.extent);
                 float expected = kAnchorSpread * footprint * float(stride) * length(float2(x, y));
                 float d = length(a.xyz - anchor.xyz);
                 w *= a.w == anchor.w ? exp(-(d * d) / max(expected * expected, 1e-12)) : 0.0;

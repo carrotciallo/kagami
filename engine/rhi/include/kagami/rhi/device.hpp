@@ -391,8 +391,9 @@ public:
 
     /// Call right before reading the input of the next frame of a window. Waits until its
     /// beginFrame() can start, so that the input does not age there. With
-    /// OptionalFeatures::antiLag the driver waits longer, so that no frames queue up for the GPU.
-    Result<void> waitForInput();
+    /// OptionalFeatures::antiLag and `drainGpu` the driver waits longer, so that no frames queue up
+    /// for the GPU: the CPU's part of a frame then delays the next one (docs/rendering.md §7.9).
+    Result<void> waitForInput(bool drainGpu = true);
     Result<void> beginFrame();
     /// Index of the frame opened by the last beginFrame() (starts at 1).
     [[nodiscard]] std::uint64_t frameIndex() const noexcept;
@@ -421,6 +422,9 @@ public:
     Result<BufferHandle> createBuffer(const BufferDesc& desc, const MemoryPlacement& placement);
     void destroyBuffer(BufferHandle handle, Retire when = Retire::AfterSubmitted);
     [[nodiscard]] std::uint64_t bufferAddress(BufferHandle handle) const;
+    /// Whether it was created with BufferDesc::concurrent or TextureDesc::concurrent.
+    [[nodiscard]] bool concurrent(BufferHandle handle) const;
+    [[nodiscard]] bool concurrent(TextureHandle handle) const;
     /// Mapped bytes of an Upload or Readback buffer; empty for Device buffers.
     [[nodiscard]] std::span<std::byte> mappedBytes(BufferHandle handle) const;
 

@@ -277,13 +277,13 @@ void Renderer::Impl::declareFilteredReadback(std::size_t filtered) {
         "dn_readback_filtered", rhi::QueueType::Graphics, [this, filtered](rg::PassContext& c) {
             const std::uint64_t pixels = std::uint64_t{nativeExtent.width} * nativeExtent.height;
             std::uint64_t offset = pixels * kDenoiserInputPixelBytes;
-            for (const rg::TextureId t : ids.dnScratch.at(filtered)) {
+            for (const rg::TextureId t : std::span(ids.dnScratch.at(filtered)).first(3)) {
                 c.commands().copyTextureToBuffer(c.texture(t), 0, c.buffer(ids.denoiserReadback),
                                                  offset);
                 offset += pixels * 8;
             }
         });
-    for (const rg::TextureId t : ids.dnScratch.at(filtered)) {
+    for (const rg::TextureId t : std::span(ids.dnScratch.at(filtered)).first(3)) {
         pass.read(t, rg::Access::TransferSrc);
     }
     ids.denoiserReadback = pass.write(ids.denoiserReadback, rg::Access::TransferDst);

@@ -108,7 +108,7 @@ inline constexpr std::size_t kMemoryCategoryCount = 5;
 inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> kDefaultMemoryBudgets{
     std::uint64_t{1280} << 20U, // Geometry
     std::uint64_t{3072} << 20U, // Textures
-    std::uint64_t{1280} << 20U, // AccelerationStructures
+    std::uint64_t{2048} << 20U, // AccelerationStructures
     std::uint64_t{1536} << 20U, // TransientTargets
     std::uint64_t{512} << 20U,  // Staging
 };
@@ -119,7 +119,7 @@ inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> kDefaultMemoryB
 inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> k12GbMemoryBudgets{
     std::uint64_t{1280} << 20U, // Geometry
     std::uint64_t{3072} << 20U, // Textures
-    std::uint64_t{1280} << 20U, // AccelerationStructures
+    std::uint64_t{2048} << 20U, // AccelerationStructures
     std::uint64_t{5632} << 20U, // TransientTargets
     std::uint64_t{512} << 20U,  // Staging
 };
@@ -161,6 +161,8 @@ struct BufferDesc {
     MemoryLocation location = MemoryLocation::Device;
     MemoryCategory category = MemoryCategory::Geometry;
     std::string_view debugName;
+    /// Used by several queues at once, without ownership transfers.
+    bool concurrent = false;
 };
 
 /// Size, alignment and compatible memory types of a resource placed in a memory block.
@@ -245,6 +247,8 @@ struct TextureDesc {
     TextureUsage usage = TextureUsage::None;
     MemoryCategory category = MemoryCategory::Textures;
     std::string_view debugName;
+    /// Used by several queues at once, without ownership transfers.
+    bool concurrent = false;
 };
 
 enum class Filter : std::uint8_t { Nearest, Linear };
@@ -454,6 +458,10 @@ struct BlasTriangles {
     std::uint64_t indexOffset = 0;
     std::uint32_t triangleCount = 0;
     bool opaque = true;
+    /// AccelerationStructureInput with a gpu::Float3x4 at the offset (16-byte aligned) that a build
+    /// moves the vertices with; none: identity. Creation only looks at whether there is one.
+    BufferHandle transformBuffer;
+    std::uint64_t transformOffset = 0;
 };
 
 enum class AccelerationStructureFlags : std::uint8_t {

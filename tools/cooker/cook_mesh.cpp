@@ -2,6 +2,7 @@
 #include "cook_mesh.hpp"
 
 #include <kagami/core/assert.hpp>
+#include <kagami/core/math.hpp>
 
 #include <clusterlod.h>
 #include <meshoptimizer.h>
@@ -13,6 +14,7 @@
 #include <format>
 #include <limits>
 #include <span>
+#include <unordered_map>
 
 namespace kagami::cooker {
 namespace {
@@ -27,12 +29,32 @@ constexpr std::array<float, 3> kBlasLodRatios{0.5F, 0.25F, 0.125F};
 constexpr std::size_t kCoarseBlasLod = 1;
 /// Relative error bound of a BLAS LOD (fraction of the mesh extent).
 constexpr float kBlasLodMaxError = 0.02F;
+/// Edges longer than this many meters, or than this share of a larger mesh, are split.
+constexpr float kLongEdge = 2.0F;
+constexpr float kLongEdgeShare = 1.0F / 64.0F;
 /// Relative tolerance of the DAG bounds checks (rounding in the merged spheres).
 constexpr float kBoundsEpsilon = 1e-5F;
 constexpr std::uint32_t kUnmapped = std::numeric_limits<std::uint32_t>::max();
 
 [[nodiscard]] const float* positions(const std::vector<gpu::MeshVertex>& vertices) {
     return &vertices[0].position.x;
+}
+
+[[nodiscard]] gpu::MeshVertex middle(const gpu::MeshVertex& a, const gpu::MeshVertex& b) {
+    const auto half = [](float x, float y) { return 0.5F * (x + y); };
+    const auto unit = [&](float ax, float ay, float az, float bx, float by, float bz) {
+        const Vec3 v{half(ax, bx), half(ay, by), half(az, bz)};
+        const float length = std::sqrt(dot(v, v));
+        return length > 0.0F ? v * (1.0F / length) : Vec3{ax, ay, az};
+    };
+    const Vec3 n = unit(a.normal.x, a.normal.y, a.normal.z, b.normal.x, b.normal.y, b.normal.z);
+    const Vec3 t =
+        unit(a.tangent.x, a.tangent.y, a.tangent.z, b.tangent.x, b.tangent.y, b.tangent.z);
+    return {.position = {half(a.position.x, b.position.x), half(a.position.y, b.position.y),
+                         half(a.position.z, b.position.z)},
+            .normal = {n.x, n.y, n.z},
+            .tangent = {t.x, t.y, t.z, a.tangent.w},
+            .uv = {half(a.uv.x, b.uv.x), half(a.uv.y, b.uv.y)}};
 }
 
 /// One clodBuild cluster before page assignment; `indices` index the mesh vertices.
@@ -337,6 +359,49 @@ void appendBlasLods(CookedMesh& mesh, const BlasLods& blas, MeshPages pages) {
 }
 
 } // namespace
+
+void splitLongEdges(std::vector<gpu::MeshVertex>& vertices, std::vector<std::uint32_t>& indices) {
+    Vec3 lo{FLT_MAX, FLT_MAX, FLT_MAX};
+    Vec3 hi{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (const gpu::MeshVertex& v : vertices) {
+        lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y),
+              std::min(lo.z, v.position.z)};
+        hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y),
+              std::max(hi.z, v.position.z)};
+    }
+    const Vec3 size = hi - lo;
+    const float limit = std::max(kLongEdge, kLongEdgeShare * std::sqrt(dot(size, size)));
+    const auto squaredLength = [&](std::uint32_t a, std::uint32_t b) {
+        const gpu::Float3& p = vertices[a].position;
+        const gpu::Float3& q = vertices[b].position;
+        const Vec3 d{q.x - p.x, q.y - p.y, q.z - p.z};
+        return dot(d, d);
+    };
+    std::unordered_map<std::uint64_t, std::uint32_t> middles;
+    for (std::size_t i = 0; i < indices.size();) {
+        const std::array t{indices[i], indices[i + 1], indices[i + 2]};
+        const std::array lengths{squaredLength(t[0], t[1]), squaredLength(t[1], t[2]),
+                                 squaredLength(t[2], t[0])};
+        const auto e =
+            static_cast<std::size_t>(std::ranges::max_element(lengths) - lengths.begin());
+        if (!(lengths[e] > limit * limit)) {
+            i += 3;
+            continue;
+        }
+        const std::uint32_t a = t[e];
+        const std::uint32_t b = t[(e + 1) % 3];
+        const std::uint32_t c = t[(e + 2) % 3];
+        const auto [at, added] =
+            middles.try_emplace(std::uint64_t{std::min(a, b)} << 32U | std::max(a, b),
+                                static_cast<std::uint32_t>(vertices.size()));
+        if (added) {
+            vertices.push_back(middle(vertices[a], vertices[b]));
+        }
+        const std::uint32_t m = at->second;
+        std::ranges::copy(std::array{a, m, c}, indices.begin() + static_cast<std::ptrdiff_t>(i));
+        indices.insert(indices.end(), {m, b, c});
+    }
+}
 
 Result<CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
                             std::vector<std::uint32_t> indices, MeshPages pages) {

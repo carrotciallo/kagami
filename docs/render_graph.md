@@ -37,6 +37,10 @@ input/scratch/read/write, present, host read). Each maps to an `rhi::StageAccess
 textures, an `rhi::TextureLayout`; shader-stage accesses carry a stage mask (task, mesh,
 fragment, compute).
 
+`StorageShared` is a storage write by passes that do not depend on each other's results: atomics, or texels of
+their own. Consecutive passes that use a resource this way get no barrier between them; the next other use waits
+for all of them.
+
 Acceleration-structure storage is created with concurrent sharing across the used queue
 families, so AS hand-offs between queues need only timeline waits and memory dependencies, no
 QFOT.
@@ -71,16 +75,24 @@ since the last write, current layout, last pass touching it on the owning queue.
   on the old queue; the acquire half (with the layout transition) precedes the consuming pass;
   the consumer's batch waits on the producer batch's timeline value. The RHI collapses the
   release when both logical queues share a family.
+- **Placement**: a barrier goes before the earliest pass that it may precede, behind the last use of the resource
+  and joined with one that is already there. A pipeline barrier waits for all that came before it on the queue, so
+  passes run at the same time only while no barrier lies between them.
+- **Concurrent resources** (`TextureDesc::concurrent`, `BufferDesc::concurrent`, acceleration structures;
+  `concurrent.cpp`): several queues use them at once, without ownership transfers. Their uses form epochs: reads in one
+  layout, `StorageShared` uses, or one other write. The queues of an epoch wait for the epoch before, not for each
+  other. They keep their transient memory to themselves.
 - **Exports** are modelled as a terminal pseudo-pass on the export's queue, so a final queue or
-  layout change uses the same path. A host-read export emits a barrier with a `Host` destination.
+  layout change uses the same path. Its barrier ends the batch, where no pass has to wait for it. A host-read export emits a barrier with a `Host` destination.
 
 ## Batches and Waits
 
 Passes are grouped per logical queue into batches (one command list, one submission each).
 When a pass on queue Q depends on a pass in batch B of queue R ≠ Q, B is closed (it signals R's
 timeline) and Q's open batch gains a wait on B's value. If Q's open batch already holds passes, it
-is closed first, so independent work recorded before the dependency does not wait. The
-dependency is on the last pass touching the resource on R, reader or writer, so cross-queue
+is closed first, even before B, so independent work recorded before the dependency neither waits nor
+is submitted late. The renderer declares the TLAS build after the VisBuffer passes for that: they overlap,
+where the GPU waited 0.5 ms for the build. The dependency is on the last pass touching the resource on R, reader or writer, so cross-queue
 write-after-read hazards are ordered too. A batch only ever waits on batches that
 are already closed, so submission order is always valid and wait-before-signal never occurs.
 Batches are submitted in close order. Imported resources may carry a `SyncPoint` from an earlier

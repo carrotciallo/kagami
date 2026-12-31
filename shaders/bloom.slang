@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Bloom and lens-flare ghosts (docs/rendering.md §11): a kBloomLevels-level chain over the native
 // linear radiance.
-// bloomDownMain halves a level with a separable [1 3 3 1] / 8 tent (16 texels); bloomUpMain adds
-// each level to the bilinear 2x upsample of the next smaller level's sum; bloomCompositeMain
-// upsamples the half-resolution sum, divides it by kBloomLevels and writes
+// bloomDownMain halves a level with a separable [1 3 3 1] / 8 tent (16 texels); bloomUpMain averages
+// each level with the bilinear 2x upsample of the next smaller level's mean, so that all levels count
+// the same; bloomCompositeMain upsamples the half-resolution mean and writes
 // lerp(scene, bloom, intensity), which drtMain does itself where no other pass reads the result. Every filter's weights sum to 1 and every source texel spreads
 // the same total weight, so the bloom image keeps the scene's mean radiance (up to the clamped
 // borders) and the composite conserves energy. Level i + 1 is level i halved and rounded up, and
@@ -46,8 +46,9 @@ void bloomUpMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float2 q = (float2(id.xy) + 0.5) * 0.5;
-    float3 sum = gStorageTextures[gParams.added][id.xy].rgb + bilinearClamped(gParams.source, q, gParams.sourceExtent).rgb;
-    gStorageTextures[gParams.target][id.xy] = float4(sum, 1.0);
+    float3 mean = lerp(gStorageTextures[gParams.added][id.xy].rgb,
+                       bilinearClamped(gParams.source, q, gParams.sourceExtent).rgb, gParams.intensity);
+    gStorageTextures[gParams.target][id.xy] = float4(mean, 1.0);
 }
 
 [shader("compute")]

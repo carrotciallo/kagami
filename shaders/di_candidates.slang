@@ -43,91 +43,6 @@ bool youngHistory(FrameConstants* frame, int2 p)
     return young >= 4;
 }
 
-// The random numbers of draw `j` within a light, from those of its candidate: a shifted lattice.
-float2 drawOffset(float2 u, uint j)
-{
-    return frac(u + float2(float(j) / float(kDiCandidateDraws), 0.5 * float(j & 1)));
-}
-
-// The light of a tile's sample `s` at `r` without the BSDF, to choose between draws by: positive wherever
-// incidentLight and the surface have some. Up to a factor for a triangle, whose stored normal is not normalized.
-float lightProxy(FrameConstants* frame, DiSample s, DiReceiver r)
-{
-    float3 toLight = s.point - r.position;
-    float d2 = max(dot(toLight, toLight), 1e-12);
-    float emitted;
-    if (s.light >= frame.lightCount)
-    {
-        emitted = -dot(octahedralAxis(s.normal), toLight);
-        emitted = luminance(s.radiance) * ((s.normal & 1u) != 0 ? abs(emitted) : max(emitted, 0.0));
-    }
-    else if (frame.lights[s.light].type == kLightRect)
-    {
-        LightRecord light = frame.lights[s.light];
-        emitted = luminance(light.color) * light.intensity * max(-dot(light.direction, toLight), 0.0);
-    }
-    else
-    {
-        IncidentLight l = incidentLight(frame, s, r.position);
-        return luminance(l.radiance) * max(dot(l.direction, r.material.normal), kDiProxyMinCosine);
-    }
-    return emitted * max(dot(r.material.normal, toLight), kDiProxyMinCosine * sqrt(d2)) / (d2 * d2);
-}
-
-// One light candidate at `r` from light tile `tile`, streamed into `stream`. Tile entries are independent draws of
-// the light-sampling distribution, so a uniform pick among them is a light-sampling candidate. `lightCount` and
-// `bsdfCount`: of all candidates of the pixel, for their MIS weights.
-void addLightCandidate(FrameConstants* frame, DiReceiver r, uint tile, float lightCount, float bsdfCount,
-                       inout DiStream stream, inout Random random)
-{
-    // Resampling within resampling (Talbot 2005): the chosen entry stands for its draws with the weight
-    // sum / proxy, whatever the proxy is, as long as it is positive wherever the target is. The draws are
-    // neighbors in the tile, whose entries are independent: one read of the cache and one random entry
-    // serve them all.
-    const uint kGroups = kDiTileSize / kDiCandidateDraws;
-    DiTileSample* entries =
-        &gParams.tiles[tile * kDiTileSize + min(uint(random.next() * float(kGroups)), kGroups - 1) * kDiCandidateDraws];
-    float2 u = random.next2();
-    float v = random.next(); // Uniform again after each choice, for the next one.
-    DiSample chosen = noSample();
-    float chosenPdf = 0.0;
-    float chosenProxy = 0.0;
-    float sum = 0.0;
-    for (uint j = 0; j < kDiCandidateDraws; ++j)
-    {
-        float pdf;
-        DiSample s = finishLightCandidate(frame, entries[j], r.position, drawOffset(u, j), pdf);
-        if (!(pdf > 0.0))
-        {
-            continue;
-        }
-        float proxy = lightProxy(frame, s, r);
-        float weight = proxy / pdf;
-        sum += weight;
-        v *= sum;
-        if (v < weight)
-        {
-            v /= weight;
-            chosen = s;
-            chosenPdf = pdf;
-            chosenProxy = proxy;
-        }
-        else
-        {
-            v = (v - weight) / max(sum - weight, 1e-30);
-        }
-    }
-    if (!(chosenProxy > 0.0))
-    {
-        return;
-    }
-    IncidentLight light = incidentLight(frame, chosen, r.position);
-    float target = luminance(evaluateIncident(frame, chosen, light, r).value);
-    float bsdfPdf = bsdfCount > 0.0 ? bsdfSamplePdf(frame, chosen, r, light.direction) : 0.0;
-    float mixture = lightCount + bsdfPdf / chosenPdf;
-    stream.add(chosen, target * sum / (chosenProxy * mixture), target, 0.0, random.next());
-}
-
 // Initial candidates at `r`, drawn from light tile `tile`, or for a `young` pixel from all, and there in
 // kYoungShadowRays groups, whose winners each take a shadow ray: what a lamp lights through a gap is otherwise
 // all or nothing in a frame. With `test`, the winner of any pixel takes its shadow ray (step 2). Winners that are
@@ -138,11 +53,12 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
 {
     moving = false;
     blocker = kInvalidInstance;
-    uint groups = young ? kYoungShadowRays : 1;
+    uint groups = young ? extraRays(frame, kYoungShadowRays) : 1;
     const float lightCount = float(groups * kDiLightCandidates * kDiCandidateDraws);
     float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
     // The MIS weights are those of all candidates, so that the sums of the groups add up to the light.
     DiStream stream = DiStream();
+    float clear = 0.0; // What of the light of the sample chosen so far arrives, where its shadow ray is known.
     if (bsdfCount > 0.0)
     {
         float bsdfPdf;
@@ -161,7 +77,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
         for (uint i = 0; i < kDiLightCandidates; ++i)
         {
             tile = young ? min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1) : tile;
-            addLightCandidate(frame, r, tile, lightCount, bsdfCount, lights, random);
+            addLightCandidate(frame, gParams.tiles, r, tile, lightCount, bsdfCount, lights, random);
         }
         DiReservoir winner = lights.finish();
         if (!(winner.weight > 0.0))
@@ -169,10 +85,14 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
             continue;
         }
         DiEval e = evaluateSample(frame, winner.sample, r);
+        float arrives = 0.0;
         if (test || young)
         {
             uint hit;
-            if (all(receiverTransmittance(frame, r, e.direction, e.distance, hit) <= 0.0))
+            float3 transmittance = receiverTransmittance(frame, r, e.direction, e.distance, hit);
+            // Not through colored glass.
+            arrives = all(transmittance == transmittance.x) ? transmittance.x : 0.0;
+            if (all(transmittance <= 0.0))
             {
                 if (g == 0)
                 {
@@ -183,10 +103,14 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, boo
             }
         }
         float target = luminance(e.value);
-        stream.add(winner.sample, target * winner.weight, target, 0.0, random.next());
+        if (stream.add(winner.sample, target * winner.weight, target, 0.0, random.next()))
+        {
+            clear = arrives;
+        }
     }
     DiReservoir reservoir = stream.finish();
-    reservoir.confidence = 1.0;
+    // Reuse goes on with the reservoir; di_reuse alone would only trace the same ray again.
+    reservoir.confidence = !test && clear > 0.0 ? -clear : 1.0;
     return reservoir;
 }
 
@@ -251,7 +175,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
                      movingInstance(frame, history.reservoir.sample.normal);
     if (uncovered)
     {
-        markSignal(gParams.emission, id.xy, kSignalUncovered);
+        markSignal(gParams.frame, gParams.marks, id.xy, kSignalUncovered);
     }
     bool young = gParams.directHistory != kNoDirectHistory && (uncovered || !seen || youngHistory(frame, int2(p)));
     bool moving;
@@ -260,7 +184,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     DiReservoir reservoir = initialReservoir(frame, r, tile, young, test, random, moving, blocker);
     if (moving)
     {
-        markSignal(gParams.emission, id.xy, kSignalDynamicDirect);
+        markSignal(gParams.frame, gParams.marks, id.xy, kSignalDynamicDirect);
     }
     if (gParams.directHistory != kNoDirectHistory && dynamicEmitter(frame, reservoir.sample))
     {
@@ -268,7 +192,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         float brought = targetPdf(frame, reservoir.sample, r) * reservoir.weight * frame.exposure;
         if (seen && brought > kBrightened * held * luminance(r.lobes.diffuse))
         {
-            markSignal(gParams.emission, id.xy, kSignalBrightened);
+            markSignal(gParams.frame, gParams.marks, id.xy, kSignalBrightened);
         }
     }
     if (seen && (gParams.reuse & kDiReuseTemporal) != 0)

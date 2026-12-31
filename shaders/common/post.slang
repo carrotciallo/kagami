@@ -22,9 +22,9 @@ float4 bilinearClamped(uint slot, float2 q, uint2 extent)
     return lerp(a, b, f.y);
 }
 
-// Bloom over the native `pixel`: `sum`, the half-resolution sum of the levels, over their number.
-float3 withBloom(float3 scene, uint2 pixel, uint sum, uint2 sumExtent, float intensity)
+// Bloom over the native `pixel`: `mean`, the half-resolution mean of the levels.
+float3 withBloom(float3 scene, uint2 pixel, uint mean, uint2 meanExtent, float intensity)
 {
-    float3 bloom = bilinearClamped(sum, (float2(pixel) + 0.5) * 0.5, sumExtent).rgb / float(kBloomLevels);
+    float3 bloom = bilinearClamped(mean, (float2(pixel) + 0.5) * 0.5, meanExtent).rgb;
     return lerp(scene, bloom, intensity);
 }

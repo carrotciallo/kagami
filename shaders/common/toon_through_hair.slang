@@ -38,7 +38,7 @@ bool blockedBehindHair(FrameConstants* frame, RayDesc ray)
                          RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, kTlasMaskOpaque, ray);
     while (query.Proceed())
     {
-        uint instance = query.CandidateInstanceID();
+        uint instance = tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex());
         uint material = frame.instances[instance].material;
         uint flags = frame.materials[material].flags;
         bool hair = (flags & kMaterialToon) != 0 && frame.toonMaterials[material].model == kToonHair;

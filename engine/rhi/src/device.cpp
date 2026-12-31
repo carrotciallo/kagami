@@ -55,7 +55,7 @@ Device::Impl::Impl()
     : sampledSlots(gpu::kMaxSampledTextures), storageSlots(gpu::kMaxStorageTextures),
       sampledSlots3D(gpu::kMaxTextures3D), storageSlots3D(gpu::kMaxTextures3D),
       samplerSlots(gpu::kMaxSamplers), compactionSlots(kMaxCompactionQueries), buffers(16384),
-      textures(16384), samplers(gpu::kMaxSamplers), pipelines(4096), accelerationStructures(4096),
+      textures(16384), samplers(gpu::kMaxSamplers), pipelines(4096), accelerationStructures(16384),
       swapchains(16), memoryBlocks(256) {}
 
 Device::Impl::~Impl() {

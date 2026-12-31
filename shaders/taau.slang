@@ -240,7 +240,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         // Only where something that moves changed the direct light. Elsewhere it is the jitter: some of its
         // phases miss a line thinner than an internal pixel, the clip drops it from the history, and the
         // next phase that hits it would flash.
-        if (gParams.solid == 0 && unpackAges(gStorageTextures[gParams.dynamic][middle].x).x > 0 &&
+        if (gParams.solid == 0 && unpackAges(gStorageTextures[gParams.dynamic][middle / int(gParams.lightingDivisor)].x).x > 0 &&
             onePlane(frame, depths, middle))
         {
             moved = movedLighting(centre, internalSize, exposureRatio, mean.x, deviation.x);

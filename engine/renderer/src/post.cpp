@@ -282,8 +282,8 @@ void Renderer::Impl::declarePost(const FrameDesc& frame) {
     if (bloom <= 0.0F && flare <= 0.0F && glareLines == 0) {
         return;
     }
-    // Level i is the native extent halved i + 1 times (rounded up). Levels hold f32: the sun's
-    // radiance overflows f16. Flare and glare alone need levels 0 and 1.
+    // Level i is the native extent halved i + 1 times (rounded up). Levels hold what the
+    // radiance does: a sun's overflows f16. Flare and glare alone need levels 0 and 1.
     const std::uint32_t levels = bloom > 0.0F ? gpu::kBloomLevels : 2U;
     std::array<rg::TextureId, gpu::kBloomLevels> down{};
     std::array<gpu::UInt2, gpu::kBloomLevels> extents{};
@@ -294,7 +294,7 @@ void Renderer::Impl::declarePost(const FrameDesc& frame) {
         down.at(i) =
             graph.createTexture(rhi::TextureDesc{.width = extent.x,
                                                  .height = extent.y,
-                                                 .format = rhi::Format::Rgba32Float,
+                                                 .format = radianceFormat,
                                                  .usage = rhi::TextureUsage::Storage,
                                                  .category = rhi::MemoryCategory::TransientTargets,
                                                  .debugName = "bloom_down"});
@@ -345,22 +345,26 @@ void Renderer::Impl::declarePost(const FrameDesc& frame) {
     if (bloom <= 0.0F) {
         return;
     }
-    // up_i = down_i + bilinear(up_{i+1}), accumulated in place into down_i.
+    // up_i = mean of down_i and the smaller levels below up_{i+1}, in place in down_i: a sum could
+    // leave the range of f16.
     for (std::uint32_t i = gpu::kBloomLevels - 1; i-- > 0;) {
         const rg::TextureId source = down.at(i + 1);
         const rg::TextureId target = down.at(i);
         const gpu::UInt2 sourceExtent = extents.at(i + 1);
         const gpu::UInt2 targetExtent = extents.at(i);
+        const auto smaller = static_cast<float>(gpu::kBloomLevels - 1 - i);
+        const float share = smaller / (smaller + 1.0F);
         auto pass = graph.addPass(
             "bloom_up", rhi::QueueType::Graphics,
-            [this, source, target, sourceExtent, targetExtent](rg::PassContext& c) {
+            [this, source, target, sourceExtent, targetExtent, share](rg::PassContext& c) {
                 const std::uint32_t slot = storageSlot(c, target);
                 c.commands().bindPipeline(pipelines.bloomUp);
                 c.commands().pushConstants(gpu::BloomParams{.source = storageSlot(c, source),
                                                             .target = slot,
                                                             .added = slot,
                                                             .sourceExtent = sourceExtent,
-                                                            .targetExtent = targetExtent});
+                                                            .targetExtent = targetExtent,
+                                                            .intensity = share});
                 c.commands().dispatch(groupCount(targetExtent.x), groupCount(targetExtent.y), 1);
             });
         pass.read(source, rg::Access::StorageRead, kCompute);

@@ -189,7 +189,8 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     if (auto valid = d.validateTexture(desc); !valid) {
         return std::unexpected(valid.error());
     }
-    const VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    d.share(imageInfo, desc.concurrent);
     const VmaAllocationCreateInfo allocationInfo{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     TextureRecord record{.format = desc.format,
                          .width = desc.width,
@@ -198,7 +199,8 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
                          .mipLevels = desc.mipLevels,
                          .volume = desc.depth > 1,
                          .usage = desc.usage,
-                         .category = desc.category};
+                         .category = desc.category,
+                         .concurrent = desc.concurrent};
     VmaAllocationInfo info{};
     if (const VkResult result = vmaCreateImage(d.allocator, &imageInfo, &allocationInfo,
                                                &record.image, &record.allocation, &info);
@@ -221,7 +223,8 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc,
     }
     const MemoryBlockRecord* block = d.memoryBlocks.get(placement.block);
     KAGAMI_ASSERT(block != nullptr, "stale or invalid MemoryBlockHandle");
-    const VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    d.share(imageInfo, desc.concurrent);
     const VkMemoryRequirements requirements = queryImageRequirements(d.device, imageInfo);
     KAGAMI_ASSERT(placement.offset % requirements.alignment == 0 &&
                       placement.offset + requirements.size <= block->size,
@@ -234,7 +237,8 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc,
                          .mipLevels = desc.mipLevels,
                          .volume = desc.depth > 1,
                          .usage = desc.usage,
-                         .category = block->category};
+                         .category = block->category,
+                         .concurrent = desc.concurrent};
     if (const VkResult result = vmaCreateAliasingImage2(
             d.allocator, block->allocation, placement.offset, &imageInfo, &record.image);
         result != VK_SUCCESS) {
@@ -243,12 +247,18 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc,
     return d.finishTexture(record, desc);
 }
 
+bool Device::concurrent(TextureHandle handle) const {
+    return impl_->texture(handle).concurrent;
+}
+
 Result<MemoryRequirements> Device::memoryRequirements(const TextureDesc& desc) const {
     const Impl& d = *impl_;
     if (auto valid = d.validateTexture(desc); !valid) {
         return std::unexpected(valid.error());
     }
-    const VkMemoryRequirements requirements = queryImageRequirements(d.device, makeImageInfo(desc));
+    VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    d.share(imageInfo, desc.concurrent);
+    const VkMemoryRequirements requirements = queryImageRequirements(d.device, imageInfo);
     return MemoryRequirements{.size = requirements.size,
                               .alignment = requirements.alignment,
                               .memoryTypeBits = requirements.memoryTypeBits};

@@ -140,6 +140,11 @@ The DAG's error is monotonic (`clodBuild` accumulates group error), which §4.3 
 every cluster, the cooker asserts `parentError >= error` and that the parent sphere contains the
 own sphere, with a relative epsilon of 1e-5 for the rounding in the merged bounds.
 
+**Long edges.** Before the clusters of a model's mesh are built, the cooker halves every edge longer than 2 m and 1/64 of the mesh's
+diagonal (`splitLongEdges`; emitters excepted, whose triangles are lights). The box of a long triangle that is not
+parallel to the axes is nearly empty, and rays test it in vain. An edge is halved for its length alone, so both of its
+triangles agree. Gain in the Bistro: 1 to 4 % of the frame.
+
 All errors in this document are object-space. Wherever they are projected or compared with world
 distances, they are first multiplied by the instance's largest axis scale `s`, which
 `meshletVisible` already computes.
@@ -433,7 +438,9 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
   (RX 7900 XT, Mesa 26.3): Stress-7b's 41 BLAS shrink from 1812 MiB to 1203 MiB (−34%), and the
   AccelerationStructures category settles at 1222 MiB from 1832 MiB. A compacted copy coexists
   with its source until the frame that filled it retires, so when the category budget is full
-  the remaining compactions wait for a later frame. BLAS builds are budgeted to ≤ 0.5 ms per
+  the remaining compactions wait for a later frame. The renderer asks the budget before it asks the
+  driver: a batch of 485 MiB that never fitted was allocated, cleared and freed again in every frame, 5 ms each
+  (2026-12-30). BLAS builds are budgeted to ≤ 0.5 ms per
   frame *(calibrate)*. Builds beyond that queue for the next frame, and the instance keeps its
   current resident LOD in the meantime. Build scratch is one persistent buffer (B5, B6), as large as
   the largest streamed LOD needs and at least 16 MiB; a frame's builds are batched to fit it. As a
@@ -446,9 +453,19 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
   one 1.25 times more urgent. A LOD of the fine page that does not fit passes its place to the next
   coarser one, and its instances trace the finest LOD that exists. Rank and need use no view
   direction, so a turning camera still changes nothing (G-rotate).
-  - The 8 GB and 12 GB tiers moved 256 MiB from Geometry to AccelerationStructures (1280 MiB each).
+  - The 8 GB tier moved 256 MiB from Geometry to AccelerationStructures (1280 MiB); the 12 GB tier has 2048 MiB.
     Under a 2 GiB budget, Stress-7b's `spin` peaks at 1380 MiB. At 1280 MiB the walk
     evicts LODs, and now and then a wanted one waits for room.
+
+### 5.3 Static batches
+
+`static_batches.cpp`. The instances that `InstanceDesc::stationary` marks share BLAS of up to 5 M
+triangles, one geometry per instance. In a building the boxes of walls, windows and shelves overlap, and a ray enters
+tens of instances to find one hit; in a batch it descends one tree. A batch is turned about +Y to where the boxes of
+its large triangles are smallest. Batches are built once their set has not changed for 8 frames. An instance that is
+missing or has moved drops its batch, and one that moved is never batched again. Shaders find the instance of a hit
+through `FrameConstants::traceInstances`. Meshes with more than 256 k triangles over all their instances stay
+instanced, since a batch holds a copy for each. The 12 GB tier has 2048 MiB of AccelerationStructures for this.
 
 ## 6. Memory and Streaming (Charter §7.4, §20)
 

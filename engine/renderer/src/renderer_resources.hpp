@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,69 @@ struct BlasLevel {
                      rhi::AccelerationStructureFlags::AllowCompaction,
             .debugName = name};
 }
+
+/// Object -> world relative to `origin`, rotation * scale then translation.
+[[nodiscard]] gpu::Float3x4 objectToWorld(const Placement& p, const Vec3d& origin);
+
+inline constexpr std::uint32_t kNoIndex = 0xFFFFFFFFU;
+
+/// The area of the bounding boxes of a mesh's large triangles in frames turned about +Y by i / 16
+/// of 90 degrees: from the smallest on, rays test the fewest boxes in vain.
+using BoxAreas = std::array<float, 16>;
+
+// Where an instance's material sends it: its VisBuffer bucket, whether the real-time path draws it
+// in the translucent pass instead (§9), and its TLAS mask and flags (docs/rendering.md §8.2, §8.3).
+// Cutout instances run the alpha test in every ray query; the rest are forced opaque.
+struct InstanceRouting {
+    std::size_t bucket = 0;
+    bool translucent = false;
+    bool doubleSided = false;
+    std::uint32_t tlasMask = gpu::kTlasMaskOpaque;
+    std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
+};
+
+/// Meshes that never move, in one BLAS (static_batches.cpp, docs/geometry.md §5.3).
+struct StaticBatch {
+    struct Member {
+        MeshId mesh;
+        Placement placement;
+        bool opaque = true; ///< Without an alpha cut-out.
+    };
+    std::vector<Member> members; ///< Geometry i of the BLAS. Empty: a free slot.
+    /// This frame's instance of each member and how many are there; the BLAS needs all.
+    std::vector<std::uint32_t> found;
+    std::size_t foundCount = 0;
+    Vec3d origin;
+    Quat turn; ///< From the frame of the BLAS, which follows the walls, to the world.
+    std::uint64_t triangles = 0;
+    BlasLevel level;
+    std::vector<rhi::BlasTriangles> geometries; ///< Until built.
+    rhi::BufferHandle transforms;               ///< gpu::Float3x4 per member, until built.
+    bool failed = false;                        ///< Did not fit: its members stay on their own.
+};
+
+struct StaticBatches {
+    struct Ref {
+        std::uint32_t batch = 0;
+        std::uint32_t member = 0;
+    };
+    /// A stationary instance of this frame outside of any batch.
+    struct Loose {
+        std::uint64_t key = 0;
+        StaticBatch::Member member;
+        Vec3d center;
+        std::uint64_t triangles = 0;
+        BoxAreas boxes{}; ///< MeshResource::boxes in the world.
+    };
+    std::vector<StaticBatch> batches;
+    /// By entity << 32 | the part of it.
+    std::unordered_map<std::uint64_t, Ref> members;
+    std::unordered_set<std::uint64_t> restless; ///< Moved although stationary: never batched again.
+    std::vector<Loose> loose;
+    std::vector<std::uint32_t> alone; ///< This frame's members of batches that cannot be traced.
+    std::uint64_t looseHash = 0;
+    std::uint32_t settled = 0; ///< Frames without a change of `loose`.
+};
 
 struct MeshEmitterWeights {
     std::vector<gpu::AliasEntry> entries;
@@ -190,6 +254,7 @@ struct MeshResource {
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
     Vec3 boundsCenter; ///< Object-space AABB center: the back-to-front key of translucents.
+    BoxAreas boxes{};  ///< 0 without a CPU copy of the triangles.
     std::string name;
     /// The finest BLAS LOD whose triangles are resident.
     [[nodiscard]] std::uint32_t finestBlas() const noexcept {
@@ -465,9 +530,11 @@ inline constexpr std::size_t kDnMoments = 4; ///< Rgba16Float: diffuse and specu
 inline constexpr std::size_t kDnDirect = 5;  ///< Rgba16Float: direct (luminance, 0, m1, deviation).
 /// Rgba16Float, one texel per 8x8 pixels: how the diffuse light changes (DenoiseTemporalParams).
 inline constexpr std::size_t kDnChange = 6;
-inline constexpr std::size_t kDnGuide = 7;   ///< R32Uint: instance id.
-inline constexpr std::size_t kDnDynamic = 8; ///< R8Unorm: dynamic-lighting age.
-inline constexpr std::size_t kDenoiserTextureCount = 9;
+/// Rgba16Float: SignalSlots::direction; a single texel where the frame has no lighting grid.
+inline constexpr std::size_t kDnDirection = 7;
+inline constexpr std::size_t kDnGuide = 8;   ///< R32Uint: instance id.
+inline constexpr std::size_t kDnDynamic = 9; ///< R8Unorm: dynamic-lighting age.
+inline constexpr std::size_t kDenoiserTextureCount = 10;
 /// Frames after a reset of the denoiser in which it and the GI rays do extra work (§6.2).
 inline constexpr std::uint32_t kDenoiserWarmFrames = 64;
 /// FitMemory's render scales are sixteenths; this one is native resolution.

@@ -14,8 +14,6 @@ using rhi::PipelineStage;
 using rhi::QueueType;
 using rhi::StageAccess;
 
-namespace {
-
 bool covers(StageAccess visible, StageAccess wanted) {
     return (wanted.stages & visible.stages) == wanted.stages &&
            (wanted.access & visible.access) == wanted.access;
@@ -23,11 +21,6 @@ bool covers(StageAccess visible, StageAccess wanted) {
 
 StageAccess merge(StageAccess lhs, StageAccess rhs) {
     return {lhs.stages | rhs.stages, lhs.access | rhs.access};
-}
-
-/// Everything that must complete before the resource is overwritten or handed over.
-StageAccess hazardScope(const Track& track) {
-    return {track.lastWrite.stages | track.readers, track.lastWrite.access};
 }
 
 PlannedBarrier::Kind barrierKind(ResourceKind kind) {
@@ -41,6 +34,13 @@ PlannedBarrier::Kind barrierKind(ResourceKind kind) {
     }
     KAGAMI_ASSERT(false, "unknown ResourceKind");
     return PlannedBarrier::Kind::Global;
+}
+
+namespace {
+
+/// Everything that must complete before the resource is overwritten or handed over.
+StageAccess hazardScope(const Track& track) {
+    return {track.lastWrite.stages | track.readers, track.lastWrite.access};
 }
 
 } // namespace
@@ -68,20 +68,21 @@ void RenderGraph::Impl::requireWait(QueueType queue, std::uint32_t batch) {
     if (source == queue) {
         return; // Same queue: submission order and barriers suffice.
     }
+    const auto sourceIndex = static_cast<std::size_t>(source);
+    // A wait also covers what the queue submits later.
+    std::uint32_t& last = waitedBatch[static_cast<std::size_t>(queue)][sourceIndex];
+    if (last != kInvalidIndex && last >= batch) {
+        return;
+    }
+    last = batch;
+    std::uint32_t current = openBatch[static_cast<std::size_t>(queue)];
+    // Keep already-batched work from waiting on the new dependency, and submit it first: it may
+    // start while the source is still recorded.
+    if (current != kInvalidIndex && batchBuilds[current].passCount > 0) {
+        closeBatch(current);
+    }
     if (batchBuilds[batch].closeOrder == kInvalidIndex) {
         closeBatch(batch); // A batch only waits on closed (earlier-submitted) batches.
-    }
-    const auto sourceIndex = static_cast<std::size_t>(source);
-    std::uint32_t current = openBatch[static_cast<std::size_t>(queue)];
-    if (current != kInvalidIndex) {
-        const std::uint32_t waited = batchBuilds[current].waits[sourceIndex];
-        if (waited != kInvalidIndex && waited >= batch) {
-            return;
-        }
-        // Keep already-batched work from waiting on the new dependency.
-        if (batchBuilds[current].passCount > 0) {
-            closeBatch(current);
-        }
     }
     current = ensureOpenBatch(queue);
     std::uint32_t& waited = batchBuilds[current].waits[sourceIndex];
@@ -89,6 +90,27 @@ void RenderGraph::Impl::requireWait(QueueType queue, std::uint32_t batch) {
 }
 
 // --- Barrier derivation --------------------------------------------------------------------------
+
+// Every barrier waits for all earlier work of its stages, so passes overlap only between barriers.
+// One that may go before an earlier pass joins the first there whose barriers wait for its stages
+// already, or else the last with barriers of its own.
+void RenderGraph::Impl::addBarrier(std::uint32_t earliest, const PlannedBarrier& barrier) {
+    const auto current = static_cast<std::uint32_t>(passBuilds.size()) - 1;
+    std::uint32_t at = current;
+    for (std::uint32_t p = current + 1; p-- > earliest;) {
+        const PassBuild& build = passBuilds[p];
+        if (build.batch != passBuilds[current].batch || build.barrierCount == 0) {
+            continue;
+        }
+        const bool waits = (build.barrierSources & barrier.src.stages) == barrier.src.stages;
+        if (at == current || waits) {
+            at = p;
+        }
+    }
+    preBarriers.push_back(Deferred{.owner = at, .barrier = barrier});
+    ++passBuilds[at].barrierCount;
+    passBuilds[at].barrierSources = passBuilds[at].barrierSources | barrier.src.stages;
+}
 
 void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::uint32_t batch) {
     const Resource& r = resources[resource];
@@ -109,11 +131,8 @@ void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::
             track.visible = initial.stageAccess;
         }
         if (track.queue != queue) {
-            KAGAMI_ASSERT(r.kind == ResourceKind::AccelerationStructure && r.wait,
-                          "imported contents must be exported on the queue that uses them next; "
-                          "only acceleration structures (concurrent) may change queue, with a "
-                          "wait");
-            track = Track{.touched = true, .allVisible = true, .queue = queue};
+            KAGAMI_ASSERT(false, "imported contents must be exported on the queue that uses them "
+                                 "next; only concurrent resources may change queue");
         }
         return;
     }
@@ -130,16 +149,18 @@ void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::
     for (const auto& [successor, predecessor] : aliasPredecessors) {
         if (successor == resource) {
             previous = merge(previous, hazardScope(tracks[predecessor]));
+            track.earliest = std::max(track.earliest, tracks[predecessor].lastPass + 1);
         }
     }
     if (previous.stages != PipelineStage::None) {
-        preBarriers.push_back(PlannedBarrier{
-            .kind = PlannedBarrier::Kind::Global,
-            .resource = resource,
-            .src = previous,
-            .dst = {PipelineStage::AllCommands, rhi::Access::MemoryRead | rhi::Access::MemoryWrite},
-            .srcQueue = queue,
-            .dstQueue = queue});
+        addBarrier(track.earliest,
+                   PlannedBarrier{.kind = PlannedBarrier::Kind::Global,
+                                  .resource = resource,
+                                  .src = previous,
+                                  .dst = {PipelineStage::AllCommands,
+                                          rhi::Access::MemoryRead | rhi::Access::MemoryWrite},
+                                  .srcQueue = queue,
+                                  .dstQueue = queue});
         if (r.kind == ResourceKind::Texture) {
             // The layout transition writes the image memory too: it is ordered only by its own
             // barrier's first scope, so that scope repeats the occupants' accesses (with their
@@ -150,21 +171,27 @@ void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::
 }
 
 void RenderGraph::Impl::transition(std::uint32_t resource, QueueType queue, const Mapping& mapping,
-                                   bool write, std::vector<Deferred>* acquire,
+                                   bool write, bool shared, std::vector<Deferred>* acquire,
                                    std::uint32_t acquireOwner) {
     const Resource& r = resources[resource];
     Track& track = tracks[resource];
+    const bool overlaps = shared && track.queue == queue &&
+                          covers(StageAccess{track.shared, rhi::Access::None},
+                                 StageAccess{mapping.stageAccess.stages, rhi::Access::None});
+    if (overlaps) {
+        return;
+    }
+    track.shared = shared ? mapping.stageAccess.stages : PipelineStage::None;
     const rhi::TextureLayout layout = mapping.layout.value_or(track.layout);
     const auto emit = [&](const PlannedBarrier& barrier) {
         if (acquire != nullptr) {
             acquire->push_back(Deferred{.owner = acquireOwner, .barrier = barrier});
         } else {
-            preBarriers.push_back(barrier);
+            addBarrier(track.earliest, barrier);
         }
     };
     const auto update = [&] {
         track.layout = layout;
-        track.allVisible = false;
         if (write) {
             track.lastWrite = mapping.stageAccess;
             track.readers = PipelineStage::None;
@@ -185,29 +212,18 @@ void RenderGraph::Impl::transition(std::uint32_t resource, QueueType queue, cons
                            .dstQueue = queue};
 
     if (track.queue != queue) {
-        if (r.kind == ResourceKind::AccelerationStructure) {
-            // Concurrent storage: the timeline wait is a full memory dependency, and the old
-            // queue's stages must not leak into a barrier recorded on this queue.
-            track = Track{.touched = true,
-                          .allVisible = true,
-                          .queue = queue,
-                          .lastPass = track.lastPass,
-                          .lastBatch = track.lastBatch};
-            barrier.src = {};
-        } else {
-            KAGAMI_ASSERT(track.lastPass != kInvalidIndex, "ownership release without a pass");
-            releases.push_back(Deferred{.owner = track.lastPass, .barrier = barrier});
-            emit(barrier);
-            update();
-            track.queue = queue;
-            return;
-        }
+        KAGAMI_ASSERT(track.lastPass != kInvalidIndex, "ownership release without a pass");
+        releases.push_back(Deferred{.owner = track.lastPass, .barrier = barrier});
+        emit(barrier);
+        update();
+        track.queue = queue;
+        return;
     }
     barrier.srcQueue = queue;
     barrier.dstQueue = queue;
     const bool layoutChange = r.kind == ResourceKind::Texture && layout != track.layout;
     if (!write && !layoutChange) {
-        if (!track.allVisible && !covers(track.visible, mapping.stageAccess)) {
+        if (!covers(track.visible, mapping.stageAccess)) {
             if (track.lastWrite.stages != PipelineStage::None) {
                 barrier.src = track.lastWrite;
                 emit(barrier);
@@ -226,8 +242,12 @@ void RenderGraph::Impl::transition(std::uint32_t resource, QueueType queue, cons
 void RenderGraph::Impl::applyUse(std::uint32_t resource, std::uint32_t livePass, QueueType queue,
                                  const Use& use) {
     const Resource& r = resources[resource];
-    Track& track = tracks[resource];
     const std::uint32_t batch = openBatch[static_cast<std::size_t>(queue)];
+    if (r.concurrent()) {
+        applyConcurrent(resource, queue, use, batch, nullptr);
+        return;
+    }
+    Track& track = tracks[resource];
     if (!track.touched) {
         initTrack(resource, queue, batch);
     }
@@ -235,13 +255,19 @@ void RenderGraph::Impl::applyUse(std::uint32_t resource, std::uint32_t livePass,
         KAGAMI_ASSERT(track.lastBatch == kInvalidIndex || track.lastBatch == batch,
                       "every use of a swapchain image must fall into one batch");
     }
-    transition(resource, queue, mapAccess(use.access, use.stages, r.kind), use.write, nullptr, 0);
+    transition(resource, queue, mapAccess(use.access, use.stages, r.kind), use.write,
+               use.access == Access::StorageShared, nullptr, 0);
     track.lastPass = livePass;
+    track.earliest = livePass + 1;
     track.lastBatch = batch;
 }
 
 void RenderGraph::Impl::applyExport(std::uint32_t resource) {
     Resource& r = resources[resource];
+    if (r.concurrent()) {
+        exportConcurrent(resource);
+        return;
+    }
     const Track& track = tracks[resource];
     const QueueType queue = r.final.queue;
     if (r.final.access == Access::None) {
@@ -253,7 +279,7 @@ void RenderGraph::Impl::applyExport(std::uint32_t resource) {
         const std::uint32_t batch = ensureOpenBatch(queue);
         initTrack(resource, queue, batch);
         const std::size_t before = preBarriers.size();
-        transition(resource, queue, mapping, false, &trailing, batch);
+        transition(resource, queue, mapping, false, false, &trailing, batch);
         // initTrack may have queued alias barriers in preBarriers; imports never alias.
         KAGAMI_ASSERT(preBarriers.size() == before, "unexpected pre-pass barrier for an export");
         r.exportBatch = batch;
@@ -265,12 +291,12 @@ void RenderGraph::Impl::applyExport(std::uint32_t resource) {
     if (track.queue != queue) {
         requireWait(queue, track.lastBatch);
         const std::uint32_t batch = ensureOpenBatch(queue);
-        transition(resource, queue, mapping, false, &trailing, batch);
+        transition(resource, queue, mapping, false, false, &trailing, batch);
         r.exportBatch = batch;
         return;
     }
-    // Same queue: the final barrier follows the last pass that touched the resource.
-    transition(resource, queue, mapping, false, &releases, track.lastPass);
+    // Same queue: the final barrier ends the batch, where no pass has to wait for it.
+    transition(resource, queue, mapping, false, false, &trailing, track.lastBatch);
     r.exportBatch = track.lastBatch;
     if (r.swapchain.isValid()) {
         markPresenting(track.lastBatch);
@@ -287,6 +313,10 @@ void RenderGraph::Impl::markPresenting(std::uint32_t batch) {
 
 void RenderGraph::Impl::deriveSynchronization() {
     tracks.assign(resources.size(), Track{});
+    concurrentTracks.assign(resources.size(), ConcurrentTrack{});
+    for (auto& sources : waitedBatch) {
+        sources.fill(kInvalidIndex);
+    }
     batchBuilds.clear();
     passBuilds.clear();
     preBarriers.clear();
@@ -303,6 +333,10 @@ void RenderGraph::Impl::deriveSynchronization() {
         const Pass& pass = passes[liveOrder[position]];
         const std::span<const Use> passUses = std::span(uses).subspan(pass.firstUse, pass.useCount);
         for (const Use& use : passUses) {
+            if (resources[use.resource].concurrent()) {
+                waitConcurrent(use.resource, pass.queue, use);
+                continue;
+            }
             const Track& track = tracks[use.resource];
             if (track.touched && track.queue != pass.queue && track.lastBatch != kInvalidIndex) {
                 requireWait(pass.queue, track.lastBatch);
@@ -310,15 +344,10 @@ void RenderGraph::Impl::deriveSynchronization() {
         }
         const std::uint32_t batch = ensureOpenBatch(pass.queue);
         ++batchBuilds[batch].passCount;
-        passBuilds.push_back(
-            PassBuild{.pass = liveOrder[position],
-                      .batch = batch,
-                      .firstBarrier = static_cast<std::uint32_t>(preBarriers.size())});
+        passBuilds.push_back(PassBuild{.pass = liveOrder[position], .batch = batch});
         for (const Use& use : passUses) {
             applyUse(use.resource, position, pass.queue, use);
         }
-        passBuilds.back().barrierCount =
-            static_cast<std::uint32_t>(preBarriers.size()) - passBuilds.back().firstBarrier;
     }
     for (std::uint32_t r = 0; r < resources.size(); ++r) {
         KAGAMI_ASSERT(resources[r].exported || !resources[r].swapchain.isValid(),
@@ -356,7 +385,17 @@ void RenderGraph::Impl::finalizePlan() {
     for (const Deferred& entry : releases) {
         ++passBuilds[entry.owner].releaseCount;
     }
-    plan.barriers.assign(preBarriers.begin(), preBarriers.end());
+    std::uint32_t barrierOffset = 0;
+    for (PassBuild& build : passBuilds) {
+        build.firstBarrier = barrierOffset;
+        barrierOffset += build.barrierCount;
+        build.barrierCount = 0; // Counted again as they are placed.
+    }
+    plan.barriers.resize(barrierOffset);
+    for (const Deferred& entry : preBarriers) {
+        PassBuild& build = passBuilds[entry.owner];
+        plan.barriers[build.firstBarrier + build.barrierCount++] = entry.barrier;
+    }
     std::uint32_t passOffset = 0;
     std::uint32_t externalOffset = 0;
     for (const std::uint32_t creation : batchFinal) {

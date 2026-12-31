@@ -91,6 +91,21 @@ DiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, DiReservoir canonic
     return stream.finish();
 }
 
+// SignalSlots::direction of the pixel, in units of radiance.
+static float4 sDirection = float4(0.0);
+
+// The least cosine at which light counts as from its direction: the noise of fainter light would grow without bound.
+static const float kLeastCosine = 0.1;
+
+// Adds to it that light of luminance `l` came from `direction`. What passes through a leaf counts as from the
+// other side, where it would light the front as much.
+void addDirection(DiReceiver r, float3 direction, float l)
+{
+    float c = dot(r.material.normal, direction);
+    float facing = l / max(abs(c), kLeastCosine);
+    sDirection += facing * float4(c < 0.0 ? -direction : direction, abs(c));
+}
+
 // Adds the light of sample `s`, `e` seen through `weight` (transmittance over pdf), to the signals.
 // Returns the part for the direct signal, which has one writer.
 float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, float3 weight)
@@ -114,6 +129,7 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
         // A smooth lobe's direct highlight moves with the reflection: it stays with it.
         addSpecular(gParams.signals, pixel, e.specular * weight, e.distance, frame.exposure);
     }
+    addDirection(r, e.direction, luminance(direct));
     return direct;
 }
 
@@ -126,6 +142,11 @@ groupshared uint gMoving;
 
 // Shadow rays per light in a penumbra.
 static const uint kPenumbraRays = 8;
+
+// A directional light that adds less than one kFaintShare-th to the finite light of a pixel gets fewer shadow
+// rays, down to one in kFaintRays: moonlight beside a street lamp.
+static const float kFaintShare = 8.0;
+static const float kFaintRays = 4.0;
 
 // `r` at `offset` pixels from its place in the image, on its plane.
 DiReceiver receiverBeside(FrameConstants* frame, uint2 pixel, DiReceiver r, float2 offset)
@@ -146,11 +167,13 @@ DiReceiver receiverBeside(FrameConstants* frame, uint2 pixel, DiReceiver r, floa
 // brings the light of the whole disk: outside the penumbra one sample is exact. Weighing uniform directions
 // by the limb darkening instead left 20 % of noise on every sunlit surface. What is lost is the slight
 // difference of the darkening between the channels, within the penumbra. `shadow` is its shadowCode, `reached`
-// whether any light came.
-float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint i, float2 u,
-                         out uint blocker, out uint shadow, out bool reached, out bool changes)
+// whether any light came, and `lost` whether it did not, but may have in the previous frame (markChanged).
+// `beside`: luminance of the finite light at r, against which it counts, and `v` a random number for that.
+float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint i, float2 u, float beside, float v,
+                         out uint blocker, out uint shadow, out bool reached, out bool lost, out bool changes)
 {
     shadow = 0;
+    lost = false;
     changes = false;
     reached = false;
     blocker = kInvalidInstance;
@@ -178,6 +201,11 @@ float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint 
     {
         return float3(0.0);
     }
+    float traced = clamp(kFaintShare * luminance(e.value) / max(beside, 1e-30), 1.0 / kFaintRays, 1.0);
+    if (v >= traced)
+    {
+        return float3(0.0);
+    }
     // Light that grazes the surface is on both sides of it at random, and too faint to show an edge.
     bool grazing = abs(dot(ls.direction, r.geometric)) < 0.05;
     if (mirrored)
@@ -199,45 +227,38 @@ float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint 
     changes = changes || moving;
     shadow = blockerDistance >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blockerDistance / pixelSize) : 0;
     reached = any(transmittance > 0.0);
-    // A shadow that a mover or a turning light casts is dynamic where the light came before. What still
-    // instances hid then and now does not change, however much moves elsewhere: marking all of it shook
-    // walls that only a lamp lights. Behind mirrors, formerMirrorLights tells where the light came.
-    bool dynamic = reached ? light.changed != 0 : moving;
-    if (!reached && !mirrored && (moving || light.changed != 0))
+    lost = !reached && !mirrored && changes;
+    if (reached ? light.changed != 0 : mirrored && moving)
     {
-        light.direction = light.tangent;
-        float3 before = sampleLight(light, r.position, u).direction;
-        float3 origin = receiverOrigin(r, before);
-        dynamic = segmentClear(frame, origin, before, e.distance, kTlasMaskStill);
-    }
-    if (dynamic)
-    {
-        markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
+        markSignal(gParams.frame, gParams.signals.marks, pixel, kSignalDynamicDirect);
     }
     blocker = grazing ? kInvalidInstance : blocker;
-    return shadeDirect(frame, pixel, r, e, transmittance);
+    return shadeDirect(frame, pixel, r, e, transmittance / traced);
 }
 
 // The directional lights and those that mirrors reflect, for `active` pixels: one sample each. They are few, and
 // each is small in the sky. In a penumbra that is several pixels wide, one ray per frame is noise of 0 or 1 that
 // the denoiser cannot hide while the edge moves: groups that hold both sides of one take kPenumbraRays there. The
 // choice hangs on 64 pixels, so that it hardly depends on a pixel's own first ray. `shadows` gets the shadowCodes,
-// `blockers` and `reachedMask` what the first rays met. They draw from a stream of their own, in the order of the
-// lights, so that markUncovered can repeat them.
+// `blockers` and `reachedMask` what the first rays met, `lostMask` the lights that some ray lost. They draw from a stream of their own, in the order of the
+// lights, so that markChanged can repeat them.
 // All pixels of the group must call it: it has barriers.
-float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool active, DiReceiver r,
-                        out DiBlockers blockers, out uint reachedMask, out uint shadows)
+float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool active, DiReceiver r, float beside,
+                        out DiBlockers blockers, out uint reachedMask, out uint lostMask, out uint shadows)
 {
     float3 direct = float3(0.0);
     float3 single[kShadowLights] = {};
     float2 offset[kShadowLights] = {};
     shadows = 0;
+    uint penumbraRays = extraRays(frame, kPenumbraRays);
     for (uint i = 0; i < kDiBlockerLights; ++i)
     {
         blockers.instance[i] = kInvalidInstance;
     }
     Random random = Random(pixel, frame.frameIndex, kRandomDiDirectional);
+    Random faint = Random(pixel, ~frame.frameIndex, kRandomDiDirectional); // Not in that stream.
     reachedMask = 0;
+    lostMask = 0;
     if (first)
     {
         gLit = 0;
@@ -256,14 +277,14 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
         if (round == 1)
         {
             GroupMemoryBarrierWithGroupSync();
-            wide = more ? gLit & gPenumbra : 0;
-            count = wide != 0 ? min(count, kShadowLights) * (kPenumbraRays - 1) : 0;
+            wide = more ? gLit & gPenumbra & ((frame.flags & kFrameLightingGrid) != 0 ? gMoving : ~0u) : 0;
+            count = wide != 0 ? min(count, kShadowLights) * (penumbraRays - 1) : 0;
         }
         [loop]
         for (uint k = 0; k < count; ++k)
         {
-            uint i = round == 0 ? k : k / (kPenumbraRays - 1);
-            uint ray = round == 0 ? 0 : k % (kPenumbraRays - 1) + 1;
+            uint i = round == 0 ? k : k / (penumbraRays - 1);
+            uint ray = round == 0 ? 0 : k % (penumbraRays - 1) + 1;
             if (round == 1 && (wide & (1u << (2 * i))) == 0)
             {
                 continue;
@@ -277,13 +298,16 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
             }
             uint shadow;
             bool reached;
+            bool lost;
             bool changes;
             uint blocker;
-            float3 light = sampleDirectional(frame, pixel, at, i, u, blocker, shadow, reached, changes);
+            float3 light = sampleDirectional(frame, pixel, at, i, u, beside, faint.next(), blocker, shadow, reached,
+                                             lost, changes);
             shadows |= shadow;
+            lostMask |= lost ? 1u << i : 0;
             if (round == 1)
             {
-                direct += (light - single[i]) / float(kPenumbraRays);
+                direct += (light - single[i]) / float(penumbraRays);
                 continue;
             }
             direct += light;
@@ -316,7 +340,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
         float total;
         if (reachesMirrorLight(frame, m, r.position, -m.direction, kSpread, distance, total))
         {
-            markSignal(gParams.signals.emission, pixel, kSignalDynamicDirect);
+            markSignal(gParams.frame, gParams.signals.marks, pixel, kSignalDynamicDirect);
         }
     }
     return max(direct, float3(0.0));
@@ -353,30 +377,49 @@ void shadeSky(FrameConstants* frame, uint2 pixel, DiReceiver r, inout Random ran
     addSpecular(gParams.signals, pixel, e.specular * weight, e.distance, frame.exposure);
 }
 
-// Marks a pixel where a directional light shines again because what blocked it has moved. The previous frame's
-// first shadow ray, drawn anew from its seed, has to reach the light now: a ray in another direction would also
-// pass a still penumbra by chance.
-void markUncovered(FrameConstants* frame, uint2 pixel, DiReceiver r, uint reachedMask)
+// Marks a pixel whose directional light changed. Two questions share one ray query, for it costs all of di_reuse
+// registers however rarely it runs (0.5 ms at 4K with a query in sampleDirectional, RX 7900 XT):
+// - Of the lights of `lostMask`: a shadow that a mover or a turning light casts is dynamic where the light came
+//   before. What still instances hid then and now does not change, however much moves elsewhere: marking all of
+//   it shook walls that only a lamp lights. Behind mirrors, formerMirrorLights tells where the light came.
+// - Of those of `reachedMask`: whether one shines again because what blocked it has moved. The previous frame's
+//   first shadow ray, drawn anew from its seed, has to reach the light now: a ray in another direction would also
+//   pass a still penumbra by chance.
+void markChanged(FrameConstants* frame, uint2 pixel, DiReceiver r, uint reachedMask, uint lostMask)
 {
-    if (gParams.previousBlockers == nullptr || reachedMask == 0)
+    DiBlockers blockers = {};
+    uint2 q = uint2(0);
+    float2 p = float2(-1.0);
+    if (gParams.previousBlockers != nullptr && reachedMask != 0)
+    {
+        p = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
+    }
+    bool known = all(p >= 0.0) && all(p < float2(frame.prevInternalExtent));
+    if (known)
+    {
+        q = uint2(p);
+        blockers = gParams.previousBlockers[q.y * frame.prevInternalExtent.x + q.x];
+    }
+    else if (lostMask == 0)
     {
         return;
     }
-    float2 p = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
-    if (!all(p >= 0.0) || !all(p < float2(frame.prevInternalExtent)))
-    {
-        return;
-    }
-    uint2 q = uint2(p);
-    DiBlockers blockers = gParams.previousBlockers[q.y * frame.prevInternalExtent.x + q.x];
-    Random random = Random(q, gParams.previousFrame, kRandomDiDirectional);
-    uint count = min(frame.directionalCount, kDiBlockerLights);
+    Random current = Random(pixel, frame.frameIndex, kRandomDiDirectional);
+    Random previous = Random(q, gParams.previousFrame, kRandomDiDirectional);
     [loop]
-    for (uint i = 0; i < count; ++i)
+    for (uint i = 0; i < frame.directionalCount; ++i)
     {
-        float2 u = random.next2();
+        float2 now = current.next2();
+        float2 u = previous.next2();
         LightRecord light = frame.lights[i];
-        if ((reachedMask & (1u << i)) == 0 || light.changed != 0 || !movingInstance(frame, blockers.instance[i]))
+        bool lost = (lostMask & (1u << i)) != 0;
+        if (lost)
+        {
+            u = now;
+            light.direction = light.tangent;
+        }
+        else if (!known || i >= kDiBlockerLights || (reachedMask & (1u << i)) == 0 || light.changed != 0 ||
+                 !movingInstance(frame, blockers.instance[i]))
         {
             continue;
         }
@@ -384,10 +427,9 @@ void markUncovered(FrameConstants* frame, uint2 pixel, DiReceiver r, uint reache
         LightSample ls = sampleLight(light, r.position, u);
         float3 origin = receiverOrigin(r, ls.direction);
         float4 ray = rayToEnd(origin, r.position, ls.direction, ls.distance);
-        if (segmentClear(frame, origin, ray.xyz, ray.w, kTlasMaskOpaque))
+        if (segmentClear(frame, origin, ray.xyz, ray.w, lost ? kTlasMaskStill : kTlasMaskOpaque))
         {
-            markSignal(gParams.signals.emission, pixel, kSignalUncovered);
-            return;
+            markSignal(gParams.frame, gParams.signals.marks, pixel, lost ? kSignalDynamicDirect : kSignalUncovered);
         }
     }
 }
@@ -416,28 +458,40 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         }
         // di_candidates leaves what blocked its samples.
         blocker = reservoir.sample.light == kDiLightNone ? reservoir.sample.normal : kInvalidInstance;
+        bool known = reservoir.confidence < 0.0; // di_candidates traced its shadow ray.
+        if (known)
+        {
+            transmittance = float3(-reservoir.confidence);
+            reservoir.confidence = 1.0;
+        }
         e = evaluateSample(frame, reservoir.sample, r);
         if (reservoir.weight > 0.0 && any(e.value > 0.0))
         {
-            transmittance = receiverTransmittance(frame, r, e.direction, e.distance, blocker);
+            if (!known)
+            {
+                transmittance = receiverTransmittance(frame, r, e.direction, e.distance, blocker);
+            }
             // A moving emitter drags the edges of its shadows along. Where it is in sight its light changes
             // smoothly, and noisily: two frames of history (dn_temporal) would show the grain.
             bool follows = dynamicEmitter(frame, reservoir.sample);
             bool edge = movingInstance(frame, blocker) || (follows && all(transmittance <= 0.0));
             if (edge || follows)
             {
-                markSignal(gParams.signals.emission, id.xy, edge ? kSignalDynamicDirect : kSignalMovingEmitter);
+                markSignal(gParams.frame, gParams.signals.marks, id.xy, edge ? kSignalDynamicDirect : kSignalMovingEmitter);
             }
         }
     }
+    float beside = luminance(e.value * transmittance) * min(reservoir.weight, e.maxWeight);
     uint shadows;
     uint reachedMask;
+    uint lostMask;
     DiBlockers blockers;
-    float3 directional = shadeDirectional(frame, id.xy, local == 0, active, r, blockers, reachedMask, shadows);
+    float3 directional =
+        shadeDirectional(frame, id.xy, local == 0, active, r, beside, blockers, reachedMask, lostMask, shadows);
     float3 direct = directional;
     if (active)
     {
-        markUncovered(frame, id.xy, r, reachedMask);
+        markChanged(frame, id.xy, r, reachedMask, lostMask);
         shadeSky(frame, id.xy, r, random);
         if (any(transmittance > 0.0))
         {
@@ -455,9 +509,16 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         {
             addDirect(gParams.signals, id.xy, direct, shadows, frame.exposure);
         }
+        if ((frame.flags & kFrameLightingGrid) != 0)
+        {
+            float3 albedo = gStorageTextures[gParams.signals.diffuseAlbedo][id.xy].rgb +
+                            gStorageTextures[gParams.signals.specularAlbedo][id.xy].rgb;
+            float4 exposed = sDirection * (frame.exposure / luminance(albedo));
+            gStorageTextures[gParams.signals.direction][id.xy] = clamp(exposed, -kMaxSignal, kMaxSignal);
+        }
         if (any(directional > 0.0))
         {
-            setDirectionalShare(gParams.signals.emission, id.xy, luminance(directional) / luminance(direct));
+            setDirectionalShare(gParams.frame, gParams.signals.marks, id.xy, luminance(directional) / luminance(direct));
         }
     }
     if (inside)

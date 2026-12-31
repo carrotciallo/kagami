@@ -7,6 +7,7 @@
 
 #include "cook_mesh.hpp"
 #include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
 
 #include <doctest/doctest.h>
 
@@ -120,6 +121,78 @@ TEST_CASE("B4: compacted BLAS free memory and trace the same shadow") {
     }
     CHECK(luminanceAt(after, 50, kRow) ==
           doctest::Approx(luminanceAt(before, 50, kRow)).epsilon(0.05));
+}
+
+TEST_CASE("Static batches trace what their members did, and give way to one that moves") {
+    // docs/geometry.md §5.3: a wall of boxes in two colours over a floor, under a slanting sun.
+    const RendererFixture f;
+    const renderer::MaterialId gray =
+        f.addMaterial({.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F});
+    const renderer::MaterialId red =
+        f.addMaterial({.baseColorFactor = {0.7F, 0.1F, 0.1F, 1.0F}, .metallic = 0.0F});
+    const renderer::MeshId box = f.addMesh(makeBox(), {}, false);
+    std::vector<renderer::InstanceDesc> instances;
+    const auto add = [&](renderer::MaterialId material, const renderer::Placement& at) {
+        instances.push_back({.mesh = box,
+                             .material = material,
+                             .entity = static_cast<std::uint32_t>(instances.size()) + 1,
+                             .current = at,
+                             .previous = at,
+                             .stationary = true});
+    };
+    add(gray, placeAt({0.0, -0.5, 0.0}, {8.0F, 1.0F, 8.0F}));
+    const Quat turned = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.4F);
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        add(i % 2 == 0 ? gray : red,
+            placeAt({-1.75 + (0.5 * i), 0.3, 0.2 * (i % 3)}, {0.4F, 0.6F, 0.4F}, turned));
+    }
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional,
+        .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.9F)),
+        .intensity = 10.0F}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.6, 3.5});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .lights = lights,
+                              .environment = {.radiance = {0.3F, 0.3F, 0.4F}},
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Radiance};
+    constexpr std::uint32_t kFrames = 64;
+
+    // The reference: nothing is stationary, so every instance traces its own BLAS.
+    std::vector<renderer::InstanceDesc> alone = instances;
+    for (renderer::InstanceDesc& i : alone) {
+        i.stationary = false;
+    }
+    frame.instances = alone;
+    const auto reference = f.render(frame, target, kFrames);
+    CHECK(renderer::RendererTestAccess::tracedBatches(*f.renderer) == 0);
+
+    frame.instances = instances;
+    static_cast<void>(f.render(frame, target, 16)); // Settles and builds the batch.
+    CHECK(renderer::RendererTestAccess::tracedBatches(*f.renderer) == 1);
+    const auto batched = f.render(frame, target, kFrames);
+    CHECK(renderer::RendererTestAccess::tracedBatches(*f.renderer) == 1);
+    double difference = 0.0;
+    double total = 0.0;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const double l = luminanceAt(reference, x, y);
+            difference += std::abs(luminanceAt(batched, x, y) - l);
+            total += l;
+        }
+    }
+    MESSAGE("mean difference ", difference / total);
+    CHECK(difference <= 0.002 * total); // The same paths, up to rounding along the edges.
+
+    instances[3].current = placeAt({0.0, 1.5, 0.0}, {0.4F, 0.6F, 0.4F});
+    static_cast<void>(f.render(frame, target, 1));
+    CHECK(renderer::RendererTestAccess::tracedBatches(*f.renderer) == 0);
+    instances[3].previous = instances[3].current;
+    static_cast<void>(f.render(frame, target, 16));
+    CHECK(renderer::RendererTestAccess::tracedBatches(*f.renderer) == 1);
+    CHECK(renderer::RendererTestAccess::batchMembers(*f.renderer) == instances.size() - 1);
 }
 
 TEST_CASE("B4: TLAS residency picks BLAS LODs by distance, pins and drops") {
