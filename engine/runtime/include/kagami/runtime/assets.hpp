@@ -85,6 +85,7 @@ struct Asset {
     std::string name;
     std::vector<AssetPart> parts;
     std::vector<renderer::MaterialId> materials;              ///< Its own, also those of no part.
+    std::vector<Hash128> neuralSets;                          ///< Content hashes of bound .ktsnc.
     std::shared_ptr<const animation::AnimationSet> animation; ///< Null when every part is rigid.
     std::optional<std::uint32_t> headSkin; ///< Of `animation`: moves the character's head.
     Vec3 boundsMin;                        ///< Of the rest pose.
@@ -217,6 +218,10 @@ private:
     /// when streaming is on.
     [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,
                                                         const Guid& guid, bool stream);
+    /// Uploads and GPU-decodes a .ktsnc neural texture set once per content hash.
+    [[nodiscard]] Result<std::span<const renderer::ImageId>>
+    uploadNeuralTextureSet(renderer::Renderer& renderer, const Guid& guid,
+                           Hash128* outHash = nullptr);
     [[nodiscard]] Result<renderer::ImageId> streamImage(renderer::Renderer& renderer,
                                                         platform::AsyncReader& reader,
                                                         const cooked::ManifestEntry& entry);
@@ -226,14 +231,16 @@ private:
                                        platform::AsyncReader::File file, std::uint64_t offset,
                                        std::span<std::byte> destination);
     /// Builds a renderer::MaterialDesc from cooked material data, uploading referenced textures.
-    [[nodiscard]] Result<renderer::MaterialDesc>
-    buildMaterialDesc(renderer::Renderer& renderer, const cooked::Material& material,
-                      const cooked::ToonMaterial* toon);
+    [[nodiscard]] Result<renderer::MaterialDesc> buildMaterialDesc(renderer::Renderer& renderer,
+                                                                   const cooked::Material& material,
+                                                                   const cooked::ToonMaterial* toon,
+                                                                   Hash128* outNeuralSet = nullptr);
     /// Appends to `uploaded`, also when it fails.
     [[nodiscard]] Result<void> uploadMaterials(renderer::Renderer& renderer,
                                                std::span<const cooked::Material> materials,
                                                std::span<const cooked::ToonMaterial> toon,
-                                               std::vector<renderer::MaterialId>& uploaded);
+                                               std::vector<renderer::MaterialId>& uploaded,
+                                               std::vector<Hash128>& neuralSets);
     [[nodiscard]] Result<renderer::MeshId>
     loadMesh(renderer::Renderer& renderer, const cooked::ManifestEntry& entry, bool mayEmit);
     /// Registers the coarse page of `mesh`, read from `entry`'s file.
@@ -272,6 +279,7 @@ private:
         friend auto operator<=>(const ImageKey&, const ImageKey&) = default;
     };
     std::map<ImageKey, renderer::ImageId> images_;
+    std::map<Hash128, std::vector<renderer::ImageId>> neuralSets_; ///< By .ktsnc content hash.
     struct ResidentMesh {
         renderer::MeshId id;
         bool mayEmit = false;
@@ -291,13 +299,15 @@ private:
     };
     std::map<Guid, Texture> textures_; ///< Standalone textures, swapped only by reload.
     struct StandaloneMaterial {
-        Hash128 version; ///< Content hashes of the .kmat and its texture dependencies.
+        Hash128 version;   ///< Content hashes of the .kmat and its texture dependencies.
+        Hash128 neuralSet; ///< Content hash of its .ktsnc neural texture set, or zero.
         renderer::MaterialId id;
         renderer::MaterialDesc desc; ///< Kept for atomic rollback on reload failure.
     };
     struct StagedMaterial {
         Guid guid;
         Hash128 version;
+        Hash128 neuralSet;
         renderer::MaterialDesc desc;
     };
     [[nodiscard]] Result<std::vector<std::pair<Guid, Texture>>>

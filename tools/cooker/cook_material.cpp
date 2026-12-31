@@ -66,6 +66,84 @@ namespace {
                      "material.doubleSided: expected true, false, 0 or 1");
 }
 
+[[nodiscard]] Result<std::uint32_t> parseNeuralSlot(std::string_view name) {
+    namespace c = runtime::cooked;
+    if (name == "baseColor") {
+        return c::kNeuralSlotBaseColor;
+    }
+    if (name == "normal") {
+        return c::kNeuralSlotNormal;
+    }
+    if (name == "metalRough") {
+        return c::kNeuralSlotMetalRough;
+    }
+    if (name == "emissive") {
+        return c::kNeuralSlotEmissive;
+    }
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("material.neuralMaps: unknown slot '{}' (baseColor, normal, "
+                                 "metalRough, emissive)",
+                                 name));
+}
+
+[[nodiscard]] const Guid& slotTextureGuid(const runtime::cooked::Material& mat,
+                                          std::uint32_t slot) {
+    namespace c = runtime::cooked;
+    if (slot == c::kNeuralSlotBaseColor) {
+        return mat.baseColor;
+    }
+    if (slot == c::kNeuralSlotNormal) {
+        return mat.normal;
+    }
+    if (slot == c::kNeuralSlotMetalRough) {
+        return mat.metalRough;
+    }
+    return mat.emissiveTexture;
+}
+
+[[nodiscard]] Result<void> parseNeuralMaps(const yyjson_val* root, runtime::cooked::Material& mat) {
+    const yyjson_val* mapsVal = yyjson_obj_get(root, "neuralMaps");
+    if (mat.neuralTextureSet.isNull()) {
+        if (mapsVal != nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "material.neuralMaps requires material.neuralTextureSet");
+        }
+        return {};
+    }
+    if (mapsVal == nullptr || !yyjson_is_arr(mapsVal)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "material.neuralTextureSet requires material.neuralMaps array (1..4)");
+    }
+    const std::size_t count = yyjson_arr_size(mapsVal);
+    if (count == 0 || count > mat.neuralMapSlots.size()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "material.neuralMaps must list between 1 and 4 slot names");
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        const yyjson_val* item = yyjson_arr_get(mapsVal, index);
+        if (!yyjson_is_str(item)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "material.neuralMaps entries must be strings");
+        }
+        const auto slot = parseNeuralSlot(yyjson_get_str(item));
+        if (!slot) {
+            return std::unexpected(slot.error());
+        }
+        if (std::ranges::contains(mat.neuralMapSlots, *slot)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "material.neuralMaps must not list duplicate slots");
+        }
+        if (!slotTextureGuid(mat, *slot).isNull()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("material.neuralMaps slot '{}' conflicts with an "
+                                         "explicit texture GUID",
+                                         yyjson_get_str(item)));
+        }
+        mat.neuralMapSlots.at(index) = *slot;
+    }
+    return {};
+}
+
 } // namespace
 
 Result<runtime::CookedMaterial> parseMaterialAsset(const yyjson_val* root) {
@@ -122,6 +200,8 @@ Result<runtime::CookedMaterial> parseMaterialAsset(const yyjson_val* root) {
                "iridescenceThicknessTexture",
                "diffuseTransmissionTexture",
                "diffuseTransmissionColorTexture",
+               "neuralTextureSet",
+               "neuralMaps",
                "toon"});
     const runtime::cooked::Material d{};
     const auto color = m.numbers<4>("baseColor", {d.baseColorFactor.x, d.baseColorFactor.y,
@@ -160,7 +240,7 @@ Result<runtime::CookedMaterial> parseMaterialAsset(const yyjson_val* root) {
         .waveSlope = m.number("waveSlope", d.waveSlope),
         .waveLength = m.number("waveLength", d.waveLength),
     };
-    const std::array<std::pair<const char*, Guid*>, 16> textures{
+    const std::array<std::pair<const char*, Guid*>, 17> textures{
         {{"baseColorTexture", &mat.baseColor},
          {"normalTexture", &mat.normal},
          {"metalRoughTexture", &mat.metalRough},
@@ -176,7 +256,8 @@ Result<runtime::CookedMaterial> parseMaterialAsset(const yyjson_val* root) {
          {"iridescenceTexture", &mat.iridescenceTexture},
          {"iridescenceThicknessTexture", &mat.iridescenceThicknessTexture},
          {"diffuseTransmissionTexture", &mat.diffuseTransmissionTexture},
-         {"diffuseTransmissionColorTexture", &mat.diffuseTransmissionColorTexture}}};
+         {"diffuseTransmissionColorTexture", &mat.diffuseTransmissionColorTexture},
+         {"neuralTextureSet", &mat.neuralTextureSet}}};
     for (const auto& [field, guid] : textures) {
         const std::string_view text = m.text(field);
         if (text.empty()) {
@@ -191,6 +272,9 @@ Result<runtime::CookedMaterial> parseMaterialAsset(const yyjson_val* root) {
     }
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());
+    }
+    if (auto neural = parseNeuralMaps(root, mat); !neural) {
+        return std::unexpected(neural.error());
     }
     const auto alpha = parseAlphaMode(alphaText);
     if (!alpha) {
@@ -252,7 +336,7 @@ Result<runtime::CookedMaterial> parseMaterialAsset(const yyjson_val* root) {
 }
 
 std::vector<Guid> materialDependencies(const runtime::CookedMaterial& material) {
-    static_assert(sizeof(runtime::cooked::Material) == 456);
+    static_assert(sizeof(runtime::cooked::Material) == 488);
     static_assert(sizeof(runtime::cooked::ToonMaterial) == 256);
     std::vector<Guid> dependencies;
     const auto add = [&dependencies](const Guid& guid) {
@@ -266,7 +350,7 @@ std::vector<Guid> materialDependencies(const runtime::CookedMaterial& material) 
           m.thicknessTexture, m.clearcoatTexture, m.clearcoatRoughnessTexture,
           m.clearcoatNormalTexture, m.sheenColorTexture, m.sheenRoughnessTexture,
           m.anisotropyTexture, m.iridescenceTexture, m.iridescenceThicknessTexture,
-          m.diffuseTransmissionTexture, m.diffuseTransmissionColorTexture}) {
+          m.diffuseTransmissionTexture, m.diffuseTransmissionColorTexture, m.neuralTextureSet}) {
         add(texture);
     }
     if (material.toon) {

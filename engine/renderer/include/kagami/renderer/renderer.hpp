@@ -116,6 +116,36 @@ struct ImageData {
     std::uint32_t mipLevels = 0;
 };
 
+/// One target RGBA8 texture unpacked on the GPU from a TSNC neural texture set.
+struct NeuralTextureMapDesc {
+    std::uint32_t channelOffset = 0;              ///< First MLP output channel [0, 15].
+    std::uint32_t channelCount = 3;               ///< Channels consumed [1, 4].
+    rhi::Format format = rhi::Format::Rgba8Unorm; ///< Rgba8Unorm (data) or Rgba8Srgb (color).
+    bool reconstructNormalZ = false; ///< 2-ch XY normal Z-reconstruct and unit-normal mipgen.
+    bool linearToSrgb = false;       ///< Apply sRGB OETF to MLP output before RGBA8 pack.
+    std::string_view name;
+};
+
+/// One hardware BC1_RGB_UNORM latent plane of a TSNC neural texture set.
+struct NeuralLatentPlane {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    /// Tightly packed 4x4 BC1 blocks: (width / 4) * (height / 4) * 8 bytes.
+    std::span<const std::byte> bc1Bytes;
+};
+
+/// A compressed TSNC neural texture set decoded on the GPU into standard ImageIds with full
+/// mip chains before the next frame's first shader read.
+struct NeuralTextureSetDesc {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t channelCount = 0;
+    std::span<const NeuralLatentPlane> latents; ///< 1..5 BC1_RGB_UNORM planes.
+    std::span<const std::uint16_t> weightsFp16; ///< Exactly gpu::kTsncWeightCount FP16 values.
+    std::span<const NeuralTextureMapDesc> maps; ///< 1..4 output images to unpack.
+    std::string_view name;
+};
+
 /// A level of a streamed image that the renderer wants loaded.
 struct ImageMip {
     ImageId image;
@@ -876,6 +906,9 @@ public:
                                                   std::span<const gpu::MeshVertex> vertices,
                                                   std::span<const std::uint32_t> indices);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
+    /// Decodes a compressed TSNC neural texture set on the GPU into 1..4 standard images with
+    /// full mip chains, becoming resident on the next renderFrame() just like addImage().
+    [[nodiscard]] Result<std::vector<ImageId>> addNeuralTextureSet(const NeuralTextureSetDesc& set);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
     /// Releases the mesh's GPU memory once the frames in flight are done with it. Instances
     /// that still name it fail the next frame. NotFound for unknown ids.

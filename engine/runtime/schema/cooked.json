@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 19,
+  "version": 20,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -28,7 +28,12 @@
     {"name": "kMaxClusterLevels", "type": "uint32", "value": 24, "doc": "Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes."},
     {"name": "kNoSkin", "type": "uint32", "value": 4294967295, "doc": "Part::skin of a rigid part."},
     {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
-    {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."}
+    {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."},
+    {"name": "kNeuralSlotNone", "type": "uint32", "value": 0, "doc": "Unused Material::neuralMapSlots entry."},
+    {"name": "kNeuralSlotBaseColor", "type": "uint32", "value": 1, "doc": "Binds a decoded TSNC map to MaterialDesc::baseColor."},
+    {"name": "kNeuralSlotNormal", "type": "uint32", "value": 2, "doc": "Binds a decoded TSNC map to MaterialDesc::normal."},
+    {"name": "kNeuralSlotMetalRough", "type": "uint32", "value": 3, "doc": "Binds a decoded TSNC map to MaterialDesc::metalRough."},
+    {"name": "kNeuralSlotEmissive", "type": "uint32", "value": 4, "doc": "Binds a decoded TSNC map to MaterialDesc::emissiveImage."}
   ],
   "enums": [
     {"name": "AssetType", "doc": "ManifestEntry::type.",
@@ -52,7 +57,8 @@
        {"name": "UiDocument", "doc": ".kui (JSON source of a runtime::UiDocument)"},
        {"name": "Environment", "doc": ".kenv"},
        {"name": "CameraTrack", "doc": ".ktrack (runtime::CameraTrack)"},
-       {"name": "Material", "doc": ".kmat (standalone material asset)"}
+       {"name": "Material", "doc": ".kmat (standalone material asset)"},
+       {"name": "NeuralTextureSet", "doc": ".ktsnc (TSNC neural texture set)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
@@ -168,7 +174,9 @@
       {"name": "subsurfaceRadius", "type": "float3", "default": [0, 0, 0], "doc": "Burley mean free path in meters, linear Rec.709 order, from the model meta's \"subsurface\" object or a procmesh recipe's \"subsurfaceRadius\"; zero disables subsurface scattering (docs/rendering.md §14)."},
       {"name": "waveSlope", "type": "float", "doc": "RMS slope of moving waves, from a procmesh recipe; 0 disables them (docs/rendering.md §9.7)."},
       {"name": "waveLength", "type": "float", "default": 0.5, "doc": "Meters, of the longest wave."},
-      {"name": "acoustic", "type": "uint32", "doc": "gpu::Acoustic, from the meta's \"acoustic\" (docs/audio.md §7)."}
+      {"name": "acoustic", "type": "uint32", "doc": "gpu::Acoustic, from the meta's \"acoustic\" (docs/audio.md §7)."},
+      {"name": "neuralTextureSet", "type": "guid", "doc": "Optional .ktsnc neural texture set (AssetType::NeuralTextureSet); null = none."},
+      {"name": "neuralMapSlots", "type": "uint32", "count": 4, "doc": "Which MaterialDesc slot (kNeuralSlot*) each decoded TSNC map [0..3] binds to."}
     ]},
     {"name": "ToonMaterial", "doc": "Toon parameters of one .kmodel material (RFC 0003 §3.1): imported from VRMC_materials_mtoon 1.0 or set by the model's meta. Colors are linear Rec.709; textures are manifest GUIDs (null = none).",
      "fields": [

@@ -96,6 +96,23 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
 
+    add_executable(kagami_tsnc_gpu_tests
+        rhi/rhi_gpu_main.cpp
+        tools/tsnc_gpu_test.cpp)
+    target_link_libraries(kagami_tsnc_gpu_tests PRIVATE kagami_tsnc_lib doctest::doctest)
+    target_compile_definitions(kagami_tsnc_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
+        KAGAMI_TSNC_SHADER_DIR="${PROJECT_BINARY_DIR}/tools/spirv/tsnc/shaders")
+    kagami_configure_target(kagami_tsnc_gpu_tests)
+    target_include_directories(kagami_tsnc_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    foreach(_pass IN LISTS _kagami_validation_passes)
+        add_test(NAME tools.tsnc.gpu.${_pass} COMMAND kagami_tsnc_gpu_tests)
+        set_tests_properties(tools.tsnc.gpu.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.other
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+    endforeach()
+
     # Render-graph suite. The transfer_queue variants expose RADV's dedicated transfer family,
     # so transfer-queue ownership transfers cross a third family (other drivers ignore it).
     kagami_add_slang_spirv(kagami_render_graph_test_shaders SOURCES
@@ -180,15 +197,17 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_text_test.cpp
         renderer/renderer_ui_tree_test.cpp
         renderer/renderer_ui_image_test.cpp
-        renderer/renderer_ui_budget_test.cpp)
+        renderer/renderer_ui_budget_test.cpp
+        renderer/renderer_tsnc_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES and environment cookers that feed their gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::render_2d kagami::runtime
-        kagami_cooker kagami_stb kagami_ldr_flip kagami_glyph_raster doctest::doctest)
+        kagami_cooker kagami_tsnc_lib kagami_stb kagami_ldr_flip kagami_glyph_raster doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_TSNC_SHADER_DIR="${PROJECT_BINARY_DIR}/tools/spirv/tsnc/shaders"
         ${_kagami_reference_cache_definitions}
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}")
     kagami_configure_target(kagami_renderer_gpu_tests)

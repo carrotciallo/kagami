@@ -58,6 +58,8 @@ using runtime::cooked::AssetType;
         return "ktrack";
     case AssetType::Material:
         return "kmat";
+    case AssetType::NeuralTextureSet:
+        return "ktsnc";
     }
     return "bin";
 }

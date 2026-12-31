@@ -17,6 +17,7 @@
 #include <kagami/runtime/manifest.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/simulation_library.hpp>
+#include <kagami/runtime/tsnc.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
@@ -490,4 +491,86 @@ TEST_CASE("SimulationLibrary::reload picks up re-cooked scripts and prefabs") {
         CHECK(*scriptHash == sim->contentHash(scriptGuid));
     }
     CHECK_FALSE(assets->assetHash(deriveGuid(Guid{}, "missing")).has_value());
+}
+
+TEST_CASE("cooker cooks .ktsnc assets and binds them from .material.json") {
+    const ScratchDir root("cooker-tsnc-material");
+    const std::filesystem::path source = root.path() / "source";
+    const std::filesystem::path out = root.path() / "out";
+    std::filesystem::create_directories(source);
+
+    const Guid tsncGuid = deriveGuid(Guid{}, "tsnc-pbr-set");
+    const Guid matGuid = deriveGuid(Guid{}, "tsnc-pbr-mat");
+
+    runtime::TsncTextureSet set{.width = 16, .height = 16, .channelCount = 9};
+    runtime::TsncLatentPlane plane{.width = 16, .height = 16};
+    plane.bc1Bytes.assign(runtime::tsncPlaneBytes(16, 16), std::byte{0x3CU});
+    set.latents.push_back(plane);
+    set.maps = {
+        {.channelOffset = 0, .channelCount = 3, .srgb = true},
+        {.channelOffset = 3, .channelCount = 3, .srgb = false, .reconstructNormalZ = true},
+        {.channelOffset = 6, .channelCount = 3, .srgb = false},
+    };
+    const auto tsncBytes = runtime::writeTsnc(set);
+    REQUIRE(tsncBytes.has_value());
+    REQUIRE(platform::writeFileAtomic(source / "brick.ktsnc", *tsncBytes).has_value());
+    writeText(source / "brick.ktsnc.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(tsncGuid)));
+
+    writeText(source / "brick.material.json", std::format(R"({{
+                  "baseColor": [1.0, 1.0, 1.0, 1.0],
+                  "metallic": 1.0,
+                  "roughness": 1.0,
+                  "neuralTextureSet": "{}",
+                  "neuralMaps": ["baseColor", "normal", "metalRough"]
+              }})",
+                                                          toString(tsncGuid)));
+    writeText(source / "brick.material.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(matGuid)));
+
+    const cooker::CookStats stats = cook(source, out);
+    CHECK(stats.failed == 0);
+    CHECK(stats.misses == 2);
+
+    const runtime::Manifest manifest = readManifestAt(out);
+    const runtime::cooked::ManifestEntry* tsncEntry = manifest.find(tsncGuid);
+    REQUIRE(tsncEntry != nullptr);
+    CHECK(tsncEntry->type == runtime::cooked::AssetType::NeuralTextureSet);
+    CHECK(runtime::Manifest::pathOf(*tsncEntry).ends_with(".ktsnc"));
+
+    const runtime::cooked::ManifestEntry* matEntry = manifest.find(matGuid);
+    REQUIRE(matEntry != nullptr);
+    CHECK(matEntry->type == runtime::cooked::AssetType::Material);
+    const auto deps = manifest.dependenciesOf(*matEntry);
+    CHECK(deps.size() == 1);
+    CHECK(std::ranges::contains(deps, tsncGuid));
+
+    const auto cookedMat = runtime::readCookedMaterial(artifactOf(out, matGuid));
+    REQUIRE(cookedMat.has_value());
+    CHECK(cookedMat->material.neuralTextureSet == tsncGuid);
+    CHECK(cookedMat->material.neuralMapSlots[0] == runtime::cooked::kNeuralSlotBaseColor);
+    CHECK(cookedMat->material.neuralMapSlots[1] == runtime::cooked::kNeuralSlotNormal);
+    CHECK(cookedMat->material.neuralMapSlots[2] == runtime::cooked::kNeuralSlotMetalRough);
+    CHECK(cookedMat->material.neuralMapSlots[3] == runtime::cooked::kNeuralSlotNone);
+
+    // Reject invalid neuralMaps declarations.
+    const auto parseJsonMat = [](std::string_view text) {
+        auto doc = json::read(text);
+        REQUIRE(doc.has_value());
+        return cooker::parseMaterialAsset(yyjson_doc_get_root(doc->get()));
+    };
+    CHECK_FALSE(parseJsonMat(R"({"neuralMaps": ["baseColor"]})").has_value());
+    CHECK_FALSE(parseJsonMat(std::format(R"({{"neuralTextureSet": "{}"}})", toString(tsncGuid)))
+                    .has_value());
+    CHECK_FALSE(
+        parseJsonMat(
+            std::format(R"({{"neuralTextureSet": "{}", "neuralMaps": ["baseColor", "baseColor"]}})",
+                        toString(tsncGuid)))
+            .has_value());
+    CHECK_FALSE(
+        parseJsonMat(
+            std::format(
+                R"({{"baseColorTexture": "{}", "neuralTextureSet": "{}", "neuralMaps": ["baseColor"]}})",
+                toString(deriveGuid(Guid{}, "tex")), toString(tsncGuid)))
+            .has_value());
 }

@@ -82,6 +82,10 @@ Result<ImageId> Renderer::addImage(const ImageData& image) {
     return impl_->addImage(image);
 }
 
+Result<std::vector<ImageId>> Renderer::addNeuralTextureSet(const NeuralTextureSetDesc& set) {
+    return impl_->addNeuralTextureSet(set);
+}
+
 namespace {
 
 [[nodiscard]] std::uint32_t alphaModeBits(AlphaMode mode) {
@@ -381,6 +385,7 @@ Result<void> Renderer::removeImage(ImageId id) {
         r.releasePendingImage(p);
         return true;
     });
+    r.cancelPendingNeuralImage(id);
     // Reads in flight still write their staging: it goes when the runtime commits them.
     for (std::uint32_t mip = 0; mip < image->staged.size(); ++mip) {
         if ((image->reading & (1U << mip)) != 0) {

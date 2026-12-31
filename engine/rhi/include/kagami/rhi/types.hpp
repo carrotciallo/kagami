@@ -211,9 +211,10 @@ enum class Format : std::uint8_t {
     Rgb32Float, ///< Vertex data only (acceleration-structure input).
     Rgba32Float,
     D32Float,
-    Bc7Unorm,   ///< 4x4 blocks of 16 bytes (sampled only).
-    Bc7Srgb,    ///< 4x4 blocks of 16 bytes (sampled only).
-    Bc6hUfloat, ///< 4x4 blocks of 16 bytes (sampled only), unsigned half-float HDR.
+    Bc1RgbUnorm, ///< 4x4 blocks of 8 bytes (sampled only).
+    Bc7Unorm,    ///< 4x4 blocks of 16 bytes (sampled only).
+    Bc7Srgb,     ///< 4x4 blocks of 16 bytes (sampled only).
+    Bc6hUfloat,  ///< 4x4 blocks of 16 bytes (sampled only), unsigned half-float HDR.
 };
 
 [[nodiscard]] std::string_view toString(Format format) noexcept;

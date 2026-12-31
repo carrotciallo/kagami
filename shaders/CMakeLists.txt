@@ -49,6 +49,7 @@ kagami_add_slang_spirv(kagami_shaders
         bloom.slang
         dof.slang
         motion_blur.slang
+        tsnc_decode.slang
         vendor_upscale.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 

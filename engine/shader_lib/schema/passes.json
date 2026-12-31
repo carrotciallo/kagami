@@ -28,6 +28,12 @@
     {"name": "kAcousticBinSeconds", "type": "float", "value": 0.01},
     {"name": "kLightBlock", "type": "uint32", "value": 4, "doc": "Edge of the blocks of pixels of which one traces a GI ray, where a network denoises (BlockLight)."},
     {"name": "kNoBlockLight", "type": "uint32", "value": 4294967295, "doc": "BlockLight::pixel of a block without a ray."},
+    {"name": "kTsncMaxLatents", "type": "uint32", "value": 5, "doc": "Maximum BC1 latent planes in one TSNC neural texture set."},
+    {"name": "kTsncMaxMaps", "type": "uint32", "value": 4, "doc": "Maximum RGBA8 target images unpacked from one TSNC neural texture set."},
+    {"name": "kTsncWeightCount", "type": "uint32", "value": 2128, "doc": "FP16 weights and biases of the 16 -> 32 -> 32 -> 16 TSNC decoder MLP."},
+    {"name": "kTsncMapSrgb", "type": "uint32", "value": 1, "doc": "Bit of TsncDecodeParams::mapPacked flags: color map encoded in sRGB (linearize during mip downsample)."},
+    {"name": "kTsncMapReconstructNormalZ", "type": "uint32", "value": 2, "doc": "Bit of TsncDecodeParams::mapPacked flags: 2-channel XY tangent normal; reconstruct Z and renormalize mips."},
+    {"name": "kTsncMapLinearToSrgb", "type": "uint32", "value": 4, "doc": "Bit of TsncDecodeParams::mapPacked flags: apply sRGB OETF to MLP RGB output before packing RGBA8."},
     {
       "name": "kCullFrustum",
       "type": "uint32",
@@ -2633,6 +2639,30 @@
       {"name": "sourceCount", "type": "uint32"},
       {"name": "seed", "type": "uint32", "doc": "Another one each frame."},
       {"name": "restart", "type": "uint32", "doc": "1: `paths` holds nothing yet, or paths of another scene."}
+    ]},
+    {"name": "TsncDecodeParams", "gpu": true, "push_constant": true,
+     "doc": "Runtime TSNC neural texture set GPU decode pass (shaders/tsnc_decode.slang tsncDecodeMapsMain).", "fields": [
+      {"name": "weightsFp16", "type": "address", "pointee": "uint", "doc": "Packed pairs of FP16 MLP weights (kTsncWeightCount / 2 uints)."},
+      {"name": "outputBuffer", "type": "address", "pointee": "uint", "doc": "Packed RGBA8 mip-0 destination buffer shared by all target maps."},
+      {"name": "latentTextures", "type": "uint32", "count": "kTsncMaxLatents", "doc": "gSampledTextures slots of the BC1_RGB_UNORM latent planes."},
+      {"name": "samplerSlot", "type": "uint32", "doc": "gSamplers slot of the linear repeat sampler."},
+      {"name": "width", "type": "uint32", "doc": "Decoded mip-0 width in texels."},
+      {"name": "height", "type": "uint32", "doc": "Decoded mip-0 height in texels."},
+      {"name": "latentCount", "type": "uint32", "doc": "Active BC1 latent planes [1, kTsncMaxLatents]."},
+      {"name": "mapCount", "type": "uint32", "doc": "Target RGBA8 maps to unpack [1, kTsncMaxMaps]."},
+      {"name": "mapBaseOffset", "type": "uint32", "count": "kTsncMaxMaps", "doc": "uint32 texel offset of each map's mip 0 inside outputBuffer."},
+      {"name": "mapPacked", "type": "uint32", "count": "kTsncMaxMaps", "doc": "Per-map packing: channelOffset | (channelCount << 8) | (flags << 16)."}
+    ]},
+    {"name": "TsncMipParams", "gpu": true, "push_constant": true,
+     "doc": "GPU 2x2 mip-chain box downsample for TSNC decoded RGBA8 maps (shaders/tsnc_decode.slang tsncMipDownsampleMain).", "fields": [
+      {"name": "src", "type": "address", "pointee": "uint", "doc": "Source mip packed RGBA8 texels."},
+      {"name": "dst", "type": "address", "pointee": "uint", "doc": "Destination mip packed RGBA8 texels."},
+      {"name": "srcWidth", "type": "uint32"},
+      {"name": "srcHeight", "type": "uint32"},
+      {"name": "dstWidth", "type": "uint32"},
+      {"name": "dstHeight", "type": "uint32"},
+      {"name": "flags", "type": "uint32", "doc": "kTsncMapSrgb / kTsncMapReconstructNormalZ bits."},
+      {"name": "padding", "type": "uint32"}
     ]}
   ]
 }

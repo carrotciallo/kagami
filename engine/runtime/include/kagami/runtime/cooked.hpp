@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 19U;
+inline constexpr std::uint32_t kSchemaVersion = 20U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -51,6 +51,16 @@ inline constexpr std::uint32_t kNoSkin = 4294967295U;
 inline constexpr std::uint32_t kLightProfileWidth = 64U;
 /// Vertical (theta) entries of a cooked IES profile, over [0, pi].
 inline constexpr std::uint32_t kLightProfileHeight = 128U;
+/// Unused Material::neuralMapSlots entry.
+inline constexpr std::uint32_t kNeuralSlotNone = 0U;
+/// Binds a decoded TSNC map to MaterialDesc::baseColor.
+inline constexpr std::uint32_t kNeuralSlotBaseColor = 1U;
+/// Binds a decoded TSNC map to MaterialDesc::normal.
+inline constexpr std::uint32_t kNeuralSlotNormal = 2U;
+/// Binds a decoded TSNC map to MaterialDesc::metalRough.
+inline constexpr std::uint32_t kNeuralSlotMetalRough = 3U;
+/// Binds a decoded TSNC map to MaterialDesc::emissiveImage.
+inline constexpr std::uint32_t kNeuralSlotEmissive = 4U;
 
 /// ManifestEntry::type.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -75,6 +85,7 @@ enum class AssetType : std::uint32_t {
     Environment = 17, ///< .kenv
     CameraTrack = 18, ///< .ktrack (runtime::CameraTrack)
     Material = 19, ///< .kmat (standalone material asset)
+    NeuralTextureSet = 20, ///< .ktsnc (TSNC neural texture set)
 };
 
 /// glTF alphaMode.
@@ -154,7 +165,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 20U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 21U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -379,10 +390,12 @@ struct Material {
     float waveSlope{}; ///< RMS slope of moving waves, from a procmesh recipe; 0 disables them (docs/rendering.md §9.7).
     float waveLength{0.5F}; ///< Meters, of the longest wave.
     std::uint32_t acoustic{}; ///< gpu::Acoustic, from the meta's "acoustic" (docs/audio.md §7).
+    Guid neuralTextureSet{}; ///< Optional .ktsnc neural texture set (AssetType::NeuralTextureSet); null = none.
+    std::array<std::uint32_t, 4> neuralMapSlots{}; ///< Which MaterialDesc slot (kNeuralSlot*) each decoded TSNC map [0..3] binds to.
 };
 
 static_assert(std::is_trivially_copyable_v<Material> && std::is_standard_layout_v<Material>);
-static_assert(sizeof(Material) == 456 && alignof(Material) == 8);
+static_assert(sizeof(Material) == 488 && alignof(Material) == 8);
 static_assert(offsetof(Material, baseColorFactor) == 0);
 static_assert(offsetof(Material, emissive) == 16);
 static_assert(offsetof(Material, metallic) == 28);
@@ -434,6 +447,8 @@ static_assert(offsetof(Material, subsurfaceRadius) == 432);
 static_assert(offsetof(Material, waveSlope) == 444);
 static_assert(offsetof(Material, waveLength) == 448);
 static_assert(offsetof(Material, acoustic) == 452);
+static_assert(offsetof(Material, neuralTextureSet) == 456);
+static_assert(offsetof(Material, neuralMapSlots) == 472);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Material& value) {
     out.f32(value.baseColorFactor.x); out.f32(value.baseColorFactor.y); out.f32(value.baseColorFactor.z); out.f32(value.baseColorFactor.w);
@@ -485,6 +500,10 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mat
     out.f32(value.waveSlope);
     out.f32(value.waveLength);
     out.u32(value.acoustic);
+    out.u64(value.neuralTextureSet.high); out.u64(value.neuralTextureSet.low);
+    for (const auto& element : value.neuralMapSlots) {
+        out.u32(element);
+    }
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& value) {
@@ -537,6 +556,10 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& v
     value.waveSlope = in.f32();
     value.waveLength = in.f32();
     value.acoustic = in.u32();
+    value.neuralTextureSet.high = in.u64(); value.neuralTextureSet.low = in.u64();
+    for (auto& element : value.neuralMapSlots) {
+        element = in.u32();
+    }
 }
 
 /// Toon parameters of one .kmodel material (RFC 0003 §3.1): imported from VRMC_materials_mtoon 1.0 or set by the model's meta. Colors are linear Rec.709; textures are manifest GUIDs (null = none).
@@ -863,7 +886,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] MaterialHea
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 20> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 21> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
@@ -884,6 +907,7 @@ inline constexpr std::array<reflect::EnumValue, 20> kAssetTypeValues{{
     {.name = "Environment", .value = 17},
     {.name = "CameraTrack", .value = 18},
     {.name = "Material", .value = 19},
+    {.name = "NeuralTextureSet", .value = 20},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 
@@ -960,7 +984,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kBlasLodFields{{
 }};
 inline constexpr reflect::TypeInfo kBlasLodInfo{.name = "BlasLod", .size = 12, .alignment = 4, .fields = kBlasLodFields};
 
-inline constexpr std::array<reflect::FieldInfo, 51> kMaterialFields{{
+inline constexpr std::array<reflect::FieldInfo, 53> kMaterialFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},
     {.name = "emissive", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
     {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
@@ -1012,8 +1036,10 @@ inline constexpr std::array<reflect::FieldInfo, 51> kMaterialFields{{
     {.name = "waveSlope", .kind = reflect::FieldKind::Float, .offset = 444, .size = 4, .count = 0},
     {.name = "waveLength", .kind = reflect::FieldKind::Float, .offset = 448, .size = 4, .count = 0},
     {.name = "acoustic", .kind = reflect::FieldKind::UInt32, .offset = 452, .size = 4, .count = 0},
+    {.name = "neuralTextureSet", .kind = reflect::FieldKind::Guid, .offset = 456, .size = 16, .count = 0},
+    {.name = "neuralMapSlots", .kind = reflect::FieldKind::UInt32, .offset = 472, .size = 16, .count = 4},
 }};
-inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 456, .alignment = 8, .fields = kMaterialFields};
+inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 488, .alignment = 8, .fields = kMaterialFields};
 
 inline constexpr std::array<reflect::FieldInfo, 34> kToonMaterialFields{{
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

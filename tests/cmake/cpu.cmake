@@ -59,6 +59,11 @@ target_include_directories(kagami_stress7b_tests PRIVATE "${CMAKE_CURRENT_SOURCE
 kagami_configure_target(kagami_stress7b_tests)
 add_test(NAME tools.stress7b COMMAND kagami_stress7b_tests)
 
+add_executable(kagami_tsnc_tests tools/tsnc_test.cpp)
+target_link_libraries(kagami_tsnc_tests PRIVATE kagami_tsnc_lib kagami::runtime doctest::doctest_with_main)
+kagami_configure_target(kagami_tsnc_tests)
+add_test(NAME tools.tsnc.unit COMMAND kagami_tsnc_tests)
+
 # --- core ----------------------------------------------------------------------------------------
 
 add_executable(kagami_core_tests

@@ -14,7 +14,7 @@ A cross-platform 3D game engine written in **C++23** and **Slang**, built from t
 ## Capabilities
 
 - **Ray-Traced Rendering & Wide-Gamut HDR**: Mesh-shaded Visibility Buffer, ReSTIR DI with separate sun/sky sampling, importance-sampled environment maps, path-traced GI with a world-space radiance cache, specular GI and RT reflections, split-signal spatiotemporal denoising, extended PBR (clearcoat, sheen, anisotropy, iridescence, SSS, ray-visible decals, RT refraction/TIR/dispersion, directional light over flat mirrors), physical sky, froxel volumetric fog & local fog volumes (boxes/ellipsoids), perspective and orthographic projections, stylized toon shading (Generic, Face SDF, Hair, specular response, outlines, depth rim, brows through hair), linear post-processing (auto-exposure, bloom, lens glare/flare, DoF/tilt-shift, motion blur, vignette), and linear `Rec.2020` output (ACES 2.0, AgX, SDR, HDR10, scRGB).
-- **Geometry Scaling, Streaming & Upscaling**: GPU instance culling, two-phase Hi-Z occlusion culling, cluster LOD, BLAS compaction and LODs, distance-only TLAS residency, async texture-mip and geometry-page streaming budgeted to an 8 GB VRAM tier; built-in TAAU with dynamic resolution, FSR 3.1, optional FSR 4 / DLSS SR & Ray Reconstruction / XeSS SR, FSR frame generation (with post-FG UI composition), and `VK_AMD_anti_lag`.
+- **Geometry Scaling, Streaming & Upscaling**: GPU instance culling, two-phase Hi-Z occlusion culling, cluster LOD, BLAS compaction and LODs, distance-only TLAS residency, async texture-mip and geometry-page streaming budgeted to an 8 GB VRAM tier, portable Vulkan 1.4 TSNC neural texture set compression (`.ktsnc` codec + runtime GPU decoding and mip generation); built-in TAAU with dynamic resolution, FSR 3.1, optional FSR 4 / DLSS SR & Ray Reconstruction / XeSS SR, FSR frame generation (with post-FG UI composition), and `VK_AMD_anti_lag`.
 - **Deterministic Simulation, Physics & Animation**: Schema-driven archetype ECS (`kagami_schemac`), cross-platform deterministic double-precision Jolt 3D physics with structural rollback, 100 km world coordinates, cooked mesh/hull/compound colliders, joints, sensors, and `.krpl` replay; deterministic ozz-animation pose evaluation, GPU skinning with per-instance BLAS refits, animation state graphs, root motion, and IK.
 - **Gameplay Systems & RT Acoustics**: Sandboxed Luau scripting, prefabs, timers, level transitions, versioned save/load, Recast/Detour deterministic navigation meshes, camera rigs, sequences (with Blender camera track export and linear EXR capture), action-mapped input with gamepad hot-plug; lock-free real-time audio mixer (PipeWire/ALSA/WASAPI), Steam Audio HRTF & convolution reverb, Opus decoding, gameplay buses/cues/music, and ray-traced acoustic occlusion and reflections against the engine TLAS.
 - **Text, Linear-Light UI & Standalone Shipping**: HarfBuzz + SheenBidi + libunibreak shaping, on-demand MSDF glyph atlas (Latin, CJK, Arabic, Hebrew), Wayland (`text-input-v3`) and Windows (TSF + IMM32) IME, retained UI tree composited in linear light before output encoding; incremental offline asset cooker (`kagami_cook`) with hot reload, and standalone Linux/Windows package export (`kagami_export`) with release stripping and generated license notices/credits.
@@ -123,6 +123,10 @@ build/dev/apps/kagami_mirror0 --assets build/dev/assets/acoustics --scene acoust
 
 # Offscreen diagnostic renderer (exports SDR color, entity IDs, depth, pass timings; docs/render_demo.md)
 build/dev/apps/kagami_render_demo --validation sync
+
+# Neural texture set compression (TSNC): portable Vulkan 1.4 + Slang Auto-Diff benchmark & encode
+cmake --build build/dev --target kagami_tsnc
+build/dev/tools/kagami_tsnc --bench --size 512 --steps 600 --quality medium --validation
 
 # Opt-in live Wayland desktop session tests (default suites run in isolated headless Weston)
 ctest --test-dir build/dev -L live --output-on-failure
@@ -235,7 +239,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 │                #        render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
 ├── apps/        # kagami_diorama gameplay sample, kagami_mirror0 viewer/MCP host, kagami_editor, kagami_player host for games without C++, common/widgets/ components, kagami_render_demo diagnostics
-├── tools/       # kagami_schemac (schema generator), kagami_cook (asset cooker), kagami_export (packager), blender, denoiser_train
+├── tools/       # kagami_schemac (schema generator), kagami_cook (asset cooker), kagami_export (packager), kagami_tsnc (neural texture codec), blender, denoiser_train
 ├── assets/      # Uncooked sample content (mirror0, acoustics, diorama, HRTF, Noto fonts) & license manifests
 ├── tests/       # Unit, determinism, Slang ABI, policy/layering, Wayland, and headless Vulkan validation suites
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, policy/notices/strip checks

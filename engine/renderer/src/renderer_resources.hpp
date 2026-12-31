@@ -432,6 +432,37 @@ struct PendingImage {
     std::uint32_t keptMips = 0;
 };
 
+/// A TSNC neural texture set queued for GPU decode + mip generation on the next frame (tsnc.cpp).
+struct PendingNeuralSet {
+    struct MapTarget {
+        ImageId image;
+        rhi::TextureHandle texture;
+        std::uint32_t channelOffset = 0;
+        std::uint32_t channelCount = 0;
+        std::uint32_t flags = 0;
+        std::uint32_t mipLevels = 1;
+        std::array<std::uint32_t, kMaxImageMips> mipTexelOffsets{};
+        rg::TextureId graphId; ///< Set during declareNeuralDecodes().
+    };
+    struct LatentPlane {
+        rhi::TextureHandle texture;
+        std::uint64_t stagingOffset = 0;
+        rg::TextureId graphId; ///< Set during declareNeuralDecodes().
+    };
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t mipLevels = 1;
+    std::uint64_t totalScratchBytes = 0;
+    rhi::BufferHandle staging; ///< BC1 latent planes followed by FP16 MLP weights.
+    rhi::BufferHandle weights; ///< Device-local FP16 weights copy.
+    std::uint64_t weightsStagingOffset = 0;
+    rg::BufferId stagingGraphId;
+    rg::BufferId weightsGraphId;
+    rg::BufferId scratchGraphId;
+    std::vector<LatentPlane> latents;
+    std::vector<MapTarget> maps;
+};
+
 /// A streamed part stays resident until nothing needed it for this many frames.
 inline constexpr std::uint64_t kStreamingHoldFrames = 120;
 
