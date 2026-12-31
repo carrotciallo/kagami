@@ -30,10 +30,10 @@ static const float kSampleOutlier = 0.25; // One over the exposed luminance that
 static const float kFewSamples = 8.0; // Up to which the mean of a pixel may itself be an outlier among its neighbours'.
 static const uint kInstanceMask = 0xfff;
 static const float kGainSteps = 256.0;   // Per doubling, 12 bits.
-static const float kMaxGlint = 128.0;    // Exposed luminance that a sample adds to the gain at most.
-static const float kMaxGain = 8.0;
-static const uint kGainTaps = 16;
-static const float kGainReach = 8.0; // Pixels.
+static const float kMaxGlint = 1024.0;   // Exposed luminance that a sample adds to the gain at most.
+static const float kMaxGain = 16.0;
+static const uint kGainTaps = 32;
+static const float kGainReach = 12.0; // Pixels.
 static const float kSampledRoughness = 0.4; // Of opaque surfaces, up to which their reflections have samples.
 static const float kMetalShare = 0.1; // Of the specular albedo: the most that a metal's diffuse albedo may be.
 
@@ -161,7 +161,9 @@ PixelSamples keptSamples(FrameConstants* frame, uint texture, uint2 pixel, uint 
         float4 wy = catmullRom(at.y - float(base.y));
         float weights = 0.0;
         float count = 0.0;
+        // Bilinear: beside an outlier the negative weights would be cut off, and light would come from nothing.
         float total = 0.0;
+        float counts = 0.0;
         float3 low = float3(1e9);
         float3 high = float3(0.0);
         for (uint i = 0; i < 16; ++i)
@@ -180,11 +182,13 @@ PixelSamples keptSamples(FrameConstants* frame, uint texture, uint2 pixel, uint 
             float held = wx[k.x] * wy[k.y] * tap.count;
             float w = held * sampleWeight(tap.mean);
             s.mean += tap.mean * w;
-            total += luminance(tap.mean) * tap.gain * held;
             count += held;
             weights += w;
             if (all(k == 1 || k == 2))
             {
+                float2 part = lerp(1.0 - frac(at), frac(at), float2(k - 1));
+                total += luminance(tap.mean) * tap.gain * part.x * part.y * tap.count;
+                counts += part.x * part.y * tap.count;
                 low = min(low, tap.mean);
                 high = max(high, tap.mean);
             }
@@ -195,7 +199,7 @@ PixelSamples keptSamples(FrameConstants* frame, uint texture, uint2 pixel, uint 
             return s;
         }
         s.mean = clamp(s.mean / weights, low, high);
-        s.gain = max(total / max(count * luminance(s.mean), 1e-6), 1.0);
+        s.gain = max(total / max(counts * luminance(s.mean), 1e-6), 1.0);
         float slip = orthographic(frame) ? 0.0 : length(skyBefore(frame, pixel) - at);
         s.count = clamp(count, 0.0, kMaxMovedSamples) * exp2(-slip * kSlipLoss);
     }

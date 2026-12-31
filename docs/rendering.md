@@ -2195,7 +2195,7 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   to 24 (6 in motion), in 8 bytes: glass (`glass_gather`), reflections of opaque surfaces smoother than 0.4, with
   the direct light of metals, and all light of pixels beside an edge (`specular_gather`). `translucent_upsample` and
   `dn_compose` weigh them against the grid's filtered value, which counts as a few samples. Bright outliers weigh less
-  in the mean and in the filters; `withOutliers` returns their energy, spread over the instance's pixels up to 8 away, but
+  in the mean and in the filters; `withOutliers` returns their energy, spread over the instance's pixels up to 12 away, but
   a pixel brighter than its surroundings gains no more than they do. On clear glass `translucent_upsample` also takes in the
   samples up to 2 pixels away (`smoothSamples`) that differ by no more than the noise of so few samples explains, so
   the area shrinks as they add up. A switched lamp or a moving instance cuts the count to 1.
@@ -2221,25 +2221,25 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   odd brighter lamp.
 
 Bistro at night, RX 7900 XT, native 3840×2160, k = 4 with GI at `Quarter`, camera moving, GPU time of a frame as the mean
-of 40: 13.4 ms over nine recorded routes, 14.3 ms on the slowest. At commit c9453d99, before the seen light, the samples
+of 40: 13.4 ms over nine recorded routes, 14.2 ms on the slowest. At commit c9453d99, before the seen light, the samples
 of single pixels and glass at every lit pixel, it was 11.6 and 12.8 ms. Views of the published ORCA pictures, against two path-traced
 references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
-| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .40/.69/.85 | .41/.66/.81 → .46/.69/.85 | .59/.78/.90 → .59/.77/.88 |
-| Bright dots per Mpx | 2629 → 1340 | 2039 → 697 | 1446 → 511 |
-| Dark dots per Mpx | 4331 → 1249 | 3513 → 1387 | 1989 → 1239 |
-| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 30 | 2315 → 692 | 1600 → 90 |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .40/.68/.84 | .41/.66/.81 → .46/.69/.84 | .59/.78/.90 → .59/.77/.88 |
+| Bright dots per Mpx | 2629 → 1332 | 2039 → 689 | 1446 → 509 |
+| Dark dots per Mpx | 4331 → 1236 | 3513 → 1381 | 1989 → 1233 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 30 | 2315 → 693 | 1600 → 78 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.56 in the
-left half of the picture, 0.93 → 0.50 at the door windows. References of 256 samples show the dark parts of this place 12 %
+left half of the picture, 0.93 → 0.52 at the door windows. References of 256 samples show the dark parts of this place 12 %
 too bright, as the display curve lifts their noise.
 
 Known costs: paving stones have slightly less contrast at the scale of 1 to 2 px, near glass keeps bright dots while the
-camera moves, and the door windows are 13 % darker than the reference in that walk (19 % before). Thick glass is too dark while the
-camera rests: a mug has 47 of 91 nits, the foot of a tall glass 25 of 48, thinner parts all of their light. The samples
-themselves are right (78 and 47 nits as a plain mean). Higher limits on what an outlier gives back (57 nits in the mug) made 38 % more bright dots.
+camera moves, and the door windows are 11 % darker than the reference in that walk (19 % before). Thick glass is too dark while the
+camera rests: a mug has 58 of 91 nits, the foot of a tall glass 30 of 48 (82 and 57 in motion), thinner parts all of their light. The samples
+themselves are right (78 and 47 nits as a plain mean). A reach of 16 pixels gave 68 and 35 nits, but washed out the contrast in the glass.
 
 ## 7. Jitter, TAAU and Dynamic Resolution
 
