@@ -141,7 +141,7 @@ addAnimation(Output& out, const Guid& guid, const animation::AnimationSource& so
 void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>& dependencies) {
     // Every texture slot: an embedded image's GUID depends on its model, index and role, not on
     // its bytes, so only the dependency hash notices an edit. Update with cooked::Material.
-    static_assert(sizeof(runtime::cooked::Material) == 456);
+    static_assert(sizeof(runtime::cooked::Material) == 488);
     for (const runtime::cooked::Material& material : model.materials) {
         for (const Guid& texture :
              {material.baseColor, material.normal, material.metalRough, material.emissiveTexture,
@@ -150,7 +150,7 @@ void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>
               material.sheenColorTexture, material.sheenRoughnessTexture,
               material.anisotropyTexture, material.iridescenceTexture,
               material.iridescenceThicknessTexture, material.diffuseTransmissionTexture,
-              material.diffuseTransmissionColorTexture}) {
+              material.diffuseTransmissionColorTexture, material.neuralTextureSet}) {
             if (!texture.isNull() && !std::ranges::contains(dependencies, texture)) {
                 dependencies.push_back(texture);
             }

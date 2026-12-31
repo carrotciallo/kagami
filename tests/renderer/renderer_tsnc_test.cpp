@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // End-to-end renderer GPU tests for runtime TSNC neural texture set decoding and mip generation.
 
+#include "cooker.hpp"
 #include "renderer_fixtures.hpp"
+#include "scratch_dir.hpp"
 #include "tsnc_codec.hpp"
 
+#include <kagami/platform/system.hpp>
+#include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/tsnc.hpp>
 
 #include <doctest/doctest.h>
@@ -14,6 +18,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <format>
 #include <span>
 #include <vector>
 
@@ -332,6 +338,79 @@ TEST_CASE("renderer tsnc: validation errors and pending removal safety" *
 
     unwrap(f.renderer->removeMaterial(mat), "removeMaterial");
     unwrap(f.renderer->removeImage(ids[1]), "remove remaining neural image");
+}
+
+TEST_CASE("renderer tsnc: cooked .kmat referencing .ktsnc loads, renders, and unloads cleanly" *
+          doctest::test_suite("gpu-smoke")) {
+    RendererFixture f;
+    constexpr std::uint32_t kSize = 64;
+    constexpr std::uint32_t kChannels = 9;
+
+    const std::vector<float> pbr = makeSyntheticPbr(kSize, kSize, kChannels);
+    auto codec = value(tsnc::TsncCodec::create(*f.device, KAGAMI_TSNC_SHADER_DIR), "TsncCodec");
+    const tsnc::EncodeResult encoded = value(
+        codec->encode(
+            tsnc::TextureSetInput{
+                .width = kSize, .height = kSize, .channelCount = kChannels, .pixels = pbr},
+            tsnc::EncodeOptions{.quality = tsnc::QualityPreset::Low, .steps = 150, .seed = 11}),
+        "TsncCodec::encode");
+
+    const std::vector<runtime::TsncMapDesc> maps{
+        {.channelOffset = 0, .channelCount = 3, .srgb = true},
+        {.channelOffset = 3, .channelCount = 3, .srgb = false, .reconstructNormalZ = true},
+        {.channelOffset = 6, .channelCount = 3, .srgb = false},
+    };
+    const std::vector<std::byte> tsncBlob =
+        value(runtime::writeTsnc(toRuntimeSet(encoded.asset, maps)), "writeTsnc");
+
+    const ScratchDir root("renderer-tsnc-kmat");
+    const std::filesystem::path src = root.path() / "src";
+    const std::filesystem::path out = root.path() / "out";
+    std::filesystem::create_directories(src);
+
+    const Guid tsncGuid = deriveGuid(Guid{}, "gpu-tsnc-bundle");
+    const Guid matGuid = deriveGuid(Guid{}, "gpu-tsnc-kmat");
+    unwrap(platform::writeFileAtomic(src / "pbr.ktsnc", tsncBlob), "write ktsnc");
+    const auto writeStr = [](const std::filesystem::path& p, std::string_view s) {
+        unwrap(platform::writeFileAtomic(p, std::as_bytes(std::span(s.data(), s.size()))),
+               "write text");
+    };
+    writeStr(src / "pbr.ktsnc.meta.json", std::format(R"({{"guid": "{}"}})", toString(tsncGuid)));
+    writeStr(src / "pbr.material.json", std::format(R"({{
+                 "baseColor": [1.0, 1.0, 1.0, 1.0],
+                 "metallic": 1.0,
+                 "roughness": 1.0,
+                 "neuralTextureSet": "{}",
+                 "neuralMaps": ["baseColor", "normal", "metalRough"]
+             }})",
+                                                    toString(tsncGuid)));
+    writeStr(src / "pbr.material.json.meta.json",
+             std::format(R"({{"guid": "{}"}})", toString(matGuid)));
+
+    cooker::Cooker cooker =
+        value(cooker::Cooker::open({.sourceRoot = src, .outDir = out}), "Cooker::open");
+    const cooker::CookStats stats = value(cooker.cookAll(), "cookAll");
+    REQUIRE(stats.failed == 0);
+
+    runtime::AssetLibrary library = value(runtime::AssetLibrary::open(out), "AssetLibrary::open");
+    const renderer::MaterialId mat =
+        value(library.loadMaterial(*f.renderer, matGuid), "loadMaterial");
+    // Second load hits the cache without re-decoding.
+    CHECK(value(library.loadMaterial(*f.renderer, matGuid), "loadMaterial cached") == mat);
+
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::FrameReadback frame = renderLitQuad(f, quad, mat);
+    double sum = 0.0;
+    for (std::uint32_t y = 24; y < 40; ++y) {
+        for (std::uint32_t x = 24; x < 40; ++x) {
+            const std::size_t idx = ((std::size_t{y} * kExtent.width) + x) * 4U;
+            sum += frame.radiance[idx] + frame.radiance[idx + 1] + frame.radiance[idx + 2];
+        }
+    }
+    CHECK(sum > 50.0);
+
+    library.unload(*f.renderer, {});
+    CHECK_FALSE(library.findMaterial(matGuid).has_value());
 }
 
 } // namespace kagami::test

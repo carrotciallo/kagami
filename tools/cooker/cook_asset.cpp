@@ -25,6 +25,7 @@
 #include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/motion_graph.hpp>
 #include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/tsnc.hpp>
 #include <kagami/runtime/ui_document.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -61,7 +62,8 @@ enum class SourceKind : std::uint8_t {
     Font,
     FontSet,
     UiDocument,
-    Material
+    Material,
+    NeuralTextureSet
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -116,6 +118,9 @@ enum class SourceKind : std::uint8_t {
     }
     if (name.ends_with(".material.json")) {
         return SourceKind::Material;
+    }
+    if (name.ends_with(".ktsnc")) {
+        return SourceKind::NeuralTextureSet;
     }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
@@ -489,6 +494,20 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
         break;
     case SourceKind::Material:
         cooked = cookMaterial(out, source);
+        break;
+    case SourceKind::NeuralTextureSet:
+        cooked = runtime::readTsnc(source.bytes)
+                     .and_then([](const runtime::TsncTextureSet& set) -> Result<void> {
+                         if (set.maps.empty()) {
+                             return makeError(
+                                 ErrorCode::InvalidArgument,
+                                 "cooked .ktsnc must include a v2 map table (at least 1 map)");
+                         }
+                         return {};
+                     })
+                     .and_then([&] {
+                         return out.add(source.guid, {}, AssetType::NeuralTextureSet, source.bytes);
+                     });
         break;
     }
     if (!cooked) {
