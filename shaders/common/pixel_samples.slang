@@ -34,6 +34,7 @@ static const float kMaxGlint = 1024.0;   // Exposed luminance that a sample adds
 static const float kMaxGain = 16.0;
 static const uint kGainTaps = 32;
 static const float kGainReach = 12.0; // Pixels.
+static const float kPaneGainReach = 1.5; // On a flat pane.
 static const float kSampledRoughness = 0.4; // Of opaque surfaces, up to which their reflections have samples.
 static const float kMetalShare = 0.1; // Of the specular albedo: the most that a metal's diffuse albedo may be.
 
@@ -286,7 +287,7 @@ float3 smoothSamples(FrameConstants* frame, uint texture, uint2 pixel, uint inst
 // `light` of `pixel` with what addSample(), withSamples() and smoothSamples() left out as outliers: the surface about
 // it gets that much brighter, as each outlier alone is a dot. What is brighter than its surroundings gains no more
 // than they do.
-float3 withOutliers(FrameConstants* frame, uint texture, uint2 pixel, uint instance, float3 light)
+float3 withOutliers(FrameConstants* frame, uint texture, uint2 pixel, uint instance, float3 light, float reach)
 {
     uint identity = frame.instances[instance].historyId & kInstanceMask;
     float turn = float(pcgHash(pixel.x ^ pcgHash(pixel.y ^ pcgHash(frame.frameIndex))) & 0xffff) * (2.0 * kPi / 65536.0);
@@ -297,8 +298,8 @@ float3 withOutliers(FrameConstants* frame, uint texture, uint2 pixel, uint insta
     for (uint i = 0; i < kGainTaps; ++i)
     {
         float angle = turn + 2.4 * float(i);
-        float reach = kGainReach * sqrt((float(i) + 0.5) / float(kGainTaps));
-        int2 q = int2(pixel) + int2(round(float2(cos(angle), sin(angle)) * reach));
+        float away = reach * sqrt((float(i) + 0.5) / float(kGainTaps));
+        int2 q = int2(pixel) + int2(round(float2(cos(angle), sin(angle)) * away));
         if (any(q < 0) || any(q >= int2(frame.extent)))
         {
             continue;

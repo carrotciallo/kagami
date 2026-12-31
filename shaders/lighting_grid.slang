@@ -315,7 +315,8 @@ void translucentUpsampleMain(uint3 id : SV_DispatchThreadID)
     // A sliding pane shows the frame's own detail, and frosted glass has been filtered (translucent_denoise.slang).
     bool clear = frame.materials[frame.instances[instance].material].roughness < kClearRoughness;
     light = clear && prior < 2.0 * kGlassPrior ? smoothSamples(frame, p.samples, id.xy, instance, light) : light;
-    light = withOutliers(frame, p.samples, id.xy, instance, light);
+    // A curved glass breaks a lamp up into dots; behind a flat pane it is whole, and got a halo of the wide reach.
+    light = withOutliers(frame, p.samples, id.xy, instance, light, lerp(kGainReach, kPaneGainReach, flat));
     gStorageTextures[p.layer][id.xy] = float4(light, filtered.a);
     gStorageTextures[p.motion][id.xy] = float4(motion, 0.0, 0.0);
     // Where the frame of the window hid what shows here now, TAAU would draw that frame out over the glass.

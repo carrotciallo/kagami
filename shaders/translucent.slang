@@ -130,7 +130,7 @@ float3 risDirect(FrameConstants* frame, DiTileSample* tiles, PathVertex x, bool 
         {
             DiReservoir winner = stream.finish();
             DiEval e = evaluateSample(frame, winner.sample, r);
-            unshadowed = e.value * (min(winner.weight, e.maxWeight) * (finite + other) / finite);
+            unshadowed = e.value * (boundedWeight(frame, winner, e) * (finite + other) / finite);
             direction = e.direction;
             distance = e.distance;
             mirrorLight = kNoMirrorLight;

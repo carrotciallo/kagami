@@ -461,12 +461,16 @@ lights and the sky are sampled apart from them (step 6).
        packed normal (`packEmitterNormal`), so evaluating it needs no search for its instance.
    - Target function `p̂`: the luminance of the unshadowed contribution.
    - The initial confidence weight is `c = 1`.
-   - A sample's weight is bounded by `min(π, L / reflected) / geometry` (`DiEval::maxWeight`, 2026-12-27): no
-     surface reflects more than the emitter's own radiance. Where an emitter touches the receiver, `1/d²` of
-     an area sample has no bound, and single frames sparked by up to 189 SDR levels. For the same reason one
-     NEE sample of an emissive triangle at a ray hit stands for at most 16π sr (`kMaxSampleSolidAngle`). Both
-     lose a little light next to such contacts. Pixels that jumped by more than 25 levels within 950 frames
-     beside a glowing frame, while a mirror turned (with the TAAU change of §7.2): 795 → 8.
+   - The light of one sample is bounded by `min(π, L / reflected)` over its solid angle, the geometry term times the
+     area of its triangle or lamp (`boundedWeight`, 2026-12-31): no surface reflects more than the emitter's own
+     radiance. Where an emitter touches the receiver, `1/d²` of an area sample has no bound, and single frames sparked
+     by up to 189 SDR levels. For the same reason one NEE sample of an emissive triangle at a ray hit stands for at
+     most 16π sr (`kMaxSampleSolidAngle`). Both lose a little light next to such contacts. Pixels that jumped by more
+     than 25 levels within 950 frames beside a glowing frame, while a mirror turned (with the TAAU change of §7.2):
+     795 → 8. From 2026-12-27 on the bound had held the whole weight, which also has the probability of the choice. Among
+     many emitters a small lamp is seldom drawn and its weight large by right, so most of its light was cut off: in
+     Bistro at night the wall under a sign's lamp had 106 of 194 nits, and has 156 now on a lighting grid with k = 4
+     and 200 without one, whose filter carries the rest a few pixels further.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
    candidate, whose ray was already traced. If no winner is visible, `W = 0` and `c` is kept.
    - The ray is only needed when a reservoir is reused. Without steps 3 and 4, step 5 tests the
@@ -2204,7 +2208,8 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   the direct light of metals, and all light of pixels beside an edge (`specular_gather`). `translucent_upsample` and
   `dn_compose` weigh them against the grid's filtered value, which counts as a few samples. Bright outliers weigh less
   in the mean and in the filters; `withOutliers` returns their energy, spread over the instance's pixels up to 12 away, but
-  a pixel brighter than its surroundings gains no more than they do. On clear glass `translucent_upsample` also takes in the
+  a pixel brighter than its surroundings gains no more than they do. On a flat pane it spreads over 1.5 pixels only: a
+  lamp behind it is whole there, not broken up into dots, and had a halo 10 pixels wide (28 instead of 8 nits). On clear glass `translucent_upsample` also takes in the
   samples up to 2 pixels away (`smoothSamples`) that differ by no more than the noise of so few samples explains, so
   the area shrinks as they add up. A switched lamp or a moving instance cuts the count to 1.
   The samples of a mirror move with its image. A flat pane that moves over what it shows drops its samples, as the
@@ -2236,16 +2241,16 @@ references of 512 samples:
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
 | Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .39/.67/.83 | .41/.66/.81 → .45/.68/.84 | .59/.78/.90 → .58/.76/.87 |
-| Bright dots per Mpx | 2629 → 1360 | 2039 → 691 | 1446 → 540 |
-| Dark dots per Mpx | 4331 → 1006 | 3513 → 1090 | 1989 → 988 |
+| Bright dots per Mpx | 2629 → 1383 | 2039 → 706 | 1446 → 567 |
+| Dark dots per Mpx | 4331 → 899 | 3513 → 1083 | 1989 → 989 |
 | Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 13 | 2315 → 669 | 1600 → 11 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.56 in the
-left half of the picture, 0.93 → 0.52 at the door windows. References of 256 samples show the dark parts of this place 12 %
+left half of the picture, 0.93 → 0.49 at the door windows. References of 256 samples show the dark parts of this place 12 %
 too bright, as the display curve lifts their noise.
 
 Known costs: paving stones have slightly less contrast at the scale of 1 to 2 px, near glass keeps bright dots while the
-camera moves, and the door windows are 11 % darker than the reference in that walk (19 % before). Thick glass is too dark while the
+camera moves, and the door windows are 13 % darker than the reference in that walk (19 % before). Thick glass is too dark while the
 camera rests: a mug has 58 of 91 nits, the foot of a tall glass 30 of 48 (82 and 57 in motion), thinner parts all of their light. The samples
 themselves are right (78 and 47 nits as a plain mean). A reach of 16 pixels gave 68 and 35 nits, but washed out the contrast in the glass.
 

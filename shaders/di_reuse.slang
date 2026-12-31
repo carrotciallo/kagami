@@ -481,7 +481,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
             }
         }
     }
-    float beside = luminance(e.value * transmittance) * min(reservoir.weight, e.maxWeight);
+    float weight = any(transmittance > 0.0) ? boundedWeight(frame, reservoir, e) : 0.0;
+    float beside = luminance(e.value * transmittance) * weight;
     uint shadows;
     uint reachedMask;
     uint lostMask;
@@ -495,7 +496,6 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         shadeSky(frame, id.xy, r, random);
         if (any(transmittance > 0.0))
         {
-            float weight = min(reservoir.weight, e.maxWeight);
             direct += shadeDirect(frame, id.xy, r, e, transmittance * weight);
         }
         else
