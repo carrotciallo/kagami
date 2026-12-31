@@ -14,7 +14,9 @@ import "common/signals.slang";
 
 static const float kDnPlaneThreshold = 0.01;   // |n_prev · (p − p_prev)| < 0.01 · depth
 static const float kDnCosNormal = 0.906307787; // cos 25°
-static const float kDnCosStandIn = 0.75; // Of a history on the lighting grid where nothing else has one.
+// Of a history on the lighting grid where nothing else has one (standsIn).
+static const float kDnCosStandIn = 0.75;
+static const float kDnRoughnessStandIn = 0.1;
 static const float kDnCosVirtualNormal = 0.965925826; // cos 15°
 static const float kDnVirtualHitTolerance = 0.1;
 static const float kDnGlossyLimit = 0.6; // End of virtual reprojection and recurrent specular blur.
@@ -99,12 +101,27 @@ DnSurface previousSurface(FrameConstants* frame, DiHistory* surfaces, uint guide
     return s;
 }
 
-bool sameSurface(FrameConstants* frame, DnSurface current, DnSurface previous, float minCosine = kDnCosNormal)
+bool samePlane(FrameConstants* frame, DnSurface current, DnSurface previous, float minCosine)
 {
     float depth = footprintDistance(frame, current.position);
-    return previous.valid && previous.instance == current.instance &&
+    return previous.valid &&
            abs(dot(previous.normal, current.position - previous.position)) < kDnPlaneThreshold * depth &&
            dot(previous.normal, current.normal) > minCosine;
+}
+
+bool sameSurface(FrameConstants* frame, DnSurface current, DnSurface previous)
+{
+    return previous.instance == current.instance && samePlane(frame, current, previous, kDnCosNormal);
+}
+
+// Whether the light of `previous` may stand in for that of `current`, which has none: a part of the instance that is
+// turned further, or one like it of another instance. Where two of them coincide, each frame's jitter shows the other
+// one, and a whole wall flickered.
+bool standsIn(FrameConstants* frame, DnSurface current, DnSurface previous)
+{
+    bool own = previous.instance == current.instance;
+    return (own || abs(previous.roughness - current.roughness) < kDnRoughnessStandIn) &&
+           samePlane(frame, current, previous, own ? kDnCosStandIn : kDnCosNormal);
 }
 
 // Where `s` was in the previous frame, relative to the current camera, if its instance moves as a rigid body. Without
@@ -126,7 +143,7 @@ DnSurface beforeMotion(FrameConstants* frame, DnSurface s)
 // Bilinear history taps around `prevPixel` (continuous pixel coordinates), keeping only taps that
 // pass sameSurface; weights are renormalized over the valid taps. `count` is 0 without history. On a lighting
 // grid, whose pixels at an outline show the surfaces there in turn, those around them stand in, at last
-// even such as are turned further (kDnCosStandIn).
+// by standsIn.
 struct DnTaps
 {
     uint2 pixel[4];
@@ -168,9 +185,12 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         for (uint i = 0; i < 18 && (t.count == 0 || (i % 9 > 0 && t.count < 4)); ++i)
         {
             int2 q = middle + int2(int(i % 3), int(i / 3 % 3)) - 1;
-            if (i != 4 && all(q >= 0) && all(q < int2(frame.prevInternalExtent)) &&
-                sameSurface(frame, before, previousSurface(frame, surfaces, guide, uint2(q)),
-                            i < 9 ? kDnCosNormal : kDnCosStandIn))
+            if (i == 4 || any(q < 0) || any(q >= int2(frame.prevInternalExtent)))
+            {
+                continue;
+            }
+            DnSurface there = previousSurface(frame, surfaces, guide, uint2(q));
+            if (i < 9 ? sameSurface(frame, before, there) : standsIn(frame, before, there))
             {
                 t.pixel[t.count] = uint2(q);
                 t.weight[t.count] = 1.0;

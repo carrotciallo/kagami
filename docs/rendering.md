@@ -2186,8 +2186,10 @@ ignore it. The default is 1; a game asks for it with `lighting_rows` (shipping.m
   linear, as in small patches the square made clouds out of noise. Direct light is shared there too: without that a
   brushed counter under glasses broke up into black and white blocks while the camera rested.
 - **Histories.** The lit pixel of a block changes every frame, and with it the surface. Without a fitting history there or in
-  the 8 blocks around, `dn_temporal` takes one of those whose normal is up to 41° off (`kDnCosStandIn`) instead of
-  starting over. Up to 60° gave fewer dark dots yet, but blurred more.
+  the 8 blocks around, `dn_temporal` takes one of those whose normal is up to 41° off (`standsIn`) instead of
+  starting over; up to 60° gave fewer dark dots yet, but blurred more. So does the light of another instance on the same
+  plane, with nearly the same normal and roughness: where two walls coincide, each jitter shows the other one, and the
+  whole wall lost its history every few frames.
 - **`dn_compose`** (`dnComposeSparseMain`) gives every pixel the light of the four lit pixels around it on its plane and
   with its orientation, or of the next five on its side where none fits, and its own material.
 - **Seen light** (`shaders/common/seen_light.slang`). A reflection or GI ray that ends on a surface which the previous
@@ -2231,10 +2233,10 @@ references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
-| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .39/.67/.83 | .41/.66/.81 → .45/.68/.84 | .59/.78/.90 → .58/.77/.87 |
-| Bright dots per Mpx | 2629 → 1349 | 2039 → 690 | 1446 → 543 |
-| Dark dots per Mpx | 4331 → 1016 | 3513 → 1134 | 1989 → 1088 |
-| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 15 | 2315 → 689 | 1600 → 103 |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .39/.67/.83 | .41/.66/.81 → .45/.68/.84 | .59/.78/.90 → .58/.76/.87 |
+| Bright dots per Mpx | 2629 → 1358 | 2039 → 701 | 1446 → 532 |
+| Dark dots per Mpx | 4331 → 1014 | 3513 → 1093 | 1989 → 986 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 13 | 2315 → 669 | 1600 → 11 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.56 in the
 left half of the picture, 0.93 → 0.52 at the door windows. References of 256 samples show the dark parts of this place 12 %
