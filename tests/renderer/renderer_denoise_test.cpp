@@ -312,6 +312,7 @@ struct AntilagResult {
     double error3 = 0.0;
     double error8 = 0.0; ///< |region mean - converged region mean| / |reference step|, 8 frames
                          ///< after the switch.
+    float flip3 = 0.0F;
     float flip30 = 0.0F; ///< Mean FLIP against the after-reference, 30 frames after the switch.
     std::size_t nonFinite = 0;
 };
@@ -364,10 +365,10 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
         *f.device, *f.renderer, target, kConverged + 1,
         [&](std::uint32_t i) { return i < kSwitch ? before : after; },
         [&](std::uint32_t i) {
-            if (i == kSwitch || i == kSwitch + 2) {
+            if (i == kSwitch) {
                 return renderer::Readback::Radiance;
             }
-            return i == kAt8 || i == kAt30 || i == kConverged
+            return i == kSwitch + 2 || i == kAt8 || i == kAt30 || i == kConverged
                        ? renderer::Readback::Radiance | renderer::Readback::Display
                        : renderer::Readback::None;
         },
@@ -377,6 +378,8 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
                 at1 = radianceLuminance(r);
             } else if (i == kSwitch + 2) {
                 at3 = radianceLuminance(r);
+                result.flip3 = static_cast<float>(meanFlip(displayBytes(refAfter), displayBytes(r),
+                                                           kGateExtent.width, kGateExtent.height));
             } else if (i == kAt8) {
                 at8 = radianceLuminance(r);
             } else if (i == kAt30) {
@@ -485,6 +488,20 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
                            Case{"moved", scene(on), scene(moved), &refOn, &refMoved},
                            Case{"surface off", lampOn, scene(off), &refLamp, &refOff},
                            Case{"surface on", scene(off), lampOn, &refOff, &refLamp}};
+    const auto checkResponse = [&](const Case& c, const std::string& suffix) {
+        const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
+        MESSAGE("D-b light " << c.name << suffix << ": region error at frames 1/3/8 " << r.error1
+                             << "/" << r.error3 << "/" << r.error8
+                             << " of the step, FLIP at frames 3/30 " << r.flip3 << "/" << r.flip30);
+        CHECK(r.nonFinite == 0);
+        // A new glowing surface must light the room promptly without excessive grain.
+        if (c.refAfter == &refLamp) {
+            CHECK(r.error3 <= 0.05);
+            CHECK(r.flip3 <= 0.08F);
+        }
+        CHECK(r.error8 <= 0.10);
+        CHECK(r.flip30 <= 0.10F);
+    };
     // M5: the same bounds hold through TAAU at the High nominal scale.
     const std::array<renderer::Upscaling, 2> upscalings{renderer::NoUpscale{},
                                                         renderer::Taau{.renderScale = 0.75F}};
@@ -492,14 +509,7 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         for (Case c : cases) {
             c.before.upscaling = upscaling;
             c.after.upscaling = upscaling;
-            const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
-            const std::string suffix = upscaling.index() == 0 ? "" : " (TAAU 0.75)";
-            MESSAGE("D-b light " << c.name << suffix << ": region error at frames 1/3/8 "
-                                 << r.error1 << "/" << r.error3 << "/" << r.error8
-                                 << " of the step, FLIP after 30 frames " << r.flip30);
-            CHECK(r.nonFinite == 0);
-            CHECK(r.error8 <= 0.10);
-            CHECK(r.flip30 <= 0.10F);
+            checkResponse(c, upscaling.index() == 0 ? "" : " (TAAU 0.75)");
         }
     }
     // The sparse GI rates (§5.2.1) at native resolution: fewer GI samples must not add lag.
@@ -511,13 +521,7 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         for (Case c : cases) {
             c.before.giRate = rate.rate;
             c.after.giRate = rate.rate;
-            const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
-            MESSAGE("D-b light " << c.name << " (" << rateName << "): region error at frames 1/3/8 "
-                                 << r.error1 << "/" << r.error3 << "/" << r.error8
-                                 << " of the step, FLIP after 30 frames " << r.flip30);
-            CHECK(r.nonFinite == 0);
-            CHECK(r.error8 <= 0.10);
-            CHECK(r.flip30 <= 0.10F);
+            checkResponse(c, " (" + rateName + ")");
         }
     }
 }
