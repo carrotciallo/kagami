@@ -70,12 +70,19 @@ public:
     /// pixelSize / 9 - 0.5 pixels.
     void textOutline(const TextLayout& layout, float x, float y, std::uint32_t color, float width);
 
+    /// Compares the unplaced drawing with the previous prepared drawing. Call once per frame
+    /// before rendering, and forget the comparison history if the frame fails.
+    /// nullopt means the whole target must be updated.
+    [[nodiscard]] std::optional<rhi::RenderingArea> damage(platform::Extent extent);
+    void forgetDamage() noexcept;
+
     /// Where record() puts the quads.
     struct Placement {
         float x = 0.0F; ///< Of the origin of all coordinates.
         float y = 0.0F;
         std::optional<platform::Extent> clip; ///< Nothing is drawn beyond it, from the origin.
         bool over = false; ///< The target keeps what is in it, which came from another batcher.
+        std::optional<rhi::RenderingArea> area; ///< Clears and draws in this area only.
     };
     /// Declares the pass that clears `target` (UIColorAndAlpha, RGBA16F) and draws the quads.
     /// Returns the target's new version, or `target` when there is nothing to draw. Call at most
@@ -97,6 +104,15 @@ private:
     [[nodiscard]] Result<void> createPages();
     [[nodiscard]] std::vector<rg::TextureId>
     uploadGlyphs(rg::RenderGraph& graph, rg::BufferId buffer, std::uint64_t offset);
+
+    struct Draw {
+        gpu::UiQuad quad;
+        gpu::UiClip clip;
+    };
+    std::vector<Draw> previousDraw_;
+    std::vector<Draw> currentDraw_;
+    bool damagePrepared_ = false;
+    std::optional<rhi::RenderingArea> recordedArea_;
 
     struct Page {
         rhi::TextureHandle texture;

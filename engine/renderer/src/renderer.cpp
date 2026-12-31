@@ -433,6 +433,12 @@ Result<void> Renderer::renderFrame(const FrameDesc& frame, const FrameTarget& ta
     case SceneMode::RenderAndHold:
         break;
     }
+    // A held display is obsolete as soon as 3D resumes. Retire it before fitting the
+    // next frame's targets to the memory budget.
+    if (impl_->heldDisplay.texture.isValid()) {
+        impl_->device->destroyTexture(impl_->heldDisplay.texture);
+        impl_->heldDisplay = {};
+    }
     if (impl_->menuShown || (impl_->wasSolid && !isSolidView(frame.view))) {
         // Nothing of the frames before the menu or solid view is reprojected
         // (docs/ui.md §2.3, RFC 0006 §3.8).

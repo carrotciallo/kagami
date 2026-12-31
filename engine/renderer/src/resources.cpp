@@ -122,6 +122,7 @@ Renderer::Impl::~Impl() {
     device->destroySampler(sampler);
     device->destroySampler(clampSampler);
     device->destroyTexture(presentUi.texture);
+    device->destroyTexture(heldDisplay.texture);
     device->destroyTexture(held.texture);
     device->destroyTexture(heldRadiance.texture);
     device->destroyTexture(heldReference.texture);
@@ -532,6 +533,8 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
     retireFsr3History();
     device->destroyTexture(held.texture);
     held = {};
+    device->destroyTexture(heldDisplay.texture);
+    heldDisplay = {};
     device->destroyTexture(heldRadiance.texture);
     heldRadiance = {};
     device->destroyTexture(heldReference.texture);

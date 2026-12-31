@@ -306,6 +306,114 @@ TEST_CASE("G-compose: UI composites over the scene in linear light (HDR10, scRGB
     }
 }
 
+TEST_CASE("UI quads: damage ignores unchanged middle draws without losing ordered changes") {
+    const RendererFixture f;
+    const auto batcher = makeBatcher(f);
+    constexpr platform::Extent kDamageExtent{3840, 2160};
+    constexpr UiRect kNearA{10, 10, 20, 20};
+    constexpr UiRect kNearB{20, 20, 20, 20};
+    constexpr UiRect kFar{3500, 20, 200, 20};
+    constexpr UiRect kInserted{17, 17, 20, 20};
+    const auto checkArea = [&](rhi::RenderingArea expected) {
+        const auto actual = batcher->damage(kDamageExtent);
+        REQUIRE(actual.has_value());
+        CHECK(actual->x == expected.x);
+        CHECK(actual->y == expected.y);
+        CHECK(actual->width == expected.width);
+        CHECK(actual->height == expected.height);
+    };
+    const auto draw = [&](std::uint32_t color, bool insert, bool reorder) {
+        batcher->clear();
+        batcher->solid(reorder ? kNearB : kNearA, reorder ? 0x1234567FU : color);
+        if (insert) {
+            batcher->solid(kInserted, 0x00FF007FU);
+        }
+        batcher->solid(kFar, kWhite);
+        batcher->solid(reorder ? kNearA : kNearB, reorder ? color : 0x1234567FU);
+    };
+    draw(0xFF00007FU, false, false);
+    CHECK_FALSE(batcher->damage(kDamageExtent).has_value());
+    draw(0x0000FF7FU, false, false);
+    checkArea({10, 10, 20, 20});
+    // Both outside draws change geometry and painter order; the far draw is unchanged.
+    draw(0x0000FF7FU, false, true);
+    checkArea({10, 10, 30, 30});
+    checkArea({});
+    draw(0x0000FF7FU, true, true);
+    checkArea({17, 17, 20, 20});
+    draw(0x0000FF7FU, false, true);
+    checkArea({17, 17, 20, 20});
+}
+
+TEST_CASE("G-compose: held overlay damage preserves the full output") {
+    const RendererFixture f;
+    const auto batcher = makeBatcher(f);
+    renderer::FrameTarget target{.extent = {103, 101},
+                                 .viewport = renderer::TargetRect{3, 2, kExtent},
+                                 .readbacks = renderer::Readback::Display,
+                                 .scene = renderer::SceneMode::RenderAndHold};
+    (void)f.render({.view = renderer::DebugView::Solid}, target);
+
+    target.scene = renderer::SceneMode::ShowHeld;
+    target.overlay = overlayOf(*batcher);
+    target.overlay->recordArea = [](void* context, rg::RenderGraph& graph, rg::TextureId image,
+                                    platform::Extent extent, rhi::RenderingArea area) {
+        return static_cast<QuadBatcher*>(context)->record(graph, image, extent, {.area = area});
+    };
+    const auto compare = [&] {
+        target.overlayDamage = batcher->damage(target.extent);
+        const auto partial = f.render({}, target);
+        target.overlayDamage.reset();
+        const auto full = f.render({}, target);
+        CHECK(partial.display == full.display);
+        return partial.display;
+    };
+
+    batcher->solid({0, 0, 103, 101}, 0x40608080U);
+    batcher->rounded({95.25F, 93.25F, 10.0F, 10.0F}, 3.0F, 0xEEEE5570U);
+    const auto first = compare();
+
+    batcher->clear();
+    batcher->solid({0, 0, 103, 101}, 0x40608080U);
+    batcher->rounded({95.25F, 93.25F, 10.0F, 10.0F}, 3.0F, 0x55EEEE70U);
+    const auto changed = compare();
+    CHECK(first != changed);
+    CHECK(compare() == changed);
+
+    const auto drawOverlapping = [&](bool insert, bool reorder) {
+        batcher->clear();
+        constexpr UiRect kA{6, 6, 22, 22};
+        constexpr UiRect kB{12, 12, 22, 22};
+        batcher->solid(reorder ? kB : kA, reorder ? 0x0000FF80U : 0xFF000080U);
+        if (insert) {
+            batcher->rounded({9, 9, 24, 24}, 3.0F, 0x00FF0080U);
+        }
+        batcher->solid({96, 25, 6, 6}, kWhite);
+        batcher->solid(reorder ? kA : kB, reorder ? 0xFF000080U : 0x0000FF80U);
+    };
+    drawOverlapping(false, false);
+    const auto ordered = compare();
+    drawOverlapping(false, true);
+    const auto reordered = compare();
+    CHECK(ordered != reordered);
+    drawOverlapping(true, true);
+    CHECK(compare() != reordered);
+    drawOverlapping(false, true);
+    CHECK(compare() == reordered);
+
+    batcher->clear();
+    CHECK(compare() != reordered);
+    target.encoding = rhi::DisplayEncoding::Hdr10;
+    CHECK(compare().size() == 103U * 101U);
+    batcher->solid({70, 10, 6, 6}, kWhite);
+    const auto beforePaperWhite = compare();
+    target.paperWhiteNits = 400.0F;
+    CHECK(compare() != beforePaperWhite);
+
+    target.extent = {109, 107};
+    CHECK(compare().size() == 109U * 107U);
+}
+
 TEST_CASE("UI quads: fractional edges, clips and rounded corners cover their exact area") {
     const RendererFixture f;
     const auto batcher = makeBatcher(f);

@@ -7,11 +7,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
@@ -291,6 +292,84 @@ std::vector<rg::TextureId> QuadBatcher::uploadGlyphs(rg::RenderGraph& graph, rg:
     return targets;
 }
 
+std::optional<rhi::RenderingArea> QuadBatcher::damage(platform::Extent extent) {
+    currentDraw_.clear();
+    currentDraw_.reserve(quads_.size());
+    bool full = !damagePrepared_ || (glyphs_ != nullptr && !glyphs_->uploads().empty());
+    for (gpu::UiQuad quad : quads_) {
+        const auto clip = clips_[quad.kindClip >> 8U];
+        quad.kindClip &= 0xffU;
+        // An image may get new texels without changing its draw instruction.
+        full |= quad.kindClip == gpu::kUiImage;
+        currentDraw_.push_back({quad, clip});
+    }
+    std::swap(previousDraw_, currentDraw_);
+    damagePrepared_ = true;
+    if (full) {
+        return std::nullopt;
+    }
+
+    // Compare the submitted float bits, including signed zero, without comparing object padding.
+    const auto sameFloat = [](float a, float b) {
+        return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+    };
+    const auto samePoint = [&](gpu::Float2 a, gpu::Float2 b) {
+        return sameFloat(a.x, b.x) && sameFloat(a.y, b.y);
+    };
+    const auto same = [&](const Draw& a, const Draw& b) {
+        return samePoint(a.quad.position, b.quad.position) && samePoint(a.quad.size, b.quad.size) &&
+               samePoint(a.quad.uv0, b.quad.uv0) && samePoint(a.quad.uv1, b.quad.uv1) &&
+               a.quad.color == b.quad.color && a.quad.texture == b.quad.texture &&
+               a.quad.kindClip == b.quad.kindClip && sameFloat(a.quad.param, b.quad.param) &&
+               samePoint(a.clip.min, b.clip.min) && samePoint(a.clip.max, b.clip.max);
+    };
+    const auto [oldStart, newStart] = std::ranges::mismatch(currentDraw_, previousDraw_, same);
+    const auto oldBack = std::ranges::subrange(oldStart, currentDraw_.end()) | std::views::reverse;
+    const auto newBack = std::ranges::subrange(newStart, previousDraw_.end()) | std::views::reverse;
+    const auto [oldEnd, newEnd] = std::ranges::mismatch(oldBack, newBack, same);
+
+    auto left = static_cast<float>(extent.width);
+    auto top = static_cast<float>(extent.height);
+    float right = 0.0F;
+    float bottom = 0.0F;
+    const auto include = [&](const Draw& draw) {
+        const auto& q = draw.quad;
+        const auto& c = draw.clip;
+        left = std::min(left, std::max(q.position.x, c.min.x));
+        top = std::min(top, std::max(q.position.y, c.min.y));
+        right = std::max(right, std::min(q.position.x + q.size.x, c.max.x));
+        bottom = std::max(bottom, std::min(q.position.y + q.size.y, c.max.y));
+    };
+    // Keep equal draws between changed draws out of the box without matching across draw order.
+    auto oldDraw = oldStart;
+    auto newDraw = newStart;
+    for (; oldDraw != oldEnd.base() && newDraw != newEnd.base(); ++oldDraw, ++newDraw) {
+        if (!same(*oldDraw, *newDraw)) {
+            include(*oldDraw);
+            include(*newDraw);
+        }
+    }
+    std::ranges::for_each(std::ranges::subrange(oldDraw, oldEnd.base()), include);
+    std::ranges::for_each(std::ranges::subrange(newDraw, newEnd.base()), include);
+
+    const auto pixel = [](float value, std::uint32_t limit) {
+        return static_cast<std::uint32_t>(std::clamp(value, 0.0F, static_cast<float>(limit)));
+    };
+    const auto x0 = pixel(std::floor(left), extent.width);
+    const auto y0 = pixel(std::floor(top), extent.height);
+    const auto x1 = pixel(std::ceil(right), extent.width);
+    const auto y1 = pixel(std::ceil(bottom), extent.height);
+    if (x1 <= x0 || y1 <= y0) {
+        return rhi::RenderingArea{};
+    }
+    return rhi::RenderingArea{x0, y0, x1 - x0, y1 - y0};
+}
+
+void QuadBatcher::forgetDamage() noexcept {
+    damagePrepared_ = false;
+    previousDraw_.clear();
+}
+
 Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId target,
                                           platform::Extent extent, const Placement& placement) {
     if (quads_.empty()) {
@@ -359,14 +438,17 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
         const auto pages = uploadGlyphs(graph, buffer, clips.size() + quadBytes);
         uploaded.insert(uploaded.end(), pages.begin(), pages.end());
     }
+    recordedArea_ = placement.area;
     auto pass = graph.addPass(
         "ui_quads", rhi::QueueType::Graphics,
         [this, params, target, over = placement.over](rg::PassContext& c) {
             const std::array colors{
                 rhi::ColorAttachment{.texture = c.texture(target),
                                      .load = over ? rhi::LoadOp::Load : rhi::LoadOp::Clear}};
-            c.commands().beginRendering(rhi::RenderingDesc{
-                .colors = colors, .width = params.extent.x, .height = params.extent.y});
+            c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
+                                                           .width = params.extent.x,
+                                                           .height = params.extent.y,
+                                                           .area = recordedArea_});
             c.commands().bindPipeline(pipeline_);
             c.commands().pushConstants(params);
             c.commands().drawMeshTasks(

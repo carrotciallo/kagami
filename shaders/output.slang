@@ -196,6 +196,7 @@ float3 dither(float3 encoded, int2 pixel)
 [numthreads(8, 8, 1)]
 void encodeMain(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += gEncode.origin;
     if (any(id.xy >= gEncode.extent))
     {
         return;
