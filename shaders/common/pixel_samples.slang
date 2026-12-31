@@ -239,7 +239,7 @@ float4 withSamples(FrameConstants* frame, uint texture, uint2 pixel, uint instan
 }
 
 static const int kSmoothReach = 2;            // Pixels.
-static const float kSampleVariance = 1.5;    // Of one sample, relative to the square of the mean.
+static const float kSampleVariance = 3.0;    // Of one sample, relative to the square of the mean.
 
 // `light`, which withSamples() found for `pixel`, with the samples of a wider area that differ from it by no more than
 // so few of them are off: noise goes, edges stay, and with every further sample the area shrinks.
@@ -247,8 +247,8 @@ float3 smoothSamples(FrameConstants* frame, uint texture, uint2 pixel, uint inst
 {
     uint identity = frame.instances[instance].historyId & kInstanceMask;
     float middle = luminance(light);
-    float weights = 1.0;
-    float3 sum = light;
+    float weights = sampleWeight(light);
+    float3 sum = light * weights;
     for (int y = -kSmoothReach; y <= kSmoothReach; ++y)
     {
         for (int x = -kSmoothReach; x <= kSmoothReach; ++x)
@@ -265,7 +265,7 @@ float3 smoothSamples(FrameConstants* frame, uint texture, uint2 pixel, uint inst
             }
             float tap = luminance(s.mean);
             float apart = (tap - middle) / max(tap + middle, 1e-5);
-            float w = min(s.count, 4.0) * 0.25 * exp(-apart * apart * s.count / kSampleVariance);
+            float w = min(s.count, 4.0) * 0.25 * exp(-apart * apart * s.count / kSampleVariance) * sampleWeight(s.mean);
             sum += s.mean * w;
             weights += w;
         }

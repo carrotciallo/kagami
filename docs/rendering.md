@@ -2226,10 +2226,10 @@ references of 512 samples:
 
 | Measure | in3 before → after | in1 before → after | night before → after |
 | :--- | :--- | :--- | :--- |
-| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .43/.71/.86 | .41/.66/.81 → .46/.70/.85 | .59/.78/.90 → .59/.78/.88 |
-| Bright dots per Mpx | 2629 → 1598 | 2039 → 786 | 1446 → 501 |
-| Dark dots per Mpx | 4331 → 1758 | 3513 → 1458 | 1989 → 1238 |
-| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 31 | 2315 → 693 | 1600 → 137 |
+| Detail kept at 0.8 / 1.6 / 3.2 px | .35/.63/.80 → .42/.71/.85 | .41/.66/.81 → .46/.70/.85 | .59/.78/.90 → .59/.78/.88 |
+| Bright dots per Mpx | 2629 → 1431 | 2039 → 707 | 1446 → 500 |
+| Dark dots per Mpx | 4331 → 1585 | 3513 → 1419 | 1989 → 1235 |
+| Pixels that jump by more than 25 % per Mpx and frame, still camera | 1678 → 30 | 2315 → 693 | 1600 → 112 |
 
 Walking to the door at 1080p with k = 2, RMS error in stops of blocks 16 px wide against 2048 samples: 0.67 → 0.57 in the
 left half of the picture, 0.93 → 0.53 at the door windows. References of 256 samples show the dark parts of this place 12 %
