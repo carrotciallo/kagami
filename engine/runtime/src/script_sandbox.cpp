@@ -185,7 +185,7 @@ ScriptHost::ScriptHost() : state_((enableLuauFixes(), lua_newstate(&ScriptHost::
         wrapCharged(state_, builtin, &ScriptHost::luaCharged);
     }
 
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 26> kFunctions{{
+    constexpr std::array<std::pair<const char*, lua_CFunction>, 30> kFunctions{{
         {"get", &ScriptHost::luaGet},
         {"set", &ScriptHost::luaSet},
         {"random", &ScriptHost::luaRandom},
@@ -200,6 +200,10 @@ ScriptHost::ScriptHost() : state_((enableLuauFixes(), lua_newstate(&ScriptHost::
         {"contacts", &ScriptHost::luaContacts},
         {"character", &ScriptHost::luaCharacter},
         {"impulse", &ScriptHost::luaImpulse},
+        {"angular_impulse", &ScriptHost::luaAngularImpulse},
+        {"body_velocity", &ScriptHost::luaBodyVelocity},
+        {"turn_body", &ScriptHost::luaTurnBody},
+        {"copy_body_form", &ScriptHost::luaCopyBodyForm},
         {"find_path", &ScriptHost::luaFindPath},
         {"play_sound", &ScriptHost::luaPlaySound},
         {"mix", &ScriptHost::luaMix},

@@ -9,6 +9,7 @@
 #include <lua.h>
 #include <lualib.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -27,6 +28,7 @@ namespace {
 /// 45 safepoints in an empty world and up to 2,500 among 10,000 bodies it grazes.
 constexpr std::uint64_t kRaySteps = 100;
 constexpr std::uint64_t kBodiesPerStep = 4;
+constexpr std::size_t kEntitiesPerStep = 16;
 /// Sweeps and overlaps, compared with rays.
 constexpr std::uint64_t kShapeWeight = 2;
 /// Of each body that overlaps: the exact test and its sorting.
@@ -342,6 +344,144 @@ int ScriptHost::luaImpulse(lua_State* state) {
     }
     host.impulses_.push_back({.entity = entity, .impulse = toVec3(impulse), .point = point});
     return 0;
+}
+
+int ScriptHost::luaAngularImpulse(lua_State* state) {
+    ScriptHost& host = hostOf(state);
+    const Entity entity = entityArgument(state, 1);
+    const Vec3d impulse = vectorArgument(state, 2, "angular impulse");
+    charge(state, 1);
+    const auto* body = host.world_->registry->get<RigidBody>(entity);
+    if (body == nullptr || body->motion != MotionType::Dynamic) {
+        luaL_error(state, "angular impulses need a Dynamic RigidBody");
+    }
+    if (std::hypot(impulse.x, impulse.y, impulse.z) > kMaxImpulse) {
+        luaL_error(state, "an angular impulse is at most 1e9 N m s");
+    }
+    host.bodyActions_.emplace_back(AngularImpulse{entity, toVec3(impulse)});
+    return 0;
+}
+
+int ScriptHost::luaBodyVelocity(lua_State* state) {
+    const ScriptHost& host = hostOf(state);
+    const Entity entity = entityArgument(state, 1);
+    charge(state, 1);
+    if (host.world_->registry->get<RigidBody>(entity) == nullptr) {
+        luaL_error(state, "body_velocity needs a RigidBody");
+    }
+    const auto& physics = *host.world_->physics;
+    const physics::BodyState body = physics.world.bodyState(bodyOf(physics, entity));
+    lua_createtable(state, 0, 2);
+    setVector(state, "linear", body.linearVelocity);
+    setVector(state, "angular", body.angularVelocity);
+    return 1;
+}
+
+bool ScriptHost::bodyPoseTaken(lua_State* state, Entity entity, bool includeTeleports) const {
+    charge(state, 1 + bodyActions_.size() + writes_.size());
+    for (const auto& action : bodyActions_) {
+        const auto* turn = std::get_if<BodyRotation>(&action);
+        const auto* form = std::get_if<BodyForm>(&action);
+        if ((turn != nullptr && turn->entity == entity) ||
+            (form != nullptr && form->entity == entity)) {
+            return true;
+        }
+    }
+    return includeTeleports && std::ranges::any_of(writes_, [entity](const Write& write) {
+               return write.teleport && write.entity == entity;
+           });
+}
+
+bool ScriptHost::bodyPlacementClear(lua_State* state, Entity entity, const RigidBody& body,
+                                    const physics::Pose& pose) const {
+    const auto& physics = *world_->physics;
+    const std::array ignored{entity.packed()};
+    const physics::QueryFilter filter{.groups = body.collidesWith, .ignore = ignored};
+    chargeQuery(state, kShapeWeight);
+    // Match the tolerance of resting contacts; their shallow penetration is resolved next tick.
+    constexpr float kBodyPlacementTolerance = 0.02F;
+    const auto overlaps = physics.world.overlapShape(shapeOf(physics, body), pose,
+                                                     kBodyPlacementTolerance, filter, {});
+    if (!overlaps) {
+        luaL_error(state, "%s", overlaps.error().message.c_str());
+    }
+    charge(state, *overlaps * kOverlapSteps);
+    return *overlaps == 0;
+}
+
+int ScriptHost::luaTurnBody(lua_State* state) {
+    ScriptHost& host = hostOf(state);
+    const Entity entity = entityArgument(state, 1);
+    const double yaw = luaL_checknumber(state, 2);
+    if (!std::isfinite(yaw) || std::abs(yaw) > 0.1) {
+        luaL_error(state, "turn_body needs a yaw of at most 0.1 radians per call");
+    }
+    const auto* component = host.world_->registry->get<RigidBody>(entity);
+    if (component == nullptr || component->motion != MotionType::Dynamic) {
+        luaL_error(state, "turn_body needs a Dynamic RigidBody");
+    }
+    if (host.bodyPoseTaken(state, entity)) {
+        luaL_error(state, "only one pose change per body per handler");
+    }
+    const auto& physics = *host.world_->physics;
+    auto body = physics.world.bodyState(bodyOf(physics, entity));
+    const Quat delta{0, static_cast<float>(std::sin(yaw * 0.5)), 0,
+                     static_cast<float>(std::cos(yaw * 0.5))};
+    body.pose.rotation = normalize(delta * body.pose.rotation);
+    const bool clear = host.bodyPlacementClear(state, entity, *component, body.pose);
+    if (clear) {
+        host.bodyActions_.emplace_back(BodyRotation{entity, delta});
+    }
+    lua_pushboolean(state, clear ? 1 : 0);
+    return 1;
+}
+
+int ScriptHost::luaCopyBodyForm(lua_State* state) {
+    ScriptHost& host = hostOf(state);
+    const Entity entity = entityArgument(state, 1);
+    const Entity source = entityArgument(state, 2);
+    const Registry& registry = *host.world_->registry;
+    const auto* current = registry.get<RigidBody>(entity);
+    const auto* form = registry.get<RigidBody>(source);
+    const auto* model = registry.get<Model>(source);
+    const auto* targetModel = registry.get<Model>(entity);
+    if (current == nullptr || current->motion != MotionType::Dynamic || form == nullptr ||
+        model == nullptr || targetModel == nullptr) {
+        luaL_error(state, "copy_body_form needs a dynamic target and two modeled rigid bodies");
+    }
+    if (registry.get<Animator>(entity) != nullptr ||
+        registry.get<AnimationGraph>(entity) != nullptr) {
+        luaL_error(state, "copy_body_form needs an unanimated target");
+    }
+    if (host.bodyPoseTaken(state, entity)) {
+        luaL_error(state, "only one pose change per body per handler");
+    }
+    RigidBody replacement = *current;
+    replacement.shape = form->shape;
+    replacement.halfExtents = form->halfExtents;
+    replacement.radius = form->radius;
+    replacement.halfHeight = form->halfHeight;
+    replacement.collider = form->collider;
+    replacement.shapeScale = form->shapeScale;
+    replacement.offset = form->offset;
+    replacement.offsetRotation = form->offsetRotation;
+    replacement.density = form->density;
+    replacement.friction = form->friction;
+    const auto& physics = *host.world_->physics;
+    if (const auto loaded = loadRigidBody(physics.library, replacement); !loaded) {
+        luaL_error(state, "%s", loaded.error().message.c_str());
+    }
+    const auto body = physics.world.bodyState(bodyOf(physics, entity));
+    const bool clear = host.bodyPlacementClear(state, entity, replacement, body.pose);
+    if (clear) {
+        // Recreating the body also rebuilds its joints, which scans the registry.
+        charge(state, 1 + (registry.slotCount() / kEntitiesPerStep));
+        Model changed = *targetModel;
+        changed.asset = model->asset;
+        host.bodyActions_.emplace_back(BodyForm{entity, replacement, changed});
+    }
+    lua_pushboolean(state, clear ? 1 : 0);
+    return 1;
 }
 
 } // namespace kagami::runtime

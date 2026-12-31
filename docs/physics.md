@@ -342,7 +342,11 @@ them out through the filter.
 | `kagami.overlap(shape, position, filter?)` | Up to 64 entity ids, in order |
 | `kagami.contacts(id)` | This entity's events of the last step |
 | `kagami.character(id)` | §5 state, or `nil` |
-| `kagami.impulse(id, impulse, point?)` | Buffered like other writes; applied before the step of this tick |
+| `kagami.impulse(id, impulse, point?)` | Buffers a world-space linear impulse for the next step |
+| `kagami.angular_impulse(id, impulse)` | Buffers a world-space angular impulse for a dynamic body |
+| `kagami.body_velocity(id)` | Reads a rigid body's world-space `{linear, angular}` velocities |
+| `kagami.turn_body(id, yaw)` | Tries a world-space yaw in radians, rotating both velocities along with the body |
+| `kagami.copy_body_form(id, source)` | Tries to copy another body's collider, density, friction and model while retaining the target's pose and velocities |
 
 - A hit is `{id, position, normal, distance, surface}`; `surface` is absent without a named material.
 - A shape is a table with the `RigidBody` shape fields: `shape` (`Box`, `Sphere`, `Capsule`),
@@ -351,7 +355,16 @@ them out through the filter.
 - A contact is `{id, phase, sensor, position, normal, impulse, surface}`, seen from the entity asked about:
   `id` and `surface` are the other's, and the normal points toward it.
 - A character is `{ground, groundId, groundNormal, velocity, halfHeight, surface}`.
-- An impulse is at most 1e9 N·s and acts within 10 km of its dynamic body.
+- An impulse is at most 1e9 N·s and acts within 10 km of its dynamic body. An angular impulse
+  is at most 1e9 N·m·s.
+- A turn is at most 0.1 radians. Turning and copying a form require a dynamic target and return
+  false when the resulting shape overlaps a body in its collision mask by more than 2 cm.
+  A form change requires both entities to have a model and the target to be unanimated.
+  The target keeps its collision groups, motion policy and model visibility. Copying a form
+  preserves velocities, not mass
+  or angular momentum when inertia changes. A handler can queue a single pose change for a body.
+  Placement checks and velocity reads see the committed physics state, not other pending commands.
+  Body commands commit when the handler returns successfully.
 
 `kagami.set` accepts `CharacterInput` and the `motor`, `motorTarget`, `motorLimit`, `frequency` and
 `damping` fields of a `Joint`. Setting them to the values they have wakes nothing. Queries see the bodies

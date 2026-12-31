@@ -261,6 +261,29 @@ void World::addImpulse(BodyId id, const Vec3& impulse, const std::optional<Vec3d
     }
 }
 
+void World::addAngularImpulse(BodyId id, const Vec3& impulse) {
+    Impl& w = *impl_;
+    const JPH::BodyID joltId = w.bodyId(id);
+    auto& bodies = w.system.GetBodyInterfaceNoLock();
+    KAGAMI_ASSERT(bodies.GetMotionType(joltId) == JPH::EMotionType::Dynamic,
+                  "only dynamic bodies take angular impulses");
+    bodies.AddAngularImpulse(joltId, toJolt(impulse));
+}
+
+void World::rotateBody(BodyId id, const Quat& delta) {
+    Impl& w = *impl_;
+    const JPH::BodyID joltId = w.bodyId(id);
+    auto& bodies = w.system.GetBodyInterfaceNoLock();
+    KAGAMI_ASSERT(bodies.GetMotionType(joltId) == JPH::EMotionType::Dynamic,
+                  "only dynamic bodies are steered");
+    const BodyState state = bodyState(id);
+    bodies.SetPositionAndRotation(joltId, toJolt(state.pose.position),
+                                  toJolt(normalize(delta * state.pose.rotation)),
+                                  JPH::EActivation::Activate);
+    bodies.SetLinearAndAngularVelocity(joltId, toJolt(rotate(delta, state.linearVelocity)),
+                                       toJolt(rotate(delta, state.angularVelocity)));
+}
+
 Result<void> World::step(float seconds, std::span<const CharacterMove> moves) {
     Impl& w = *impl_;
     // Index the moves once (the first per character wins), then step characters in id order.

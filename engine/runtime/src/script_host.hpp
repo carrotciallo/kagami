@@ -121,6 +121,19 @@ private:
         Vec3 impulse;
         std::optional<Vec3d> point;
     };
+    struct BodyRotation {
+        Entity entity;
+        Quat delta;
+    };
+    struct BodyForm {
+        Entity entity;
+        RigidBody body;
+        Model model;
+    };
+    struct AngularImpulse {
+        Entity entity;
+        Vec3 impulse;
+    };
     struct Spawn {
         SpawnPrefab command;
         const Registry* prefab = nullptr;
@@ -154,6 +167,14 @@ private:
     static int luaContacts(lua_State* state);
     static int luaCharacter(lua_State* state);
     static int luaImpulse(lua_State* state);
+    static int luaAngularImpulse(lua_State* state);
+    static int luaBodyVelocity(lua_State* state);
+    static int luaTurnBody(lua_State* state);
+    static int luaCopyBodyForm(lua_State* state);
+    [[nodiscard]] bool bodyPoseTaken(lua_State* state, Entity entity,
+                                     bool includeTeleports = true) const;
+    [[nodiscard]] bool bodyPlacementClear(lua_State* state, Entity entity, const RigidBody& body,
+                                          const physics::Pose& pose) const;
     static int luaFindPath(lua_State* state);
     // script_sound.cpp
     static int luaPlaySound(lua_State* state);
@@ -223,6 +244,7 @@ private:
     std::vector<Write> writes_;
     std::vector<std::byte> writeBytes_;
     std::vector<Impulse> impulses_;
+    std::vector<std::variant<BodyRotation, AngularImpulse, BodyForm>> bodyActions_;
     std::vector<SoundStart> sounds_;
     std::optional<AudioMix> mix_;
     std::optional<SetMusic> music_;

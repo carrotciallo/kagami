@@ -179,6 +179,9 @@ int ScriptHost::luaTeleport(lua_State* state) {
     Transform base;
     std::memcpy(&base, current, sizeof(base));
     const Transform placed = transformArgument(state, 2, base);
+    if (!host.bodyActions_.empty() && host.bodyPoseTaken(state, entity, false)) {
+        luaL_error(state, "a teleport cannot be combined with a body turn or form change");
+    }
     // Reads of this handler see the new place.
     const std::span<const std::byte> bytes = std::as_bytes(std::span(&placed, 1));
     host.writes_.push_back({.entity = entity,
