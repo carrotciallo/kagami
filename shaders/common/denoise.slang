@@ -311,7 +311,7 @@ float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixe
     float2 offset = virtualPixel - surfacePixel;
     float radius = max(1.0, projectionScale(frame) * 0.5 * float(frame.prevInternalExtent.y) * fraction * r * r);
     float travel = length(offset);
-    maxLength = mirror ? 6.0 : clamp(0.5 * radius / max(travel, 1e-3), 4.0, 64.0);
+    maxLength = mirror ? 3.0 : clamp(0.5 * radius / max(travel, 1e-3), 4.0, 64.0);
     // The histories live on the unjittered grid. Avoid a bilinear resample for numerical
     // subpixel differences; still validate mirror hit changes, even for a static camera.
     if (!mirror && travel < 0.01)
