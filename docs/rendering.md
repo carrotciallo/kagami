@@ -367,6 +367,10 @@ therefore add no emission and no sky on their first hit or miss. See §4.3 for m
 2. The remainder goes to a flux-proportional **alias table** (Vose) over the finite emitters:
    punctual (with IES weight), rect, and emissive instances. An emissive instance then picks one of
    its triangles through its mesh's alias table, weighted by object-space area.
+   A quarter of the draws ignore the power and go to each shining emitter alike (`kEvenShare`, 2026-12-30):
+   a small lamp is most of the light of what stands beside it, however little of the power of all lamps it
+   has. One that opened between brighter ones was drawn once in a thousand samples there, and showed as
+   dots.
 
 This avoids mixing lumens and lux in one table. The mesh tables are shared by all instances of a
 mesh and are rebuilt only when the set of emissive meshes changes; the CPU rebuilds the outer table
@@ -377,9 +381,12 @@ triangle weights are approximate. The pdf uses the same weights, so this costs v
 Light ids number the lights first, then every instance's triangles (`EmissiveInstance`).
 
 **Learned group selection (2026-12-22)**. NEE at secondary vertices (GI, specular and training
-paths) takes one selection sample. With the fixed probabilities a quarter of them went to a sun that
-does not reach the room. `common/light_mix.slang` keeps, per world cell, the mean light each group
-(directional, sky, finite) sent the cell's surfaces, shadows included:
+paths) took one selection sample. With the fixed probabilities a quarter of them went to a sun that
+does not reach the room. Since 2026-12-30 the directional lights are outside the selection: each one, and
+each that a mirror reflects to the vertex, takes a sample and a shadow ray of its own, as the image of a
+sun in a mirror that turns was drawn rarely and lit whole rooms when it was. The one selection sample is for the sky
+and the finite emitters. `common/light_mix.slang` keeps, per world cell, the mean light each group
+(sky, finite) sent the cell's surfaces, shadows included:
 - **Cells**: the radiance cache's key (§5.1) two levels coarser, 2²⁰ of them, hashed without a
   fingerprint. Each is one `uint`, a 10-bit log2 value per group (4 MiB, after the slots in the
   cache's buffer, cleared with it).
@@ -427,7 +434,9 @@ lights and the sky are sampled apart from them (step 6).
    - Where the denoiser holds fewer than 8 frames of direct light, a pixel takes 16 light candidates, each
      from a tile of its own (2026-12-27): a lamp that lit up was grainy for a second. In its first frame the
      noise of 8-pixel blocks fell from 2.35 to 0.74 SDR levels. One tile for the workgroup would give its
-     pixels the same noise, which the filter cannot remove. Four of five samples 2 px around must be that
+     pixels the same noise, which the filter cannot remove. They come in 4 groups (`kYoungShadowRays`,
+     2026-12-30), whose winners each take a shadow ray before one is chosen: light through a gap was all or
+     nothing in a frame. Four of five samples 2 px around must be that
      young (2026-12-28): with jitter the outlines of still objects always are, and cost every workgroup that
      they cross the 16 candidates.
    - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality, and 8
@@ -533,7 +542,9 @@ lights and the sky are sampled apart from them (step 6).
      (§4.7) has the penumbra of its whole way, several pixels wide, and its edge was ragged while a mirror
      turned and shimmered at rest. So the first rays of each 8×8 group vote. Where one of the first 8
      lights has both lit pixels and pixels in a penumbra of at least 2.25 px, every pixel of the group
-     takes 3 more rays for it, spread by the R2 sequence. The vote hangs on 64 pixels and so hardly on a
+     takes 7 more rays for it (3 until 2026-12-30), spread by the R2 sequence. If the light or what blocks
+     it moves, any edge counts, however narrow, and those rays start from points all over the pixel: TAAU
+     drops its history there and has no frames to smooth the edge with. The vote hangs on 64 pixels and so hardly on a
      pixel's own first ray. Glossy receivers and those with subsurface scattering keep one ray. In a
      penumbra of 12 px, frame 3 after a reset is off by 6.5 % of the lit side (RMS), and by 23.7 % with one
      ray. `di_reuse` stays at 0.65 ms in the showcase game (2304×1296 internal).
@@ -778,7 +789,7 @@ sky pixels already include it.
   updates traces it every second frame, at twice the weight, and only follows it through more scattering events
   in fog denser than 0.1/m. The slices take turns: a pattern within the slices saved less than half as much,
   because the rays of a group end together. Rays that find a sunlit patch by chance also count twice, so a ray
-  adds at most 300 times the froxel's indirect light so far. RX 7900 XT:
+  added at most 300 times the froxel's indirect light so far (tightened below). RX 7900 XT:
 
   | | `fog_inject` (`gallery_fog`) | Shaft shimmer | Flashing blocks, dark room, 24 runs |
   |---|---:|---:|---:|
@@ -813,6 +824,22 @@ sky pixels already include it.
   - Showcase game, 4K at scale 0.6, RX 7900 XT: noise in a shaft 0.263 → 0.070 levels, on the wall behind it
     0.188 → 0.060, both between seeds whose histories overlapped, so the true values are up to twice as
     large. The maps and their integration cost 1.4 ms, most of it in `dn_compose`.
+- **Lamps that light up, and glowing dots (2026-12-30)**: the light without shafts has a history length of its
+  own (`fog_soft`, w).
+  - While the power of the lamps changes (`kFrameLampsChanged`) it is capped at 17 updates, and up to 34
+    updates a froxel draws 32 samples of the lamps instead of 8. A beam that moves no longer shortens it: with a
+    short history each ray that found the sunlit patch by chance left a ball of light behind the beam.
+  - From 12 updates on, a ray to a lamp or an indirect one raises the light of a froxel by at most 3 times what
+    it holds plus 0.1 in exposed luminance (`rayShare`). A limit of 1 and 0.02 took 1 % of the light of a room;
+    this one takes none that could be measured. A lamp that lights up reaches the fog a few frames later.
+  - Showcase game, 1080p, a mirror that turns. Blobs are spots whose mean over 15×15 pixels
+    differs by more than 5 % between two seeds, dots single pixels that outshine their surroundings in one frame; per frame, for all changes of this date together:
+
+    | | Blobs | Dots | Sum of passes |
+    |---|---:|---:|---:|
+    | room with a lamp | 10.3 → 3.1 | 22.3 → 4.6 | + 0.9 ms |
+    | room with three mirrors | 8.5 → 3.2 | 18.3 → 2.0 | |
+
 - **First frame after a reset (2026-12-23)**: `cache_update` takes the in-scattering of its training
   segments from the previous frame's volume. After a cut there was none, so the first cells were
   trained in dark fog: raw GI had 75 % of its settled energy at frame 1, and the histories carried
@@ -1363,7 +1390,12 @@ accumulation. No sample is reused across frames or pixels.
     3.18 → 2.88 at frame 1, 1.97 → 1.79 at frame 4, and a quarter of the stray pixels in its
     creases. A4 +2.3 ms in those frames, nothing after. A third and a fourth ray gave 1.74 and
     1.72 for another 2.3 ms each.
-  - The hit radiance is NEE at the hit (one §4.1 sample and one shadow ray) plus the cache lookup.
+  - The hit radiance is NEE at the hit (one §4.1 sample, and one of each directional light) plus the
+    cache lookup. Its lights shine on lobes of a GGX alpha of at least 0.25 (`kIndirectLightAlpha`,
+    2026-12-30), as do those of the cache, the fog and the particles; `spec_trace` and `reference_pt` keep
+    the real one. The image of a lamp in a polished floor is a thousand times brighter than the floor, so
+    one ray in hundreds that met it left a blot on a wall. Wider lobes spread the same light over more rays,
+    and blur the caustics of glossy surfaces.
     It includes no emission at the first hit (§4.1).
   - A miss adds what DI does not sample: the uniform environment and, below the horizon, the
     planet's ground (`missRadiance`, 2026-12-25). The ground was missing before: a free-standing wall
@@ -1766,6 +1798,10 @@ from cancelling two rounded values.
        frame now, and its noise from one frame to the next halves. With reuse (§4.2 step 3) blocked samples
        are dropped earlier and mark nothing. The look at the previous blocker costs `di_candidates` 0.1 ms
        on an L4 at 2304×1296.
+       A lamp that lights up while it is small is drawn by few pixels, and the others kept their dark
+       histories (2026-12-30). `di_candidates` marks a pixel where a moving emitter brings more than twice the
+       light held so far (`kSignalBrightened`). While the power of the lamps changes (`kFrameLampsChanged`),
+       two such marks among 24 taps within 10 px give direct light the age of smooth changes.
        Directional lights have no reservoir, so `di_reuse` marks their pixels itself (2026-12-29, #538):
        where the instance that blocked a light in the previous frame moves, and the light, unchanged,
        shines on the pixel now, one more ray repeats the direction of the previous frame's ray. If it is
@@ -1780,6 +1816,9 @@ from cancelling two rounded values.
          range as for other new histories (2026-12-25): with 3 frames and the widening, the edge of a
          running figure's shadow was blurred over about 3 px (D-d: RMS error within 4 px of the edge
          0.170 → 0.119 of the lit floor). One frame gives 0.099 but noisier lamp light.
+         Before that, the pixels exchange their outliers (`spreadOutliers`, 2026-12-30): what exceeds the
+         third brightest of the 8 pixels around a pixel is shared among those of its surface. No light is
+         lost, and a lamp of many whose rays mostly fail no longer leaves a dot per frame.
        - *Specular* in a mirror (`r < 0.035`) averages the reference over 3 frames, keeps only the
          spatial term of the box and spares a history by `1 / (1 + 2 · length)`.
        - The specular light of rougher surfaces (2026-12-26, #317) only shortens its history to 6 frames.

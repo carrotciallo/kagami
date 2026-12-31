@@ -26,6 +26,9 @@ static const float kNeeRouletteExposed = 0.05;
 // the pixels of thin faces for a frame. The margin leaves alone the triangles that are seldom drawn.
 static const float kMaxSampleSolidAngle = 16.0 * kPi;
 
+// `directional` of sampleDirect: draw an emitter from the mix instead.
+static const uint kDrawEmitter = 0xFFFFFFFFu;
+
 // One NEE sample (§4.1) of the light `lobes` reflect towards `v` at a secondary path vertex `p`:
 // one selection sample over every emitter, the full BSDF and one shadow ray. The sample has weight
 // 1, except on the sky and emissive triangles with `specularShare` > 0: a continuation ray that
@@ -38,22 +41,44 @@ static const float kMaxSampleSolidAngle = 16.0 * kPi;
 // vertex before (common/mirror_lights.slang).
 float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float vertexScale, float3 geometric,
                     float3 n, float3 v, BsdfLobes lobes, inout Random random, bool interfaceOnly = false,
-                    float specularShare = 0.0, bool mirrorSide = false)
+                    float specularShare = 0.0, bool mirrorSide = false, uint directional = kDrawEmitter,
+                    float lightAlpha = 0.0)
 {
-    uint kind;
-    float pick = random.next();
-    LightSample ls = sampleEmitters(frame, mix, p, float3(pick, random.next2()), kind);
-    uint group = pick < mix.directional ? 0 : pick < mix.directional + mix.sky ? 1 : 2;
-    float share = group == 0 ? mix.directional : group == 1 ? mix.sky : mix.finite;
+    uint kind = kEmitterLight;
+    float pick = directional == kDrawEmitter ? random.next() : 0.0;
+    LightSample ls;
+    if (directional == kDrawEmitter)
+    {
+        ls = sampleEmitters(frame, mix, p, float3(pick, random.next2()), kind);
+    }
+    else if (directional < frame.directionalCount)
+    {
+        ls = sampleLight(frame.lights[directional], p, random.next2());
+    }
+    else
+    {
+        ls = sampleMirrorLight(frame, directional - frame.directionalCount, p, random.next2());
+    }
+    uint group = pick < mix.directional + mix.sky ? 0 : 1;
+    float share = group == 0 ? mix.sky : mix.finite;
     bool behind = dot(ls.direction, geometric) <= 0.0;
     if (!ls.valid || (behind && !transmitsDiffuse(lobes)) || (mirrorSide && ls.directional))
     {
         learnMix(frame, cell, group, 0.0, 0.0);
         return float3(0.0);
     }
-    BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
+    bool shared = (kind == kEmitterTriangle || kind == kEmitterSky) && specularShare > 0.0 && !behind;
+    BsdfLobes lit = lobes;
+    if (!shared)
+    {
+        lit.alpha = max(lit.alpha, lightAlpha);
+        lit.alphaT = max(lit.alphaT, lightAlpha);
+        lit.alphaB = max(lit.alphaB, lightAlpha);
+        lit.coatAlpha = max(lit.coatAlpha, lightAlpha);
+    }
+    BsdfValue f = evaluateLobes(lit, n, v, ls.direction);
     float specularWeight = 1.0;
-    if ((kind == kEmitterTriangle || kind == kEmitterSky) && specularShare > 0.0 && !behind)
+    if (shared)
     {
         // The continuation's specular ray samples the same emitters (vertexIndirect): MIS.
         BsdfLobes b = widenedSpecular(lobes);

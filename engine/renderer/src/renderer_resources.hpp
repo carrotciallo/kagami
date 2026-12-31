@@ -213,7 +213,8 @@ struct EmitterTable {
     rhi::BufferHandle meshTable;
     bool meshTableDirty = false;
     std::vector<gpu::EmissiveInstance> instances;
-    double power = 0.0; ///< Total power of the finite emitters.
+    double power = 0.0;        ///< Total power of the finite emitters.
+    bool powerChanged = false; ///< Since the previous frame.
     /// How many equal lights and emissive instances would spread the power as evenly.
     double effectiveCount = 0.0;
     /// The emitters in table order, without their instance indices, orientations and scales: light

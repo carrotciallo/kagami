@@ -67,6 +67,7 @@ static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, wh
 static const uint kSignalDynamicDirect = 4; // A shadow ray did, or an emitter changed.
 static const uint kSignalMovingEmitter = 8; // The light comes, unblocked, from an emitter that moves.
 static const uint kSignalUncovered = 16; // What blocked the light in the previous frame has moved.
+static const uint kSignalBrightened = 32; // The light of a moving emitter outshines what the pixel held before.
 
 void markSignal(uint emission, uint2 pixel, uint mark)
 {

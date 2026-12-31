@@ -34,6 +34,13 @@ constexpr float kFiniteProbability = 1.0F - kDirectionalProbability - kSkyProbab
 /// Rec.709 luminance weights: material emission is stored in Rec.709 primaries.
 constexpr std::array kRec709Luminance{0.2126F, 0.7152F, 0.0722F};
 
+/// What all emitters share evenly on top of their power when one is drawn, as a part of the total
+/// power.
+constexpr double kEvenShare = 1.0 / 3.0;
+/// How often such a share may exceed an emitter's own power: one that is scaled to nothing takes no
+/// samples.
+constexpr float kLargestLift = 1000.0F;
+
 [[nodiscard]] float lightPower(const gpu::LightRecord& light) {
     switch (static_cast<gpu::LightType>(light.type)) {
     case gpu::LightType::Directional:
@@ -225,7 +232,17 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
     }
     emitterTable.effectiveCount = squares > 0.0 ? total * total / squares : 0.0;
     if (total > 0.0) {
-        buildAliasTable(weights, total, emitterTable.entries);
+        // A small or dim emitter beside a surface is all of its light, however little its power: a
+        // flower that opened between lamps was hardly ever drawn, and then stood for a thousand
+        // samples.
+        const auto shining = std::ranges::count_if(weights, [](float w) { return w > 0.0F; });
+        const auto share = static_cast<float>(total * kEvenShare / static_cast<double>(shining));
+        double sum = 0.0;
+        for (float& w : weights) {
+            w += std::min(share, kLargestLift * w);
+            sum += w;
+        }
+        buildAliasTable(weights, sum, emitterTable.entries);
     } else {
         emitterTable.entries.assign(weights.size(), gpu::AliasEntry{});
     }
@@ -278,10 +295,15 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
         ++emissive;
     }
     const std::uint64_t key = hash64(std::span<const std::byte>(keyBytes));
+    const double before = emitterTable.power;
     if (stale || key != emitterTable.key) {
         rebuildEmitterTable(instanceRecords, instanceDescs, lights);
         emitterTable.key = key;
     }
+
+    // Rebuilds for emitters that only came or went by index leave it as it was.
+    constexpr double kPowerTolerance = 1e-3;
+    emitterTable.powerChanged = std::abs(emitterTable.power - before) > kPowerTolerance * before;
 
     const auto directional =
         static_cast<std::uint32_t>(std::ranges::count_if(lights, [](const gpu::LightRecord& l) {

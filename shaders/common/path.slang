@@ -146,10 +146,17 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
     return x.cacheable && !x.lightProxy ? radiance + x.material.emission : radiance;
 }
 
-// Direct light x sends back along the ray: one NEE sample, or, with direct lighting off, its own
+// The least GGX alpha (`lightAlpha` of vertexDirect) with which surfaces that light a rough one reflect the lights.
+// The image of a sun or a lamp in a smooth surface is a thousand times brighter than the surface, and the few rays
+// that find it showed as blots. Spreading the image over more rays keeps its light.
+static const float kIndirectLightAlpha = 0.25;
+
+// Direct light x sends back along the ray: one NEE sample of each directional light and of each that a mirror
+// reflects here, and one of the sky or a finite emitter; or, with direct lighting off, its own
 // emission. Where the path goes on from x with a specular ray of probability `specularShare` that
 // collects the emitters it reaches (reflectedEmitters), NEE shares those with it by MIS (§4.1).
-float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random random, float specularShare = 0.0)
+float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random random, float specularShare = 0.0,
+                    float lightAlpha = 0.0)
 {
     if (!directLightingOn(frame))
     {
@@ -157,8 +164,25 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
     }
     uint cell = mixCell(frame, x.position, x.geometric);
     x.mix = learnedMix(frame, cell);
-    return sampleDirect(frame, x.mix, cell, x.position, x.vertexScale, x.geometric, x.material.normal, x.v, x.lobes,
-                        random, false, specularShare, x.mirrorSide);
+    uint images = x.mirrorSide ? 0 : mirrorLightsAt(frame, x.position);
+    uint suns = x.mirrorSide ? 0 : frame.directionalCount + countbits(images);
+    bool others = x.mix.sky + x.mix.finite > 0.0;
+    float3 light = float3(0.0);
+    // One loop, as each shadow ray query of the source is a traversal of its own on the GPU.
+    [loop]
+    for (uint i = others ? 0 : 1; i <= suns; ++i)
+    {
+        uint directional = i == 0 ? kDrawEmitter : i - 1;
+        if (i > frame.directionalCount)
+        {
+            directional = frame.directionalCount + firstbitlow(images);
+            images &= images - 1;
+        }
+        light += sampleDirect(frame, x.mix, i == 0 ? cell : kNoMixCell, x.position, x.vertexScale, x.geometric,
+                              x.material.normal, x.v, x.lobes, random, false, specularShare, x.mirrorSide, directional,
+                              lightAlpha);
+    }
+    return light;
 }
 
 // Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian

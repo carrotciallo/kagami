@@ -119,11 +119,27 @@ float3 shadeDirect(FrameConstants* frame, uint2 pixel, DiReceiver r, DiEval e, f
 
 // What the pixels of a group found with their first shadow rays: for which lights (a bit of 1 << 2 i each, as in
 // shadowCode) some pixel is lit, and some is dark in a penumbra too wide for dn_temporal to pass on raw.
+// The edge of light that moves counts as such however narrow it is: TAAU has no frames to average it over.
 groupshared uint gLit;
 groupshared uint gPenumbra;
+groupshared uint gMoving;
 
 // Shadow rays per light in a penumbra.
-static const uint kPenumbraRays = 4;
+static const uint kPenumbraRays = 8;
+
+// `r` at `offset` pixels from its place in the image, on its plane.
+DiReceiver receiverBeside(FrameConstants* frame, uint2 pixel, DiReceiver r, float2 offset)
+{
+    float2 at = float2(pixel) + 0.5 + offset;
+    float3 origin = cameraRayOrigin(frame, at);
+    float3 ray = cameraRay(frame, at);
+    float facing = dot(ray, r.geometric);
+    if (abs(facing) > 0.05)
+    {
+        r.position = origin + ray * (dot(r.position - origin, r.geometric) / facing);
+    }
+    return r;
+}
 
 // One sample of directional light `i`, or of a light that flat mirrors reflect here
 // (common/mirror_lights.slang), with its shadow ray. Directions follow the luminance of the disk, and each
@@ -132,15 +148,17 @@ static const uint kPenumbraRays = 4;
 // difference of the darkening between the channels, within the penumbra. `shadow` is its shadowCode, `reached`
 // whether any light came.
 float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint i, float2 u,
-                         out uint blocker, out uint shadow, out bool reached)
+                         out uint blocker, out uint shadow, out bool reached, out bool changes)
 {
     shadow = 0;
+    changes = false;
     reached = false;
     blocker = kInvalidInstance;
     float pixelSize = pixelSizeAt(frame, float2(pixel), r.position);
     bool mirrored = i >= frame.directionalCount;
     uint mirrorLight = mirrored ? i - frame.directionalCount : kNoMirrorLight;
     LightRecord light = mirrored ? mirroredLight(frame, frame.mirrorLights[mirrorLight]) : frame.lights[i];
+    changes = light.changed != 0;
     u.x = diskImportance(u.x);
     LightSample ls = sampleLight(light, r.position, u);
     // The toon passes shade their key light, and a surface needs diffuse transmission to take light
@@ -178,6 +196,7 @@ float3 sampleDirectional(FrameConstants* frame, uint2 pixel, DiReceiver r, uint 
     float3 transmittance =
         receiverTransmittance(frame, r, e.direction, e.distance, mirrorLight, blocker, blockerDistance);
     bool moving = movingInstance(frame, blocker);
+    changes = changes || moving;
     shadow = blockerDistance >= 0.0 && !grazing ? shadowCode(i, 2.0 * light.radius * blockerDistance / pixelSize) : 0;
     reached = any(transmittance > 0.0);
     // A shadow that a mover or a turning light casts is dynamic where the light came before. What still
@@ -223,6 +242,7 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
     {
         gLit = 0;
         gPenumbra = 0;
+        gMoving = 0;
     }
     GroupMemoryBarrierWithGroupSync();
     uint count = active ? frame.directionalCount + frame.mirrorLightCount : 0;
@@ -249,10 +269,17 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
                 continue;
             }
             float2 u = round == 0 ? random.next2() : frac(offset[i] + float(ray) * float2(0.7548777, 0.5698403));
+            // A moving edge is smoothed over the pixel, too; a still one stays as sharp as TAAU can make it.
+            DiReceiver at = r;
+            if (round == 1 && (gMoving & (1u << (2 * i))) != 0)
+            {
+                at = receiverBeside(frame, pixel, r, frac(offset[i].yx + float(ray) * float2(0.8191725, 0.6710436)) - 0.5);
+            }
             uint shadow;
             bool reached;
+            bool changes;
             uint blocker;
-            float3 light = sampleDirectional(frame, pixel, r, i, u, blocker, shadow, reached);
+            float3 light = sampleDirectional(frame, pixel, at, i, u, blocker, shadow, reached, changes);
             shadows |= shadow;
             if (round == 1)
             {
@@ -271,7 +298,8 @@ float3 shadeDirectional(FrameConstants* frame, uint2 pixel, bool first, bool act
                 offset[i] = u;
                 uint code = shadow >> (2 * i);
                 InterlockedOr(gLit, reached ? 1u << (2 * i) : 0);
-                InterlockedOr(gPenumbra, code == 1 || code == 2 ? 1u << (2 * i) : 0);
+                InterlockedOr(gPenumbra, code == 1 || code == 2 || (code == 3 && changes) ? 1u << (2 * i) : 0);
+                InterlockedOr(gMoving, changes ? 1u << (2 * i) : 0);
             }
         }
     }
@@ -386,6 +414,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID, uint local : SV_GroupIndex)
         {
             reservoir = spatialReuse(frame, id.xy, reservoir, r, random);
         }
+        // di_candidates leaves what blocked its samples.
+        blocker = reservoir.sample.light == kDiLightNone ? reservoir.sample.normal : kInvalidInstance;
         e = evaluateSample(frame, reservoir.sample, r);
         if (reservoir.weight > 0.0 && any(e.value > 0.0))
         {
