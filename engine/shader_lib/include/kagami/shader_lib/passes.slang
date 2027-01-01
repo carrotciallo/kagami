@@ -65,7 +65,7 @@ static const uint kRandomGiPixel = 16u;
 static const uint kRandomGlassPixel = 17u;
 static const uint kRandomGiShare = 18u;
 static const uint kRandomGlassRefraction = 19u;
-static const uint kRandomLightWay = 20u;
+static const uint kRandomNetworkSteady = 20u;
 
 struct OcclusionParams
 {
@@ -427,6 +427,8 @@ struct NetworkParams
     uint steadyIn;
     uint steadyOut;
     uint steadyValid;
+    uint shiny;
+    uint reactive;
 };
 
 struct DirectLightParams

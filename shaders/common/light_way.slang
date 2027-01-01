@@ -50,14 +50,20 @@ float facing(float4 way, float3 n)
 
 static const float kSameDistance = 0.1; // Of tiles, by their distance to the camera.
 
-// The light ways around tile coordinates `at` in a texture that holds them on the left and distance and frames on the
+struct WayState
+{
+    float frames;
+    float known; // 0 to 1: noise in the direction would be worse than a surface without relief.
+};
+
+// The light ways around tile coordinates `at` in a texture that holds them on the left and distance and WayState on the
 // right (shaders/light_way.slang). w: 0 if no tile there is as far from the camera.
-float4 lightWayAt(uint slot, int2 tiles, float2 at, float distance, int reach, out float frames)
+float4 lightWayAt(uint slot, int2 tiles, float2 at, float distance, int reach, out WayState state)
 {
     float2 base = floor(at - 0.5 * float(reach));
     float4 sum = float4(0.0);
     float weights = 0.0;
-    frames = 0.0;
+    state = {};
     for (int i = 0; i < (reach + 1) * (reach + 1); ++i)
     {
         int2 p = int2(base) + int2(i % (reach + 1), i / (reach + 1));
@@ -66,13 +72,16 @@ float4 lightWayAt(uint slot, int2 tiles, float2 at, float distance, int reach, o
         {
             continue;
         }
-        float2 tile = gSampledTextures[slot].Load(int3(p + int2(tiles.x, 0), 0)).xy;
+        float3 tile = gSampledTextures[slot].Load(int3(p + int2(tiles.x, 0), 0)).xyz;
         float off = (tile.x - distance) / (kSameDistance * distance);
         float w = tile.y > 0.0 ? apart.x * apart.y * exp(-off * off) : 0.0;
         sum += w * gSampledTextures[slot].Load(int3(p, 0));
-        frames += w * tile.y;
+        state.frames += w * tile.y;
+        state.known += w * tile.z;
         weights += w;
     }
-    frames = weights > 1e-3 ? frames / weights : 0.0;
-    return weights > 1e-3 ? sum / weights : float4(0.0);
+    float scale = weights > 1e-3 ? 1.0 / weights : 0.0;
+    state.frames *= scale;
+    state.known *= scale;
+    return sum * scale;
 }

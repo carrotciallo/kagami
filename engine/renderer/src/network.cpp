@@ -106,7 +106,9 @@ rg::TextureId Renderer::Impl::declareSteadyLight(rg::TextureId result, bool vali
                                    .upscaled = networkUpscaled ? 1U : 0U,
                                    .steadyIn = c.device().sampledIndex(c.texture(before)),
                                    .steadyOut = storageSlot(c, now),
-                                   .steadyValid = valid ? 1U : 0U});
+                                   .steadyValid = valid ? 1U : 0U,
+                                   .shiny = c.device().sampledIndex(c.texture(ids.guides[2])),
+                                   .reactive = storageSlot(c, ids.reactive)});
             c.commands().dispatch((networkExtent.width + 7) / 8, (networkExtent.height + 7) / 8, 1);
         });
     pass.read(ids.scene, Access::StorageRead, kCompute);
@@ -114,6 +116,8 @@ rg::TextureId Renderer::Impl::declareSteadyLight(rg::TextureId result, bool vali
     pass.read(ids.networkMotion, Access::StorageRead, kCompute);
     pass.read(result, Access::SampledRead, kCompute);
     pass.read(before, Access::SampledRead, kCompute);
+    pass.read(ids.guides[2], Access::SampledRead, kCompute);
+    pass.read(ids.reactive, Access::StorageRead, kCompute);
     const auto steady = pass.write(now, Access::StorageWrite, kCompute);
     graph.exportTexture(before, kSampled);
     graph.exportTexture(steady, kSampled);

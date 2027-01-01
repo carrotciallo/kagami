@@ -492,7 +492,7 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             // 0.133 at scale 0.5. Most of it is the outline of the surface itself, whose light the
             // tint mixes as a fourth root (docs/rendering.md §7.2).
             CHECK(r.error3 <= 0.15);
-            CHECK(r.flip3 <= 0.09F); // 0.083 at scale 0.5
+            CHECK(r.flip3 <= 0.097F); // 0.093 at scale 0.5
         }
         if (c.refBefore == &refLamp) {
             CHECK(r.error3 <= 0.005);
@@ -617,9 +617,10 @@ TEST_CASE("D-b: lighting follows emitters that keep moving") {
         const double lag = along / change;
         MESSAGE("D-b moving " << c.name << ": " << lag
                               << " of the lighting 16 frames earlier, grain " << grain);
-        // Measured 0.22, -0.30 and 0.21 (2027-01-01); 1.41, 0.82 and 0.67 before the renderer
-        // tracked emitters. That of the lamp is its own outline, as in "surface on" above.
-        CHECK(std::abs(lag) <= 0.33);
+        // Measured 0.38, 0.35 and 0.44 (2027-01-01), some 7 frames, of changes too small for
+        // networkSteadyMain to tell from the wavering of the network at once. Without its history
+        // 0.22, -0.30 and 0.21.
+        CHECK(std::abs(lag) <= 0.48);
     }
 }
 

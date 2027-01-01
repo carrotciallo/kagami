@@ -59,7 +59,7 @@ follow Charter §13.
 | 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `spec_trace` and `light_compose` |
 | 5a | `light_compose` | internal | Noisy linear Rec.2020 radiance (§6.1) |
 | 5a | `translucent_prepass`, `translucent_resolve`, `glass_image`, `translucent`, `translucent_composite` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Write `reactive` |
-| 5b | `light_ways` | one entry per 8×8 pixels | Where the light comes from, over 24 frames (§6.2) |
+| 5b | `light_ways` | one entry per 8×8 pixels | Where the light comes from, over 32 frames (§6.2) |
 | 5b | `network_inputs`, `network_guides` | internal | What the network reads: light by the tint, surfaces, depth and motion (§6.2) |
 | 5b | `tint_upscale` | internal → native | The tint (§7.2) |
 | 5b | `network`, `network_steady`, `network_output` | internal → 2/3 native → native | Native linear Rec.2020 radiance (§7.4) |
@@ -1254,7 +1254,8 @@ One path-traced ray per block of pixels (`FrameDesc::giBlock`), which ends in th
     - The *usual light* is that of the coarsest cache cell at the place, but no more than the brighter of two around it.
       A cell jumps when a rare ray reaches it: alone, it let the next rays pass.
     - *What is lost comes back* without the noise, as a share of the usual light. 4096 hashed regions, cells of 0.4 m and steps
-      of one stop, each sum what their rays lose over some 32 frames. One share for the whole image took light from the
+      of one stop, each sum what their rays lose over some 32 frames. `gi_trace` only adds to the sums, and reads the share
+      that `cache_resolve` found from those of the frames before. One share for the whole image took light from the
       lit side of a wall and gave it to the shade (+36 %).
     - Two frames of the histogram count, so that the bound follows a light that comes on. The first 8 frames of an empty cache
       and images of fewer than some 1000 counted rays a frame have no bound.
@@ -1359,7 +1360,9 @@ is the reference path tracer (§3.3).
   - **Relief** is in the tint too: how much more or less of the light a normal gets than usual (`relief`, 0.25 to 2), for
     the network smooths what normal maps add to lit surfaces. `light_ways` keeps the mean direction of the arriving light per
     8×8 pixels, from the strongest lamp of each pixel and the GI rays. The full light level instead of the relief alone
-    doubled the flicker and showed the tiles.
+    doubled the flicker and showed the tiles. A tile stays with one surface as long as it holds 8 of its pixels: with a
+    random one, tiles over thin things flickered. The relief of a new surface comes in over 3 frames where lamps light it
+    and over 16 where GI rays do, whose mean direction is noise at first.
   - **Fog and what blends** over a surface, particles among them, have no albedo that a guide could tell. The tint
     counts them as 0.5 by the share that they cover, and the surface by the rest.
   - **Toon surfaces** have no noise either. All of them send the network the same light (0.1), and the tint holds the bands:
@@ -1372,7 +1375,7 @@ is the reference path tracer (§3.3).
   and how it moves (`reflectedImage`): by the mirror equation with the curvature of the normals around the pixel, and with
   the motion of both the mirror and what it shows. The guides take depth and motion from there, and keep the normal
   of the mirror. Stripes that slide past a mirror have 1.00 of their contrast with it (0.95 without), and at
-  half scale 0.92 (0.84). The albedo of the hit in the tint gained nothing.
+  half scale 0.90 (0.84). The albedo of the hit in the tint gained nothing.
 - **A steady exposure.** Its history holds colours in the units of its input. The engine therefore gives it the exposure
   that the history started with (`networkExposure`), and starts anew when that of the frame is 64 times as much or as little.
 
@@ -1488,6 +1491,9 @@ on it was as white as the lamp, and the outlines of lamp shades were staircases.
 - **Fit to memory** (`FitMemory`; #278), which the Mirror-0 window uses: the highest scale whose targets fit the `TransientTargets`
   budget, from 0.5 in steps of 1/16 down to 0.375.
   - A frame that runs out of memory has submitted nothing yet; it is declared again at the next scale down.
+  - The memory of Open Image Denoise counts in the same budget: a callback that `cmake/oidn3-vulkan.patch` adds reports
+    each of its allocations. The network is created while its first frame is recorded; if it does not fit, that
+    frame shows its own samples and the next one takes the scale below. What NGX allocates is not counted.
   - A new target extent starts at 0.5 again (#299); at the same extent the scale only falls. With `frameBudgetMs`, the controller above works below it.
   - During a compositor-reported interactive resize the standalone Mirror-0 window renders at half scale (#505).
 
@@ -1542,10 +1548,20 @@ pruned network with the full one, and fails.
 The network itself runs at the extent of the input (§7.3). At the native extent it took four times as long for the same
 image of the light alone.
 
-**Steady light** (`network_steady`): the network's result wavers by some percent from frame to frame. A history of 16
-frames takes that out. It is limited to what the 3×3 pixels around show, ±15 %, and gives way where the light of 5×5
-pixels has changed by 6 to 18 %, as a shadow or a lamp does. The median pixel of the Bistro's interior varies by 0.7 %
-instead of 1.9 %. The price is a faint trail of moving shadows (§6.3).
+**Steady light** (`network_steady`): the network's result wavers by some percent, and by far more beside glass, metal and
+lamps, where it seems to boil. A history of 16 to 48 frames takes that out, longer where the light has wavered more. It
+is limited to what the 3×3 pixels around show, ±15 %, and gives way where the light of 5×5 pixels has changed by 6 to
+18 %, as a shadow or a lamp does; both limits grow with the wavering.
+- *Wavering or change*: each pixel keeps the mean of the differences from its history, with their sign, and that of their
+  sizes. Wavering goes both ways; light that moves stays on one side, and the history shrinks to 2 frames. Size alone
+  cannot tell them apart: wider limits without this made shadows trail by twice as many frames.
+- Where the `reactive` mask says that a pixel shows something else, as in waves, the history is 2 frames long.
+- Glass, metal and lamps waver for longer on one side, and hardly show shadows. There the sign counts only while the image
+  moves.
+- At 4K and scale 0.375 in the Bistro at rest, the displayed values vary over 12 frames by 0.19 % on the glasses of a
+  table (0.45 % with a fixed history of 16 frames), 0.27 % on the bottles of the bar (0.67 %), 0.28 % around a near
+  lamp (0.40 %) and 0.49 % around far ones (0.91 %). The tint helps on rims: at rest its history is three times as long.
+- The price is a faint trail of light that moves slowly, some 7 frames (§6.3).
 
 **Inputs** (`network_inputs`, `network_guides`): the frame's light, normal and roughness, both albedos by the tint, reversed
 depth, and motion with its change of depth. The network keeps its own history.
@@ -1564,7 +1580,7 @@ The image gates of §6.3 tell the quality.
 **Limits.**
 - An output of 4K is reconstructed from an input of 1080p or less. Texture is native; the edges of shadows and
   what reflections show are not.
-- Curved glass near lamps flickers, and so do narrow bright mouldings, less.
+- Bottles and the surroundings of far lamps still waver, 1.5 to 2.5 times as much as a wall.
 - In dense scenes at 4K the scale is at its floor of 0.375 on the RX 7900 XT: Bistro Nights runs at 60 fps there.
 - The edges of fast objects are jagged where they uncover something.
 - The outline between two surfaces far brighter than white, a lamp before a bright sky, comes out too bright.

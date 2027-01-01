@@ -174,7 +174,7 @@
        {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
        {"name": "ToonTemporal"}, {"name": "FogCells"}, {"name": "GiPixel"},
        {"name": "GlassPixel"}, {"name": "GiShare"},
-       {"name": "GlassRefraction"}, {"name": "LightWay"}
+       {"name": "GlassRefraction"}, {"name": "NetworkSteady"}
      ]}
   ],
   "structs": [
@@ -1296,8 +1296,10 @@
         {"name": "tint", "type": "uint32", "doc": "Native Rgba16Float albedo that `result` lacks, or kNoSignal."},
         {"name": "exposure", "type": "float", "doc": "That of `color` and `result`: the history of a network may not change scale with every frame."},
         {"name": "steadyIn", "type": "uint32", "doc": "Sampled slot of the previous frame's steadyOut."},
-        {"name": "steadyOut", "type": "uint32", "doc": "Rgba16Float `result`, held steady over frames (written): its extent, a: frames."},
-        {"name": "steadyValid", "type": "uint32", "doc": "1 when `steadyIn` holds the previous frame."}
+        {"name": "steadyOut", "type": "uint32", "doc": "Rgba16Float `result`, held steady over frames (written): its extent, a: packSteady()."},
+        {"name": "steadyValid", "type": "uint32", "doc": "1 when `steadyIn` holds the previous frame."},
+        {"name": "shiny", "type": "uint32", "doc": "Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces."},
+        {"name": "reactive", "type": "uint32", "doc": "TaauParams::reactive (read): 1 where the history of a pixel shows something else."}
       ]
     },
     {
@@ -1324,7 +1326,7 @@
         {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct (read)."},
         {"name": "motion", "type": "uint32", "doc": "ResolveParams::motion (read)."},
         {"name": "wayIn", "type": "uint32", "doc": "Sampled slot of the previous frame's wayOut."},
-        {"name": "wayOut", "type": "uint32", "doc": "Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and the frames in it."},
+        {"name": "wayOut", "type": "uint32", "doc": "Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and its WayState."},
         {"name": "wayValid", "type": "uint32", "doc": "1 when `wayIn` holds the previous frame."}
       ]
     },
@@ -1349,7 +1351,7 @@
         {"name": "emission", "type": "uint32", "doc": "SignalSlots::emission (read)."},
         {"name": "outNormal", "type": "uint32", "doc": "As `normal` (written), like the next two."},
         {"name": "outDiffuseAlbedo", "type": "uint32", "doc": "As `diffuseAlbedo`."},
-        {"name": "outSpecularAlbedo", "type": "uint32", "doc": "As `specularAlbedo`."},
+        {"name": "outSpecularAlbedo", "type": "uint32", "doc": "As `specularAlbedo`, a: NetworkParams::shiny."},
         {"name": "color", "type": "uint32", "doc": "NetworkParams::color (read, and written divided by `tint`)."},
         {"name": "tint", "type": "uint32", "doc": "Rgba16Float sum of both albedos and the emission (written)."},
         {"name": "depth", "type": "uint32", "doc": "NetworkParams::depth (written where there is glass)."},

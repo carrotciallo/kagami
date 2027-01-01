@@ -208,7 +208,7 @@ void runGate(float orthographicHeight) {
     MESSAGE("D-d: lit floor, 8x8 blocks: " << blotch
                                            << " of its luminance; shadow, 4x4 blocks: " << dark
                                            << "; of the shadows 16 frames earlier: " << lag);
-    // 0.019, 0.051 and 0.083 (2027-01-01). The network has no word of shadows that move over what
+    // 0.020, 0.050 and 0.091 (2027-01-01). The network has no word of shadows that move over what
     // stands still, and lets light into them from around: 0.036 and 0.052 by itself. The rest is
     // the history of its light (networkSteadyMain), without which still images waver twice as much.
     CHECK(blotch <= 0.022);

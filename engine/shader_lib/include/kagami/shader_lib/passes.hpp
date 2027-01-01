@@ -114,7 +114,7 @@ enum class RandomStream : std::uint32_t {
     GlassPixel = 17,
     GiShare = 18,
     GlassRefraction = 19,
-    LightWay = 20,
+    NetworkSteady = 20,
 };
 
 /// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and meshlet_cull.
@@ -795,12 +795,14 @@ struct NetworkParams {
     std::uint32_t tint; ///< Native Rgba16Float albedo that `result` lacks, or kNoSignal.
     float exposure; ///< That of `color` and `result`: the history of a network may not change scale with every frame.
     std::uint32_t steadyIn; ///< Sampled slot of the previous frame's steadyOut.
-    std::uint32_t steadyOut; ///< Rgba16Float `result`, held steady over frames (written): its extent, a: frames.
+    std::uint32_t steadyOut; ///< Rgba16Float `result`, held steady over frames (written): its extent, a: packSteady().
     std::uint32_t steadyValid; ///< 1 when `steadyIn` holds the previous frame.
+    std::uint32_t shiny; ///< Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces.
+    std::uint32_t reactive; ///< TaauParams::reactive (read): 1 where the history of a pixel shows something else.
 };
 
 static_assert(kIsGpuPod<NetworkParams>);
-static_assert(sizeof(NetworkParams) == 64 && alignof(NetworkParams) == 8);
+static_assert(sizeof(NetworkParams) == 72 && alignof(NetworkParams) == 8);
 static_assert(offsetof(NetworkParams, frame) == 0);
 static_assert(offsetof(NetworkParams, radiance) == 8);
 static_assert(offsetof(NetworkParams, motion) == 12);
@@ -816,6 +818,8 @@ static_assert(offsetof(NetworkParams, exposure) == 48);
 static_assert(offsetof(NetworkParams, steadyIn) == 52);
 static_assert(offsetof(NetworkParams, steadyOut) == 56);
 static_assert(offsetof(NetworkParams, steadyValid) == 60);
+static_assert(offsetof(NetworkParams, shiny) == 64);
+static_assert(offsetof(NetworkParams, reactive) == 68);
 static_assert(sizeof(NetworkParams) <= kPushConstantSize);
 
 /// Direct light of every pixel (shaders/direct_light.slang, docs/rendering.md §4.2).
@@ -844,7 +848,7 @@ struct LightWayParams {
     std::uint32_t direct; ///< SignalSlots::direct (read).
     std::uint32_t motion; ///< ResolveParams::motion (read).
     std::uint32_t wayIn; ///< Sampled slot of the previous frame's wayOut.
-    std::uint32_t wayOut; ///< Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and the frames in it.
+    std::uint32_t wayOut; ///< Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and its WayState.
     std::uint32_t wayValid; ///< 1 when `wayIn` holds the previous frame.
     std::uint32_t padding;
 };
@@ -879,7 +883,7 @@ struct NetworkGuidesParams {
     std::uint32_t emission; ///< SignalSlots::emission (read).
     std::uint32_t outNormal; ///< As `normal` (written), like the next two.
     std::uint32_t outDiffuseAlbedo; ///< As `diffuseAlbedo`.
-    std::uint32_t outSpecularAlbedo; ///< As `specularAlbedo`.
+    std::uint32_t outSpecularAlbedo; ///< As `specularAlbedo`, a: NetworkParams::shiny.
     std::uint32_t color; ///< NetworkParams::color (read, and written divided by `tint`).
     std::uint32_t tint; ///< Rgba16Float sum of both albedos and the emission (written).
     std::uint32_t depth; ///< NetworkParams::depth (written where there is glass).
@@ -1316,7 +1320,7 @@ inline constexpr std::array<reflect::EnumValue, 21> kRandomStreamValues{{
     {.name = "GlassPixel", .value = 17},
     {.name = "GiShare", .value = 18},
     {.name = "GlassRefraction", .value = 19},
-    {.name = "LightWay", .value = 20},
+    {.name = "NetworkSteady", .value = 20},
 }};
 inline constexpr reflect::EnumInfo kRandomStreamEnum{.name = "RandomStream", .values = kRandomStreamValues};
 
@@ -1663,7 +1667,7 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 48, .alignment = 8, .fields = kTaauParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 15> kNetworkParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 17> kNetworkParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
@@ -1679,8 +1683,10 @@ inline constexpr std::array<reflect::FieldInfo, 15> kNetworkParamsFields{{
     {.name = "steadyIn", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
     {.name = "steadyOut", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
     {.name = "steadyValid", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "shiny", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kNetworkParamsInfo{.name = "NetworkParams", .size = 64, .alignment = 8, .fields = kNetworkParamsFields};
+inline constexpr reflect::TypeInfo kNetworkParamsInfo{.name = "NetworkParams", .size = 72, .alignment = 8, .fields = kNetworkParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kDirectLightParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

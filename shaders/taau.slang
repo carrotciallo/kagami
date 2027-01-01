@@ -27,6 +27,7 @@ import "common/signals.slang";
 static const float kSigma = 0.4; // Native pixels.
 static const float kWideSigma = 0.5; // Internal pixels.
 static const float kWideShare = 0.02;
+static const float kAtRest = 3.0;
 static const int2 kCross[5] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
 
 float3 toYCoCg(float3 c)
@@ -198,7 +199,9 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         float3 clipped = fromYCoCg(clipToBox(toYCoCg(history), 0.5 * (low + high), 0.5 * (high - low)));
         history = lerp(history, clipped, moving || moved ? 1.0 : changed(frame, places, samples, previous));
     }
-    historyLength = min(historyLength + weights, gParams.maxHistory * usual);
+    // At rest no fetch blurs the history, and a longer one steadies thin bright lines, the rims of glasses above all.
+    bool rests = dot(motion, motion) < 1e-4;
+    historyLength = min(historyLength + weights, gParams.maxHistory * usual * (rests ? kAtRest : 1.0));
     float reactive = gStorageTextures[gParams.reactive][clamp(nearest, int2(0), last)].r;
     float alpha = max(weights / historyLength, 0.8 * reactive);
     float3 result = lerp(history, current, alpha);
