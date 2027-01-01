@@ -30,9 +30,11 @@ static const uint kBoundSlot = kBins;      // The bound, as the bits of a float.
 static const uint kFramesSlot = kBins + 1; // Frames since the cache was empty, up to kColdFrames.
 
 // Then the regions, hashed cells of the face of a surface and steps of its light. Three sums for each: the usual light
-// of its rays, the light that they lose, and all that they bring.
+// of its rays, the light that they lose, and all that they bring. And what cache_resolve finds from them, as the bits
+// of a float: the share of the usual light to give back. gi_trace adds to the sums and reads only this.
+static const uint kRegionWords = 4;
 static const uint kRegionSlot = kBins + 2;
-static const uint kRegions = (kRayLightWords - kRegionSlot) / 3;
+static const uint kRegions = (kRayLightWords - kRegionSlot) / kRegionWords;
 static const uint kRegionLevels = 1;     // Above the coarsest cache cells: 0.4 m up to 4 m away.
 static const float kRegionStops = 1.0;   // Of light.
 static const uint kRegionDecay = 5;      // 32 frames count.
@@ -114,9 +116,7 @@ float3 boundedRayLight(FrameConstants* frame, RayLight r, float3 light, float3 t
     {
         return light;
     }
-    uint sums = kRegionSlot + 3 * r.region;
-    float usual = max(float(frame.rayLightBins[sums]), float(frame.rayLightBins[sums + 2]) * kLeastUsual);
-    float lost = float(frame.rayLightBins[sums + 1]) / (usual + kRegionPrior * kRegionScale);
+    float lost = asfloat(frame.rayLightBins[kRegionSlot + kRegionWords * r.region + 3]);
     return light * min(1.0, asfloat(bound) / max(r.times, 1e-30)) + r.usual * lost / max(tint, float3(kLeastCellTint));
 }
 
@@ -127,7 +127,7 @@ void countRayLight(FrameConstants* frame, RayLight r, inout Random random)
     uint bound = frame.rayLightBins[kBoundSlot];
     if (r.usualSum > 0.0 && bound != 0)
     {
-        uint sums = kRegionSlot + 3 * r.region;
+        uint sums = kRegionSlot + kRegionWords * r.region;
         float3 light = float3(r.usualSum, max(r.times - asfloat(bound), 0.0) * r.once, r.times * r.once);
         light = min(light, kMostCounted) * kRegionScale + random.next();
         InterlockedAdd(frame.rayLightBins[sums], uint(light.x));
@@ -143,12 +143,17 @@ uint decayed(uint n, uint shift)
 
 void resolveRayLightRegion(FrameConstants* frame, uint region)
 {
-    uint sums = kRegionSlot + 3 * region; // No pointer to them: storing through one crashes Intel's compiler (#231).
+    // No pointer to them: storing through one crashes Intel's compiler (#231).
+    uint sums = kRegionSlot + kRegionWords * region;
+    uint n[3];
     [unroll]
     for (uint i = 0; i < 3; ++i)
     {
-        frame.rayLightBins[sums + i] = decayed(frame.rayLightBins[sums + i], kRegionDecay);
+        n[i] = decayed(frame.rayLightBins[sums + i], kRegionDecay);
+        frame.rayLightBins[sums + i] = n[i];
     }
+    float usual = max(float(n[0]), float(n[2]) * kLeastUsual);
+    frame.rayLightBins[sums + 3] = asuint(float(n[1]) / (usual + kRegionPrior * kRegionScale));
 }
 
 // Once per frame, while nothing counts.

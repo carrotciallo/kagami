@@ -112,7 +112,7 @@
     {"name": "kNoSignal", "type": "uint32", "value": 4294967295, "doc": "An absent storage slot."},
     {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."},
     {"name": "kLightMixCells", "type": "uint32", "value": 1048576, "doc": "World cells that learn which emitter groups light them (docs/rendering.md \u00a74.1): 2^20."},
-    {"name": "kRayLightWords", "type": "uint32", "value": 12354, "doc": "FrameConstants::rayLightBins: 64 bins, the bound found from them, the frames counted, and three sums for each of 4096 regions (docs/rendering.md \u00a75.2)."},
+    {"name": "kRayLightWords", "type": "uint32", "value": 16450, "doc": "FrameConstants::rayLightBins: 64 bins, the bound found from them, the frames counted, and three sums and the light to give back for each of 4096 regions (docs/rendering.md \u00a75.2)."},
     {"name": "kFogRequestBusy", "type": "uint32", "value": 4294967295, "doc": "FogRequest::stamp while the position is written."},
     {"name": "kFogRequests", "type": "uint32", "value": 65536, "doc": "Fog cells that one frame's lookups can request (docs/rendering.md \u00a74.5)."}
   ],

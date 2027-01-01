@@ -169,8 +169,8 @@ inline constexpr std::uint32_t kNoSignal = 4294967295U;
 inline constexpr std::uint32_t kCacheSlots = 2097152U;
 /// World cells that learn which emitter groups light them (docs/rendering.md §4.1): 2^20.
 inline constexpr std::uint32_t kLightMixCells = 1048576U;
-/// FrameConstants::rayLightBins: 64 bins, the bound found from them, the frames counted, and three sums for each of 4096 regions (docs/rendering.md §5.2).
-inline constexpr std::uint32_t kRayLightWords = 12354U;
+/// FrameConstants::rayLightBins: 64 bins, the bound found from them, the frames counted, and three sums and the light to give back for each of 4096 regions (docs/rendering.md §5.2).
+inline constexpr std::uint32_t kRayLightWords = 16450U;
 /// FogRequest::stamp while the position is written.
 inline constexpr std::uint32_t kFogRequestBusy = 4294967295U;
 /// Fog cells that one frame's lookups can request (docs/rendering.md §4.5).
