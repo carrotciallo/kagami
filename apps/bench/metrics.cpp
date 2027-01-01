@@ -203,7 +203,7 @@ void Recorder::compare(const Rect& region, const Reference& reference, const Set
                 meanWanted += wanted(x, y) / (kHalfBlock * kHalfBlock);
                 // Farther than what was here: what covered it has left.
                 const std::size_t i = at(x, y);
-                uncovered += reference.depthEarlier[i] > reference.depth[i] * 1.05F ? 1 : 0;
+                uncovered += reference.depthEarlier[i] > reference.depth[i] * 1.05F ? 1U : 0U;
             }
             const float distance = std::abs(shown(mean, ev100_) - shown(meanWanted, ev100_));
             distances.push_back(distance);
