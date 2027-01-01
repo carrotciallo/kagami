@@ -29,7 +29,8 @@ class Counters {
 public:
     explicit Counters(const app::UiOverlay& ui)
         : tree_(ui.fonts(), ui.chain(), kNodes, ui.numbers()),
-          root_(Kit(tree_).add({}, {.id = "root"})),
+          root_(Kit(tree_).add({},
+                               {.id = "root", .style = {.crossAlign = render_2d::UiAlign::Start}})),
           panel_(Kit(tree_).add(root_, {.id = "panel",
                                         .style = {.padding = 8, .gap = 6},
                                         .width = 400,
@@ -47,13 +48,9 @@ public:
         shown_ += seconds;
         if (shown_ > 0.25F) { // Faster, nobody can read it.
             shown_ = 0.0F;
-            const auto span = machine.renderer->frameSpan();
             tree_.setText(title_, std::move(title));
             tree_.setText(speed_,
-                          std::format("{:5.1f} fps  GPU {:5.2f} ms  {}x{}", 1.0F / mean_,
-                                      span ? static_cast<double>(span->ticks) *
-                                                 machine.device->timestampPeriod() * 1e-6
-                                           : 0.0,
+                          std::format("{:5.1f} fps  {}x{}", 1.0F / mean_,
                                       stats.internalExtent.width, stats.internalExtent.height));
         }
         for (const render_2d::UiEvent& event : tree_.takeEvents()) {
