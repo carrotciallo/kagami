@@ -4,12 +4,14 @@
 // camera saw it, with a texture that is as sharp.
 
 import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
 import "common/material.slang";
 import "common/microfacet.slang";
 import "common/path.slang";
+import "common/random.slang";
 import "common/toon_history.slang"; // HistorySurface
 import "common/trace.slang";
 
@@ -29,11 +31,13 @@ struct MirrorImage
     MirrorPlane mirror;
     float3 position;
     float3 geometric;
-    MaterialSample material; // Without the M6 lobes. Its emission holds the lamps before it.
+    MaterialSample material; // Without the M6 lobes. Its emission holds the lamps before it, and what panes reflect.
     float3 motion;           // reprojectedMotion().
     Surface seen;            // In front of the mirror, where `found`.
     bool found;              // False: the sky.
 };
+
+static const float kLeastGlint = 0.02; // Of the light that a pane sends back.
 
 // What the mirror `s` of material `m` shows at `pixel`; false where that is thick glass, which has no single surface.
 bool mirrorImage(FrameConstants* frame, uint2 pixel, uint mirrorInstance, Surface s, MaterialSample m,
@@ -53,6 +57,7 @@ bool mirrorImage(FrameConstants* frame, uint2 pixel, uint mirrorInstance, Surfac
     float3 direction = rays.direction[0];
     float3 origin = offsetRayOrigin(s.position, n);
     float3 shine = float3(0.0); // With plane.share.
+    Random random = Random(pixel, frame.frameIndex, kRandomSpecTrace); // spec_trace leaves these pixels out.
     TraceHit hit;
     [loop]
     for (uint i = 0; i < kMostPanes; ++i)
@@ -83,6 +88,12 @@ bool mirrorImage(FrameConstants* frame, uint2 pixel, uint mirrorInstance, Surfac
         }
         // Both faces of a pane reflect, each part of it once more.
         float f = fresnelDielectric(abs(dot(image.material.normal, direction)), image.material.ior);
+        float glint = 2.0 * f / (1.0 + f);
+        if (glint > kLeastGlint)
+        {
+            shine += plane.share * glint * reflectedByGlass(frame, image.seen.position, image.seen.geometricNormal, direction,
+                                                            image.seen.vertexScale, 0.0, random);
+        }
         plane.share *= image.material.baseColor * (image.material.transmission * (1.0 - f) / (1.0 + f));
         origin = offsetRayOrigin(image.seen.position, -image.seen.geometricNormal, image.seen.vertexScale);
     }

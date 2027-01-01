@@ -15,6 +15,8 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages = kCompute};
 /// Of frames, which have samples at eight places of a pixel.
 constexpr float kMostHistory = 16.0F;
+/// In the frame in which a lamp goes on or off: enough to hide the jagged edges of a single frame.
+constexpr float kSwitchedHistory = 1.0F;
 
 } // namespace
 
@@ -193,7 +195,7 @@ void Renderer::Impl::declareNativeImage(rg::TextureId light, rg::TextureId color
                                 .historyOut = storageSlot(c, now),
                                 .output = storageSlot(c, ids.output),
                                 .historyValid = valid ? 1U : 0U,
-                                .maxHistory = kMostHistory,
+                                .maxHistory = lampsSwitch ? kSwitchedHistory : kMostHistory,
                                 .distance = sampled(from.distance),
                                 .distanceBefore = sampled(from.distanceBefore),
                                 .exposure = networkExposure});

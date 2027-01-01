@@ -28,7 +28,7 @@ import "common/signals.slang";
 static const float kSigma = 0.4; // Native pixels.
 static const float kWideSigma = 0.5; // Internal pixels.
 static const float kWideShare = 0.02;
-static const float kAtRest = 3.0;
+static const float kAtRest = 2.0;
 static const int2 kCross[5] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
 
 float3 toYCoCg(float3 c)

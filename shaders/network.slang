@@ -186,7 +186,9 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.tint][pixel] = float4(tint, glass ? gStorageTextures[p.mirrored][pixel].a : 1.0);
     gStorageTextures[p.outNormal][pixel] = normal;
     gStorageTextures[p.outDiffuseAlbedo][pixel] = float4(diffuse, 1.0);
-    float shiny = glass ? 1.0 : smoothstep(0.2, 0.6, 1.0 - luminance(diffuse));
+    // Dark stone owes much of its light to its reflections too, but those are as steady as other light.
+    float stone = smoothstep(0.4, 0.6, normal.w) * (1.0 - smoothstep(0.1, 0.2, luminance(specularRough.rgb)));
+    float shiny = glass ? 1.0 : smoothstep(0.2, 0.6, 1.0 - luminance(diffuse)) * (1.0 - stone);
     gStorageTextures[p.outSpecularAlbedo][pixel] = float4(specular, shiny);
 }
 
@@ -201,6 +203,7 @@ static const float kLeastChange = 0.06;
 static const float kMostChange = 0.18;
 static const float kOfWavering = 3.0;
 static const float kLimitOfWavering = 0.3;
+static const float kMatteLimit = 0.08; // On rough surfaces.
 // The network wavers to both sides of the steady light, and light that changes stays on one: the mean of the signed
 // differences over the mean of their sizes.
 static const float kLeastOneSided = 0.5;
@@ -315,8 +318,9 @@ void networkSteadyMain(uint3 id : SV_DispatchThreadID)
         float moved = length(motion) * float(frame.nativeExtent.x) / float(frame.extent.x);
         oneSided *= 1.0 - shiny * (1.0 - smoothstep(kStillMotion.x, kStillMotion.y, moved));
         oneSided = max(oneSided, smoothstep(0.0, 0.1, reactive)); // Such as what waves reflect.
-        float allowed = (1.0 - oneSided) * min(kOfWavering * state.wavering, kLimitOfWavering);
-        most = lerp(lerp(kSteadyFrames, kMostSteadyFrames, saturate(allowed / 0.15)), kFollowFrames, oneSided);
+        float allowed = (1.0 - oneSided) * min(kOfWavering * state.wavering, lerp(kMatteLimit, kLimitOfWavering, shiny));
+        float usual = lerp(kSteadyFrames, kMostSteadyFrames, shiny * saturate(allowed / 0.15));
+        most = lerp(usual, kFollowFrames, oneSided);
         if (gParams.distance != kNoSignal)
         {
             int2 native = int2(float2(id.xy) * float2(frame.nativeExtent) / float2(size) + 0.5);

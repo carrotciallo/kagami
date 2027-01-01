@@ -18,7 +18,7 @@ namespace {
 constexpr auto kFragment = rg::ShaderStages::Fragment;
 constexpr auto kCompute = rg::ShaderStages::Compute;
 /// Edge of the blocks of which one pixel follows the reflections.
-constexpr std::uint32_t kReflectionBlock = 4;
+constexpr std::uint32_t kReflectionBlock = 3;
 
 } // namespace
 

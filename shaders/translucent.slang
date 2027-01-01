@@ -25,6 +25,7 @@ import "common/lights.slang";
 import "common/material.slang";
 import "common/mirror_lights.slang";
 import "common/path.slang";
+import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/ris_direct.slang";
 import "common/ray_queue.slang";
@@ -453,6 +454,17 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, uint2 pixel
         if (main && sparse)
         {
             continue; // Each pixel follows this path itself.
+        }
+        if (shade && sparse && steady && segments > 0)
+        {
+            // A reflection is no image that one could look at closely, and one sample of its many lamps is a dot.
+            float cell = kCacheCellSize * exp2(float(cacheBaseLevel(frame, v.position)));
+            float3 cached;
+            if (cachedLight(frame, v, jitteredLookup(v.position, v.geometric, cell, random), cached))
+            {
+                sum += throughput * (base + cached);
+                shade = false;
+            }
         }
         if (shade)
         {

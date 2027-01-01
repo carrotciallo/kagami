@@ -38,9 +38,7 @@ constexpr float kCacheFadeKept = 0.75F;
 // But not fewer than these, which new ones replace: a cell with a handful of samples flickers on all
 // that it lights, and one without any costs each ray that ends there its own light samples.
 constexpr std::uint32_t kCacheLeastKept = 32;
-// In the frame in which a lamp goes on or off: what a cell holds may be all wrong.
-constexpr float kCacheSwitchKept = 0.1F;
-// In the kCacheFadeFrames frames after: none of it is left then.
+// In the kCacheFadeFrames frames after a lamp went on or off.
 constexpr float kCacheSwitchedKept = 0.5F;
 constexpr std::uint32_t kCacheFadeFrames = 10;
 
@@ -163,7 +161,7 @@ float Renderer::Impl::fadeCache(bool cleared) {
     }
     --cacheFadeFrames;
     if (lampsSwitch) {
-        return kCacheSwitchKept;
+        return 0.0F;
     }
     return cacheSwitchFrames > 0 ? kCacheSwitchedKept : kCacheFadeKept;
 }
@@ -185,12 +183,10 @@ Renderer::Impl::CacheFrame Renderer::Impl::beginRadianceCache() {
     const bool fogFirst = fog.active && (!fog.historyValid || !fog.sourceWritten[fog.parity]);
     // What the last frame deposited goes with them, or when fog comes up: gi_trace's deposits lack
     // it, and fog_inject adds its own at this frame's exposure.
-    // A sudden loss of more than half the finite power leaves even a tenth of the cache too
-    // bright. Drop pending deposits and old weights, then resolve before sparse rays read it.
-    // Keep the slots and normal training rate. An increase cannot exceed the new total.
-    const bool lostPower =
-        emitterTable.powerSwitched && emitterTable.powerChange > emitterTable.power;
-    const bool clearStaging = clearTable || fogFirst || lostPower;
+    // In the frame in which a lamp goes on or off, what the cache and the deposits hold may be all
+    // wrong: drop the deposits and the old weights, and resolve before the rays read it. The slots
+    // and the training rate stay.
+    const bool clearStaging = clearTable || fogFirst || lampsSwitch;
     if (clearStaging) {
         declareCacheClear(clearTable);
     }
@@ -213,7 +209,7 @@ Renderer::Impl::CacheFrame Renderer::Impl::beginRadianceCache() {
     return {.fogFirst = fogFirst,
             .settled = warm && !clearStaging,
             .tile = tile,
-            .kept = lostPower ? 0.0F : kept,
+            .kept = kept,
             .stagingExposure = stagingExposure};
 }
 

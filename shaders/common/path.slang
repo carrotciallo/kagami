@@ -468,6 +468,30 @@ bool cachedLight(FrameConstants* frame, PathVertex x, float3 p, out float3 light
     return true;
 }
 
+static const float kGlintCells = 4.0;
+
+// The light that smooth glass at `position` of normal `n` sends back towards a mirror which shows it, per share
+// reflected: the lamps, and what the cache knows of the surface. `direction` leads to the glass.
+float3 reflectedByGlass(FrameConstants* frame, float3 position, float3 n, float3 direction, float scale, float lod,
+                        inout Random random)
+{
+    float3 facing = dot(n, direction) < 0.0 ? n : -n;
+    float3 origin = offsetRayOrigin(position, facing, scale);
+    float3 back = reflect(direction, facing);
+    PathVertex x;
+    bool found = traceVertex(frame, origin, back, lod, kRayMaskAll & ~kTlasMaskTransmissive, x);
+    float3 light = mirrorEmission(frame, origin, back, found, x, 0.0);
+    if (found)
+    {
+        // No texture that is worth keeping, but the cells would show.
+        float around = kGlintCells * kCacheCellSize * exp2(float(cacheBaseLevel(frame, x.position)));
+        float3 cached;
+        cachedLight(frame, x, jitteredLookup(x.position, x.geometric, around, random), cached);
+        light += cached;
+    }
+    return light;
+}
+
 // Teaches the cells at x the direct light that it sends back, `direct`.
 void trainDirect(FrameConstants* frame, CacheStaging* staging, PathVertex x, float3 direct)
 {

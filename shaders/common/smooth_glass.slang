@@ -180,6 +180,13 @@ Tier traceThrough<let kTier : Tier, let kMirror : bool>(FrameConstants* frame, i
             break;
         }
         path.throughput *= glass.filled && !s.frontFace ? absorbed(frame, s.material, hit.distance) : float3(1.0);
+        if (kMirror && i == 0)
+        {
+            float3 n = dot(glass.normal, path.direction) < 0.0 ? glass.normal : s.geometricNormal;
+            float f = fresnelDielectric(saturate(-dot(n, path.direction)), glass.ior);
+            passed.light += (glass.filled ? f : 2.0 * f / (1.0 + f)) *
+                            reflectedByGlass(frame, s.position, n, path.direction, s.vertexScale, lod, random);
+        }
         cross(s, glass, path, kMirror ? 1.0 : random.next());
     }
     return kTier;
