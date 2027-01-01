@@ -56,7 +56,8 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
     constexpr std::uint64_t kCache =
         (std::uint64_t{gpu::kCacheSlots} * (sizeof(gpu::CacheSlot) + sizeof(gpu::CacheStaging))) +
         (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t)) +
-        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
+        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest)) +
+        (std::uint64_t{gpu::kRayLightWords} * sizeof(std::uint32_t));
     constexpr std::uint64_t kMargin = 4U << 20U;
     const auto before = used(*f.device, kCategory);
     const auto pressure = value(f.device->createBuffer({.size = budget - before - kCache - kMargin,
@@ -85,7 +86,8 @@ TEST_CASE("A13: radiance cache creation retries after the staging allocation fai
     constexpr std::uint64_t kCacheTable =
         (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot)) +
         (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t)) +
-        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
+        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest)) +
+        (std::uint64_t{gpu::kRayLightWords} * sizeof(std::uint32_t));
     constexpr std::uint64_t kCacheStaging =
         std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
     constexpr std::uint64_t kMargin = 16U << 20U; // The targets of a 64x64 frame fit in it.

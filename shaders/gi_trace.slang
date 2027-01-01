@@ -14,6 +14,7 @@ import "common/gbuffer.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
 import "common/indirect.slang";
+import "common/light_bound.slang";
 import "common/path.slang";
 import "common/pixel_pick.slang";
 import "common/radiance_cache.slang";
@@ -31,8 +32,9 @@ static const float kCacheMinReach = 4.0; // Shortest ray that ends in the cache,
 // luminance, is dropped. Diffuse receivers keep every sample: their outliers carry energy, and
 // dropping them darkened narrow gaps by 6 %.
 static const float kFireflyGlossyShare = 0.5;
-static const float kFireflyRatio = 256.0;
+static const float kFireflyRatio = 64.0;
 static const float kFireflyMinExposed = 4.0;
+static const float kLeastDiffuse = 0.002; // Albedo of what is not metal.
 
 struct GiRay
 {
@@ -172,8 +174,22 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
             float pGlossy = glossyShare(r, gi);
             GiRay ray = traceGi(frame, r, gi, pGlossy, gParams.cacheStaging, random);
             BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
-            light.light = (subsurfaceElsewhere(frame, r) ? value.specular : value.diffuse + value.specular) /
-                          max(indirectTint(gParams.signals, pixel), float3(1e-4));
+            float3 radiance = subsurfaceElsewhere(frame, r) ? value.specular : value.diffuse + value.specular;
+            float3 tint = max(indirectTint(gParams.signals, pixel), float3(1e-4));
+            light.light = radiance / tint;
+            float diffuse = luminance(layeredDiffuse(gi) + layeredTransmission(gi));
+            // Of metal the cache does not know the light.
+            if (diffuse > kLeastDiffuse)
+            {
+                float specular = luminance(baseSpecularAlbedo(gi, dot(r.material.normal, r.v))) * gi.baseSpecularOn;
+                RayLight ofRay = rayLightAt(frame, r.position, r.geometric, specular / diffuse, radiance, random);
+                // One ray of 4x4 pixels counts, however many there are.
+                if (all(id.xy % (4 / frame.giBlock) == 0))
+                {
+                    countRayLight(frame, ofRay, random);
+                }
+                light.light = boundedRayLight(frame, ofRay, light.light, tint);
+            }
             light.pixel = pixel.x | (pixel.y << 16);
             light.distance = ray.pdf > 0.0 && ray.hit ? length(ray.position - r.position) : kSkyDistance;
         }

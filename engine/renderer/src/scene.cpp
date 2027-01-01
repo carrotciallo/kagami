@@ -466,6 +466,8 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
         constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
     constants.fogRequests =
         constants.lightMix + (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
+    constants.rayLightBins =
+        constants.fogRequests + (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
     if (auto r = writeEmitters(slot, constants); !r) {
         return r;
     }

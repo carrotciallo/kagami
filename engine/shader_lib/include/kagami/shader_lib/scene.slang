@@ -82,6 +82,7 @@ static const uint kNoFogVolume = 4294967295u;
 static const uint kNoSignal = 4294967295u;
 static const uint kCacheSlots = 2097152u;
 static const uint kLightMixCells = 1048576u;
+static const uint kRayLightWords = 12354u;
 static const uint kFogRequestBusy = 4294967295u;
 static const uint kFogRequests = 65536u;
 static const uint kLightDirectional = 0u;
@@ -444,6 +445,7 @@ struct FrameConstants
     float3 prevOriginDelta;
     CacheSlot* radianceCache;
     uint* lightMix;
+    uint* rayLightBins;
     FogRequest* fogRequests;
     int cacheCellX;
     int cacheCellY;

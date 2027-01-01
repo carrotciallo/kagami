@@ -20,7 +20,8 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 constexpr std::uint64_t kCacheTableBytes =
     (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot)) +
     (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t)) +
-    (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
+    (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest)) +
+    (std::uint64_t{gpu::kRayLightWords} * sizeof(std::uint32_t));
 constexpr std::uint64_t kCacheStagingBytes =
     std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
 

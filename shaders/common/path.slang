@@ -552,7 +552,8 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
         }
         // gatherIndirect continues from x unless it is glass or the last vertex.
         bool continues = emitters && x.lobes.dielectric <= 0.0 && path.vertex < kMaxIndirectBounces;
-        float3 direct = vertexDirect(frame, x, random, continues ? continuationSpecularShare(x) : 0.0);
+        float3 direct = vertexDirect(frame, x, random, continues ? continuationSpecularShare(x) : 0.0,
+                                     kIndirectLightAlpha);
         if (!gatherIndirect(frame, x, direct, path))
         {
             break;

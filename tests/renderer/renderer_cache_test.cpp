@@ -130,21 +130,21 @@ struct PatchRoom {
 TEST_CASE("R-GI: a small bright patch lights its room in full") {
     const PatchRoom room = renderPatchRoom(false);
     MESSAGE("patch-lit room: mean ratio " << room.ratio << ", early block error " << room.early);
-    // 0.89 on RADV (2027-01-01), 0.96 in Mean frames: the network takes the rare rays that meet the
-    // patch for outliers.
-    CHECK(room.ratio >= 0.86);
+    // 0.92 on RADV (2027-01-01): the network takes the rare rays that meet the patch for outliers.
+    // 0.89 before the cache gave back what the bound of a ray takes (docs/rendering.md §5.2).
+    CHECK(room.ratio >= 0.9);
     CHECK(room.ratio <= 1.04);
-    CHECK(room.early <= 0.15); // 0.138
+    CHECK(room.early <= 0.15); // 0.134
 }
 
 TEST_CASE("R-GI: a sun that does not reach the room costs it no light and little noise") {
     // The learned light selection races on the GPU, so runs differ. The cache holds few samples of
     // the patch, so the mean of the one long run wanders by some 5 %. On RADV (2027-01-01) the
-    // ratio is 0.88, 0.95 in Mean frames, and the early error 0.133.
+    // ratio is 1.02 and the early error 0.138.
     const PatchRoom room = renderPatchRoom(true);
     MESSAGE("patch-lit room with a sun: mean ratio " << room.ratio << ", early block error "
                                                      << room.early);
-    CHECK(room.ratio >= 0.83);
+    CHECK(room.ratio >= 0.9);
     CHECK(room.ratio <= 1.1);
     CHECK(room.early <= 0.15);
 }
