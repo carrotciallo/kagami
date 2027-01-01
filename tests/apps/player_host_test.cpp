@@ -550,7 +550,7 @@ TEST_CASE("PlaySession starts in the same state however long the loading screen 
             CHECK_FALSE(play->advance(17 * frameNs, frameNs, false));
             const Start visible{play->world().tickIndex() - before, play->world().stateHash(),
                                 play->playSeconds(), play->world().camera().position};
-            CHECK_FALSE(play->advance(17 * frameNs + 17'000'000, 17'000'000, false));
+            CHECK_FALSE(play->advance((17 * frameNs) + 17'000'000, 17'000'000, false));
             CHECK(play->world().tickIndex() == before + 2);
             return visible;
         };
