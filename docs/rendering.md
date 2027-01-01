@@ -1759,7 +1759,7 @@ from cancelling two rounded values.
        blurred its own image over six frames (#317). Wider lobes take no such motion. Stripes that
        slide past a mirror by a fifth of their width per frame keep 1.00 of their contrast instead of
        0.82, and 0.95 instead of 0.71 under TAAU (§7.2). It costs nothing measurable on an NVIDIA L4.
-     - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6, or 128 while
+     - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 3, or 128 while
        neither the camera nor anything in the scene moves (2026-12-28; with the maps of §4.5 the glass of a
        still mirror flickers by 0.3 to 0.5 % instead of 0.9 to 1.6 %);
        otherwise `clamp(0.5 · radius / travel, 4, 64)`, the frames in which the virtual point
