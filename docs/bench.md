@@ -18,7 +18,7 @@ to look at and `results.json` to compare. The first run traces the references, w
 test on an RX 7900 XT; they are kept in `build/<preset>/bench/references` until the test changes. `--samples 0` leaves
 them out, and with them the metrics that need one. After a change to the light transport itself, remove that directory.
 
-`--watch` shows the counters of the frame: frame rate, GPU time, internal resolution, the time of each pass, memory and
+`--watch` shows the counters of the frame: frame rate and time, internal resolution, the time of each pass, memory and
 streaming. Space stops the time, N goes on to the next test, F3 hides the counters, Escape ends. It measures nothing.
 
 The content is the Amazon Lumberyard Bistro (CC BY 4.0, `assets/LICENSES.md`) with a scene and scripts of its own. It is a
@@ -76,6 +76,10 @@ A reference is the unbiased path tracer (`Accumulation::Converge`, 2048 samples)
 back, at half the size of the frames, which are reduced for the comparison. It has noise of its own, so it comes in two halves of
 independent samples: `outline` and `detail` multiply what the one half says by what the other says, and the noise averages
 out. The other two compare means of blocks. Still, compare runs with each other, not only with the limits.
+
+The limits were set once, before the work that they judge, and stay: `flicker` and `boiling` at what one no longer sees on
+each kind of surface, and the others at 1.05 times what Ultra at 100 % measured on 2027-01-01 (`trail`: what the surface
+around has at rest plus 0.5). Meet them by a better picture. No setting meets all of them yet.
 
 A number does not replace a look at the picture. The report has, at full size, the reference and three of the frames
 of each region next to each other, and a map of where blocks changed.

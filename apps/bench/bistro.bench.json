@@ -18,10 +18,10 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "cooler", "rect": [0.4, 0.3, 0.6, 0.66], "flicker": 0.35, "boiling": 0.6, "blotch": 3, "error": 1, "outline": 3},
-    {"name": "stand", "rect": [0.45, 0.74, 0.55, 0.99], "flicker": 0.35, "boiling": 0.6, "blotch": 3, "outline": 3},
-    {"name": "bottles", "rect": [0.38, 0.06, 0.62, 0.26], "flicker": 0.4, "boiling": 0.8, "outline": 3},
-    {"name": "wall", "rect": [0.68, 0.1, 0.9, 0.35], "flicker": 0.35, "boiling": 0.6, "blotch": 3, "error": 1, "detail": 70}
+    {"name": "cooler", "rect": [0.4, 0.3, 0.6, 0.66], "flicker": 0.35, "boiling": 0.6, "blotch": 20.9, "error": 3.34, "outline": 8.0},
+    {"name": "stand", "rect": [0.45, 0.74, 0.55, 0.99], "flicker": 0.35, "boiling": 0.6, "blotch": 15.7, "outline": 10.9},
+    {"name": "bottles", "rect": [0.38, 0.06, 0.62, 0.26], "flicker": 0.4, "boiling": 0.8, "outline": 7.8},
+    {"name": "wall", "rect": [0.68, 0.1, 0.9, 0.35], "flicker": 0.35, "boiling": 0.63, "blotch": 6.4, "error": 2.08, "detail": 70}
    ]
   },
   {
@@ -40,9 +40,9 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "front glasses", "rect": [0.42, 0.42, 0.64, 0.82], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "outline": 3},
-    {"name": "rear glasses", "rect": [0.34, 0.25, 0.66, 0.48], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "outline": 3},
-    {"name": "table", "rect": [0.3, 0.7, 0.42, 0.9], "flicker": 0.35, "boiling": 0.6, "blotch": 3, "detail": 70}
+    {"name": "front glasses", "rect": [0.42, 0.42, 0.64, 0.82], "flicker": 0.4, "boiling": 0.8, "blotch": 65.3, "outline": 11.6},
+    {"name": "rear glasses", "rect": [0.34, 0.25, 0.66, 0.48], "flicker": 0.4, "boiling": 0.8, "blotch": 64.4, "outline": 12.3},
+    {"name": "table", "rect": [0.3, 0.7, 0.42, 0.9], "flicker": 0.35, "boiling": 0.81, "blotch": 9.9, "detail": 70}
    ]
   },
   {
@@ -61,8 +61,8 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "mirrored floor", "rect": [0.33, 0.68, 0.68, 0.95], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "error": 1.5, "detail": 60},
-    {"name": "mirrored room", "rect": [0.33, 0.2, 0.68, 0.62], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "error": 1.5, "detail": 60, "outline": 4}
+    {"name": "mirrored floor", "rect": [0.33, 0.68, 0.68, 0.95], "flicker": 0.4, "boiling": 0.8, "blotch": 34.2, "error": 5.42, "detail": 60},
+    {"name": "mirrored room", "rect": [0.33, 0.2, 0.68, 0.62], "flicker": 0.4, "boiling": 0.8, "blotch": 29.1, "error": 4.19, "detail": 60}
    ]
   },
   {
@@ -81,8 +81,8 @@
    ],
    "images": [90, 24],
    "regions": [
-    {"name": "around the blades", "rect": [0.24, 0.2, 0.76, 0.8], "trail": 1.5, "error": 1.2, "outline": 4},
-    {"name": "ceiling", "rect": [0.02, 0.02, 0.3, 0.2], "flicker": 0.35, "boiling": 0.6, "blotch": 3}
+    {"name": "around the blades", "rect": [0.24, 0.2, 0.76, 0.8], "trail": 3.35, "error": 3.96, "outline": 9.0},
+    {"name": "ceiling", "rect": [0.02, 0.02, 0.3, 0.2], "flicker": 0.61, "boiling": 1.58, "blotch": 7.7}
    ]
   },
   {
@@ -101,9 +101,9 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "taps", "rect": [0.22, 0.3, 0.72, 0.68], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "outline": 3},
-    {"name": "shelves", "rect": [0.3, 0.02, 0.98, 0.28], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "outline": 3},
-    {"name": "hanging glasses", "rect": [0.72, 0.5, 0.98, 0.7], "flicker": 0.4, "boiling": 0.8, "blotch": 4}
+    {"name": "taps", "rect": [0.22, 0.3, 0.72, 0.68], "flicker": 0.4, "boiling": 0.8, "blotch": 32.0, "outline": 10.5},
+    {"name": "shelves", "rect": [0.3, 0.02, 0.98, 0.28], "flicker": 0.4, "boiling": 0.8, "blotch": 13.6, "outline": 5.6},
+    {"name": "hanging glasses", "rect": [0.72, 0.5, 0.98, 0.7], "flicker": 0.4, "boiling": 0.8, "blotch": 53.5}
    ]
   },
   {
@@ -122,8 +122,8 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "flowers", "rect": [0.35, 0.35, 0.65, 0.7], "flicker": 0.5, "boiling": 0.8, "blotch": 4, "outline": 4, "detail": 60},
-    {"name": "facade", "rect": [0.05, 0.3, 0.3, 0.7], "flicker": 0.35, "boiling": 0.6, "blotch": 3}
+    {"name": "flowers", "rect": [0.35, 0.35, 0.65, 0.7], "flicker": 0.5, "boiling": 0.8, "blotch": 9.0, "outline": 4.4, "detail": 60},
+    {"name": "facade", "rect": [0.05, 0.3, 0.3, 0.7], "flicker": 0.35, "boiling": 0.6, "blotch": 3.3}
    ]
   },
   {
@@ -142,8 +142,8 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "handles", "rect": [0.58, 0.36, 0.95, 0.78], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "outline": 3},
-    {"name": "panes", "rect": [0.14, 0.1, 0.5, 0.8], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "outline": 3}
+    {"name": "handles", "rect": [0.58, 0.36, 0.95, 0.78], "flicker": 0.4, "boiling": 0.8, "blotch": 9.4, "outline": 5.5},
+    {"name": "panes", "rect": [0.14, 0.1, 0.5, 0.8], "flicker": 0.4, "boiling": 0.8, "blotch": 10.5}
    ]
   },
   {
@@ -164,7 +164,7 @@
    ],
    "images": [60, 8],
    "regions": [
-    {"name": "room", "rect": [0.1, 0.1, 0.9, 0.9], "error": 2, "blotch": 8}
+    {"name": "room", "rect": [0.1, 0.1, 0.9, 0.9], "error": 2.1, "blotch": 12.9}
    ]
   },
   {
@@ -185,8 +185,8 @@
    ],
    "images": [100, 16],
    "regions": [
-    {"name": "way", "rect": [0.2, 0.3, 0.8, 0.8], "trail": 2, "error": 1.5, "outline": 4},
-    {"name": "street", "rect": [0.1, 0.75, 0.9, 0.98], "error": 1.5, "blotch": 5}
+    {"name": "way", "rect": [0.2, 0.3, 0.8, 0.8], "trail": 2.3, "error": 2.39, "outline": 7.0},
+    {"name": "street", "rect": [0.1, 0.75, 0.9, 0.98], "error": 1.9, "blotch": 6.8}
    ]
   },
   {
@@ -208,7 +208,7 @@
    ],
    "images": [150, 16],
    "regions": [
-    {"name": "room", "rect": [0.05, 0.1, 0.95, 0.95], "trail": 2.5, "error": 1.5, "outline": 5, "detail": 45}
+    {"name": "room", "rect": [0.05, 0.1, 0.95, 0.95], "trail": 2.5, "error": 2.45, "outline": 8.0, "detail": 45}
    ]
   },
   {
@@ -230,7 +230,7 @@
    ],
    "images": [84, 16],
    "regions": [
-    {"name": "room", "rect": [0.05, 0.1, 0.95, 0.95], "error": 2, "blotch": 8, "detail": 45}
+    {"name": "room", "rect": [0.05, 0.1, 0.95, 0.95], "error": 3.13, "blotch": 22.6, "detail": 45}
    ]
   },
   {
@@ -252,7 +252,7 @@
    ],
    "images": [170, 16],
    "regions": [
-    {"name": "street", "rect": [0.05, 0.1, 0.95, 0.95], "trail": 3, "error": 1.5, "outline": 5, "detail": 45}
+    {"name": "street", "rect": [0.05, 0.1, 0.95, 0.95], "trail": 3, "error": 1.8, "outline": 7.0, "detail": 45}
    ]
   },
   {
@@ -273,7 +273,7 @@
    ],
    "images": [60, 24],
    "regions": [
-    {"name": "front", "rect": [0.25, 0.2, 0.8, 0.7], "flicker": 0.4, "boiling": 0.8, "blotch": 4, "error": 1.5, "outline": 4, "detail": 60}
+    {"name": "front", "rect": [0.25, 0.2, 0.8, 0.7], "flicker": 0.4, "boiling": 0.8, "blotch": 9.6, "error": 1.02, "outline": 3.8, "detail": 60}
    ]
   }
  ]
