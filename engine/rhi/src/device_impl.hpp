@@ -460,6 +460,7 @@ struct Device::Impl {
     bool ngxExtensions = false;
     bool fsrFeatures = false; ///< The device can enable what the library's shaders use.
     bool validationEnabled = false;
+    bool gpuAssisted = false; ///< ValidationMode::GpuAssisted.
     std::unique_ptr<ValidationSink> validation;
     /// Async pipelines whose build job (and its SPIR-V copies) is still owned by the record.
     std::vector<PipelineHandle> pendingPipelineJobs;

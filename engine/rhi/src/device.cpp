@@ -63,8 +63,8 @@ Device::Impl::~Impl() {
 
 Result<void> Device::Impl::initialize(const DeviceDesc& deviceDesc) {
     desc = deviceDesc;
-    serializePipelineBuilds = desc.validation == ValidationMode::GpuAssisted &&
-                              environmentFlag("KAGAMI_GPUAV_SERIAL_PIPELINES");
+    gpuAssisted = desc.validation == ValidationMode::GpuAssisted;
+    serializePipelineBuilds = gpuAssisted && environmentFlag("KAGAMI_GPUAV_SERIAL_PIPELINES");
     pipelineCachePath = std::string(deviceDesc.pipelineCachePath);
     desc.pipelineCachePath = pipelineCachePath;
     applicationName = std::string(deviceDesc.applicationName);

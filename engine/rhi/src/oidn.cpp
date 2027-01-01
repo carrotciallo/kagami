@@ -72,9 +72,12 @@ void release(const Impl& d, Upscaler /*upscaler*/) {
         return false;
     }
     oidnSetDeviceBool(state.device, "vulkanIntegerDotProduct", true);
-    oidnSetDeviceBool(state.device, "vulkanCooperativeMatrix", d.optional.cooperativeMatrix);
-    oidnSetDeviceBool(state.device, "vulkanShaderFloat16", d.optional.cooperativeMatrix);
-    oidnSetDeviceBool(state.device, "vulkanFloat16Input", d.optional.cooperativeMatrix);
+    // Cooperative matrices only make it faster: the result is the same to the bit. Instrumented by
+    // GPU-assisted validation (layer 1.4.363, RADV 26.3.3) their kernels compute something else.
+    const bool matrices = d.optional.cooperativeMatrix && !d.gpuAssisted;
+    oidnSetDeviceBool(state.device, "vulkanCooperativeMatrix", matrices);
+    oidnSetDeviceBool(state.device, "vulkanShaderFloat16", matrices);
+    oidnSetDeviceBool(state.device, "vulkanFloat16Input", matrices);
     // The network runs at the extent of the input rather than of the output, for half the cost.
     oidnSetDeviceInt(state.device, "vulkanTemporalScale", kNetworkPercent);
     oidnCommitDevice(state.device);
