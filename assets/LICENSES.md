@@ -4,7 +4,9 @@ Generated from `licenses.json` by `cmake -DKAGAMI_ROOT=. -DWRITE=ON -P cmake/Kag
 
 Source-format sample content (AGENTS.md §3.1). Cooked output goes to `build/`. The files of
 `kagami_sample_models/` are too large to commit: `cmake/KagamiDependencies.cmake` fetches them by
-SHA-256 into `build/<preset>/_deps/`, and `kagami_cook --search-path` finds them there.
+SHA-256 into `build/<preset>/_deps/`, and `kagami_cook --search-path` finds them there. Those of
+`kagami_bistro/` are only for `kagami_bench`: its `kagami_bench_bistro` target fetches them
+into `build/<preset>/bench/` (`docs/bench.md` §1).
 
 | Asset | Files | Author | Source | License | Changes |
 | --- | --- | --- | --- | --- | --- |
@@ -29,3 +31,4 @@ SHA-256 into `build/<preset>/_deps/`, and `kagami_cook --search-path` finds them
 | AnisotropyBarnLamp | `kagami_sample_models/AnisotropyBarnLamp.glb` | Eric Chadwick | https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) |  |
 | IridescenceLamp | `kagami_sample_models/IridescenceLamp.glb` | Eric Chadwick | https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) |  |
 | Fox | `kagami_sample_models/Fox.glb` | PixelMannen (model, CC0-1.0), tomkranis (rig and animation), @AsoboStudio and @scurest (conversion) | https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) |  |
+| Bistro | `kagami_bistro/*` | Amazon Lumberyard | Amazon Lumberyard Bistro, Open Research Content Archive (ORCA), July 2017, http://developer.nvidia.com/orca/amazon-lumberyard-bistro | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) | Converted to glTF; interior and exterior joined; new roughness of materials and strength of lamps; door, fans, lamps and scooter split into models of their own; a mirror, a sun and a moon added |

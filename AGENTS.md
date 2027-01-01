@@ -86,7 +86,7 @@ kagami/
 │   └── agent_mcp/
 ├── shaders/                  # Unified Slang (.slang) shader modules only
 ├── tools/                    # Schema generator (schemac), asset cooker, packager (export) & dev tools
-├── apps/                     # Runnable executables (kagami_diorama, kagami_mirror0, kagami_editor, kagami_player, kagami_render_demo)
+├── apps/                     # Runnable executables (kagami_diorama, kagami_mirror0, kagami_editor, kagami_player, kagami_bench, kagami_render_demo)
 ├── tests/                    # Headless unit, simulation, Slang ABI, policy & Vulkan validation tests
 ├── docs/                     # Roadmap, prototype plan, subsystem LLDs & RFCs
 ├── third_party/              # Optional; only when CMake FetchContent lock is unsuitable (not currently used)

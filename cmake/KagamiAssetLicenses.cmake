@@ -22,7 +22,9 @@ Generated from `licenses.json` by `cmake -DKAGAMI_ROOT=. -DWRITE=ON -P cmake/Kag
 
 Source-format sample content (AGENTS.md §3.1). Cooked output goes to `build/`. The files of
 `kagami_sample_models/` are too large to commit: `cmake/KagamiDependencies.cmake` fetches them by
-SHA-256 into `build/<preset>/_deps/`, and `kagami_cook --search-path` finds them there.
+SHA-256 into `build/<preset>/_deps/`, and `kagami_cook --search-path` finds them there. Those of
+`kagami_bistro/` are only for `kagami_bench`: its `kagami_bench_bistro` target fetches them
+into `build/<preset>/bench/` (`docs/bench.md` §1).
 
 | Asset | Files | Author | Source | License | Changes |
 | --- | --- | --- | --- | --- | --- |
@@ -57,7 +59,7 @@ foreach(_i RANGE ${_last})
     foreach(_p RANGE ${_last_path})
         string(JSON _path GET "${_json}" assets ${_i} paths ${_p})
         string(APPEND _cell "`${_path}`<br>")
-        if(_path MATCHES "^kagami_sample_models/")
+        if(_path MATCHES "^kagami_(sample_models|bistro)/")
             continue()
         endif()
         string(REPLACE "." "\\." _regex "${_path}")

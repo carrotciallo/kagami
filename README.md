@@ -80,6 +80,10 @@ Then start something:
 build/release/apps/kagami_mirror0 --perf --frames 400
 build/release/apps/kagami_mirror0 --quality medium --memory 12gb
 
+# Fixed shots of the Bistro: speed and picture, with a report (docs/bench.md); fetches 1.6 GB
+cmake --build build/release --target kagami_bench kagami_bench_bistro
+build/release/apps/kagami_bench
+
 # Stress-7b streaming & cluster-LOD budget gate (docs/geometry.md §2)
 cmake --build build/release --target kagami_stress7b_assets
 build/release/apps/kagami_mirror0 --perf --frames 2060 --camera-path walk \
@@ -220,7 +224,7 @@ L0  engine/core           Arenas, generational handles, work-stealing job system
 | :--- | :--- |
 | `engine/` | The modules above |
 | `shaders/` | Slang passes and kernels |
-| `apps/` | `kagami_diorama`, `kagami_mirror0`, `kagami_editor`, `kagami_player`, `kagami_render_demo`, shared widgets |
+| `apps/` | `kagami_diorama`, `kagami_mirror0`, `kagami_editor`, `kagami_player`, `kagami_bench`, `kagami_render_demo`, shared widgets |
 | `tools/` | Schema generator, asset cooker, packager, neural texture codec, Blender export |
 | `assets/` | Sample content in source form, with its licenses |
 | `tests/` | Unit, determinism, shader ABI, policy and GPU tests |
@@ -248,7 +252,7 @@ L0  engine/core           Arenas, generational handles, work-stealing job system
 | Geometry, culling, streaming | [geometry](./docs/geometry.md) |
 | Data, ECS, cooker, replay, scripts | [data model](./docs/data_model.md) |
 | Gameplay | [gameplay](./docs/gameplay.md), [physics](./docs/physics.md), [animation](./docs/animation.md), [audio](./docs/audio.md), [input](./docs/input.md), [text and UI](./docs/ui.md) |
-| Tools | [editor guide](./docs/editor.md), [MCP](./docs/mcp.md), [shipping](./docs/shipping.md), [diagnostic renderer](./docs/render_demo.md) |
+| Tools | [editor guide](./docs/editor.md), [MCP](./docs/mcp.md), [shipping](./docs/shipping.md), [benchmark](./docs/bench.md), [diagnostic renderer](./docs/render_demo.md) |
 | RFCs | [0001 Mirror-0 review](./docs/rfc/0001-mirror-0-review.md), [0003 stylized lighting](./docs/rfc/0003-stylized-lighting.md), [0004 showcase game](./docs/rfc/0004-showcase-game.md), [0006 editor](./docs/rfc/0006-editor.md) |
 | History | [prototype](./docs/prototype.md), [roadmap](./docs/roadmap.md) |
 

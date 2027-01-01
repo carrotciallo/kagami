@@ -165,6 +165,14 @@
             "author": "PixelMannen (model, CC0-1.0), tomkranis (rig and animation), @AsoboStudio and @scurest (conversion)",
             "source": "https://github.com/KhronosGroup/glTF-Sample-Assets (e124e8d)",
             "license": "CC-BY-4.0"
+        },
+        {
+            "title": "Bistro",
+            "paths": ["kagami_bistro/*"],
+            "author": "Amazon Lumberyard",
+            "source": "Amazon Lumberyard Bistro, Open Research Content Archive (ORCA), July 2017, http://developer.nvidia.com/orca/amazon-lumberyard-bistro",
+            "license": "CC-BY-4.0",
+            "changes": "Converted to glTF; interior and exterior joined; new roughness of materials and strength of lamps; door, fans, lamps and scooter split into models of their own; a mirror, a sun and a moon added"
         }
     ]
 }
