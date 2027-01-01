@@ -54,7 +54,7 @@ template <typename T>
         return within(value, 0.3125F, 1.0F, o.scale);
     }
     return (name == "--fps" && within(value, 10.0F, 500.0F, o.fps)) ||
-           (name == "--samples" && within(value, 0U, 65'536U, o.samples));
+           (name == "--samples" && within(value, 0U, 65'536U, o.samples) && o.samples % 2 == 0);
 }
 
 [[nodiscard]] bool setText(bench::Options& o, std::string_view name, std::string_view value) {

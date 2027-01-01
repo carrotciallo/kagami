@@ -28,6 +28,7 @@ struct Reference {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::vector<float> radiance;     ///< RGBA per pixel, linear Rec.2020 nits.
+    std::vector<float> radianceHalf; ///< The same of the first half of the samples.
     std::vector<float> depth;        ///< Reverse-Z.
     std::vector<float> depthEarlier; ///< That of kUncoveredTicks before.
 };

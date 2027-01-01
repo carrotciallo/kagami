@@ -47,9 +47,11 @@ constexpr std::uint32_t kCrop = 420; ///< Pixels of a region in a strip, at most
     using renderer::Readback;
     const std::uint32_t samples = machine.options.samples;
     const std::int64_t last = std::int64_t{test.imagesFrom} + test.images - 1;
-    const auto converge = [&](std::uint32_t count, Readback readbacks) -> Result<void> {
-        for (std::uint32_t i = 0; i < count; ++i) {
-            const bool end = i + 1 == count;
+    // Samples `from` to `to`, on top of those before.
+    const auto converge = [&](std::uint32_t from, std::uint32_t to,
+                              Readback readbacks) -> Result<void> {
+        for (std::uint32_t i = from; i < to; ++i) {
+            const bool end = i + 1 == to;
             if (auto done = render(*played, Accumulation::Converge, i == 0,
                                    end ? readbacks : Readback::None);
                 !done) {
@@ -66,7 +68,7 @@ constexpr std::uint32_t kCrop = 420; ///< Pixels of a region in a strip, at most
             return std::unexpected(done.error());
         }
     }
-    auto done = converge(1, Readback::Depth);
+    auto done = converge(0, 1, Readback::Depth);
     if (!done) {
         return std::unexpected(done.error());
     }
@@ -74,8 +76,16 @@ constexpr std::uint32_t kCrop = 420; ///< Pixels of a region in a strip, at most
     if (!earlier) {
         return std::unexpected(earlier.error());
     }
-    done = played->skipTo(last).and_then(
-        [&] { return converge(samples, Readback::Radiance | Readback::Depth); });
+    done =
+        played->skipTo(last).and_then([&] { return converge(0, samples / 2, Readback::Radiance); });
+    if (!done) {
+        return std::unexpected(done.error());
+    }
+    auto half = machine.renderer->readback();
+    if (!half) {
+        return std::unexpected(half.error());
+    }
+    done = converge(samples / 2, samples, Readback::Radiance | Readback::Depth);
     if (!done) {
         return std::unexpected(done.error());
     }
@@ -86,6 +96,7 @@ constexpr std::uint32_t kCrop = 420; ///< Pixels of a region in a strip, at most
     return Reference{.width = image->width,
                      .height = image->height,
                      .radiance = std::move(image->radiance),
+                     .radianceHalf = std::move(half->radiance),
                      .depth = std::move(image->depth),
                      .depthEarlier = std::move(earlier->depth)};
 }

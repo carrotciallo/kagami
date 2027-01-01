@@ -15,7 +15,7 @@
 namespace kagami::bench {
 namespace {
 
-constexpr std::uint32_t kMagic = 0x3146524B; // "KRF1".
+constexpr std::uint32_t kMagic = 0x3246524B; // "KRF2".
 constexpr std::uint32_t kRowsPerJob = 32;
 constexpr float kPercent = 100.0F;
 constexpr double kWorst = 0.99;
@@ -91,7 +91,7 @@ std::optional<Reference> loadReference(const std::filesystem::path& path, const 
     std::memcpy(id.data(), std::span(*bytes).subspan(sizeof(header)).data(), id.size());
     const std::size_t pixels = std::size_t{header[1]} * header[2];
     if (header[0] != kMagic || header[3] != samples || id != test.id ||
-        bytes->size() != at + (pixels * 6 * sizeof(float))) {
+        bytes->size() != at + (pixels * 10 * sizeof(float))) {
         return std::nullopt;
     }
     out.width = header[1];
@@ -102,6 +102,7 @@ std::optional<Reference> loadReference(const std::filesystem::path& path, const 
         at += count * sizeof(float);
     };
     take(out.radiance, pixels * 4);
+    take(out.radianceHalf, pixels * 4);
     take(out.depth, pixels);
     take(out.depthEarlier, pixels);
     return out;
@@ -115,7 +116,8 @@ Result<void> saveReference(const std::filesystem::path& path, const Test& test,
     out.u32(reference.height);
     out.u32(samples);
     out.bytes(std::as_bytes(std::span(test.id)));
-    for (const auto* plane : {&reference.radiance, &reference.depth, &reference.depthEarlier}) {
+    for (const auto* plane : {&reference.radiance, &reference.radianceHalf, &reference.depth,
+                              &reference.depthEarlier}) {
         out.bytes(std::as_bytes(std::span(*plane)));
     }
     return platform::writeFileAtomic(path, out.take());
@@ -211,27 +213,37 @@ void Recorder::compare(const Rect& region, const Reference& reference, const Set
             }
         }
     }
+    // The halves of the samples have noise of their own, which a product of the two does not hold.
+    const auto halves = [&](std::uint32_t x, std::uint32_t y) {
+        const float first = luminanceOf(pixelAt(reference.radianceHalf, at(x, y)));
+        const float second = std::max((2.0F * wanted(x, y)) - first, 0.0F);
+        return std::array{shown(first, ev100_), shown(second, ev100_)};
+    };
     Mean outline;
     double product = 0.0;
     double squares = 0.0;
     for (std::uint32_t y = region.top / 2; y + 1 < bottom; ++y) {
         for (std::uint32_t x = region.left / 2; x + 1 < right; ++x) {
             const float value = shown(there(x, y), ev100_);
-            const float goal = shown(wanted(x, y), ev100_);
+            const auto goal = halves(x, y);
             if (byEdge(reference, x, y)) {
-                outline.add(std::abs(value - goal));
+                outline.add((value - goal[0]) * (value - goal[1]));
                 continue;
             }
             for (const auto& [dx, dy] : {std::pair{1U, 0U}, {0U, 1U}}) {
-                const double step = shown(wanted(x + dx, y + dy), ev100_) - goal;
-                product += step * (shown(there(x + dx, y + dy), ev100_) - value);
-                squares += step * step;
+                const auto next = halves(x + dx, y + dy);
+                const double first = next[0] - goal[0];
+                const double second = next[1] - goal[1];
+                product += (first + second) / 2 * (shown(there(x + dx, y + dy), ev100_) - value);
+                squares += first * second;
             }
         }
     }
     set(Metric::Blotch, static_cast<float>(app::percentile(distances, kWorst)) * kPercent);
     set(Metric::Error, error.percent(1));
-    set(Metric::Outline, outline.percent(64));
+    set(Metric::Outline, outline.percent(64).transform([](float squared) {
+        return std::sqrt(std::max(squared, 0.0F) * kPercent);
+    }));
     set(Metric::Trail, trail.percent(16));
     if (squares > 0.0) {
         set(Metric::Detail, static_cast<float>(product / squares) * kPercent);

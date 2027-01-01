@@ -66,15 +66,16 @@ percent, for each region of the picture.
 | `boiling` | The same of the means of 8x8 blocks, 99th percentile | Spots that come and go |
 | `blotch` | Distance of blocks from the reference, 99th percentile | Spots and wrong light |
 | `error` | The same, mean | Light that lags or is lost |
-| `outline` | Distance from the reference beside edges in depth, mean | Light or dark outlines |
+| `outline` | Distance from the reference beside edges in depth, root mean square | Light or dark outlines |
 | `trail` | Distance of blocks that something uncovered in the last 4 ticks, mean | Trails |
 | `detail` | Share of the gradients of the reference that the picture has, away from edges | Blur; higher is better |
 
 `flicker` and `boiling` mean nothing where the camera or an object moves, so the plan has no limits for them there.
 
 A reference is the unbiased path tracer (`Accumulation::Converge`, 2048 samples) at the tick of the last frame that is read
-back, at half the size of the frames, which are reduced for the comparison. It has noise of its own: even a perfect picture has an
-`outline` above 0 and a `detail` below 100. Compare runs with each other, not only with the limits.
+back, at half the size of the frames, which are reduced for the comparison. It has noise of its own, so it comes in two halves of
+independent samples: `outline` and `detail` multiply what the one half says by what the other says, and the noise averages
+out. The other two compare means of blocks. Still, compare runs with each other, not only with the limits.
 
 A number does not replace a look at the picture. The report has, at full size, the reference and three of the frames
 of each region next to each other, and a map of where blocks changed.
