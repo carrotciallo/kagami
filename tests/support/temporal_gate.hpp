@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Shared pieces of the denoiser gates D-a, D-b and D-c (docs/rendering.md §6.3): Temporal frame
+// Shared pieces of the gates D-a, D-b and D-c (docs/rendering.md §6.3): Temporal frame
 // sequences with readbacks at chosen frames, luminance and display conversions, and instance
 // masks from the VisBuffer readback.
 #pragma once
 
 #include "gpu_test_support.hpp"
-#include "restir_gate.hpp"
+#include "lighting_gate.hpp"
 
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>

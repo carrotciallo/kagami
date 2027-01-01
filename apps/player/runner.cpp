@@ -343,10 +343,9 @@ void chooseWait(Host& host, std::uint64_t cpuNs) {
             const renderer::QualityTier quality = host.applied.quality;
             frame->upscaling = runtime::upscalingOf(host.applied.renderScale,
                                                     host.applied.frameRate, host.applied.upscaler);
-            frame->giRate = renderer::qualityGiRate(quality);
+            frame->giBlock = renderer::qualityGiBlock(quality);
             frame->subsurface = quality >= renderer::QualityTier::High;
             frame->ultraTransmission = quality == renderer::QualityTier::Ultra;
-            lightOnGrid(*frame, quality, host.session->game().lightingRows, info.extent.height);
             target.overlay = host.session->buildUi(target.extent, host.window->contentScale());
             rendered = host.renderer->renderFrame(*frame, target);
         }

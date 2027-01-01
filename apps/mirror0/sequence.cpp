@@ -50,20 +50,19 @@ void startShot(agent_mcp::Session& session, const runtime::CameraTrack::Shot& sh
     return result;
 }
 
-// Both built-in upscalers always run. Identify the actual submitted pass once; avoid
+// A vendor's network can fall back during dispatch. Identify the actual submitted pass once; avoid
 // copying all pass and resource statistics during each benchmark frame.
-[[nodiscard]] bool observePasses(const renderer::Renderer& renderer, renderer::Upscaler upscaler,
-                                 bool write) {
+[[nodiscard]] bool observePasses(const renderer::Renderer& renderer, bool write) {
     const auto stats = renderer.stats();
     const auto hasPass = [&](std::string_view name) {
         return std::ranges::any_of(stats.passes,
                                    [name](const auto& pass) { return pass.name == name; });
     };
-    const std::string_view pass = upscaler == renderer::Upscaler::Fsr3 ? "fsr3_accumulate" : "taau";
-    if (!hasPass(pass) || hasPass("readback") != write) {
+    constexpr std::string_view kPass = "network";
+    if (!hasPass(kPass) || hasPass("readback") != write) {
         return false;
     }
-    logInfo("sequence observed {} pass, pixel readback: {}", pass, write ? "yes" : "no");
+    logInfo("sequence observed {} pass, pixel readback: {}", kPass, write ? "yes" : "no");
     return true;
 }
 
@@ -92,7 +91,6 @@ void startShot(agent_mcp::Session& session, const runtime::CameraTrack::Shot& sh
 struct Timings {
     renderer::Renderer* renderer;
     rhi::Device* device;
-    renderer::Upscaler upscaler;
     bool write;
     std::uint64_t first; ///< Device frame index of the first frame.
     std::vector<std::optional<double>> times;
@@ -106,7 +104,7 @@ struct Timings {
         times[sample->frame - first] =
             static_cast<double>(sample->ticks) * device->timestampPeriod() / 1e6;
         if (!observed) {
-            observed = observePasses(*renderer, upscaler, write);
+            observed = observePasses(*renderer, write);
         }
     }
 
@@ -222,7 +220,7 @@ Result<void> playSequence(const runtime::CameraTrack& track, const SequencePost&
         readbacks = readbacks | renderer::Readback::Radiance;
     }
     session.setExtent(kCaptureExtent);
-    session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = upscaler});
+    session.setUpscaling(renderer::Upscale{.upscaler = upscaler});
     const auto start = std::chrono::steady_clock::now();
     std::size_t count = 0;
     for (const runtime::CameraTrack::Shot& shot : track.shots) {
@@ -230,7 +228,6 @@ Result<void> playSequence(const runtime::CameraTrack& track, const SequencePost&
     }
     Timings timings{.renderer = &renderer,
                     .device = &device,
-                    .upscaler = upscaler,
                     .write = write,
                     .first = device.frameIndex() + 1,
                     .times = std::vector<std::optional<double>>(count),

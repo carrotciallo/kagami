@@ -186,10 +186,7 @@ TEST_CASE("the settings follow the menu") {
     f.press("settings.render_scale");
     CHECK(f.menu->settings().renderScale == 0.0F);
     f.press("settings.upscaler");
-    CHECK(f.menu->settings().upscaler == renderer::Upscaler::Fsr3);
-    CHECK(f.node("settings.upscaler").text == "AMD FSR 3.1");
-    f.press("settings.upscaler");
-    CHECK(f.menu->settings().upscaler == renderer::Upscaler::Taau); // DLSS is not offered.
+    CHECK(f.menu->settings().upscaler == renderer::Upscaler::Oidn); // DLSS is not offered.
     f.press("settings.frame_rate");
     CHECK(f.menu->settings().frameRate == 90.0F);
     f.press("settings.fullscreen");

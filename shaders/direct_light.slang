@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-// Direct light where a network denoises (docs/rendering.md §7.11), in place of ReSTIR DI: each pixel resamples (Talbot
-// 2005) the finite emitters, the directional lights and the sky, and traces one shadow ray to the winner of all.
-// Nothing is reused from other pixels or frames, as the network takes noise that pixels share for light, and nothing
-// is kept for the engine's own denoiser. Fewer pixels with more light each are no good here: a quarter of them
-// doubled the error.
+// Direct light (docs/rendering.md §4.2): each pixel resamples (Talbot 2005) the finite emitters, the
+// directional lights and the sky, and traces a shadow ray to the strongest of the three, and to the others as
+// far as its light leaves them to be seen. Nothing is reused from other pixels or frames, as the network takes
+// noise that pixels share for light. Lighting fewer pixels is no good here: a quarter of them doubled
+// the error.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
+import "common/emitters.slang";
 import "common/environment.slang";
 import "common/gbuffer.slang";
 import "common/lights.slang";
 import "common/mirror_lights.slang";
 import "common/random.slang";
-import "common/restir_di.slang";
-import "common/restir_di_candidates.slang";
+import "common/light_samples.slang";
+import "common/light_candidates.slang";
 import "common/signals.slang";
 
-[[vk::push_constant]] ConstantBuffer<NetworkDirectParams> gParams;
+[[vk::push_constant]] ConstantBuffer<DirectLightParams> gParams;
+
+static const uint kLightGroups = 3; // Directional lights, finite emitters, the sky.
 
 struct Winner
 {
@@ -58,7 +61,7 @@ Winner finiteWinner<let kSmooth : bool>(FrameConstants* frame, DiReceiver r, ino
         {
             float target = targetPdf(frame, s, r);
             float mixture = lightCount * lightSamplePdf(frame, s, r.position) + float(bsdfCandidates) * pdf;
-            stream.add(s, target / mixture, target, 0.0, random.next());
+            stream.add(s, target / mixture, target, random.next());
         }
     }
     for (uint i = 0; i < candidates; ++i)
@@ -78,6 +81,7 @@ Winner finiteWinner<let kSmooth : bool>(FrameConstants* frame, DiReceiver r, ino
 Winner directionalWinner(FrameConstants* frame, DiReceiver r, inout Random random)
 {
     Winner w = {};
+    w.mirrorLight = kNoMirrorLight;
     float sum = 0.0;
     float chosen = 0.0;
     uint count = frame.directionalCount + frame.mirrorLightCount;
@@ -134,7 +138,7 @@ Winner skyWinner(FrameConstants* frame, DiReceiver r, inout Random random)
         s.light = kDiLightSky;
         s.point = sky.direction;
         float target = targetPdf(frame, s, r);
-        stream.add(s, sky.pdf > 0.0 ? target / (float(kDiSkyCandidates) * sky.pdf) : 0.0, target, 0.0, random.next());
+        stream.add(s, sky.pdf > 0.0 ? target / (float(kDiSkyCandidates) * sky.pdf) : 0.0, target, random.next());
     }
     DiReservoir reservoir = stream.finish();
     w.weight = reservoir.weight;
@@ -142,7 +146,12 @@ Winner skyWinner(FrameConstants* frame, DiReceiver r, inout Random random)
     return w;
 }
 
-void networkDirect<let kSmooth : bool>(uint2 pixel)
+float broughtBy(Winner w)
+{
+    return luminance(w.light.value) * w.weight;
+}
+
+void directLight<let kSmooth : bool>(uint2 pixel)
 {
     FrameConstants* frame = gParams.frame;
     if (any(pixel >= frame.extent) || (frame.flags & kFrameDirectLighting) == 0)
@@ -160,51 +169,56 @@ void networkDirect<let kSmooth : bool>(uint2 pixel)
     {
         return;
     }
-    Random random = Random(pixel, frame.frameIndex, kRandomDiCandidates);
-    Winner chosen = finiteWinner<kSmooth>(frame, r, random);
-    float sum = luminance(chosen.light.value) * chosen.weight;
-    for (uint i = 0; i < 2; ++i)
+    Random random = Random(pixel, frame.frameIndex, kRandomDirectLight);
+    Winner winners[kLightGroups] = {directionalWinner(frame, r, random), finiteWinner<kSmooth>(frame, r, random),
+                                    skyWinner(frame, r, random)};
+    float3 left = float3(broughtBy(winners[0]), broughtBy(winners[1]), broughtBy(winners[2]));
+    float arrived = 0.0;
+    float3 direct = float3(0.0);
+    for (uint i = 0; i < kLightGroups; ++i)
     {
-        Winner w = i == 0 ? directionalWinner(frame, r, random) : skyWinner(frame, r, random);
-        if (streamWeight(sum, luminance(w.light.value) * w.weight, random.next()))
+        float most = max(left.x, max(left.y, left.z));
+        if (!(most > 0.0))
         {
-            chosen = w;
+            break;
         }
-    }
-    float brought = luminance(chosen.light.value);
-    if (!(sum > 0.0 && brought > 0.0))
-    {
-        return;
-    }
-    uint blocker;
-    float blockerDistance;
-    float3 arrives = (sum / brought) *
-                     receiverTransmittance(frame, r, chosen.light.direction, chosen.light.distance, chosen.mirrorLight,
-                                           blocker, blockerDistance);
-    float3 direct = chosen.light.specular * arrives;
-    float3 diffuse = chosen.light.diffuse * arrives;
-    if (all(r.material.subsurfaceRadius <= 0.0)) // Else the subsurface pass brings the diffuse light.
-    {
-        direct += diffuse;
+        uint k = left.x == most ? 0 : left.y == most ? 1 : 2;
+        left[k] = 0.0;
+        float chance = rayChance(frame, most, arrived);
+        if (random.next() >= chance)
+        {
+            continue;
+        }
+        Winner w = winners[k];
+        uint blocker;
+        float blockerDistance;
+        float3 arrives = (w.weight / chance) * receiverTransmittance(frame, r, w.light.direction, w.light.distance,
+                                                                     w.mirrorLight, blocker, blockerDistance);
+        arrived += luminance(w.light.value * arrives);
+        direct += w.light.specular * arrives;
+        if (!subsurfaceElsewhere(frame, r))
+        {
+            direct += w.light.diffuse * arrives;
+        }
     }
     if (any(direct > 0.0))
     {
-        addDirect(gParams.signals, pixel, direct, 0, frame.exposure);
+        addDirect(gParams.signals, pixel, direct, frame.exposure);
     }
 }
 
-// Two kernels, as with gi_trace and its glass: a second ray query and the lobes of extended materials cost every
+// Two kernels: a second ray query and the lobes of extended materials cost every
 // thread registers, together 1.3 ms at 1080p (RX 7900 XT), but only smooth and extended surfaces need them.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void networkDirectMain(uint3 id : SV_DispatchThreadID)
+void directLightMain(uint3 id : SV_DispatchThreadID)
 {
-    networkDirect<false>(id.xy);
+    directLight<false>(id.xy);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void networkDirectSmoothMain(uint3 id : SV_DispatchThreadID)
+void directLightSmoothMain(uint3 id : SV_DispatchThreadID)
 {
-    networkDirect<true>(id.xy);
+    directLight<true>(id.xy);
 }

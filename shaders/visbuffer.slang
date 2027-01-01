@@ -194,7 +194,7 @@ struct TranslucentOut
 
 // Translucent prepass (docs/rendering.md §9.2): the visibility and motion of the nearest
 // refracting surface, whose depth joins the opaque depth. translucent.slang's resolve shades it;
-// the translucent denoiser and TAAU reproject it with its motion.
+// the network and the tint reproject it with its motion.
 [shader("fragment")]
 TranslucentOut fragmentTranslucentMain(TranslucentVertexOut vertex, uint triangle : SV_PrimitiveID)
 {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// What the libraries of the FSR SDK share (fsr4.cpp, fsr_frame_generation.cpp).
+// The libraries of the FSR SDK (fsr_frame_generation.cpp).
 
 #include "device_impl.hpp"
 #include "vendor_library.hpp"

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// The key light of toon surfaces (docs/rendering.md §4.6, RFC 0003 §3.2). ReSTIR DI leaves the key
+// The key light of toon surfaces (docs/rendering.md §4.6, RFC 0003 §3.2). direct_light leaves the key
 // light out on them, and three passes add it back through the material's toon model:
 // - toon_visibility: one shadow ray per toon pixel towards a point of the key light;
 // - toon_temporal: accumulates that visibility over the frames;
 // - toon_shade: filters what noise is left, evaluates the model and adds its radiance to the
-//   emission signal, which every composition (denoised, ray-reconstructed, Mean) adds unchanged.
+//   emission signal, which light_compose adds unchanged.
 // Other pixels are untouched.
 
 import "kagami/shader_lib/bindless.slang";
@@ -12,10 +12,10 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
-import "common/denoise.slang";
 import "common/fog.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
+import "common/light_samples.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/random.slang";
@@ -23,6 +23,7 @@ import "common/sampling.slang";
 import "common/signals.slang";
 import "common/toon.slang";
 import "common/toon_edges.slang";
+import "common/toon_history.slang";
 import "common/toon_through_hair.slang";
 import "common/trace.slang";
 
@@ -154,10 +155,10 @@ float4 catmullRom(float f)
 // The history at `previous` (continuous pixel coordinates). Bilinear taps at a new subpixel offset
 // every frame would blur a shadow edge by several pixels over the history's length, so a bicubic
 // fetch takes over where the instance covers its whole footprint.
-ToonHistory fetchHistory(ToonParams p, DnSurface current, float2 previous)
+ToonHistory fetchHistory(ToonParams p, HistorySurface current, float2 previous)
 {
     ToonHistory h = ToonHistory(0.0, 0.0, float2(0.0));
-    DnTaps taps = historyTaps(p.frame, p.surfaces, p.guide, current, previous);
+    HistoryTaps taps = historyTaps(p.frame, p.surfaces, current, previous);
     if (taps.count == 0)
     {
         return h;
@@ -176,7 +177,7 @@ ToonHistory fetchHistory(ToonParams p, DnSurface current, float2 previous)
         {
             int2 q = base + int2(dx, dy);
             if (any(q < 0) || any(q >= int2(p.frame.prevInternalExtent)) ||
-                gStorageTexturesUint[p.guide][uint2(q)].x != current.instance)
+                p.surfaces[q.y * p.frame.prevInternalExtent.x + q.x].instance != current.instance)
             {
                 continue;
             }
@@ -215,6 +216,12 @@ void toonTemporalMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+    HistorySurface current = currentSurface(p.gbuffer, id.xy);
+    ToonSurface kept;
+    kept.position = current.position;
+    kept.normal = packOctahedral(current.normal);
+    kept.instance = current.instance;
+    p.surfacesOut[id.y * frame.extent.x + id.x] = kept;
     float x = gStorageTextures[p.sample][id.xy].x;
     if (x < 0.0)
     {
@@ -232,7 +239,6 @@ void toonTemporalMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[p.filtered][id.xy] = float4(mean, 0.0, 0.0, 0.0);
         return;
     }
-    DnSurface current = currentSurface(p.gbuffer, p.gbuffer.visibility, id.xy);
     ToonHistory history = ToonHistory(0.0, 0.0, float2(0.0));
     if (p.reset == 0)
     {
@@ -264,7 +270,7 @@ void toonTemporalMain(uint3 id : SV_DispatchThreadID)
 }
 
 // The accumulated visibility at `pixel`, blurred over a 7x7 neighborhood of the same surface as far
-// as the standard errors allow. As in dn_atrous, range-rejected weight stays with the center.
+// as the standard errors allow. Range-rejected weight stays with the center.
 float filterVisibility(ToonParams p, uint2 pixel)
 {
     static const float kWeights[4] = { 1.0, 0.8007, 0.4111, 0.1353 }; // Gaussian, sigma 1.5.
@@ -273,8 +279,8 @@ float filterVisibility(ToonParams p, uint2 pixel)
     {
         return center.x; // No shadow edge within the 5x5 pixels its error comes from.
     }
-    DnSurface surface = currentGeometry(p.gbuffer, pixel);
-    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * footprintDistance(p.frame, surface.position));
+    HistorySurface surface = currentSurface(p.gbuffer, pixel);
+    float invPlaneLimit = 1.0 / (kPlaneThreshold * footprintDistance(p.frame, surface.position));
     float sum = 0.0;
     float weights = 0.0;
     for (int dy = -3; dy <= 3; ++dy)
@@ -291,7 +297,7 @@ float filterVisibility(ToonParams p, uint2 pixel)
             {
                 continue;
             }
-            DnSurface t = currentGeometry(p.gbuffer, uint2(q));
+            HistorySurface t = currentSurface(p.gbuffer, uint2(q));
             float w = kWeights[abs(dx)] * kWeights[abs(dy)] * pow(saturate(dot(surface.normal, t.normal)), 16.0) *
                       exp(-abs(dot(surface.normal, t.position - surface.position)) * invPlaneLimit);
             sum += w * lerp(center.x, tap.x, exp(-abs(tap.x - center.x) / (kRangeErrors * max(center.y, tap.y))));
@@ -488,5 +494,5 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
     gStorageTextures[p.specularAlbedo][id.xy].rgb *= outline;
     float4 emission = gStorageTextures[p.emission][id.xy];
     gStorageTextures[p.emission][id.xy] =
-        float4(min((emission.rgb + radiance) * outline, float3(kMaxSignal)), emission.a);
+        float4(min((emission.rgb + radiance) * outline, float3(kMaxSignal)), 1.0);
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// The swapchain that presents generated frames (fsr_frame_generation.cpp, docs/rendering.md §7.10)
+// The swapchain that presents generated frames (fsr_frame_generation.cpp, docs/rendering.md §7.7)
 // as swapchain.cpp and frame_submission.cpp see it. Builds without the FSR SDK create none.
 
 #include "device_impl.hpp"

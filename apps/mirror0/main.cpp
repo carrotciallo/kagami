@@ -7,12 +7,12 @@
 //                  [--perf [--camera-path NAME] [--fixed-scale]]
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
-//                  [--upscaler taau|fsr3|dlss|dlss-rr|fsr4|xess]
+//                  [--gi-block 1|2|4] [--fog-grid ultra|high|medium]
+//                  [--upscaler oidn|dlss-rr]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
-//                  [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
+//                  [--capture DIR [--animate] [--pan X]]
 //                  [--sequence TRACK (--out DIR [--exr] | --benchmark) [--animate]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
@@ -27,11 +27,10 @@
 // With --animate, each Temporal frame runs one simulation tick (particles, moving bodies); the
 // Converge frames always see a frozen world. --pan X yaws the camera at X rad/s over the Temporal
 // frames (at most 2 pi), ending at the scene camera, so the capture shows camera motion blur.
-// --dump-denoiser also writes the denoiser dataset of docs/rfc/0005-neural-denoising.md §4.2
-// to DIR/<scene>.dn/, its crops placed by SEED.
+// They render at half scale, as games do.
 //
-// --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
-// from at most 1920x1080) and fails when the memory or frame budget is exceeded, or a GPU with a
+// --perf renders the A4 measurement scene offscreen at 2560x1440 (dynamic resolution from at
+// most 1920x1080) and fails when the memory or frame budget is exceeded, or a GPU with a
 // recorded scale needs a lower one to hold the frame budget (docs/rendering.md §12). With
 // --camera-path, it measures G-budget instead (docs/geometry.md §2): the scene as cooked, without
 // the sphere field, while the view replays path NAME of DIR/<scene>.cameras.json in a loop.
@@ -39,9 +38,9 @@
 // budget applies then.
 //
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
-// Later --gi-rate and --fog-grid options override their corresponding settings.
+// Later --gi-block and --fog-grid options override their corresponding settings.
 //
-// --upscaler picks the temporal upscaler (docs/rendering.md §7; default taau).
+// --upscaler picks the network that denoises and upscales (docs/rendering.md §7; default oidn).
 //
 // --bloom, --flare, --glare and --vignette set the bloom, lens-flare, aperture-glare and vignette
 // intensities (docs/rendering.md §11; default 0, off), each in [0, 1]. Glare needs the scene
@@ -253,7 +252,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         logWarn("HDR10 unavailable on this surface; presenting SDR");
     }
     if (options.frameGeneration && !v.device->swapchainInfo(v.swapchain).frameGeneration) {
-        logWarn("frame generation is unavailable; see docs/rendering.md §7.10");
+        logWarn("frame generation is unavailable; see docs/rendering.md §7.7");
     }
     return {};
 }
@@ -378,9 +377,9 @@ void showTools([[maybe_unused]] Viewer& v, [[maybe_unused]] renderer::FrameTarge
         }
         const auto* fit = std::get_if<renderer::FitMemory>(&frame->upscaling);
         if (v.window->interactivelyResizing() && !options.mcp && !options.frameGeneration &&
-            fit != nullptr && fit->upscaler == renderer::Upscaler::Taau && !fit->frameBudgetMs) {
+            fit != nullptr && !fit->frameBudgetMs) {
             // Keep the output at the new window size while reducing work between configure events.
-            frame->upscaling = renderer::Taau{.renderScale = 0.5F};
+            frame->upscaling = renderer::Upscale{.upscaler = fit->upscaler};
         }
         showTools(v, target, frame->deltaSeconds);
     }
@@ -438,21 +437,14 @@ void updateLevel(Viewer& v, double budgetSeconds) {
     if (frames > mirror0::kGalleryConvergeFrames) {
         return makeError(ErrorCode::InvalidArgument, "--capture takes at most 4096 frames");
     }
-    std::optional<std::uint32_t> dumpSeed;
-    if (!options.dumpSeed.empty()) {
-        dumpSeed = app::parseNumber<std::uint32_t>(options.dumpSeed);
-        if (!dumpSeed) {
-            return makeError(ErrorCode::InvalidArgument, "bad value for --dump-denoiser");
-        }
-    }
-    session.setGiRate(options.giRate);
+    session.setGiBlock(options.giBlock);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
-    session.setUpscaling(renderer::Taau{.renderScale = 1.0F, .upscaler = options.upscaler});
-    auto captured = mirror0::captureGallery(
-        session, v.world, options.capture, options.scene, static_cast<std::uint32_t>(frames),
-        {.animate = options.animate, .panRate = options.pan}, dumpSeed);
+    session.setUpscaling(renderer::Upscale{.upscaler = options.upscaler});
+    auto captured = mirror0::captureGallery(session, v.world, options.capture, options.scene,
+                                            static_cast<std::uint32_t>(frames),
+                                            {.animate = options.animate, .panRate = options.pan});
     if (!captured) {
         return captured;
     }
@@ -471,7 +463,7 @@ void updateLevel(Viewer& v, double budgetSeconds) {
         return std::vector<runtime::Camera>{};
     }
     session.setExtent(mirror0::kPerfExtent);
-    renderer::Taau upscaling{.renderScale = mirror0::kPerfScale, .upscaler = options.upscaler};
+    renderer::Upscale upscaling{.renderScale = mirror0::kPerfScale, .upscaler = options.upscaler};
     if (!options.fixedScale) {
         upscaling.frameBudgetMs = perfGate(options).controllerMs;
     }
@@ -599,7 +591,7 @@ void hotReload(Viewer& v) {
     if (v.window) {
         session.setUpscaling(renderer::FitMemory{.upscaler = options.upscaler});
     }
-    session.setGiRate(options.giRate);
+    session.setGiBlock(options.giBlock);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
@@ -634,10 +626,6 @@ int main(int argc, char** argv) {
     }
     if ((!options->cameraPath.empty() || options->fixedScale) && !options->perf) {
         kagami::logError("--camera-path and --fixed-scale need --perf");
-        return 2;
-    }
-    if (!options->dumpSeed.empty() && options->capture.empty()) {
-        kagami::logError("--dump-denoiser needs --capture");
         return 2;
     }
     if (auto result = run(*options); !result) {

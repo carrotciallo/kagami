@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The R-DI / R-GI gate method (docs/rendering.md §4.2): the real-time path averaged over frames
-// 64-1087 of a static camera (Accumulation::Mean, denoiser off) against Converge at 4096 frames.
+// 64-1087 of a static camera (Accumulation::Mean, no network) against Converge at 4096 frames.
 #pragma once
 
 #include "gpu_test_support.hpp"
@@ -20,7 +20,8 @@
 namespace kagami::test {
 
 inline constexpr platform::Extent kGateExtent{.width = 480, .height = 270};
-inline constexpr std::uint32_t kGateWarmupFrames = 64; ///< Temporal, reservoirs warming up.
+inline constexpr std::uint32_t kGateWarmupFrames =
+    64; ///< Temporal: the radiance cache and the learned light selection warm up.
 inline constexpr std::uint32_t kGateMeanFrames = 1024; ///< Frames 64-1087, averaged.
 inline constexpr std::uint32_t kGateReferenceFrames = 4096;
 

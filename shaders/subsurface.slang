@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Real-time subsurface scattering (docs/rendering.md §14), High and Ultra: after the lighting
-// passes, each subsurface pixel replaces its diffuse signal with kSubsurfaceProbes Burley probes
-// (common/subsurface.slang). At each exit point, one NEE sample plus the radiance cache give the
+// passes, which leave it out, each subsurface pixel adds its diffuse light from kSubsurfaceProbes Burley
+// probes (common/subsurface.slang). At each exit point, one NEE sample plus the radiance cache give the
 // light a unit-albedo Lambert lobe sends out.
 
 import "kagami/shader_lib/bindless.slang";
@@ -72,8 +72,5 @@ void subsurfaceMain(uint3 id : SV_DispatchThreadID)
         }
         light += exit.weight * exitLight;
     }
-    // Replaces what the lighting passes added through the Lambert lobe; the specular signal stays.
-    float4 current = gStorageTextures[slots.diffuse][id.xy];
-    float3 demodulated = light * (frame.exposure / float(kSubsurfaceProbes));
-    gStorageTextures[slots.diffuse][id.xy] = float4(min(demodulated, float3(kMaxSignal)), current.a);
+    addDirect(slots, id.xy, light * albedo / float(kSubsurfaceProbes), frame.exposure);
 }

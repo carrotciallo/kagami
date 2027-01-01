@@ -4,10 +4,10 @@
 // the BLAS of each instance is refit every frame and rebuilt on a staggered schedule (G-once,
 // G-rebuild). A moving limb leaves no trail (G-ghost).
 
-#include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
+#include "lighting_gate.hpp"
 #include "renderer_fixtures.hpp"
-#include "restir_gate.hpp"
+#include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
 
@@ -299,7 +299,7 @@ TEST_CASE("9a G-ghost: a swinging limb, its shadow and its reflection leave no t
                 palettes = {paletteAt(now), paletteAt(still ? now : now - 1)};
                 poses[0] = {.current = palettes[0], .previous = palettes[1]};
                 renderer::FrameDesc frame = frameOf(poses, Accumulation::Temporal);
-                frame.upscaling = renderer::Taau{.renderScale = scale};
+                frame.upscaling = renderer::Upscale{.renderScale = scale};
                 return frame;
             },
             [&](std::uint32_t i) {

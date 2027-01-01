@@ -33,12 +33,10 @@ static const uint kFrameFroxelFog = 1u << 4;
 static const uint kFrameLightShafts = 1u << 6;
 static const uint kFrameDynamicLighting = 1u << 7;
 static const uint kFrameLampsChanged = 1u << 8;
-static const uint kFrameLampsSwitched = 1u << 9;
-static const uint kFrameLightingGrid = 1u << 10;
-static const uint kFrameReconstructed = 1u << 11;
 static const uint kMaxShaftSuns = 2u;
 static const uint kShaftSunTexels = 1024u;
 static const uint kShaftMirrorTexels = 256u;
+static const uint kFrameSubsurface = 1u << 9;
 static const uint kFrameUltraTransmission = 1u << 5;
 static const uint kMaterialAlphaModeMask = 3u;
 static const uint kAlphaModeMask = 1u;
@@ -82,8 +80,6 @@ static const uint kFroxelHeight = 90u;
 static const uint kFroxelDepth = 64u;
 static const uint kNoFogVolume = 4294967295u;
 static const uint kNoSignal = 4294967295u;
-static const uint kNoDirectHistory = 4294967295u;
-static const uint kNoDynamicAge = 4294967295u;
 static const uint kCacheSlots = 2097152u;
 static const uint kLightMixCells = 1048576u;
 static const uint kFogRequestBusy = 4294967295u;
@@ -185,7 +181,6 @@ struct InstanceRecord
     uint flags;
     uint emitter;
     uint blasLod;
-    uint historyId;
 };
 
 struct MaterialRecord
@@ -455,7 +450,6 @@ struct FrameConstants
     int cacheCellZ;
     float3 cacheRemainder;
     float2 jitter;
-    float2 prevJitter;
     uint2 nativeExtent;
     uint2 prevInternalExtent;
     float3 fogAlbedo;
@@ -465,7 +459,7 @@ struct FrameConstants
     float cameraHeight;
     uint fogScattering;
     uint fogSource;
-    uint fogSampler;
+    uint clampSampler;
     uint fogSourceDirection;
     uint fogSourceIndirect;
     float2 fogRange;
@@ -487,6 +481,8 @@ struct FrameConstants
     float2 waveOrigin;
     float waveTime;
     float waveStep;
+    uint giBlock;
+    uint padding2;
 };
 
 struct PickResult

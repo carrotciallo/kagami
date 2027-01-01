@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The direct lighting of secondary path vertices (Charter §9.4, §10): one §4.1 selection sample
-// and one shadow ray (common/trace.slang) per vertex. Primary surfaces use ReSTIR DI instead (docs/rendering.md §4.2).
+// and one shadow ray (common/trace.slang) per vertex. Primary surfaces use direct_light.slang instead
+// (docs/rendering.md §4.2).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";

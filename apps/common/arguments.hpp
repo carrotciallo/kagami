@@ -46,23 +46,8 @@ namespace kagami::app {
 }
 
 [[nodiscard]] inline std::optional<renderer::Upscaler> parseUpscaler(std::string_view text) {
-    if (text == "taau") {
-        return renderer::Upscaler::Taau;
-    }
-    if (text == "fsr3") {
-        return renderer::Upscaler::Fsr3;
-    }
-    if (text == "dlss") {
-        return renderer::Upscaler::Dlss;
-    }
     if (text == "dlss-rr") {
         return renderer::Upscaler::DlssRr;
-    }
-    if (text == "fsr4") {
-        return renderer::Upscaler::Fsr4;
-    }
-    if (text == "xess") {
-        return renderer::Upscaler::Xess;
     }
     if (text == "oidn") {
         return renderer::Upscaler::Oidn;

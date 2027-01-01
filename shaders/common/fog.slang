@@ -372,16 +372,16 @@ float4 froxelBicubic(uint volume, SamplerState s, float3 uvw)
 // the sky) at screen position `uv`: the radiance (nits) times the transmittance, plus the
 // in-scattering. Texel s of fogScattering integrates to the end of slice s (w = s + 1); nearer
 // than that the fog fades in from none. Beyond the grid the transmittance is the closed form and
-// the in-scattering continues with the last slice's source.
-float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float distance, float3 radiance)
+// the in-scattering continues with the last slice's source. The transmittance in w.
+float4 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float distance, float3 radiance)
 {
     if ((frame.flags & kFrameFroxelFog) == 0)
     {
-        return radiance;
+        return float4(radiance, 1.0);
     }
     float3 rayOrigin = cameraRayOrigin(frame, uv * float2(frame.extent));
     uv = froxelScreenUv(frame, uv);
-    SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
+    SamplerState s = gSamplers[NonUniformResourceIndex(frame.clampSampler)];
     float w = froxelSlice(frame.fogRange, min(distance, frame.fogRange.y));
     float4 fog = froxelBicubic(frame.fogScattering, s, float3(uv, (max(w, 1.0) - 0.5) / float(kFroxelDepth)));
     fog = lerp(float4(0.0, 0.0, 0.0, 1.0), fog, saturate(w));
@@ -396,7 +396,7 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
         inScattered += transmittance * source * (1.0 - far);
         transmittance *= far;
     }
-    return radiance * transmittance + inScattered / frame.exposure;
+    return float4(radiance * transmittance + inScattered / frame.exposure, transmittance);
 }
 
 // The NEE part of a froxel's luminance bands (xyz: band-1 vector b, w: band 0 l0) scattered
@@ -503,7 +503,7 @@ float3 sampleFogSource(FrameConstants* frame, FroxelVolumes volumes, float3 q, f
     {
         return cell;
     }
-    SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
+    SamplerState s = gSamplers[NonUniformResourceIndex(frame.clampSampler)];
     float3 uvw = froxelUvw(frame, volumes.range, q);
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(volumes.source)].SampleLevel(s, uvw, 0.0).rgb;
     float4 n = gSampledTextures3D[NonUniformResourceIndex(volumes.nee)].SampleLevel(s, uvw, 0.0);
@@ -517,7 +517,7 @@ float3 sampleFogSource(FrameConstants* frame, FroxelVolumes volumes, float3 q, f
 float3 softFogAlong(FrameConstants* frame, uint soft, float3 origin, float3 direction, float distance,
                     float transmittance, float at, uint taps)
 {
-    SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
+    SamplerState s = gSamplers[NonUniformResourceIndex(frame.clampSampler)];
     float3 source = float3(0.0);
     [loop]
     for (uint i = 0; i < taps; ++i)

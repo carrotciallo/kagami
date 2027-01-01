@@ -11,17 +11,9 @@
 namespace kagami::mirror0 {
 namespace {
 
-[[nodiscard]] std::optional<renderer::GiRate> parseGiRate(std::string_view text) {
-    if (text == "full") {
-        return renderer::GiRate::Full;
-    }
-    if (text == "checkerboard") {
-        return renderer::GiRate::Checkerboard;
-    }
-    if (text == "quarter") {
-        return renderer::GiRate::Quarter;
-    }
-    return std::nullopt;
+[[nodiscard]] std::optional<std::uint32_t> parseGiBlock(std::string_view text) {
+    const auto side = app::parseNumber<std::uint32_t>(text);
+    return side == 1 || side == 2 || side == 4 ? side : std::nullopt;
 }
 
 [[nodiscard]] std::optional<renderer::FogGrid> parseFogGrid(std::string_view text) {
@@ -92,9 +84,6 @@ namespace {
     if (arg == "--camera-path") {
         return &options.cameraPath;
     }
-    if (arg == "--dump-denoiser") {
-        return &options.dumpSeed;
-    }
     return nullptr;
 }
 
@@ -143,7 +132,7 @@ constexpr float kMaxPanRate = 6.2831853F;
     }
     if (arg == "--upscaler") {
         const auto upscaler = app::parseUpscaler(value);
-        options.upscaler = upscaler.value_or(renderer::Upscaler::Taau);
+        options.upscaler = upscaler.value_or(renderer::Upscaler::Oidn);
         return upscaler.has_value();
     }
     if (arg == "--look") {
@@ -199,16 +188,10 @@ constexpr float kMaxPanRate = 6.2831853F;
     } else {
         if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
             !options.capture.empty() || options.frames != 0 || options.hdr || options.pan != 0.0F ||
-            !options.cameraPath.empty() || !options.dumpSeed.empty() || options.drtSet) {
+            !options.cameraPath.empty() || options.drtSet) {
             return makeError(ErrorCode::InvalidArgument,
                              "--sequence requires exactly one of --out or --benchmark, and no "
                              "other playback or capture option");
-        }
-        // The vendor paths can fall back during dispatch; a deterministic comparison must not
-        // report their fallback as a successful run of the selected upscaler.
-        if (options.upscaler != renderer::Upscaler::Taau &&
-            options.upscaler != renderer::Upscaler::Fsr3) {
-            return makeError(ErrorCode::Unsupported, "--sequence supports --upscaler taau or fsr3");
         }
         options.offscreen = true;
     }
@@ -253,14 +236,14 @@ Result<Options> parseOptions(std::span<const char* const> args) {
             const auto tier = app::parseQuality(next);
             valid = tier.has_value();
             const auto selected = tier.value_or(renderer::QualityTier::High);
-            options.giRate = renderer::qualityGiRate(selected);
+            options.giBlock = renderer::qualityGiBlock(selected);
             options.fogGrid = renderer::qualityFogGrid(selected);
             options.subsurface = selected >= renderer::QualityTier::High;
             options.ultraTransmission = selected == renderer::QualityTier::Ultra;
-        } else if (arg == "--gi-rate") {
-            const auto rate = parseGiRate(next);
-            valid = rate.has_value();
-            options.giRate = rate.value_or(renderer::GiRate::Full);
+        } else if (arg == "--gi-block") {
+            const auto side = parseGiBlock(next);
+            valid = side.has_value();
+            options.giBlock = side.value_or(options.giBlock);
         } else if (arg == "--fog-grid") {
             const auto grid = parseFogGrid(next);
             valid = grid.has_value();

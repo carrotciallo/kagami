@@ -207,7 +207,7 @@ void followComparison(Editor& e) {
         static_cast<float>(std::min(static_cast<double>(now - e.lastDrawn) * 1e-9, kLongest));
     if (e.resized) {
         // A fixed scale needs no search for one that fits, at each size of a drag.
-        frame->upscaling = renderer::Taau{.renderScale = 0.5F};
+        frame->upscaling = renderer::Upscale{};
     } else if (playing(e)) {
         const runtime::Settings settings; // As the game starts with.
         frame->upscaling =

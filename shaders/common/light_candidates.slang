@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The two ReSTIR DI candidate strategies of docs/rendering.md §4.1 and §4.2: light sampling, split
+// The two candidate strategies of docs/rendering.md §4.1 and §4.2: light sampling, split
 // into receiver-independent tile presampling and a per-receiver finish, and one BSDF-sampled ray.
 
 import "kagami/shader_lib/bindless.slang";
@@ -13,7 +13,7 @@ import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/random.slang";
-import "common/restir_di.slang";
+import "common/light_samples.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
@@ -236,6 +236,10 @@ void addLightCandidate(FrameConstants* frame, DiTileSample* tiles, DiReceiver r,
         }
         float proxy = lightProxy(frame, s, r);
         float weight = proxy / pdf;
+        if (!(weight > 0.0))
+        {
+            continue; // Before any light it would use up `v`.
+        }
         sum += weight;
         v *= sum;
         if (v < weight)
@@ -257,6 +261,6 @@ void addLightCandidate(FrameConstants* frame, DiTileSample* tiles, DiReceiver r,
     IncidentLight light = incidentLight(frame, chosen, r.position);
     float target = luminance(evaluateIncident(frame, chosen, light, r).value);
     float bsdfPdf = bsdfCount > 0.0 ? bsdfSamplePdf(frame, chosen, r, light.direction) : 0.0;
-    float mixture = lightCount + bsdfPdf / chosenPdf;
-    stream.add(chosen, target * sum / (chosenProxy * mixture), target, 0.0, random.next());
+    float mixture = lightCount + bsdfCount * bsdfPdf / chosenPdf;
+    stream.add(chosen, target * sum / (chosenProxy * mixture), target, random.next());
 }

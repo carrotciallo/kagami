@@ -6,6 +6,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/geometry.slang";
 import "common/material.slang";
 import "common/path.slang";
@@ -14,6 +15,10 @@ import "common/path.slang";
 // frame at that distance, and shares of the distance from the camera.
 static const float kSeenPixels = 4.0;
 static const float kSeenShare = 0.002;
+// How much of its light such a surface may reflect as a mirror does, where the path meets it from another side than
+// the camera (the cosine between them): a floor towards the sun shines for the camera, not for what lies above it.
+static const float kSeenMirror = 0.05;
+static const float kSeenAligned = 0.99;
 
 struct OpaqueImage
 {
@@ -29,6 +34,13 @@ bool seenInFrame(OpaqueImage image, PathVertex y, out float2 place)
     float4 clip = mul(whole.viewProjection, float4(y.position, 1.0));
     place = (clip.xy / clip.w * 0.5 + 0.5) * float2(whole.extent);
     if (clip.w <= 0.0 || any(place < 0.0) || any(place >= float2(whole.extent)))
+    {
+        return false;
+    }
+    float3 toCamera = directionToViewer(whole, y.position);
+    float3 specular = specularAlbedo(y.lobes, max(dot(y.material.normal, toCamera), kBsdfMinCos));
+    if (dot(toCamera, y.v) < kSeenAligned &&
+        luminance(specular) > kSeenMirror * luminance(specular + diffuseAlbedo(y.lobes)))
     {
         return false;
     }

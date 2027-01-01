@@ -52,22 +52,19 @@ constexpr platform::Extent kExtent{.width = 128, .height = 128};
     return (r.radiance[i] + r.radiance[i + 1] + r.radiance[i + 2]) / 3.0F;
 }
 
-/// Direct sunlight over n.l per pixel from the denoiser dump (demodulated direct signal, shading
-/// normal), with the sun along +Z: about constant where lit, near 0 where shadowed. Negative where
-/// n.l is below `grazing`, which the mask does not judge.
+constexpr Readback kSunReadbacks = Readback::Visibility | Readback::Normal | Readback::Radiance;
+
+/// Sunlight thrown back over n.l per pixel of a grey surface, with the sun along +Z: about constant
+/// where lit, near 0 where shadowed. Negative where n.l is below `grazing`, which the mask does not
+/// judge.
 [[nodiscard]] std::vector<double> sunMask(const renderer::FrameReadback& r, double grazing = 0.2) {
-    const renderer::DenoiserReadback& dn = r.denoiser;
     std::vector<double> mask(std::size_t{r.width} * r.height, -1.0);
     for (std::size_t p = 0; p < mask.size(); ++p) {
-        const double cosine = halfToDouble(dn.normal[(p * 4) + 2]);
+        const double cosine = halfToDouble(r.normal[(p * 4) + 2]);
         if (cosine < grazing) {
             continue;
         }
-        double direct = 0.0;
-        for (std::size_t c = 0; c < 3; ++c) {
-            direct += halfToDouble(dn.direct[(p * 4) + c]) / 3.0;
-        }
-        mask[p] = direct / cosine;
+        mask[p] = luminance(r, p % r.width, p / r.width) / cosine;
     }
     return mask;
 }
@@ -156,9 +153,7 @@ TEST_CASE("#289: facets of a cluster LOD do not notch the light terminator") {
                                     .indirectLighting = false,
                                     .lodPixels = 4.0F,
                                     .rtLodPixels = 0.0F};
-    const auto lod = f.render(
-        frame, {.extent = kSphereExtent, .readbacks = Readback::Visibility | Readback::Denoiser},
-        16);
+    const auto lod = f.render(frame, {.extent = kSphereExtent, .readbacks = kSunReadbacks}, 16);
     std::vector<double> mask = sunMask(lod, 0.05);
     std::erase_if(mask, [](double m) { return m < 0.0; });
     REQUIRE(mask.size() > 5000);
@@ -198,8 +193,7 @@ TEST_CASE("G-selfhit: a rock drawn at 8 px and traced at BLAS LOD3 keeps its sun
                               .indirectLighting = false,
                               .lodPixels = 0.0F,
                               .rtLodPixels = 0.0F};
-    const renderer::FrameTarget target{.extent = kRockExtent,
-                                       .readbacks = Readback::Visibility | Readback::Denoiser};
+    const renderer::FrameTarget target{.extent = kRockExtent, .readbacks = kSunReadbacks};
     constexpr std::uint32_t kFrames = 16;
     const auto level0 = f.render(frame, target, kFrames);
     const std::uint32_t level0Meshlets = f.renderer->stats().drawnMeshlets;

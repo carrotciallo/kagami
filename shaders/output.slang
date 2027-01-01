@@ -8,7 +8,7 @@
 //               scRGB (linear Rec.709, 1.0 per 80 cd/m^2, negative values kept). It first
 //               composites the UI in linear light (docs/ui.md §2.2).
 //   composeMain: the same over an image that is already encoded: the presented frames of a
-//               swapchain that generates some of them (docs/rendering.md §7.10).
+//               swapchain that generates some of them (docs/rendering.md §7.7).
 
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/bindless.slang";

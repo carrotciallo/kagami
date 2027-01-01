@@ -4,11 +4,11 @@
 // views are the first five `teleport` cuts. The cook is excluded from ALL; without it the cases
 // pass with a message (build target kagami_stress7b_assets).
 
-#include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
 #include "stress7b_fixture.hpp"
+#include "temporal_gate.hpp"
 
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/cooked_assets.hpp>

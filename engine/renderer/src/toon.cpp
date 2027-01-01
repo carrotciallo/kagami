@@ -187,8 +187,29 @@ Result<void> Renderer::Impl::ensureToonHistory(platform::Extent extent) {
     if (!next) {
         return std::unexpected(next.error());
     }
+    for (HistoryBuffer& surfaces : toonSurfaces) {
+        auto buffer = device->createBuffer(rhi::BufferDesc{
+            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::ToonSurface),
+            .usage = rhi::BufferUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "toon_surfaces"});
+        if (!buffer) {
+            retireHistoryTextures(*device, *next);
+            retireToonHistory();
+            return std::unexpected(buffer.error());
+        }
+        surfaces = {.buffer = *buffer};
+    }
     toonHistory = *next;
     return {};
+}
+
+void Renderer::Impl::retireToonHistory() {
+    retireHistoryTextures(*device, toonHistory);
+    for (HistoryBuffer& surfaces : toonSurfaces) {
+        device->destroyBuffer(surfaces.buffer);
+        surfaces = {};
+    }
 }
 
 void Renderer::Impl::declareToon(const FrameDesc& frame, bool reset) {
@@ -205,6 +226,13 @@ void Renderer::Impl::declareToon(const FrameDesc& frame, bool reset) {
     FrameIds::Toon& t = ids.toon;
     t.historyIn = importHistory(toonHistory.at(historyParity), "toon_history_in");
     t.historyOut = importHistory(toonHistory.at(1 - historyParity), "toon_history_out");
+    const auto importSurfaces = [&](const HistoryBuffer& h, std::string_view name) {
+        return graph.importBuffer(
+            h.buffer,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    t.surfacesIn = importSurfaces(toonSurfaces.at(historyParity), "toon_surfaces_in");
+    t.surfacesOut = importSurfaces(toonSurfaces.at(1 - historyParity), "toon_surfaces_out");
     t.sample = createTarget(rhi::Format::R16Float, rhi::TextureUsage::Storage, "toon_sample");
     t.filtered = createTarget(rhi::Format::Rg16Float, rhi::TextureUsage::Storage, "toon_filtered");
     {
@@ -224,28 +252,29 @@ void Renderer::Impl::declareToon(const FrameDesc& frame, bool reset) {
         auto pass = graph.addPass(
             "toon_temporal", rhi::QueueType::Graphics, [this, mean, restart](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.toonTemporal);
-                c.commands().pushConstants(
-                    gpu::ToonParams{.frame = frameAddress,
-                                    .gbuffer = gbufferSlots(c),
-                                    .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
-                                    .motion = storageSlot(c, ids.motion),
-                                    .guide = mean ? 0 : storageSlot(c, ids.denoiserIn[kDnGuide]),
-                                    .sample = storageSlot(c, ids.toon.sample),
-                                    .historyIn = storageSlot(c, ids.toon.historyIn),
-                                    .historyOut = storageSlot(c, ids.toon.historyOut),
-                                    .filtered = storageSlot(c, ids.toon.filtered),
-                                    .reset = restart ? 1U : 0U,
-                                    .mean = mean ? 1U : 0U});
+                c.commands().pushConstants(gpu::ToonParams{
+                    .frame = frameAddress,
+                    .gbuffer = gbufferSlots(c),
+                    .surfaces = device->bufferAddress(c.buffer(ids.toon.surfacesIn)),
+                    .surfacesOut = device->bufferAddress(c.buffer(ids.toon.surfacesOut)),
+                    .motion = storageSlot(c, ids.motion),
+                    .sample = storageSlot(c, ids.toon.sample),
+                    .historyIn = storageSlot(c, ids.toon.historyIn),
+                    .historyOut = storageSlot(c, ids.toon.historyOut),
+                    .filtered = storageSlot(c, ids.toon.filtered),
+                    .reset = restart ? 1U : 0U,
+                    .mean = mean ? 1U : 0U});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
-        readGuides(pass);
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        for (const rg::TextureId id : ids.gbuffer) {
+            pass.read(id, rg::Access::StorageRead, kCompute);
+        }
         for (const rg::TextureId id : {ids.visibility, ids.motion, t.sample, t.historyIn}) {
             pass.read(id, rg::Access::StorageRead, kCompute);
         }
-        if (!mean) {
-            pass.read(ids.denoiserIn[kDnGuide], rg::Access::StorageRead, kCompute);
-        }
-        pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
+        pass.read(t.surfacesIn, rg::Access::StorageRead, kCompute);
+        t.surfacesOut = pass.write(t.surfacesOut, rg::Access::StorageWrite, kCompute);
         t.historyOut = pass.write(t.historyOut, rg::Access::StorageWrite, kCompute);
         t.filtered = pass.write(t.filtered, rg::Access::StorageWrite, kCompute);
     }
@@ -257,20 +286,22 @@ void Renderer::Impl::declareToon(const FrameDesc& frame, bool reset) {
                     gpu::ToonParams{.frame = frameAddress,
                                     .gbuffer = gbufferSlots(c),
                                     .filtered = storageSlot(c, ids.toon.filtered),
-                                    .emission = storageSlot(c, ids.signals[4]),
-                                    .diffuseAlbedo = storageSlot(c, ids.signals[2]),
-                                    .specularAlbedo = storageSlot(c, ids.signals[3])});
+                                    .emission = storageSlot(c, ids.signals.emission),
+                                    .diffuseAlbedo = storageSlot(c, ids.signals.diffuseAlbedo),
+                                    .specularAlbedo = storageSlot(c, ids.signals.specularAlbedo)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
         pass.read(t.filtered, rg::Access::StorageRead, kCompute);
-        for (const std::size_t signal : {2U, 3U, 4U}) {
-            ids.signals.at(signal) =
-                pass.write(ids.signals.at(signal), rg::Access::StorageWrite, kCompute);
+        for (rg::TextureId* signal :
+             {&ids.signals.diffuseAlbedo, &ids.signals.specularAlbedo, &ids.signals.emission}) {
+            *signal = pass.write(*signal, rg::Access::StorageWrite, kCompute);
         }
     }
     graph.exportTexture(t.historyIn, kComputeRead);
     graph.exportTexture(t.historyOut, kComputeRead);
+    graph.exportBuffer(t.surfacesIn, kComputeRead);
+    graph.exportBuffer(t.surfacesOut, kComputeRead);
 }
 
 } // namespace kagami::renderer

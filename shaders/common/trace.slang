@@ -37,11 +37,6 @@ bool cutoutCovered(FrameConstants* frame, uint instance, uint primitive, float2 
     return baseColorAlpha(m, uv, float2(0.0), float2(0.0), lod) >= alphaCutoff(m);
 }
 
-// Cut-out triangles a ray tests on a lighting grid (docs/rendering.md §4.2) before it takes the
-// closest hit so far. The crown of a tree puts tens of cards in its way, and the pass waits for the
-// ray that meets the most; which of its leaves a ray finds shows nowhere.
-static const uint kMaxCutoutTests = 16;
-
 // Closest hit among the instances in `mask`; false on a miss.
 bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out TraceHit hit)
 {
@@ -50,14 +45,8 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
     // Trace by device address: Intel Windows driver 32.0.101.9261 misses non-zero AS descriptor
     // slots (#231).
     query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, mask, ray);
-    uint most = (frame.flags & kFrameLightingGrid) != 0 ? kMaxCutoutTests : 0xffffffffu;
-    for (uint tests = 0; query.Proceed(); ++tests)
+    while (query.Proceed())
     {
-        if (tests >= most && query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-        {
-            query.Abort();
-            break;
-        }
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
             cutoutCovered(frame, tracedInstance(frame, query.CandidateInstanceID(), query.CandidateGeometryIndex()),
                               query.CandidatePrimitiveIndex(),
@@ -113,15 +102,9 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
     }
 }
 
-// Whether `instance` (possibly kInvalidInstance) moved since the previous frame.
-bool movingInstance(FrameConstants* frame, uint instance)
-{
-    return instance != kInvalidInstance && (frame.instances[instance].flags & kInstanceMoving) != 0;
-}
-
 // What the surface of a transmissive material at `s` lets straight through along `direction`, and the volume
 // that ends there after `distance` (docs/rendering.md §9.5). Without what evaluateMaterial adds and shadows
-// hardly show: normal maps, waves and decals. Evaluating all of it took a quarter of di_reuse.
+// hardly show: normal maps, waves and decals. Evaluating all of it took a quarter of the direct lighting pass.
 float3 interfaceTransmittance(FrameConstants* frame, Surface s, float3 direction, float distance)
 {
     MaterialRecord m = frame.materials[s.material];

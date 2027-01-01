@@ -16,6 +16,27 @@ index 76f4830..54e988c 100644
      }
  
      void setDst(const Ref<Record<float>>& dst) { this->dst = dst; }
+diff --git a/core/context.h b/core/context.h
+index 961d352..c4194fd 100644
+--- a/core/context.h
++++ b/core/context.h
+@@ -14,6 +14,7 @@ OIDN_NAMESPACE_BEGIN
+ #if defined(OIDN_STATIC_LIB)
+   OIDN_DECLARE_INIT_STATIC_MODULE(device_cpu);
+   OIDN_DECLARE_INIT_STATIC_MODULE(device_metal);
++  OIDN_DECLARE_INIT_STATIC_MODULE(device_vulkan);
+ 
+   #define OIDN_INIT_STATIC_MODULE(name) init_##name()
+ #else
+@@ -91,7 +92,7 @@ OIDN_NAMESPACE_BEGIN
+     #endif
+     #if defined(OIDN_DEVICE_VULKAN)
+       if (initDeviceType(deviceType, DeviceType::Vulkan, "OIDN_DEVICE_VULKAN"))
+-        OIDN_INIT_MODULE(device_vulkan);
++        OIDN_INIT_STATIC_MODULE(device_vulkan);
+     #endif
+ 
+       if (deviceType == DeviceType::Default)
 diff --git a/core/disocclusion.h b/core/disocclusion.h
 index c7124cb..ea03ac9 100644
 --- a/core/disocclusion.h
@@ -170,9 +191,34 @@ index 3eabdcc..a3b70c7 100644
      bool resetHistory = false; // if true, the next execute() restarts the temporal sequence from frame 0
      bool cleanAux = false;
 diff --git a/core/rtviewport_filter.cpp b/core/rtviewport_filter.cpp
-index 22d51fe..391d158 100644
+index 22d51fe..dce4089 100644
 --- a/core/rtviewport_filter.cpp
 +++ b/core/rtviewport_filter.cpp
+@@ -5,10 +5,10 @@
+ 
+ // Default weights
+ #if defined(OIDN_FILTER_RT)
+-  #include "weights/rtvsd_col_alb_nrm_i8.h" // spatial-only variant
+-  #if defined(OIDN_FILTER_RT_GAME)
++  #if defined(OIDN_FILTER_RT_GAME) // without the spatial-only variant
+     #include "weights/rtvtdu_col_dsalb_nrm_rgh_z_mvzb_game_i8.h"
+   #else
++    #include "weights/rtvsd_col_alb_nrm_i8.h" // spatial-only variant
+     #include "weights/rtvtdu_col_dsalb_nrm_rgh_z_mvzb_i8.h"
+   #endif
+ #endif
+@@ -28,10 +28,10 @@ OIDN_NAMESPACE_BEGIN
+     models.col_dsalb_nrm_rgh_z_mvzb.filterK = 3;
+ 
+   #if defined(OIDN_FILTER_RT)
+-    models.col_alb_nrm.base = blobs::weights::rtvsd_col_alb_nrm_i8;
+     #if defined(OIDN_FILTER_RT_GAME)
+       models.col_dsalb_nrm_rgh_z_mvzb.base = blobs::weights::rtvtdu_col_dsalb_nrm_rgh_z_mvzb_game_i8;
+     #else
++      models.col_alb_nrm.base = blobs::weights::rtvsd_col_alb_nrm_i8;
+       models.col_dsalb_nrm_rgh_z_mvzb.base = blobs::weights::rtvtdu_col_dsalb_nrm_rgh_z_mvzb_i8;
+     #endif
+   #endif
 @@ -51,19 +51,19 @@ OIDN_NAMESPACE_BEGIN
    {
      // Each variant accepts only the images of its own models
@@ -319,6 +365,19 @@ index 1968249..59db9f6 100644
        if (coopMat.subgroupSize % 8 != 0) // an invocation requantizes 4 of 32 channels
          coopMat = {};
      }
+diff --git a/devices/vulkan/vulkan_module.cpp b/devices/vulkan/vulkan_module.cpp
+index a28e288..f099ade 100644
+--- a/devices/vulkan/vulkan_module.cpp
++++ b/devices/vulkan/vulkan_module.cpp
+@@ -43,7 +43,7 @@ OIDN_NAMESPACE_BEGIN
+     }
+   };
+ 
+-  OIDN_DECLARE_INIT_MODULE(device_vulkan)
++  OIDN_DECLARE_INIT_STATIC_MODULE(device_vulkan)
+   {
+     std::vector<Ref<PhysicalDevice>> physicalDevices;
+     try
 diff --git a/devices/vulkan/vulkan_ops.cpp b/devices/vulkan/vulkan_ops.cpp
 index bf9c73f..aa23dd4 100644
 --- a/devices/vulkan/vulkan_ops.cpp

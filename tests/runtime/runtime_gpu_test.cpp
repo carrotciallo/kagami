@@ -3,9 +3,9 @@
 // driving the renderer offscreen under validation.
 #include "cooker_fixtures.hpp"
 #include "ies_text.hpp"
+#include "lighting_gate.hpp"
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
-#include "restir_gate.hpp"
 #include "rig_fixture.hpp"
 #include "scratch_dir.hpp"
 
@@ -523,13 +523,13 @@ TEST_CASE("decal materials follow their component and are reused across decal ch
     unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 
-TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
+TEST_CASE("R-DI: direct light of the A4 room against the reference") {
     RoomFixture room;
     unwrap(room.device->beginFrame(), "beginFrame");
     renderer::FrameDesc frame =
         value(room.builder.build(room.world, room.assets, *room.renderer), "build");
     // The first build sees no previous camera, so the camera is static. DI only: the gate measures
-    // ReSTIR DI, and indirect lighting would add its own noise to both sides.
+    // direct_light, and indirect lighting would add its own noise to both sides.
     frame.indirectLighting = false;
     const renderer::FrameTarget target{.extent = kGateExtent};
     unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
@@ -547,7 +547,7 @@ TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
     CHECK(m.flip <= 0.04F);
 }
 
-TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
+TEST_CASE("R-GI: direct and indirect light of the A4 room against the reference") {
     RoomFixture room;
     unwrap(room.device->beginFrame(), "beginFrame");
     const renderer::FrameDesc frame =
@@ -569,25 +569,16 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
     // Measured 0.019 and 0.078; 0.287 and 0.347 with the rejected weight normalized away.
     CHECK(start.meanError <= 0.08);
     CHECK(start.flip <= 0.15F);
-    // Every GI rate (docs/rendering.md §5.2.1) against the same reference.
-    struct Rate {
-        renderer::GiRate rate;
-        const char* name;
-    };
-    constexpr std::array kRates{Rate{renderer::GiRate::Full, "full"},
-                                Rate{renderer::GiRate::Checkerboard, "checkerboard"},
-                                Rate{renderer::GiRate::Quarter, "quarter"}};
-    for (const Rate& rate : kRates) {
-        // doctest prints a const char* as a pointer.
-        const std::string rateName(rate.name);
-        CAPTURE(rateName);
+    // Every GI block (docs/rendering.md §5.2) against the same reference.
+    for (const std::uint32_t giBlock : {1U, 2U, 4U}) {
+        CAPTURE(giBlock);
         renderer::FrameDesc tier = frame;
-        tier.giRate = rate.rate;
+        tier.giBlock = giBlock;
         const renderer::FrameReadback realtime =
             renderRealtime(*room.device, *room.renderer, tier, target);
         const GateMetrics m = compareToReference(reference, realtime);
-        MESSAGE("R-GI A4 room (" << rateName << "): mean luminance error " << m.meanError
-                                 << ", p95 " << m.p95Error << ", mean FLIP " << m.flip);
+        MESSAGE("R-GI A4 room (GI block " << giBlock << "): mean luminance error " << m.meanError
+                                          << ", p95 " << m.p95Error << ", mean FLIP " << m.flip);
         CHECK(m.nonFinite == 0);
         CHECK(m.meanError <= 0.05);
         CHECK(m.p95Error <= 0.20);
@@ -666,7 +657,7 @@ TEST_CASE("dynamic resolution holds the frame budget on a random walk" *
     // The nominal scale's frame time sets the budget at 70 % of it.
     std::vector<double> nominal;
     for (std::uint32_t i = 0; i < kWarmup; ++i) {
-        const renderer::GpuStats stats = render(renderer::Taau{.renderScale = 0.75F});
+        const renderer::GpuStats stats = render(renderer::Upscale{.renderScale = 0.75F});
         if (const auto ms = graphicsMs(stats, period); ms && i >= kWarmup / 2) {
             nominal.push_back(*ms);
         }
@@ -675,7 +666,7 @@ TEST_CASE("dynamic resolution holds the frame budget on a random walk" *
     const auto budget = static_cast<float>(0.7 * percentile(nominal, 0.5));
 
     // widths[i]: internal width of frame i; timings published with frame i belong to frame i - 2.
-    const renderer::Taau dynamic{.renderScale = 0.75F, .frameBudgetMs = budget};
+    const renderer::Upscale dynamic{.renderScale = 0.75F, .frameBudgetMs = budget};
     std::vector<std::uint32_t> widths;
     std::vector<double> settled;
     std::uint32_t minimumWidth = UINT32_MAX;

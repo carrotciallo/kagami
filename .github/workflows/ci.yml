@@ -207,7 +207,7 @@ jobs:
         run: |
           mkdir .downloads
           cd build/${{ matrix.preset }}/_deps
-          cp -R ./*-tmp kagami_cmp_core kagami_fidelityfx kagami_gamecontrollerdb kagami_sample_models "$GITHUB_WORKSPACE/.downloads"
+          cp -R ./*-tmp kagami_cmp_core kagami_gamecontrollerdb kagami_sample_models "$GITHUB_WORKSPACE/.downloads"
       - name: Save dependency downloads
         if: steps.collect.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -325,7 +325,7 @@ jobs:
         run: |
           mkdir .downloads
           cd build/${{ matrix.preset }}/_deps
-          cp -R ./*-tmp kagami_cmp_core kagami_fidelityfx kagami_gamecontrollerdb kagami_sample_models "$GITHUB_WORKSPACE/.downloads"
+          cp -R ./*-tmp kagami_cmp_core kagami_gamecontrollerdb kagami_sample_models "$GITHUB_WORKSPACE/.downloads"
       - name: Save dependency downloads
         if: steps.collect.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -186,7 +186,7 @@ struct SwapchainInfo {
     bool frameGeneration = false;
 };
 
-/// The UI of one frame, which its generated frame repeats (docs/rendering.md §7.10).
+/// The UI of one frame, which its generated frame repeats (docs/rendering.md §7.7).
 struct PresentOverlay {
     /// Reads gpu::EncodeParams: the encoded `hudless` with `ui` over it, encoded into `target`.
     PipelineHandle compose;
@@ -202,8 +202,9 @@ namespace detail {
 struct CommandListState;
 } // namespace detail
 
-/// Upscalers from optional libraries of GPU vendors; each keeps its own history.
-enum class VendorUpscaler : std::uint8_t { Dlss, DlssRayReconstruction, Fsr4, Xess, Oidn };
+/// Networks that denoise and upscale a frame; each keeps its own history. Oidn (Open Image Denoise
+/// 3) runs on every GPU, the other comes from an optional library of its vendor.
+enum class Upscaler : std::uint8_t { Oidn, DlssRayReconstruction };
 
 /// Records commands for one queue within the current frame. Obtained from
 /// Device::beginCommandList(); valid until it is submitted or the frame ends. Barriers follow
@@ -259,12 +260,13 @@ public:
     /// Reads three uint32 group counts at `offset` (Indirect usage, Access::IndirectRead).
     void dispatchIndirect(BufferHandle args, std::uint64_t offset);
 
-    /// What every vendor's temporal upscaler reads. Inputs: sampled, shader-read layout, valid in
-    /// their first `extent` pixels. Output: storage and transfer destination, general layout.
+    /// What a network reads. Inputs: sampled, shader-read layout, valid in their first `extent`
+    /// pixels. Output: storage and transfer destination, general layout.
     struct Upscale {
         TextureHandle color;    ///< Linear HDR, times `exposure`. `output` has the same scale.
         TextureHandle depth;    ///< Reversed and infinite: 1 at the near plane, 0 for the sky.
-        TextureHandle motion;   ///< From this frame to the previous one, unjittered input pixels.
+        TextureHandle motion;   ///< From this frame to the previous one, unjittered input pixels;
+                                ///< for Oidn, z is the linear depth's, previous minus current.
         TextureHandle reactive; ///< 1: ignore the history.
         TextureHandle output;
         platform::Extent extent;
@@ -274,11 +276,6 @@ public:
         float verticalFov = 1.0F; ///< Radians.
         bool reset = false;
     };
-    /// After a Device::prepareUpscaler() that returned true for this frame. False leaves `output`
-    /// undefined, and prepareUpscaler() returns false until the extents change. Record outside
-    /// rendering; rebind state after it. Not for DlssRayReconstruction and Oidn.
-    [[nodiscard]] bool tryUpscale(VendorUpscaler upscaler, const Upscale& frame);
-
     /// The surfaces of a noisy `Upscale::color`. Textures like its inputs.
     struct ReconstructionGuides {
         TextureHandle diffuseAlbedo;
@@ -287,10 +284,11 @@ public:
         std::array<float, 16> worldToView{};
         std::array<float, 16> viewToClip{};
     };
-    /// Denoises and upscales; otherwise like tryUpscale(). For DlssRayReconstruction and Oidn,
-    /// which also reads the change of the linear depth, previous minus current, in motion.z.
-    [[nodiscard]] bool tryRayReconstruction(VendorUpscaler upscaler, const Upscale& frame,
-                                            const ReconstructionGuides& guides);
+    /// Denoises and upscales, after a Device::prepareUpscaler() that returned true for this frame.
+    /// False leaves `output` undefined, and prepareUpscaler() returns false until the extents
+    /// change. Record outside rendering; rebind state after it.
+    [[nodiscard]] bool tryReconstruct(Upscaler upscaler, const Upscale& frame,
+                                      const ReconstructionGuides& guides);
 
     struct FrameGeneration {
         TextureHandle depth;  ///< Like Upscale::depth.
@@ -393,7 +391,7 @@ public:
     /// Call right before reading the input of the next frame of a window. Waits until its
     /// beginFrame() can start, so that the input does not age there. With
     /// OptionalFeatures::antiLag and `drainGpu` the driver waits longer, so that no frames queue up
-    /// for the GPU: the CPU's part of a frame then delays the next one (docs/rendering.md §7.9).
+    /// for the GPU: the CPU's part of a frame then delays the next one (docs/rendering.md §7.6).
     Result<void> waitForInput(bool drainGpu = true);
     Result<void> beginFrame();
     /// Index of the frame opened by the last beginFrame() (starts at 1).
@@ -407,14 +405,14 @@ public:
     Result<void> waitIdle();
 
     /// Whether this build, GPU and driver run `upscaler`. The first call loads its library.
-    [[nodiscard]] bool upscalerAvailable(VendorUpscaler upscaler);
+    [[nodiscard]] bool upscalerAvailable(Upscaler upscaler);
     /// Before recording a frame with `upscaler`: the largest input and the output extent. Other
     /// extents than before drain the device and restart the history. False where the upscaler is
     /// not available or failed at these extents.
-    [[nodiscard]] Result<bool> prepareUpscaler(VendorUpscaler upscaler, platform::Extent input,
+    [[nodiscard]] Result<bool> prepareUpscaler(Upscaler upscaler, platform::Extent input,
                                                platform::Extent output);
     /// Drains the device and frees what `upscaler` holds. No-op without it.
-    [[nodiscard]] Result<void> releaseUpscaler(VendorUpscaler upscaler);
+    [[nodiscard]] Result<void> releaseUpscaler(Upscaler upscaler);
 
     // --- Resources ---
 

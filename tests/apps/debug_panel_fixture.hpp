@@ -23,8 +23,8 @@ struct DebugPanelFixture {
                       render_2d::FontId numbers)
         : panel(fonts, chain, numbers) {
         constexpr std::array<std::string_view, 8> kPasses{
-            "visibility", "restir_di", "restir_gi",  "specular_trace",
-            "denoise",    "taau",      "fog_inject", "tonemap"};
+            "visbuffer", "direct_light", "gi_trace",   "spec_trace",
+            "network",   "tint_upscale", "fog_inject", "drt"};
         std::uint64_t ticks = 0;
         for (const std::string_view name : kPasses) {
             const std::uint64_t begin = ticks;

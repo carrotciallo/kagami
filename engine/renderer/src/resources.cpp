@@ -26,17 +26,6 @@ namespace {
 
 constexpr std::uint64_t kSectionAlignment = 16;
 
-/// Retires the reservoir buffers and resets their entries. Returns whether any was live.
-bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di) {
-    bool live = false;
-    for (HistoryBuffer& entry : di) {
-        live = live || entry.buffer.isValid();
-        device.destroyBuffer(entry.buffer);
-        entry = {};
-    }
-    return live;
-}
-
 } // namespace
 
 Renderer::Impl::~Impl() {
@@ -95,20 +84,9 @@ Renderer::Impl::~Impl() {
         device->destroyAccelerationStructure(slot.tlas);
         device->destroyAccelerationStructure(slot.tlasTransmissive);
     }
-    device->destroyBuffer(denoiserReadback);
     retireHistoryTextures(*device, history);
-    retireReservoirs(*device, diHistory);
-    for (auto& set : denoiser) {
-        retireHistoryTextures(*device, set);
-    }
-    for (auto* set : {&taauHistory, &toonHistory, &translucentHistory, &translucentInstances,
-                      &translucentAnchors, &translucentThrough}) {
-        retireHistoryTextures(*device, *set);
-    }
-    retireHistoryTextures(*device, glassSamples);
-    retireHistoryTextures(*device, specularSamples);
-    retireFsr3History();
-    device->destroyBuffer(translucentGain.buffer);
+    retireHistoryTextures(*device, taauHistory);
+    retireToonHistory();
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
     device->destroyBuffer(occlusion.visibility);
@@ -272,72 +250,35 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"skin", "skinMain", &pipelines.skin},
         ComputeEntry{"resolve", "resolveMain", &pipelines.resolve},
         ComputeEntry{"di_presample", "diPresampleMain", &pipelines.diPresample},
-        ComputeEntry{"di_candidates_base", "diCandidatesMain", &pipelines.base.diCandidates},
-        ComputeEntry{"di_candidates", "diCandidatesMain", &pipelines.extended.diCandidates},
-        ComputeEntry{"di_reuse_base", "diReuseMain", &pipelines.base.diReuse},
-        ComputeEntry{"di_reuse", "diReuseMain", &pipelines.extended.diReuse},
-        ComputeEntry{"network_direct_base", "networkDirectMain", &pipelines.base.networkDirect},
-        ComputeEntry{"network_direct", "networkDirectMain", &pipelines.extended.networkDirect},
-        ComputeEntry{"network_direct_base", "networkDirectSmoothMain",
-                     &pipelines.base.networkDirectSmooth},
-        ComputeEntry{"network_direct", "networkDirectSmoothMain",
-                     &pipelines.extended.networkDirectSmooth},
+        ComputeEntry{"direct_light_base", "directLightMain", &pipelines.base.directLight},
+        ComputeEntry{"direct_light", "directLightMain", &pipelines.extended.directLight},
+        ComputeEntry{"direct_light_base", "directLightSmoothMain",
+                     &pipelines.base.directLightSmooth},
+        ComputeEntry{"direct_light", "directLightSmoothMain",
+                     &pipelines.extended.directLightSmooth},
         ComputeEntry{"cache_base", "cacheUpdateMain", &pipelines.base.cacheUpdate},
         ComputeEntry{"cache", "cacheUpdateMain", &pipelines.extended.cacheUpdate},
         ComputeEntry{"cache", "cacheResolveMain", &pipelines.cacheResolve},
         ComputeEntry{"cache", "cacheUpdateGlassMain", &pipelines.cacheUpdateGlass},
         ComputeEntry{"gi_trace_base", "giTraceMain", &pipelines.base.giTrace},
         ComputeEntry{"gi_trace", "giTraceMain", &pipelines.extended.giTrace},
-        ComputeEntry{"gi_trace", "giTraceGlassMain", &pipelines.giTraceGlass},
-        ComputeEntry{"gi_trace_base", "giTraceSparseMain", &pipelines.base.giTraceSparse},
-        ComputeEntry{"gi_trace", "giTraceSparseMain", &pipelines.extended.giTraceSparse},
-        ComputeEntry{"gi_trace", "giTraceSparseGlassMain", &pipelines.giTraceSparseGlass},
-        ComputeEntry{"gi_trace", "networkGiMain", &pipelines.networkGi},
-        ComputeEntry{"gi_upsample_base", "giUpsampleMain", &pipelines.base.giUpsample},
-        ComputeEntry{"gi_upsample", "giUpsampleMain", &pipelines.extended.giUpsample},
         ComputeEntry{"spec_trace_base", "specTraceMain", &pipelines.base.specTrace},
         ComputeEntry{"spec_trace", "specTraceMain", &pipelines.extended.specTrace},
         ComputeEntry{"subsurface", "subsurfaceMain", &pipelines.subsurface},
         ComputeEntry{"toon", "toonVisibilityMain", &pipelines.toonVisibility},
         ComputeEntry{"toon", "toonTemporalMain", &pipelines.toonTemporal},
         ComputeEntry{"toon", "toonShadeMain", &pipelines.toonShade},
-        ComputeEntry{"denoise_dynamic", "dnDynamicMain", &pipelines.dnDynamic},
-        ComputeEntry{"denoise_spread", "dnSpreadMain", &pipelines.dnSpread},
-        ComputeEntry{"denoise", "dnGuideMain", &pipelines.dnGuide},
-        ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},
-        ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
-        ComputeEntry{"denoise_filter", "dnAtrousWideMain", &pipelines.dnAtrousWide},
-        ComputeEntry{"denoise_filter", "dnComposeMain", &pipelines.dnCompose},
-        ComputeEntry{"denoise_filter", "dnComposeSparseMain", &pipelines.dnComposeSparse},
-        ComputeEntry{"lighting_grid", "lightingInputsMain", &pipelines.lightingInputs},
-        ComputeEntry{"lighting_grid", "glassGatherMain", &pipelines.glassGather},
-        ComputeEntry{"lighting_grid", "specularGatherMain", &pipelines.specularGather},
-        ComputeEntry{"lighting_grid", "translucentUpsampleMain", &pipelines.translucentUpsample},
+        ComputeEntry{"light_compose", "lightComposeMain", &pipelines.lightCompose},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
-        ComputeEntry{"translucent", "translucentResolveMain", &pipelines.translucentResolve},
-        ComputeEntry{"translucent", "networkGlassMain", &pipelines.networkGlass},
-        ComputeEntry{"translucent", "networkReflectionMain", &pipelines.networkReflection},
-        ComputeEntry{"translucent_denoise", "translucentTemporalMain",
-                     &pipelines.translucentTemporal},
-        ComputeEntry{"translucent_denoise", "translucentSpatialMain",
-                     &pipelines.translucentSpatial},
-        ComputeEntry{"translucent_denoise", "translucentGainMain", &pipelines.translucentGain},
-        ComputeEntry{"vendor_upscale", "networkGuidesMain", &pipelines.networkGuides},
+        ComputeEntry{"translucent", "translucentUltraMain", &pipelines.translucentUltra},
+        ComputeEntry{"translucent", "glassRefractionMain", &pipelines.glassRefraction},
+        ComputeEntry{"translucent", "glassReflectionMain", &pipelines.glassReflection},
+        ComputeEntry{"network", "networkGuidesMain", &pipelines.networkGuides},
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"translucent_composite", "glassImageMain", &pipelines.glassImage},
-        ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
-        ComputeEntry{"fsr3_upscale", "fsr3ClearMain", &pipelines.fsr3.clear},
-        ComputeEntry{"fsr3_upscale", "fsr3InputsMain", &pipelines.fsr3.inputs},
-        ComputeEntry{"fsr3_luma_pyramid", "fsr3LumaPyramidMain", &pipelines.fsr3.lumaPyramid},
-        ComputeEntry{"fsr3_shading_pyramid", "fsr3ShadingPyramidMain",
-                     &pipelines.fsr3.shadingPyramid},
-        ComputeEntry{"fsr3_upscale", "fsr3ShadingMain", &pipelines.fsr3.shading},
-        ComputeEntry{"fsr3_upscale", "fsr3ReactivityMain", &pipelines.fsr3.reactivity},
-        ComputeEntry{"fsr3_upscale", "fsr3InstabilityMain", &pipelines.fsr3.instability},
-        ComputeEntry{"fsr3_upscale", "fsr3AccumulateMain", &pipelines.fsr3.accumulate},
-        ComputeEntry{"vendor_upscale", "vendorInputsMain", &pipelines.vendorInputs},
-        ComputeEntry{"vendor_upscale", "vendorOutputMain", &pipelines.vendorOutput},
+        ComputeEntry{"network", "networkInputsMain", &pipelines.networkInputs},
+        ComputeEntry{"network", "networkOutputMain", &pipelines.networkOutput},
         ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
         ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
         ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
@@ -533,17 +474,8 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
 Result<void> Renderer::Impl::releaseExtentTargets() {
     graph.releaseTransients();
     retireHistoryTextures(*device, history);
-    retireReservoirs(*device, diHistory);
-    for (auto& set : denoiser) {
-        retireHistoryTextures(*device, set);
-    }
-    for (auto* set : {&taauHistory, &toonHistory, &translucentHistory, &translucentInstances,
-                      &translucentAnchors, &translucentThrough}) {
-        retireHistoryTextures(*device, *set);
-    }
-    retireHistoryTextures(*device, glassSamples);
-    retireHistoryTextures(*device, specularSamples);
-    retireFsr3History();
+    retireHistoryTextures(*device, taauHistory);
+    retireToonHistory();
     device->destroyTexture(held.texture);
     held = {};
     device->destroyTexture(heldDisplay.texture);
@@ -552,78 +484,45 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
     heldRadiance = {};
     device->destroyTexture(heldReference.texture);
     heldReference = {};
-    diHistoryValid = false;
-    denoiserValid = false;
     taauValid = false;
-    translucentValid = false;
     toonValid = false;
-    targetExtents = {.internal = allocExtent, .native = nativeExtent, .lighting = lightingAlloc()};
+    targetExtents = {.internal = allocExtent, .native = nativeExtent};
     return device->waitIdle();
 }
 
-Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
-    if (!diHistory[0].buffer.isValid()) {
-        if (auto r = createReservoirHistory(extent); !r) {
+Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
+    // writeScene() sorted out the instances; the retries of FitMemory change the extents.
+    if (targetExtents != TargetExtents{.internal = allocExtent, .native = nativeExtent}) {
+        if (auto r = releaseExtentTargets(); !r) {
             return r;
         }
     }
-    // A mode switch releases the other mode's set before the new one is allocated, so it needs
-    // one mode's targets (#119). Neither set carries over a switch: Mean
-    // restarts its average and the denoiser resets after a non-Temporal frame.
-    if (withDenoiser) {
-        if (auto drained = drainRetired(*device, retireHistoryTextures(*device, history));
-            !drained) {
-            return drained;
+    // First what this frame has no use for: a switch of the mode needs the targets of one mode.
+    const bool retired = retireHistoryTextures(
+        *device, frame.accumulation == Accumulation::Temporal ? history : taauHistory);
+    if (frame.accumulation != lastAccumulation) {
+        graph.releaseTransients();
+    }
+    if (auto r = drainRetired(*device, retired || frame.accumulation != lastAccumulation); !r) {
+        return r;
+    }
+    if (upscaled) {
+        if (auto r = ensureUpscalerHistory(); !r) {
+            return r;
         }
-        return ensureDenoiser(extent);
     }
-    bool retired = false;
-    for (auto& set : denoiser) {
-        retired = retireHistoryTextures(*device, set) || retired;
-    }
-    if (auto drained = drainRetired(*device, retired); !drained) {
-        return drained;
-    }
-    if (history[0].texture.isValid()) {
+    refracting = false;
+    if (isSolidView(frame.view)) {
         return {};
     }
-    // The Mean and Converge accumulation history exists only once such a frame is rendered.
-    auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
-        return rhi::TextureDesc{.width = extent.width,
-                                .height = extent.height,
-                                .format = rhi::Format::Rgba32Float,
-                                // TransferSrc: Readback::Accumulated.
-                                .usage =
-                                    rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
-                                .category = rhi::MemoryCategory::TransientTargets,
-                                .debugName = "history"};
-    });
-    if (!next) {
-        return std::unexpected(next.error());
-    }
-    history = *next;
-    return {};
-}
-
-Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
-    diHistoryValid = false;
-    decltype(diHistory) next{};
-    for (HistoryBuffer& entry : next) {
-        auto buffer = device->createBuffer(
-            rhi::BufferDesc{.size = std::uint64_t{extent.width} * extent.height *
-                                    (sizeof(gpu::DiHistory) + sizeof(gpu::DiBlockers)),
-                            .usage = rhi::BufferUsage::Storage,
-                            .category = rhi::MemoryCategory::TransientTargets,
-                            .debugName = "di_history",
-                            .concurrent = true}); // translucent_resolve (seenLight).
-        if (!buffer) {
-            retireReservoirs(*device, next);
-            return std::unexpected(buffer.error());
+    if (frame.accumulation != Accumulation::Temporal) {
+        if (auto r = ensureAccumulation(allocExtent); !r) {
+            return r;
         }
-        entry.buffer = *buffer;
     }
-    diHistory = next;
-    return {};
+    refracting = std::ranges::any_of(translucentDraws,
+                                     [](const TranslucentDraw& draw) { return !draw.blend; });
+    return toonPass ? ensureToonHistory(allocExtent) : Result<void>{};
 }
 
 Result<void> Renderer::Impl::reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,

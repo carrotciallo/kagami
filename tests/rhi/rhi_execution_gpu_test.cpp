@@ -26,7 +26,7 @@ using rhi::QueueType;
 namespace {
 
 /// Denoises and upscales a field of constant radiance, which has to stay.
-void reconstructConstantField(rhi::VendorUpscaler upscaler) {
+void reconstructConstantField(rhi::Upscaler upscaler) {
     auto device = test::createDevice();
     constexpr std::uint32_t kWidth = 1280;
     constexpr std::uint32_t kHeight = 720;
@@ -89,7 +89,7 @@ void reconstructConstantField(rhi::VendorUpscaler upscaler) {
     list.barrier({}, {},
                  std::array{rhi::TextureBarrier{
                      textures[7], {}, kStorage, Layout::Undefined, Layout::General}});
-    REQUIRE(list.tryRayReconstruction(
+    REQUIRE(list.tryReconstruct(
         upscaler,
         {.color = textures[0],
          .depth = textures[4],
@@ -137,13 +137,13 @@ void reconstructConstantField(rhi::VendorUpscaler upscaler) {
 
 TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX device") {
     if (test::environmentValue("KAGAMI_REQUIRE_DLSS") == "1") {
-        reconstructConstantField(rhi::VendorUpscaler::DlssRayReconstruction);
+        reconstructConstantField(rhi::Upscaler::DlssRayReconstruction);
     }
 }
 
 TEST_CASE("OIDN reads back a constant HDR field in a build that has it") {
     if (test::environmentValue("KAGAMI_REQUIRE_OIDN") == "1") {
-        reconstructConstantField(rhi::VendorUpscaler::Oidn);
+        reconstructConstantField(rhi::Upscaler::Oidn);
     }
 }
 

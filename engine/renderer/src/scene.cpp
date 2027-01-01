@@ -284,30 +284,20 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
             plane(m[2], -1.0F)};
 }
 
-[[nodiscard]] std::uint32_t
-assignTranslucentSlot(std::unordered_map<std::uint64_t, std::uint32_t>& slots, std::uint32_t& count,
-                      std::uint32_t entity, std::size_t index, std::uint32_t& prevEntity,
-                      std::uint32_t& occurrence) {
-    occurrence = (index != 0 && entity == prevEntity) ? occurrence + 1 : 0;
-    prevEntity = entity;
-    const auto [it, inserted] =
-        slots.try_emplace((std::uint64_t{entity} << 32U) | occurrence, count);
-    if (inserted) {
-        ++count;
+/// What tells the instances of a frame apart in the next one: the entity, and which of its
+/// instances in a row.
+class InstanceKeys {
+public:
+    [[nodiscard]] std::uint64_t next(std::uint32_t entity) {
+        occurrence_ = entity == entity_ ? occurrence_ + 1 : 0;
+        entity_ = entity;
+        return (std::uint64_t{entity} << 32U) | occurrence_;
     }
-    return it->second;
-}
 
-void compactTranslucentSlots(std::unordered_map<std::uint64_t, std::uint32_t>& slots,
-                             std::uint32_t& count, bool& valid, bool reset,
-                             std::size_t instanceCount) {
-    if (reset ||
-        count > 2U * std::max<std::uint32_t>(static_cast<std::uint32_t>(instanceCount), 64U)) {
-        slots.clear();
-        count = 0;
-        valid = false;
-    }
-}
+private:
+    std::optional<std::uint32_t> entity_;
+    std::uint32_t occurrence_ = 0;
+};
 
 } // namespace
 
@@ -489,9 +479,8 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
                       (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
                       (ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
                       (dynamicLighting ? gpu::kFrameDynamicLighting : 0U) |
-                      (neural() ? gpu::kFrameReconstructed : 0U) |
-                      (emitterTable.powerChanged ? gpu::kFrameLampsChanged : 0U) |
-                      (lampsSwitch ? gpu::kFrameLampsSwitched : 0U);
+                      (subsurfacePass ? gpu::kFrameSubsurface : 0U) |
+                      (emitterTable.powerChanged ? gpu::kFrameLampsChanged : 0U);
     return prepareFog(frame, constants);
 }
 
@@ -552,16 +541,11 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     // The reference traces translucents itself; keeping them in its VisBuffer keeps readbacks
     // (visibility, depth) the same for every material.
     const bool forward = frame.accumulation != Accumulation::Converge && !solid;
-    compactTranslucentSlots(translucentSlots, translucentSlotCount, translucentValid,
-                            frame.resetHistory, frame.instances.size());
     RtView rt = solid ? RtView{} : rtView(frame);
-    std::uint32_t prevEntity = 0;
-    std::uint32_t occurrence = 0;
+    InstanceKeys keys;
     beginBatches();
     for (std::size_t i = 0; i < frame.instances.size(); ++i) {
         const InstanceDesc& desc = frame.instances[i];
-        const std::uint32_t historyId = assignTranslucentSlot(
-            translucentSlots, translucentSlotCount, desc.entity, i, prevEntity, occurrence);
         MeshResource* mesh = meshes.get(desc.mesh);
         const MaterialGpu* material = materials.get(desc.material);
         if (auto usable = checkInstance(mesh, material); !usable) {
@@ -579,7 +563,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         dynamicLighting |= moving;
         const InstanceRouting routing = routeInstance(material->record.flags, moving);
         const bool pinned = mesh->skin || rtPinned(desc, material->record, routing);
-        const std::uint64_t batchKey = (std::uint64_t{desc.entity} << 32U) | occurrence;
+        const std::uint64_t batchKey = keys.next(desc.entity);
         const bool batched =
             !solid && desc.stationary && !pinned && !desc.cameraHidden &&
             !restless(batchKey, moving) &&
@@ -597,8 +581,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .material = desc.material.index(),
                                                 .entity = desc.entity,
                                                 .flags = instanceFlags(desc, moving),
-                                                .blasLod = blasLod.value_or(0),
-                                                .historyId = historyId});
+                                                .blasLod = blasLod.value_or(0)});
         emitInstanceDraw(*this, index, desc, *mesh, geometry->boundsCenter, routing, forward,
                          origin);
         if (blasLod) {
@@ -618,8 +601,6 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     subsurfacePass = frame.subsurface && (materialFlags & gpu::kMaterialSubsurface) != 0U;
     if (transmissiveInstances != 0) {
         lighting.cacheUpdate = pipelines.cacheUpdateGlass;
-        lighting.giTraceGlass = pipelines.giTraceGlass;
-        lighting.giTraceSparseGlass = pipelines.giTraceSparseGlass;
     }
     layoutCullItems();
     return prepareCulling(frame);
@@ -777,7 +758,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         section(scratchMirrorLights.size() * sizeof(gpu::MirrorLight));
     const std::uint64_t traceInstancesAt =
         section(scratchTraceInstances.size() * sizeof(std::uint32_t));
-    const std::uint64_t lightingAt = section(sizeof(gpu::FrameConstants));
     layout.size = offset;
 
     if (auto r = reserveBuffer(
@@ -860,7 +840,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.fogVolumes = base + fogVolumesAt;
     constants.extent = {extent.width, extent.height};
     constants.jitter = jitter;
-    constants.prevJitter = prevJitter;
     constants.nativeExtent = {nativeExtent.width, nativeExtent.height};
     constants.prevInternalExtent = {prevInternalExtent.width, prevInternalExtent.height};
     constants.cameraHeight = static_cast<float>(origin.y);
@@ -869,6 +848,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.toonKey = toonKey;
     toonPass = !solid && toonInView(constants);
     constants.frameIndex = frame.frameIndex;
+    constants.giBlock = giBlock;
     if (solid) {
         constants.exposure = 1.0F;
         constants.exposureRatio = 1.0F;
@@ -876,18 +856,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(r.error());
     }
     constants.linearSampler = device->samplerIndex(sampler);
+    constants.clampSampler = device->samplerIndex(clampSampler);
 
     const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
     std::memcpy(bytes.data(), &constants, sizeof(constants));
-    beginLightingGrid(frame, constants);
-    otherGrid.address = base + lightingAt;
-    if (lightingDivisor > 1) {
-        const gpu::FrameConstants grid =
-            lightingConstants(constants, viewProjection(frame.camera, origin, aspect),
-                              inverseViewProjection(frame.camera, aspect),
-                              viewProjection(frame.previousCamera, origin, aspect));
-        writeSection(bytes, lightingAt, std::span<const gpu::FrameConstants>(&grid, 1));
-    }
     writeSection(bytes, layout.instances, std::span<const gpu::InstanceRecord>(instances));
     writeSection(bytes, layout.meshes, std::span<const gpu::MeshRecord>(meshRecords));
     writeSection(bytes, layout.materials, std::span<const gpu::MaterialRecord>(materialRecords));

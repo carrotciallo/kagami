@@ -159,12 +159,10 @@ Result<std::unique_ptr<Host>> openHost(const RunOptions& options) {
     }
     std::optional<Menu::Desc> menuDesc;
     if (!options.game.menu.empty() && host->fonts) {
-        using enum renderer::Upscaler;
-        std::vector<renderer::Upscaler> upscalers{Taau, Fsr3};
-        std::ranges::copy_if(std::array{Dlss, DlssRr, Fsr4, Xess, Oidn},
-                             std::back_inserter(upscalers), [&](renderer::Upscaler upscaler) {
-                                 return host->renderer->upscalerAvailable(upscaler);
-                             });
+        std::vector upscalers{renderer::Upscaler::Oidn};
+        if (host->renderer->upscalerAvailable(renderer::Upscaler::DlssRr)) {
+            upscalers.push_back(renderer::Upscaler::DlssRr);
+        }
         std::optional<runtime::SaveSlots> slots;
         if (options.user && options.input.empty()) {
             slots.emplace(options.user->data / "saves", options.game.id);

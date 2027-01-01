@@ -23,8 +23,8 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<ParticleParams> gParams;
 
 static const float kSoftFadeDistance = 0.2;
-// Per particle: a whole billboard shares one estimate, so its noise reads as flicker that the
-// reactive mask keeps TAAU from averaging. Particles are few; the rays are cheap.
+// Per particle: a whole billboard shares one estimate, so its noise reads as flicker, which
+// the network keeps. Particles are few; the rays are cheap.
 static const uint kLightEstimates = 4;
 static const uint kIndirectRays = 4;
 static const float kInvTwoPi = 0.15915494;
@@ -54,25 +54,34 @@ float3 unproject(FrameConstants* frame, float2 ndc)
     return p.xyz / p.w;
 }
 
-// One RIS estimate of the light the card at `p` with normal `n` sends to the camera per unit
-// albedo, traced with one shadow ray. Both faces receive light.
+// RIS estimates of the light the card at `p` with normal `n` sends to the camera per unit albedo: one of the
+// directional lights and one of the rest, each with a shadow ray (rayChance). Both faces receive light.
 float3 risDirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
 {
-    RisLight ris = RisLight();
+    RisLight ris[2] = { RisLight(), RisLight() };
     for (uint i = 0; i < kRisCandidates; ++i)
     {
         uint kind;
         LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
         if (ls.valid)
         {
-            ris.add(ls, ls.value * (abs(dot(n, ls.direction)) * kInvTwoPi), random);
+            ris[ls.directional ? 0 : 1].add(ls, ls.value * (abs(dot(n, ls.direction)) * kInvTwoPi), random);
         }
     }
-    if (!(ris.weightSum > 0.0))
+    uint first = ris[0].weightSum >= ris[1].weightSum ? 0 : 1;
+    float3 light = float3(0.0);
+    for (uint i = 0; i < 2; ++i)
     {
-        return float3(0.0);
+        RisLight group = ris[i ^ first];
+        float3 unshadowed = group.unshadowed();
+        float chance = rayChance(frame, luminance(unshadowed), luminance(light));
+        if (group.weightSum > 0.0 && random.next() < chance)
+        {
+            light += unshadowed / chance *
+                     shadowTransmittance(frame, p, group.direction, group.distance, group.mirrorLight);
+        }
     }
-    return ris.unshadowed() * shadowTransmittance(frame, p, ris.direction, ris.distance, ris.mirrorLight);
+    return light;
 }
 
 // One indirect estimate: a cosine-distributed ray from a random face, whose pdf cancels the card's

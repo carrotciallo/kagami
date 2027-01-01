@@ -12,12 +12,10 @@
 //   acceleration.cpp      BLAS/TLAS objects and builds
 //   swapchain.cpp         surfaces and swapchains
 //   commands.cpp          CommandList recording
-//   vendor_upscalers.cpp  what the optional upscalers share
-//   ngx.cpp, dlss.cpp     NVIDIA NGX features (optional)
-//   fsr4.cpp              AMD FSR 4 (optional)
+//   upscalers.cpp         what the networks share
+//   oidn.cpp              Open Image Denoise 3
+//   ngx.cpp, dlss.cpp     NVIDIA DLSS Ray Reconstruction (optional)
 //   fsr_frame_generation.cpp  AMD FSR frame generation (optional)
-//   xess.cpp              Intel XeSS (optional)
-//   oidn.cpp              Open Image Denoise 3 on Vulkan (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
 
@@ -118,12 +116,13 @@ struct TextureRecord {
     bool concurrent = false;
 };
 
-/// The state of one optional upscaler (vendor_upscalers.cpp).
-struct VendorFeature {
+/// The state of one network (upscalers.cpp).
+struct UpscalerFeature {
     platform::Extent input; ///< Empty until Device::prepareUpscaler().
     platform::Extent output;
-    bool created = false; ///< Its library holds objects for it.
-    bool failed = false;  ///< At these extents.
+    bool created = false;     ///< Its library holds objects for it.
+    bool failed = false;      ///< At these extents.
+    bool outOfMemory = false; ///< So it failed.
 };
 
 struct MemoryBlockRecord {
@@ -459,7 +458,7 @@ struct Device::Impl {
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
     bool debugUtils = false;
     bool ngxExtensions = false;
-    bool fsr4Features = false; ///< The device can enable what the library's shaders use.
+    bool fsrFeatures = false; ///< The device can enable what the library's shaders use.
     bool validationEnabled = false;
     std::unique_ptr<ValidationSink> validation;
     /// Async pipelines whose build job (and its SPIR-V copies) is still owned by the record.
@@ -473,20 +472,13 @@ struct Device::Impl {
     struct NgxState;
     std::shared_ptr<NgxState> ngx; ///< Shared only because the type is incomplete here.
     void releaseNgx();
-    struct Fsr4State;
-    std::shared_ptr<Fsr4State> fsr4;
     struct FsrGenerationState;
     std::shared_ptr<FsrGenerationState> fsrGeneration;
-    struct XessState;
-    std::shared_ptr<XessState> xess; ///< Null if the build, GPU or driver has no XeSS.
-    /// Loads XeSS before the device exists: adds what it needs to the feature chain and extensions.
-    void openXess(void* features, std::vector<const char*>& extensions);
     struct OidnState;
     std::shared_ptr<OidnState> oidn;
-    bool oidnFeatures = false; ///< The device enables what the kernels of OIDN use.
-    std::array<VendorFeature, 5> vendorFeatures;
-    [[nodiscard]] VendorFeature& vendorFeature(VendorUpscaler upscaler) {
-        return vendorFeatures.at(static_cast<std::size_t>(upscaler));
+    std::array<UpscalerFeature, 2> upscalerFeatures;
+    [[nodiscard]] UpscalerFeature& upscalerFeature(Upscaler upscaler) {
+        return upscalerFeatures.at(static_cast<std::size_t>(upscaler));
     }
     void releaseUpscalers();
     VkPhysicalDeviceProperties2 properties{};

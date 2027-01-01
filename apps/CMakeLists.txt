@@ -15,7 +15,7 @@ if(NOT KAGAMI_SHIPPING)
     kagami_configure_target(kagami_widgets)
 endif()
 
-add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp mirror0/denoiser_dump.cpp
+add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp
     mirror0/options.cpp mirror0/perf.cpp mirror0/sequence.cpp common/fly_camera.cpp
     common/loading_screen.cpp common/sound.cpp)
 target_include_directories(kagami_mirror0 PRIVATE common)

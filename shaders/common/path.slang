@@ -5,7 +5,7 @@
 // (up to 64 vertices, with the reference path tracer's Russian roulette from vertex 3) until a
 // cached cell or the environment. For its specular lobe, chosen in proportion to the lobes'
 // albedos, one reflection ray reaches the next hit (bounce 2, §5.1): the cache stores no
-// view-dependent light. ReSTIR DI owns every emitter it samples (§4.1), so with direct lighting on
+// view-dependent light. direct_light owns every emitter it samples (§4.1), so with direct lighting on
 // a hit adds no emission and a miss adds only the uniform environment, which DI does not sample.
 
 import "kagami/shader_lib/bindless.slang";
@@ -26,9 +26,6 @@ import "common/random.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
-// §5.3: the specular lobe of rougher pixels comes from the GI sample; smoother ones trace their own.
-// Rough hits on secondary paths likewise take their specular light from the cache.
-static const float kSpecTraceMaxRoughness = 0.3;
 // Below this diffuse albedo the cache says too little about the light a surface receives.
 static const float kMinCacheDiffuse = 0.02;
 static const float kSkipLookup = -1.0; // continueIndirect's lookupJitter.
@@ -48,7 +45,6 @@ struct PathVertex
     uint instance;  // traceVertex hits only.
     uint primitive; // traceVertex hits only.
     EmitterMix mix; // Of its last NEE sample (vertexDirect).
-    float3 displacement; // Previous minus current position; traceVertex hits only.
     // A flat mirror whose reflections of the directional lights the NEE of the vertex before samples
     // (common/mirror_lights.slang). Rays from vertices without NEE clear it.
     bool mirrorSide;
@@ -91,9 +87,6 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.frontFace = s.frontFace;
     x.instance = hit.instance;
     x.primitive = hit.primitive;
-    x.displacement = hasMoved(record, mesh)
-                         ? pointDisplacement(record, mesh, indices, float3(1.0 - b.x - b.y, b.x, b.y))
-                         : float3(0.0);
     x.mirrorSide = isMirrorSide(frame, hit.instance, s.geometricNormal);
     return true;
 }
@@ -189,11 +182,9 @@ float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random rand
 // roulette on the throughput ends absorbed paths early. A path still going after the last one takes
 // a terminal ray that skips transmissive instances, which keeps the light rough interfaces trap by
 // internal reflection (a 4-interface cap lost 7 % of it at roughness 0.5) at the cost of the
-// remaining bends, Fresnel and absorption. Indirect paths take it after kMaxIndirectInterfaces, beside a lighting
-// grid after kGridIndirectInterfaces: fewer cost a twelfth of the light in the shadows of rough glass.
+// remaining bends, Fresnel and absorption. Indirect paths take it after kMaxIndirectInterfaces.
 static const uint kMaxRefractionInterfaces = 16;
 static const uint kMaxIndirectInterfaces = 8;
-static const uint kGridIndirectInterfaces = 2;
 static const uint kRefractionRouletteInterface = 2;
 
 // Between opaque vertices, NEE owns sampled emitters with weight one. After refraction or
@@ -207,9 +198,8 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
     light = float3(0.0);
     throughput = float3(1.0);
     bool caustic = false;
-    uint most = (frame.flags & kFrameLightingGrid) != 0 ? kGridIndirectInterfaces : kMaxIndirectInterfaces;
     [loop]
-    for (uint i = 0; i < most && x.lobes.dielectric > 0.0; ++i)
+    for (uint i = 0; i < kMaxIndirectInterfaces && x.lobes.dielectric > 0.0; ++i)
     {
         bool volume = x.material.thickness > 0.0;
         bool inside = volume && !x.frontFace;
@@ -247,7 +237,7 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
         float3 side = bs.transmitted || bs.diffuseTransmitted ? -x.geometric : x.geometric;
         float3 direction = mirrorAbove(bs.transmitted && !volume ? -x.v : bs.direction, side);
         float3 origin = offsetRayOrigin(x.position, side, x.vertexScale);
-        uint mask = i + 1 == most ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
+        uint mask = i + 1 == kMaxIndirectInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
         bool found = traceVertex(frame, origin, direction, lod, mask, x);
         light += throughput * (emission ? mirrorEmission(frame, origin, direction, found, x, 0.0)
                                : found  ? float3(0.0)
@@ -350,13 +340,10 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, i
 // through vertex 2. The continuation samples no vertex past kMaxIndirectBounces, a safety cap.
 static const uint kMaxIndirectBounces = 64;
 static const uint kIndirectRouletteBounce = 3;
-// With a lighting grid (docs/rendering.md §6.4) every vertex may end the path: the passes last as long as their longest
-// paths, 0.8 ms of a dense scene at 4K, and the noise this adds is a hundredth of what the denoiser leaves.
-static const uint kGridRouletteBounce = 1;
 
-bool surviveIndirect(FrameConstants* frame, uint vertex, inout Random random, inout float3 throughput)
+bool surviveIndirect(uint vertex, inout Random random, inout float3 throughput)
 {
-    if (vertex < ((frame.flags & kFrameLightingGrid) != 0 ? kGridRouletteBounce : kIndirectRouletteBounce))
+    if (vertex < kIndirectRouletteBounce)
     {
         return true;
     }
@@ -488,7 +475,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
         specularPdf = share * pdf;
     }
     path.throughput *= weight;
-    return surviveIndirect(frame, path.vertex, random, path.throughput);
+    return surviveIndirect(path.vertex, random, path.throughput);
 }
 
 // The continuation's next hit y, which sends back `direct` (vertexDirect). False ends the path:

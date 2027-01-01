@@ -2,8 +2,8 @@
 # Renderer pass modules (Charter §7.5): compiled offline with the pinned Slang compiler into
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv, which callers pass to kagami::renderer::RendererDesc.
 
-# Only the seven BSDF-heavy passes get a second material class (docs/rendering.md §3.1).
-set(_lighting di_candidates.slang di_reuse.slang network_direct.slang cache.slang gi_trace.slang gi_upsample.slang spec_trace.slang)
+# Only the four BSDF-heavy passes get a second material class (docs/rendering.md §3.1).
+set(_lighting direct_light.slang cache.slang gi_trace.slang spec_trace.slang)
 kagami_add_slang_spirv(kagami_base_lighting
     SOURCES ${_lighting}
     LINK common/base.slang
@@ -26,16 +26,10 @@ kagami_add_slang_spirv(kagami_shaders
         subsurface.slang
         toon.slang
         di_presample.slang
-        denoise.slang
-        denoise_dynamic.slang
-        denoise_filter.slang
-        denoise_spread.slang
-        lighting_grid.slang
+        light_compose.slang
         accumulate.slang
         translucent.slang
         translucent_composite.slang
-        translucent_denoise.slang
-        spatial.slang
         taau.slang
         output.slang
         exposure.slang
@@ -50,7 +44,7 @@ kagami_add_slang_spirv(kagami_shaders
         dof.slang
         motion_blur.slang
         tsnc_decode.slang
-        vendor_upscale.slang
+        network.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Single-entry stage modules for the mesh-shading pipelines (#148, #231).
@@ -78,10 +72,5 @@ foreach(_entry IN ITEMS uiMeshMain uiFragmentMain)
     list(APPEND _stage_targets kagami_ui_quads_${_entry})
 endforeach()
 
-# FSR 3.1 (docs/rendering.md §7.4): the SDK's headers behind the engine's resource access.
-kagami_add_slang_spirv(kagami_fsr3
-    SOURCES fsr3_upscale.slang fsr3_luma_pyramid.slang fsr3_shading_pyramid.slang
-    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}" "${KAGAMI_FIDELITYFX_SHADER_DIR}")
-
-add_dependencies(kagami_shaders kagami_base_lighting kagami_fsr3 ${_stage_targets})
+add_dependencies(kagami_shaders kagami_base_lighting ${_stage_targets})
 set(KAGAMI_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/spirv" CACHE INTERNAL "Compiled renderer shaders")

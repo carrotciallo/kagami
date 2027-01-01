@@ -2,6 +2,7 @@
 // Global bindless descriptor set, bindless slot allocator and timeline-gated deferred retirement.
 
 #include "device_impl.hpp"
+#include "upscalers.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/shader_lib/bindless.hpp>
@@ -174,6 +175,7 @@ void Device::Impl::destroyRetired(RetiredObject& object) {
                 vkDestroyBuffer(device, item.buffer, nullptr); // placed
             }
         } else if constexpr (std::is_same_v<T, RetiredTexture>) {
+            forgetOidnImage(*this, item.image);
             vkDestroyImageView(device, item.view, nullptr);
             if (item.allocation != VK_NULL_HANDLE) {
                 vmaDestroyImage(allocator, item.image, item.allocation);

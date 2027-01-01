@@ -90,7 +90,7 @@ TEST_CASE("G-budget: 5,000 quads and 2,000 glyphs at 1440p" * doctest::test_suit
                                           .instances = instances,
                                           .resetHistory = index == 0,
                                           .frameIndex = index,
-                                          .upscaling = renderer::Taau{.renderScale = 0.75F}},
+                                          .upscaling = renderer::Upscale{}},
                                          {.extent = kNative, .overlay = overlay}),
                "renderFrame");
         return t.f.renderer->stats();

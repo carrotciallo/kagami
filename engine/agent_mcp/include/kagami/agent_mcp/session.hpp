@@ -166,8 +166,8 @@ public:
     /// Gives a frame the sampling rates, transport paths and upscaling of the session, as
     /// render_settings may have changed them.
     void applyGraphics(renderer::FrameDesc& frame) const noexcept;
-    /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
-    void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
+    /// FrameDesc::giBlock of the frames renderView() draws.
+    void setGiBlock(std::uint32_t side) noexcept { giBlock_ = side; }
     /// Bloom, lens-flare, glare and vignette intensities of the frames renderView() draws
     /// (docs/rendering.md §11).
     void setPost(float bloom, float flare, float glare, float vignette) noexcept {
@@ -275,7 +275,7 @@ private:
     platform::Extent extent_{960, 540};
     renderer::Upscaling upscaling_ = renderer::NoUpscale{};
     float frameRate_ = 60.0F; ///< What a dynamic render scale holds.
-    renderer::GiRate giRate_ = renderer::GiRate::Full;
+    std::uint32_t giBlock_ = renderer::qualityGiBlock(renderer::QualityTier::High);
     float bloom_ = 0.0F;
     float flare_ = 0.0F;
     float glare_ = 0.0F;

@@ -121,8 +121,7 @@ struct ExposureScene {
 
 /// Alternating emissive stripes provide local variance for the history clip of the upscalers.
 /// Uniform radiance would be clipped to the new exposure even if the history were not rescaled.
-[[nodiscard]] std::vector<float> upscaledExposureStep(renderer::Upscaler upscaler, float previousEv,
-                                                      float currentEv) {
+[[nodiscard]] std::vector<float> upscaledExposureStep(float previousEv, float currentEv) {
     const RendererFixture f;
     const renderer::MeshId quad = f.addMesh(makeQuad());
     const renderer::MaterialId dark = f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
@@ -145,18 +144,17 @@ struct ExposureScene {
     for (int frame = 0; frame <= 24; ++frame) {
         camera.ev100 = frame == 24 ? currentEv : previousEv;
         unwrap(f.device->beginFrame(), "beginFrame");
-        unwrap(f.renderer->renderFrame(
-                   {.camera = camera,
-                    .previousCamera = camera,
-                    .instances = instances,
-                    .directLighting = false,
-                    .indirectLighting = false,
-                    .accumulation = renderer::Accumulation::Temporal,
-                    .resetHistory = frame == 0,
-                    .upscaling = renderer::Taau{.renderScale = 0.5F, .upscaler = upscaler}},
-                   {.extent = kExtent,
-                    .readbacks =
-                        frame == 24 ? renderer::Readback::Radiance : renderer::Readback::None}),
+        unwrap(f.renderer->renderFrame({.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .directLighting = false,
+                                        .indirectLighting = false,
+                                        .accumulation = renderer::Accumulation::Temporal,
+                                        .resetHistory = frame == 0,
+                                        .upscaling = renderer::Upscale{.renderScale = 0.5F}},
+                                       {.extent = kExtent,
+                                        .readbacks = frame == 24 ? renderer::Readback::Radiance
+                                                                 : renderer::Readback::None}),
                "renderFrame");
     }
     CHECK(f.renderer->stats().internalExtent.width == 32);
@@ -167,7 +165,7 @@ struct ExposureScene {
 } // namespace
 
 TEST_CASE("Exposure: pre-exposed histories follow an EV100 step without a brightness lag") {
-    // The denoiser, translucent and fog histories store radiance times the frame's exposure; a
+    // The histories of the upscaler and the fog store radiance times the frame's exposure; a
     // 2 EV step multiplies their stored values by 4 relative to the new exposure unless rescaled.
     double stepped = 0.0;
     double steady = 0.0;
@@ -186,12 +184,9 @@ TEST_CASE("Exposure: pre-exposed histories follow an EV100 step without a bright
 }
 
 TEST_CASE("Exposure: upscaler histories follow EV100 steps in both directions") {
-    using enum renderer::Upscaler;
-    for (const auto& [upscaler, previousEv, currentEv] :
-         {std::tuple{Taau, 0.0F, 2.0F}, std::tuple{Taau, 2.0F, 0.0F}, std::tuple{Fsr3, 0.0F, 2.0F},
-          std::tuple{Fsr3, 2.0F, 0.0F}}) {
-        const std::vector<float> stepped = upscaledExposureStep(upscaler, previousEv, currentEv);
-        const std::vector<float> steady = upscaledExposureStep(upscaler, currentEv, currentEv);
+    for (const auto& [previousEv, currentEv] : {std::pair{0.0F, 2.0F}, std::pair{2.0F, 0.0F}}) {
+        const std::vector<float> stepped = upscaledExposureStep(previousEv, currentEv);
+        const std::vector<float> steady = upscaledExposureStep(currentEv, currentEv);
         REQUIRE(stepped.size() == std::size_t{kExtent.width} * kExtent.height * 4);
         REQUIRE(stepped.size() == steady.size());
         double difference = 0.0;
@@ -200,7 +195,6 @@ TEST_CASE("Exposure: upscaler histories follow EV100 steps in both directions") 
             difference += std::abs(stepped.at(i) - steady.at(i));
             reference += std::abs(steady.at(i));
         }
-        CAPTURE((upscaler == Fsr3));
         CAPTURE(previousEv);
         CAPTURE(currentEv);
         REQUIRE(reference > 0.0);

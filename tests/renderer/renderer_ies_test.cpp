@@ -152,7 +152,7 @@ TEST_CASE("M1 IES candela: 16 angles within 2 % of the profile") {
     const Vec3 right = rotate(rotation, {1, 0, 0});
     const Vec3 up = rotate(rotation, {0, 1, 0});
     for (const auto accumulation :
-         {renderer::Accumulation::Converge, renderer::Accumulation::Temporal}) {
+         {renderer::Accumulation::Converge, renderer::Accumulation::Mean}) {
         const auto r = renderPlane(f, light, accumulation, 16);
         for (std::uint32_t by = 6; by < 64; by += 16) {
             for (std::uint32_t bx = 6; bx < 64; bx += 16) {

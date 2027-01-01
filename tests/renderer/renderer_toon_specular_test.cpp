@@ -146,7 +146,7 @@ TEST_CASE(
     CHECK(peakOf(render({.model = dull})) == 0.0);
 }
 
-TEST_CASE("toon gate 3: a thin highlight on a polished metal is stable under TAAU") {
+TEST_CASE("toon gate 3: a thin highlight on a polished metal is stable") {
     const ToonScene s;
     for (const float toony : {0.0F, 0.9F}) {
         const renderer::InstanceDesc ball =

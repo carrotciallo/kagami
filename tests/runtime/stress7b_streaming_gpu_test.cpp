@@ -3,9 +3,9 @@
 // scene with streamed textures and mesh pages in small Textures and Geometry budgets; G-io
 // compares the CPU frame time of the walk with streaming on against a preloaded scene.
 
-#include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "stress7b_fixture.hpp"
+#include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
 

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// ReSTIR DI (docs/rendering.md §4.2) in the GRIS formulation: light samples, their unshadowed
-// contribution, target function and pdfs, the receiver surfaces that temporal and spatial reuse
-// evaluate them at, and streaming resampling. The candidate strategies are in restir_di_candidates.
+// Samples of direct light (docs/rendering.md §4.2): their unshadowed contribution, target function and
+// pdfs, the receiver surfaces they are evaluated at, and streaming resampling. The candidate strategies
+// are in light_candidates.slang.
 //
-// Reservoirs hold samples of finite emitters: lamps and emissive triangles. The directional lights
-// and the sky take samples of their own in di_reuse, which share evaluateSample.
+// Reservoirs hold samples of finite emitters, lamps and emissive triangles, or of the sky. The
+// directional lights take samples of their own in direct_light.
 //
-// A sample is an emitter plus a point on it, so the shift between pixels is the identity and
-// needs no Jacobian. Each emitter kind has its own measure, shared by every pixel: area for
+// A sample is an emitter plus a point on it. Each emitter kind has its own measure: area for
 // spheres, rects and emissive triangles; solid angle for directional disks and the sky; a
 // discrete point for punctual and delta directional lights. Pdfs and contributions are always
 // expressed in the sample's measure.
@@ -33,7 +32,7 @@ static const uint kDiLightCandidates = 4;
 static const uint kDiCandidateDraws = 4;
 // Diffuse transmission and grazing highlights also take light from below the shading normal.
 static const float kDiProxyMinCosine = 0.05;
-static const uint kDiSkyCandidates = 4; // Of the sky's own sample (di_reuse)
+static const uint kDiSkyCandidates = 4; // Of the sky's own sample (direct_light)
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
 static const float kDiBsdfCandidateMaxRoughness = 0.25;
 // Of a metal, which has no diffuse light to hide the noise of its highlights: the light candidates are chosen without
@@ -41,14 +40,6 @@ static const float kDiBsdfCandidateMaxRoughness = 0.25;
 static const float kDiBsdfCandidateMaxMetalRoughness = 0.7;
 static const uint kDiMetalBsdfCandidates = 2;
 static const uint kDiMetalLightCandidates = 16; // They cost no rays.
-static const float kDiMaxConfidence = 20.0;
-// The same where a moving instance changes the visibility (dn_dynamic's age, docs/rendering.md §6.2).
-static const float kDiDynamicConfidence = 2.0;
-static const float kDiDepthThreshold = 0.1;
-static const float kDiNormalThreshold = 0.9;
-static const uint kDiSpatialNeighbors = 2;
-static const float kDiSpatialRadius = 30.0;
-
 // --- Packing ---
 
 uint packOctahedral(float3 n)
@@ -78,27 +69,15 @@ float3 unpackOctahedral(uint packed)
     return normalize(octahedralAxis(packed));
 }
 
-// Of `rays` for a noisy pixel, those it takes: half on a lighting grid, which shows another point of its block
-// every frame, so that its pixels at outlines are always young and TAAU averages them anyway.
-// A network that denoises needs none.
-uint extraRays(FrameConstants* frame, uint rays)
-{
-    if ((frame.flags & kFrameReconstructed) != 0)
-    {
-        return 1;
-    }
-    return (frame.flags & kFrameLightingGrid) != 0 ? rays / 2 : rays;
-}
-
 // --- Receivers ---
 
-// The surface a reservoir is resampled for: `v` points to the camera.
+// The surface a sample lights: `v` points to the camera.
 struct DiReceiver
 {
     bool valid;
     float3 position;
     float3 geometric;
-    float lodOffset; // GBufferPixel::lodOffset; 0 for previous-frame surfaces.
+    float lodOffset; // GBufferPixel::lodOffset.
     bool toon;       // GBufferPixel::toon
     float3 v;
     MaterialSample material;
@@ -119,40 +98,10 @@ DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
     return r;
 }
 
-DiSurface packSurface(DiReceiver r)
+// Whether the subsurface pass brings the diffuse light of `r`, and the other passes leave it out.
+bool subsurfaceElsewhere(FrameConstants* frame, DiReceiver r)
 {
-    DiSurface s;
-    s.position = r.position;
-    s.normal = packOctahedral(r.material.normal);
-    uint4 color = uint4(round(saturate(float4(r.material.baseColor, r.material.specular)) * 255.0));
-    s.baseColor = color.x | (color.y << 8) | (color.z << 16) | (color.w << 24);
-    s.material = uint(round(saturate(r.material.roughness) * 65535.0)) |
-                 (uint(round(saturate(r.material.metallic) * 255.0)) << 16) | (r.valid ? 1u << 24 : 0u) |
-                 (r.toon ? 1u << 25 : 0u);
-    return s;
-}
-
-// A previous-frame surface, rebased to the current camera. Only the shading normal is kept, so it
-// also stands in for the geometric normal.
-DiReceiver unpackSurface(FrameConstants* frame, float* luts, DiSurface s, float3 originDelta)
-{
-    DiReceiver r;
-    r.valid = (s.material & (1u << 24)) != 0;
-    r.position = s.position + originDelta;
-    r.v = directionToViewer(frame, r.position);
-    r.material.baseColor = float3(s.baseColor & 0xFF, (s.baseColor >> 8) & 0xFF, (s.baseColor >> 16) & 0xFF) / 255.0;
-    r.material.specular = float(s.baseColor >> 24) / 255.0;
-    r.material.roughness = float(s.material & 0xFFFF) / 65535.0;
-    r.material.metallic = float((s.material >> 16) & 0xFF) / 255.0;
-    r.material.normal = unpackOctahedral(s.normal);
-    r.material.alpha = 1.0;
-    setExtensionDefaults(r.material);
-    r.material.emission = float3(0.0);
-    r.geometric = r.material.normal;
-    r.lodOffset = 0.0;
-    r.toon = (s.material & (1u << 25)) != 0;
-    r.lobes = decompose(luts, r.material, r.v, false);
-    return r;
+    return (frame.flags & kFrameSubsurface) != 0 && any(r.material.subsurfaceRadius > 0.0);
 }
 
 // Origin of a ray from `r` towards `direction`: off the side of the surface it leaves through. A ray
@@ -189,14 +138,6 @@ BsdfLobes directLobes(DiReceiver r)
     return routeSpecular(r.lobes, kMirrorRoughness, 2.0, true);
 }
 
-// The §4.2 similarity test shared by temporal and spatial reuse.
-bool similarSurfaces(FrameConstants* frame, DiReceiver a, DiReceiver b)
-{
-    float gap = viewDistance(frame, b.position) - viewDistance(frame, a.position);
-    return b.valid && abs(gap) < kDiDepthThreshold * footprintDistance(frame, a.position) &&
-           dot(a.material.normal, b.material.normal) > kDiNormalThreshold;
-}
-
 // --- Samples ---
 
 DiSample noSample()
@@ -205,16 +146,21 @@ DiSample noSample()
     s.light = kDiLightNone;
     s.point = float3(0.0);
     s.radiance = float3(0.0);
-    s.normal = kInvalidInstance; // The blocker of the sample that was dropped, if any.
+    s.normal = 0;
     return s;
 }
+
+struct DiReservoir
+{
+    DiSample sample;
+    float weight; // Unbiased contribution weight W; 0: empty.
+};
 
 DiReservoir emptyReservoir()
 {
     DiReservoir r;
     r.sample = noSample();
     r.weight = 0.0;
-    r.confidence = 0.0;
     return r;
 }
 
@@ -225,52 +171,6 @@ uint packEmitterNormal(FrameConstants* frame, uint instance, float3 n)
 {
     bool doubleSided = (frame.materials[frame.instances[instance].material].flags & kMaterialDoubleSided) != 0;
     return (packOctahedral(n) & ~1u) | (doubleSided ? 1u : 0u);
-}
-
-// Whether the emitter of `s` moved, or its light changed, since the previous frame.
-bool dynamicEmitter(FrameConstants* frame, DiSample s)
-{
-    if (s.light == kDiLightNone)
-    {
-        return false;
-    }
-    if (s.light < frame.lightCount)
-    {
-        return frame.lights[s.light].changed != 0;
-    }
-    float selection;
-    return movingInstance(frame, resolveEmitterTriangle(frame, 1.0, s.light, selection).instance);
-}
-
-// A previous-frame sample, rebased to the current camera, at its barycentrics on the triangle's
-// current position. Only triangles of a moving instance change.
-DiSample followEmitter(FrameConstants* frame, DiSample s)
-{
-    if (s.light == kDiLightNone || s.light < frame.lightCount)
-    {
-        return s;
-    }
-    float selection;
-    EmissiveTriangle record = resolveEmitterTriangle(frame, 1.0, s.light, selection);
-    if (!movingInstance(frame, record.instance))
-    {
-        return s;
-    }
-    EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
-    MeshRecord mesh = frame.meshes[frame.instances[record.instance].mesh];
-    float3x4 previous = frame.instances[record.instance].prevObjectToWorld;
-    float3 p0 = transformPoint(previous, previousPosition(mesh, t.indices.x));
-    float3 e1 = transformPoint(previous, previousPosition(mesh, t.indices.y)) - p0;
-    float3 e2 = transformPoint(previous, previousPosition(mesh, t.indices.z)) - p0;
-    float3 n = cross(e1, e2);
-    float3 d = s.point - p0;
-    float scale = 1.0 / max(dot(n, n), 1e-30);
-    float b1 = dot(cross(d, e2), n) * scale;
-    float b2 = dot(cross(e1, d), n) * scale;
-    s.point = t.p0 + (t.p1 - t.p0) * b1 + (t.p2 - t.p0) * b2;
-    float side = dot(unpackOctahedral(s.normal), n) < 0.0 ? -1.0 : 1.0;
-    s.normal = packEmitterNormal(frame, record.instance, side * normalize(cross(t.p1 - t.p0, t.p2 - t.p0)));
-    return s;
 }
 
 // The pdf with which the kDiSkyCandidates samples of a surface find the direction `d` of an environment
@@ -411,7 +311,7 @@ DiEval evaluateIncident(FrameConstants* frame, DiSample s, IncidentLight inciden
     e.distance = incident.distance;
     e.maxArea = 1e30;
     // The toon passes shade the key light on toon receivers (docs/rendering.md §4.6). Leaving it out
-    // of the target keeps reuse across the material's border unbiased.
+    // of the target keeps the resampling unbiased.
     if (!r.valid || (r.toon && s.light == frame.toonKey) || all(incident.radiance <= 0.0) ||
         (dot(e.direction, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)))
     {
@@ -465,23 +365,6 @@ float targetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
     return luminance(evaluateSample(frame, s, r).value);
 }
 
-// p̂ of `s` at `r` restricted to what `r` sees: the target of a domain that holds visible samples.
-float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
-{
-    DiEval e = evaluateSample(frame, s, r);
-    float target = luminance(e.value);
-    if (target <= 0.0)
-    {
-        return 0.0;
-    }
-    // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
-    // occluders unscaled. Scaling by the transmittance here would shrink the receiver's domain below
-    // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
-    uint blocker;
-    float3 t = receiverTransmittance(frame, r, e.direction, e.distance, blocker);
-    return any(t > 0.0) ? target : 0.0;
-}
-
 // Converts a solid-angle pdf at `x` into the measure of `s`, a sample on a surface.
 float toSampleMeasure(FrameConstants* frame, DiSample s, float3 x, float solidAnglePdf)
 {
@@ -514,7 +397,7 @@ float lightSamplePdf(FrameConstants* frame, DiSample s, float3 x)
     }
     if (s.light >= frame.lightCount)
     {
-        // Presampled uniformly by area (restir_di_candidates.slang): already in the sample's measure.
+        // Presampled uniformly by area (di_presample.slang): already in the sample's measure.
         float selection;
         EmissiveTriangle record = resolveEmitterTriangle(frame, 1.0, s.light, selection);
         EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
@@ -552,8 +435,7 @@ float bsdfSamplePdf(FrameConstants* frame, DiSample s, DiReceiver r, float3 dire
 
 // --- Streaming resampling ---
 
-// DI and GI count confidence even for rejected candidates. Keep the original rejection
-// comparison (including ties) and never add a non-positive or unordered weight.
+// Never adds a non-positive or unordered weight.
 bool streamWeight(inout float weightSum, float w, float u)
 {
     bool valid = w > 0.0;
@@ -576,9 +458,8 @@ struct DiStream
 
     // Adds `s` with resampling weight `w`; returns true when it becomes the selected sample.
     [mutating]
-    bool add(DiSample s, float w, float targetValue, float confidence, float u)
+    bool add(DiSample s, float w, float targetValue, float u)
     {
-        reservoir.confidence += confidence;
         bool take = streamWeight(weightSum, w, u);
         reservoir.sample = select(take, s, reservoir.sample);
         target = select(take, targetValue, target);
@@ -590,8 +471,6 @@ struct DiStream
     {
         DiReservoir r = reservoir;
         r.weight = target > 0.0 ? weightSum / target : 0.0;
-        DiReservoir empty = emptyReservoir();
-        empty.confidence = r.confidence;
-        return select(r.weight <= 0.0, empty, r);
+        return select(r.weight <= 0.0, emptyReservoir(), r);
     }
 };

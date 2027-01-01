@@ -61,8 +61,7 @@ public:
         std::optional<runtime::SaveSlots> slots; ///< Without them, nothing is saved.
         std::string systemLocale;
         /// What the settings offer, in this order.
-        std::vector<renderer::Upscaler> upscalers{renderer::Upscaler::Taau,
-                                                  renderer::Upscaler::Fsr3};
+        std::vector<renderer::Upscaler> upscalers{renderer::Upscaler::Oidn};
         bool offersFrameGeneration = false;
     };
     /// `fonts` and `mapper` outlive the menu. The mapper has the default bindings, and gets those

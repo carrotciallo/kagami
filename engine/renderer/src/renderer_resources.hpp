@@ -287,7 +287,7 @@ struct EmitterTable {
     /// How many equal lights and emissive instances would spread the power as evenly.
     double effectiveCount = 0.0;
     /// The emitters in table order, without their instance indices, orientations and scales: light
-    /// ids, and so ReSTIR DI reservoirs, stay valid while it does not change.
+    /// ids, and so what the fog keeps of them, stay valid while it does not change.
     std::uint64_t key = 0;
     std::vector<float> areas;   ///< World area behind the weight of each of `instances`.
     std::uint64_t rebuilds = 0; ///< Incremented by every rebuild.
@@ -528,50 +528,21 @@ struct HistoryTexture {
     bool written = false;
 };
 
-/// The vendor's library that runs `upscaler`, if one does.
-[[nodiscard]] constexpr std::optional<rhi::VendorUpscaler> vendorOf(Upscaler upscaler) noexcept {
+[[nodiscard]] constexpr rhi::Upscaler networkOf(Upscaler upscaler) noexcept {
     switch (upscaler) {
-    case Upscaler::Taau:
-    case Upscaler::Fsr3:
-        return std::nullopt;
-    case Upscaler::Dlss:
-        return rhi::VendorUpscaler::Dlss;
-    case Upscaler::DlssRr:
-        return rhi::VendorUpscaler::DlssRayReconstruction;
-    case Upscaler::Fsr4:
-        return rhi::VendorUpscaler::Fsr4;
-    case Upscaler::Xess:
-        return rhi::VendorUpscaler::Xess;
     case Upscaler::Oidn:
-        return rhi::VendorUpscaler::Oidn;
+        return rhi::Upscaler::Oidn;
+    case Upscaler::DlssRr:
+        return rhi::Upscaler::DlssRayReconstruction;
     }
-    return std::nullopt; // Unreachable: GCC warns without a return after an exhaustive switch.
+    return rhi::Upscaler::Oidn; // Unreachable: GCC warns without a return after the switch.
 }
 
-/// Persistent FSR 3.1 textures (docs/rendering.md §7.4), one set per ping-pong parity.
-inline constexpr std::size_t kFsr3Luma = 0;         ///< R16Float, pre-exposed.
-inline constexpr std::size_t kFsr3Accumulation = 1; ///< R8Unorm.
-inline constexpr std::size_t kFsr3LumaHistory = 2;  ///< Rgba16Float: the last four frames.
-inline constexpr std::size_t kFsr3TextureCount = 3;
-
-/// Persistent denoiser textures (docs/rendering.md §6.2), one set per ping-pong parity.
-/// The slow histories, Rgba16Float: rgb, history length. Diffuse, specular and direct.
-inline constexpr std::size_t kDnSlow = 0;
-/// Rgba16Float: diffuse (luminance, hit distance), specular (luminance, hit distance).
-inline constexpr std::size_t kDnFast = 3;
-inline constexpr std::size_t kDnMoments = 4; ///< Rgba16Float: diffuse and specular (m1, deviation).
-inline constexpr std::size_t kDnDirect = 5;  ///< Rgba16Float: direct (luminance, 0, m1, deviation).
-/// Rgba16Float, one texel per 8x8 pixels: how the diffuse light changes (DenoiseTemporalParams).
-inline constexpr std::size_t kDnChange = 6;
-/// Rgba16Float: SignalSlots::direction; a single texel where the frame has no lighting grid.
-inline constexpr std::size_t kDnDirection = 7;
-inline constexpr std::size_t kDnGuide = 8;   ///< R32Uint: instance id.
-inline constexpr std::size_t kDnDynamic = 9; ///< R8Unorm: dynamic-lighting age.
-inline constexpr std::size_t kDenoiserTextureCount = 10;
-/// Frames after a reset of the denoiser in which it and the GI rays do extra work (§6.2).
-inline constexpr std::uint32_t kDenoiserWarmFrames = 64;
-/// FitMemory's render scales are sixteenths; this one is native resolution.
-inline constexpr std::uint32_t kNativeFitSteps = 16;
+/// FitMemory's render scales are sixteenths: from the highest, beyond which rays buy more than
+/// pixels do, to the lowest that the network rebuilds the light from.
+inline constexpr std::uint32_t kFitStepsPerUnit = 16;
+inline constexpr std::uint32_t kMostFitSteps = 8;
+inline constexpr std::uint32_t kLeastFitSteps = 6;
 
 /// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is
 /// masked * 2 + doubleSided; the frame issues one drawMeshTasks per non-empty bucket.
@@ -690,6 +661,7 @@ struct ReadbackLayout {
     std::uint64_t pick = 0;
     std::uint64_t probe = 0;
     std::uint64_t accumulated = 0;
+    std::uint64_t normal = 0;
     std::uint64_t size = 0;
 };
 

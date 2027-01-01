@@ -28,8 +28,8 @@ struct Options {
     std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
-    renderer::Upscaler upscaler = renderer::Upscaler::Taau;
-    renderer::GiRate giRate = renderer::GiRate::Full;
+    renderer::Upscaler upscaler = renderer::Upscaler::Oidn;
+    std::uint32_t giBlock = renderer::qualityGiBlock(renderer::QualityTier::High);
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
     bool subsurface = true;         ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).
     bool ultraTransmission = false; ///< Rough-glass and dispersion paths (Ultra; §9.2).
@@ -44,9 +44,8 @@ struct Options {
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
     std::string scene = "mirror0";
-    std::string project;  ///< --mcp: directory that scene_save may write to; empty: no writes.
-    std::string capture;  ///< Gallery output directory; empty: no capture.
-    std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
+    std::string project; ///< --mcp: directory that scene_save may write to; empty: no writes.
+    std::string capture; ///< Gallery output directory; empty: no capture.
     std::string sequence;
     std::string sequenceOutput;
     bool exr = false; ///< --out: each frame's scene radiance too.

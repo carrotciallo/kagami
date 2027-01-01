@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// What the vendors' upscalers share (docs/rendering.md §7.5): extents and failures.
+// What the networks share (docs/rendering.md §7.4–§7.5): extents and failures.
 
-#include "vendor_upscalers.hpp"
+#include "upscalers.hpp"
 
 #include <kagami/core/log.hpp>
 
@@ -12,47 +12,27 @@ namespace {
 
 // Null in builds without the SDK.
 #ifdef KAGAMI_HAS_NGX
-constexpr const VendorBackend* kNgx = &kNgxBackend;
+constexpr const UpscalerBackend* kNgx = &kNgxBackend;
 #else
-constexpr const VendorBackend* kNgx = nullptr;
-#endif
-#ifdef KAGAMI_HAS_FSR4
-constexpr const VendorBackend* kFsr4 = &kFsr4Backend;
-#else
-constexpr const VendorBackend* kFsr4 = nullptr;
-#endif
-#ifdef KAGAMI_HAS_XESS
-constexpr const VendorBackend* kXess = &kXessBackend;
-#else
-constexpr const VendorBackend* kXess = nullptr;
-#endif
-#ifdef KAGAMI_HAS_OIDN
-constexpr const VendorBackend* kOidn = &kOidnBackend;
-#else
-constexpr const VendorBackend* kOidn = nullptr;
+constexpr const UpscalerBackend* kNgx = nullptr;
 #endif
 
-[[nodiscard]] const VendorBackend* backendOf(VendorUpscaler upscaler) {
+[[nodiscard]] const UpscalerBackend* backendOf(Upscaler upscaler) {
     switch (upscaler) {
-    case VendorUpscaler::Dlss:
-    case VendorUpscaler::DlssRayReconstruction:
+    case Upscaler::DlssRayReconstruction:
         return kNgx;
-    case VendorUpscaler::Fsr4:
-        return kFsr4;
-    case VendorUpscaler::Xess:
-        return kXess;
-    case VendorUpscaler::Oidn:
-        return kOidn;
+    case Upscaler::Oidn:
+        return &kOidnBackend;
     }
     return nullptr;
 }
 
-[[nodiscard]] bool record(detail::CommandListState& s, VendorUpscaler upscaler,
+[[nodiscard]] bool record(detail::CommandListState& s, Upscaler upscaler,
                           const CommandList::Upscale& frame,
-                          const CommandList::ReconstructionGuides* guides) {
-    KAGAMI_ASSERT(!s.inRendering, "a vendor's upscaler inside dynamic rendering");
-    auto& feature = s.device->vendorFeature(upscaler);
-    const VendorBackend* backend = backendOf(upscaler);
+                          const CommandList::ReconstructionGuides& guides) {
+    KAGAMI_ASSERT(!s.inRendering, "a network inside dynamic rendering");
+    auto& feature = s.device->upscalerFeature(upscaler);
+    const UpscalerBackend* backend = backendOf(upscaler);
     KAGAMI_ASSERT(backend != nullptr && feature.output.width != 0,
                   "upscaling without a prepareUpscaler() that returned true");
     KAGAMI_ASSERT(std::isfinite(frame.exposure) && frame.exposure > 0.0F,
@@ -75,19 +55,23 @@ constexpr const VendorBackend* kOidn = nullptr;
 
 } // namespace
 
-bool Device::upscalerAvailable(VendorUpscaler upscaler) {
-    const VendorBackend* backend = backendOf(upscaler);
+bool Device::upscalerAvailable(Upscaler upscaler) {
+    const UpscalerBackend* backend = backendOf(upscaler);
     return backend != nullptr && backend->available(*impl_, upscaler);
 }
 
-Result<bool> Device::prepareUpscaler(VendorUpscaler upscaler, platform::Extent input,
+Result<bool> Device::prepareUpscaler(Upscaler upscaler, platform::Extent input,
                                      platform::Extent output) {
-    auto& feature = impl_->vendorFeature(upscaler);
+    auto& feature = impl_->upscalerFeature(upscaler);
     if (feature.input != input || feature.output != output) {
         feature.failed = false;
+        feature.outOfMemory = false;
         if (auto released = releaseUpscaler(upscaler); !released) {
             return std::unexpected(released.error());
         }
+    }
+    if (feature.outOfMemory) {
+        return makeError(ErrorCode::OutOfMemory, "the network did not fit in the video memory");
     }
     if (feature.failed || !upscalerAvailable(upscaler)) {
         return false;
@@ -97,8 +81,8 @@ Result<bool> Device::prepareUpscaler(VendorUpscaler upscaler, platform::Extent i
     return true;
 }
 
-Result<void> Device::releaseUpscaler(VendorUpscaler upscaler) {
-    auto& feature = impl_->vendorFeature(upscaler);
+Result<void> Device::releaseUpscaler(Upscaler upscaler) {
+    auto& feature = impl_->upscalerFeature(upscaler);
     if (feature.created) {
         if (auto idle = waitIdle(); !idle) {
             return idle;
@@ -114,22 +98,17 @@ Result<void> Device::releaseUpscaler(VendorUpscaler upscaler) {
 }
 
 void Device::Impl::releaseUpscalers() {
-    for (const auto upscaler : {VendorUpscaler::Dlss, VendorUpscaler::DlssRayReconstruction,
-                                VendorUpscaler::Fsr4, VendorUpscaler::Xess, VendorUpscaler::Oidn}) {
-        if (vendorFeature(upscaler).created) {
+    for (const auto upscaler : {Upscaler::Oidn, Upscaler::DlssRayReconstruction}) {
+        if (upscalerFeature(upscaler).created) {
             backendOf(upscaler)->release(*this, upscaler);
         }
     }
     releaseNgx();
 }
 
-bool CommandList::tryUpscale(VendorUpscaler upscaler, const Upscale& frame) {
-    return record(detail::openCommandList(state_, frame_), upscaler, frame, nullptr);
-}
-
-bool CommandList::tryRayReconstruction(VendorUpscaler upscaler, const Upscale& frame,
-                                       const ReconstructionGuides& guides) {
-    return record(detail::openCommandList(state_, frame_), upscaler, frame, &guides);
+bool CommandList::tryReconstruct(Upscaler upscaler, const Upscale& frame,
+                                 const ReconstructionGuides& guides) {
+    return record(detail::openCommandList(state_, frame_), upscaler, frame, guides);
 }
 
 } // namespace kagami::rhi

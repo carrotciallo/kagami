@@ -210,6 +210,8 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("drawIndirectCount", f.v12.drawIndirectCount);
     fn("timelineSemaphore", f.v12.timelineSemaphore);
     fn("hostQueryReset", f.v12.hostQueryReset);
+    fn("shaderInt8", f.v12.shaderInt8); // Like shaderIntegerDotProduct for the network (oidn.cpp).
+    fn("shaderIntegerDotProduct", f.v13.shaderIntegerDotProduct);
     fn("synchronization2", f.v13.synchronization2);
     fn("dynamicRendering", f.v13.dynamicRendering);
     fn("maintenance4", f.v13.maintenance4);
@@ -223,10 +225,10 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("taskShader", f.mesh.taskShader);
 }
 
-/// What the shaders of FSR 4 use beyond the profile. The library sees only the physical device and
-/// takes what that offers for enabled.
+/// What the shaders of FSR's frame generation use beyond the profile. The library sees only the
+/// physical device and takes what that offers for enabled.
 template <typename Chain, typename Fn>
-void forEachFsr4Feature(Chain& f, const Fn& fn) {
+void forEachFsrFeature(Chain& f, const Fn& fn) {
     fn(f.core.features.robustBufferAccess); // They store out of bounds.
     fn(f.v12.shaderInt8);
     fn(f.v13.shaderIntegerDotProduct);
@@ -246,17 +248,17 @@ void forEachFsr4Feature(Chain& f, const Fn& fn) {
     return antiLag.antiLag != VK_FALSE;
 }
 
-/// What the optional upscalers of vendors need (Impl::ngxExtensions, Impl::fsr4Features).
-void enableVendorUpscalers(bool ngx, bool fsr4, FeatureChain& enable,
+/// What the optional libraries of vendors need (Impl::ngxExtensions, Impl::fsrFeatures).
+void enableVendorLibraries(bool ngx, bool fsr, FeatureChain& enable,
                            std::vector<const char*>& extensions) {
     if (ngx) {
         extensions.push_back("VK_NVX_binary_import");
         extensions.push_back("VK_NVX_image_view_handle");
         extensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
     }
-    if (fsr4) {
+    if (fsr) {
         extensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
-        forEachFsr4Feature(enable, [](VkBool32& flag) { flag = VK_TRUE; });
+        forEachFsrFeature(enable, [](VkBool32& flag) { flag = VK_TRUE; });
     }
 }
 
@@ -426,14 +428,10 @@ Result<void> Device::Impl::selectAdapter() {
                         vk::hasExtension(extensions, "VK_NVX_image_view_handle") &&
                         vk::hasExtension(extensions, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
 #endif
-#ifdef KAGAMI_HAS_OIDN
-        oidnFeatures =
-            features.v12.shaderInt8 != VK_FALSE && features.v13.shaderIntegerDotProduct != VK_FALSE;
-#endif
-#ifdef KAGAMI_HAS_FSR4
-        fsr4Features = true;
-        forEachFsr4Feature(features, [this](VkBool32 supported) {
-            fsr4Features = fsr4Features && supported != VK_FALSE;
+#ifdef KAGAMI_HAS_FSR
+        fsrFeatures = true;
+        forEachFsrFeature(features, [this](VkBool32 supported) {
+            fsrFeatures = fsrFeatures && supported != VK_FALSE;
         });
 #endif
         optional.calibratedTimestamps =
@@ -475,8 +473,8 @@ Result<void> Device::Impl::createDevice() {
     }
     queueMapping = *mapping;
 
-#ifdef KAGAMI_HAS_FSR4
-    if (desc.presentation && fsr4Features) {
+#ifdef KAGAMI_HAS_FSR
+    if (desc.presentation && fsrFeatures) {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): Vulkan proc pointer
         const auto presents = reinterpret_cast<PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR>(
             vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceWin32PresentationSupportKHR"));
@@ -513,7 +511,7 @@ Result<void> Device::Impl::createDevice() {
 
     // Enable exactly what the engine relies on, not everything the device offers.
     FeatureChain enable;
-    enable.link(khrDeviceFault, extDeviceFault, optional.cooperativeMatrix, fsr4Features);
+    enable.link(khrDeviceFault, extDeviceFault, optional.cooperativeMatrix, fsrFeatures);
     forEachRequiredFeature(enable, [](const char*, VkBool32& flag) { flag = VK_TRUE; });
     enable.faultKhr.deviceFault = khrDeviceFault ? VK_TRUE : VK_FALSE;
     enable.faultExt.deviceFault = extDeviceFault ? VK_TRUE : VK_FALSE;
@@ -521,14 +519,7 @@ Result<void> Device::Impl::createDevice() {
         extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
         enable.enableCooperativeMatrix();
     }
-    enableVendorUpscalers(ngxExtensions, fsr4Features, enable, extensions);
-    if (oidnFeatures) {
-        enable.v12.shaderInt8 = VK_TRUE;
-        enable.v13.shaderIntegerDotProduct = VK_TRUE;
-    }
-#ifdef KAGAMI_HAS_XESS
-    openXess(&enable.core, extensions);
-#endif
+    enableVendorLibraries(ngxExtensions, fsrFeatures, enable, extensions);
     const VkPhysicalDeviceAntiLagFeaturesAMD antiLag{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD,
         .pNext = &enable.core,

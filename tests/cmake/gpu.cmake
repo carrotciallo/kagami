@@ -15,8 +15,6 @@ foreach(_entry IN ITEMS meshMain fragmentMain)
         ENTRY ${_entry})
     add_dependencies(kagami_rhi_test_shaders kagami_rhi_test_shaders_${_entry})
 endforeach()
-kagami_add_slang_spirv(kagami_rhi_coop_matrix_shaders SOURCES rhi/shaders/dn_probe.slang
-    CAPABILITIES spvCooperativeMatrixKHR)
 
 # Environment shared by every GPU suite. Implicit layers (overlays, frame generators) are disabled
 # so results do not depend on the host. The loader keeps driver and layer libraries mapped until
@@ -70,9 +68,9 @@ set(_kagami_validation_log_pattern "vulkan validation: ")
 
 # GPU suites need a Vulkan 1.4 device with the Charter capability profile; they exit 77 (skip)
 # without one unless KAGAMI_REQUIRE_GPU=1. Each runs once per validation pass (AGENTS.md §4.3).
-# Cross builds do not have them: Wine's Vulkan path is not a validation target. FSR 4 and
-# XeSS are the exception, which exist as Windows libraries only (docs/rendering.md §7.7–§7.8).
-if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
+# Cross builds do not have them: Wine's Vulkan path is not a validation target. FSR frame generation
+# is the exception, which exists as a Windows library only (docs/rendering.md §7.7).
+if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT)
     add_executable(kagami_rhi_gpu_tests
         rhi/rhi_gpu_main.cpp
         rhi/rhi_rendering_gpu_test.cpp
@@ -80,14 +78,13 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         rhi/rhi_execution_gpu_test.cpp
         rhi/rhi_resources_gpu_test.cpp
         rhi/rhi_commands_gpu_test.cpp
-        rhi/rhi_tlas_benchmark_gpu_test.cpp
-        rhi/rhi_coop_matrix_probe_gpu_test.cpp)
+        rhi/rhi_tlas_benchmark_gpu_test.cpp)
     target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)
     target_compile_definitions(kagami_rhi_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
     kagami_configure_target(kagami_rhi_gpu_tests)
     target_include_directories(kagami_rhi_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
-    add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders kagami_rhi_coop_matrix_shaders)
+    add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
         set_tests_properties(rhi.gpu.${_pass} PROPERTIES
@@ -159,7 +156,7 @@ if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT OR KAGAMI_XESS_ROOT)
         renderer/renderer_environment_test.cpp
         renderer/renderer_waves_test.cpp
         renderer/renderer_ies_test.cpp
-        renderer/renderer_restir_test.cpp
+        renderer/renderer_lighting_test.cpp
         renderer/renderer_denoise_test.cpp
         renderer/renderer_mirror_light_test.cpp
         renderer/renderer_motion_test.cpp

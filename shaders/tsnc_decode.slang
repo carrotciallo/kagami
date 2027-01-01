@@ -54,6 +54,7 @@ void tsncDecodeMapsMain(uint3 id : SV_DispatchThreadID, uint localId : SV_GroupI
     }
     GroupMemoryBarrierWithGroupSync();
 
+    TsncDecodeParams decode = gDecode; // Intel's Windows driver miscompiles dynamic indices into push constants.
     if (id.x >= gDecode.width || id.y >= gDecode.height)
     {
         return;
@@ -70,7 +71,7 @@ void tsncDecodeMapsMain(uint3 id : SV_DispatchThreadID, uint localId : SV_GroupI
     }
     for (uint k = 0u; k < gDecode.latentCount; ++k)
     {
-        float3 c = gSampledTextures[gDecode.latentTextures[k]].SampleLevel(samp, uv, 0.0).rgb;
+        float3 c = gSampledTextures[decode.latentTextures[k]].SampleLevel(samp, uv, 0.0).rgb;
         x[k * 3u + 0u] = c.x;
         x[k * 3u + 1u] = c.y;
         x[k * 3u + 2u] = c.z;
@@ -118,7 +119,7 @@ void tsncDecodeMapsMain(uint3 id : SV_DispatchThreadID, uint localId : SV_GroupI
     uint texel = id.y * gDecode.width + id.x;
     for (uint m = 0u; m < gDecode.mapCount; ++m)
     {
-        uint packed = gDecode.mapPacked[m];
+        uint packed = decode.mapPacked[m];
         uint chOff = packed & 0xFFu;
         uint chCnt = (packed >> 8u) & 0xFFu;
         uint flags = packed >> 16u;
@@ -162,7 +163,7 @@ void tsncDecodeMapsMain(uint3 id : SV_DispatchThreadID, uint localId : SV_GroupI
             rgba.rgb = float3(srgbEncode(rgba.x), srgbEncode(rgba.y), srgbEncode(rgba.z));
         }
 
-        gDecode.outputBuffer[gDecode.mapBaseOffset[m] + texel] = packRgba8(rgba);
+        gDecode.outputBuffer[decode.mapBaseOffset[m] + texel] = packRgba8(rgba);
     }
 }
 

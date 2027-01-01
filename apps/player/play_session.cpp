@@ -365,25 +365,4 @@ void PlaySession::setLocale(std::string_view locale) {
     }
 }
 
-void lightOnGrid(renderer::FrameDesc& frame, renderer::QualityTier quality,
-                 std::uint32_t lightingRows, std::uint32_t height) {
-    const auto* taau = std::get_if<renderer::Taau>(&frame.upscaling);
-    if (taau != nullptr && taau->upscaler == renderer::Upscaler::Oidn) {
-        frame.giRate = renderer::GiRate::Full; // The network needs noise that no two pixels share.
-        return;
-    }
-    if (lightingRows == 0) {
-        return;
-    }
-    const bool ultra = quality == renderer::QualityTier::Ultra;
-    const float scale = taau != nullptr ? taau->renderScale : 1.0F;
-    const float rows = static_cast<float>(height) * scale;
-    const float lit = static_cast<float>(lightingRows) * (ultra ? 2.0F : 1.0F);
-    frame.lightingDivisor =
-        static_cast<std::uint32_t>(std::clamp(std::round(rows / lit), 1.0F, 4.0F));
-    if (frame.lightingDivisor > 1) {
-        frame.giRate = ultra ? renderer::GiRate::Checkerboard : renderer::GiRate::Quarter;
-    }
-}
-
 } // namespace kagami::player

@@ -10,7 +10,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <span>
 
 namespace kagami::test {
 namespace {
@@ -20,6 +19,13 @@ using renderer::Readback;
 constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
 constexpr platform::Extent kLarge{.width = 512, .height = 512};
 constexpr platform::Extent kSmall{.width = 256, .height = 256};
+// The highest scale of FitMemory is 0.5.
+constexpr platform::Extent kSmallHalf{.width = 128, .height = 128};
+constexpr platform::Extent kWide{.width = 768, .height = 768};
+constexpr platform::Extent kWideHalf{.width = 384, .height = 384};
+/// kWide at the scale below it.
+constexpr float kFittedScale = 0.4375F;
+constexpr platform::Extent kFitted{.width = 336, .height = 336};
 
 /// One device whose free part of the category a pressure buffer sets: under GPU-assisted validation
 /// every further device compiles all pipelines again.
@@ -86,7 +92,7 @@ TEST_CASE("#278: a resize needs only the new extent's targets" * doctest::test_s
     LimitedFixture f;
     constexpr platform::Extent kOther{.width = 640, .height = 384};
     constexpr std::array<renderer::Upscaling, 2> kModes{renderer::NoUpscale{},
-                                                        renderer::Taau{.renderScale = 0.75F}};
+                                                        renderer::Upscale{.renderScale = 0.75F}};
     for (const renderer::Upscaling& mode : kModes) {
         CAPTURE(mode.index());
         f.limit(LimitedFixture::kBudget / 2);
@@ -100,27 +106,24 @@ TEST_CASE("#278: a resize needs only the new extent's targets" * doctest::test_s
     }
 }
 
-TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
+TEST_CASE("#278: FitMemory renders at the highest scale that fits" *
           doctest::test_suite("gpu-smoke")) {
     LimitedFixture f;
     const renderer::Upscaling fit = renderer::FitMemory{};
-    const auto native = f.steadyBytes(renderer::NoUpscale{}, kLarge);
-    const auto above = f.steadyBytes(renderer::Taau{.renderScale = 0.8125F}, kLarge);
-    const auto budget = f.steadyBytes(renderer::Taau{.renderScale = 0.75F}, kLarge);
-    REQUIRE(above > budget);
-    REQUIRE(native > budget);
+    const auto half = f.steadyBytes(renderer::Upscale{.renderScale = 0.5F}, kWide);
+    const auto budget = f.steadyBytes(renderer::Upscale{.renderScale = kFittedScale}, kWide);
+    REQUIRE(half > budget);
     f.render(fit, kSmall);
-    f.limit(native);
-    f.render(fit, kLarge);
-    CHECK(f.internalExtent() == kLarge);
+    f.limit(half);
+    f.render(fit, kWide);
+    CHECK(f.internalExtent() == kWideHalf);
 
     f.render(fit, kSmall);
     f.limit(budget);
-    constexpr platform::Extent kFitted{.width = 384, .height = 384};
-    f.render(fit, kLarge);
+    f.render(fit, kWide);
     CHECK(f.internalExtent() == kFitted);
     f.render(fit, kSmall);
-    CHECK(f.internalExtent() == kSmall);
+    CHECK(f.internalExtent() == kSmallHalf);
 
     // The glyphs of a frame whose first attempts run out of memory still reach their page.
     render_2d::QuadBatcher& batcher = *f.t.batcher;
@@ -131,7 +134,7 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
     batcher.text(layout, 32.0F, 32.0F);
     const auto text =
         f.t.f.render(LimitedFixture::frameWith(fit),
-                     {.extent = kLarge,
+                     {.extent = kWide,
                       .readbacks = Readback::Display,
                       .overlay = renderer::OverlayRecorder{
                           .record =
@@ -141,7 +144,7 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
                                       graph, target, size);
                               },
                           .context = &batcher}});
-    CHECK(f.internalExtent().width < kLarge.width);
+    CHECK(f.internalExtent().width < kWideHalf.width);
     int brightest = 0;
     for (std::uint32_t y = 32; y < 112; ++y) {
         for (std::uint32_t x = 32; x < 288; ++x) {
@@ -157,65 +160,53 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
         {.extent = {.width = 2048, .height = 2048}, .readbacks = Readback::Display});
     REQUIRE_FALSE(failed.has_value());
     CHECK((failed.error().code == ErrorCode::OutOfMemory));
-    CHECK(failed.error().message.contains("2048x2048 (internal 1024x1024)"));
+    CHECK(failed.error().message.contains("2048x2048 (internal 768x768)"));
     f.render(fit, kSmall);
-    CHECK(f.internalExtent() == kSmall);
+    CHECK(f.internalExtent() == kSmallHalf);
 
-    f.render(fit, kLarge);
+    f.render(fit, kWide);
     REQUIRE(f.internalExtent() == kFitted);
 
-    // Frames of another mode, rendered or out of memory, do not restart the search at native.
+    // Frames of another mode, rendered or out of memory, do not restart the search.
     unwrap(f.device().beginFrame(), "begin a native frame over budget");
     const auto capture = f.t.f.renderer->renderFrame(
-        LimitedFixture::frameWith(renderer::NoUpscale{}), {.extent = kLarge});
+        LimitedFixture::frameWith(renderer::NoUpscale{}), {.extent = kWide});
     REQUIRE_FALSE(capture.has_value());
     CHECK((capture.error().code == ErrorCode::OutOfMemory));
     f.render(renderer::NoUpscale{}, kSmall);
-    f.limit(native);
-    f.render(fit, kLarge);
+    f.limit(half);
+    f.render(fit, kWide);
     CHECK(f.internalExtent() == kFitted);
 }
 
-TEST_CASE("FitMemory holds a frame budget below the scale that fits" *
-          doctest::test_suite("gpu-smoke")) {
-    LimitedFixture f;
-    constexpr platform::Extent kFitted{.width = 384, .height = 384};
+TEST_CASE("FitMemory holds a frame budget" * doctest::test_suite("gpu-smoke")) {
+    const LimitedFixture f;
     const renderer::Upscaling ample = renderer::FitMemory{.frameBudgetMs = 1000.0F};
-    const auto budget = f.steadyBytes(renderer::Taau{.renderScale = 0.75F}, kLarge);
-    f.render(ample, kSmall);
-    f.render(ample, kLarge);
-    CHECK(f.internalExtent() == kLarge);
-    f.render(ample, kSmall);
-    f.limit(budget);
-    f.render(ample, kLarge);
-    CHECK(f.internalExtent() == kFitted);
+    f.render(ample, kWide);
+    CHECK(f.internalExtent() == kWideHalf);
 
     const renderer::Upscaling none = renderer::FitMemory{.frameBudgetMs = 0.001F};
     for (int i = 0; i < 12; ++i) {
-        f.render(none, kLarge);
+        f.render(none, kWide);
     }
-    CHECK(f.internalExtent() == kSmall); // Half the target: the lowest scale.
+    CHECK(
+        (f.internalExtent() == platform::Extent{.width = 288, .height = 288})); // The lowest scale.
 }
 
 TEST_CASE("#299: FitMemory starts a resize at the highest scale that fits" *
           doctest::test_suite("gpu-smoke")) {
     LimitedFixture f;
-    const std::array glass{renderer::InstanceDesc{
-        .mesh = f.t.f.addMesh(makeSphere(8, 8)),
-        .material =
-            f.t.f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F})}};
-    const auto fits = [&](const renderer::Upscaling& upscaling, platform::Extent extent,
-                          std::span<const renderer::InstanceDesc> instances = {}) {
-        auto frame = LimitedFixture::frameWith(upscaling);
-        frame.instances = instances;
+    const auto fits = [&](const renderer::Upscaling& upscaling, platform::Extent extent) {
+        const auto frame = LimitedFixture::frameWith(upscaling);
         unwrap(f.device().beginFrame(), "begin a frame");
         return f.t.f.renderer->renderFrame(frame, {.extent = extent}).has_value();
     };
-    // The internal extent that trying every scale from native down finds.
+    // The internal extent that trying every scale from the highest down finds.
     const auto search = [&](platform::Extent extent) {
-        bool found = fits(renderer::NoUpscale{}, extent);
-        for (int steps = 15; !found && steps >= 8; --steps) {
-            found = fits(renderer::Taau{.renderScale = static_cast<float>(steps) / 16.0F}, extent);
+        bool found = false;
+        for (int steps = 8; !found && steps >= 6; --steps) {
+            found =
+                fits(renderer::Upscale{.renderScale = static_cast<float>(steps) / 16.0F}, extent);
         }
         REQUIRE(found);
         return f.internalExtent();
@@ -223,12 +214,12 @@ TEST_CASE("#299: FitMemory starts a resize at the highest scale that fits" *
     constexpr std::array<platform::Extent, 3> kExtents{{{.width = 800, .height = 600},
                                                         {.width = 1280, .height = 720},
                                                         {.width = 1600, .height = 900}}};
+    f.limit(f.steadyBytes(renderer::Upscale{.renderScale = kFittedScale}, kExtents[2]));
     const std::array best{search(kExtents[0]), search(kExtents[1]), search(kExtents[2])};
-    REQUIRE(best[0] == kExtents[0]);
-    REQUIRE(best[2].width < kExtents[2].width);
+    REQUIRE(best[0].width == kExtents[0].width / 2);
+    REQUIRE(best[2].width < kExtents[2].width / 2);
 
     const renderer::Upscaling fit = renderer::FitMemory{};
-    REQUIRE(fits(fit, kExtents[0])); // Nothing is measured before the first search.
     constexpr std::array<std::size_t, 6> kResizes{2, 1, 2, 0, 1, 0};
     for (const std::size_t i : kResizes) {
         CAPTURE(kExtents.at(i).width);
@@ -237,13 +228,6 @@ TEST_CASE("#299: FitMemory starts a resize at the highest scale that fits" *
         REQUIRE(fits(fit, kExtents.at(i)));
         CHECK(f.internalExtent() == best.at(i));
     }
-
-    // Glass takes histories of its own. Without it the measurement is too high, which the first
-    // frame at the new extent corrects.
-    REQUIRE(fits(fit, kExtents[1], glass));
-    REQUIRE(fits(fit, kExtents[2]));
-    REQUIRE(fits(fit, kExtents[2]));
-    CHECK(f.internalExtent() == best[2]);
 }
 
 } // namespace kagami::test

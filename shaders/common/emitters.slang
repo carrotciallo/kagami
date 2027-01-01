@@ -399,6 +399,21 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
     return sampleEmitters(frame, frameMix(frame), p, u, kind);
 }
 
+// The lights of a surface fall into groups, the directional ones and others, whose sizes do not tell which of them are
+// hidden. The strongest takes the first shadow ray. A weaker one gets a ray for certain when it would bring this share
+// of the light that has arrived. With one ray for all, a lamp in the shadow of the sun got one in a thousand.
+static const float kFurtherRayShare = 0.5;
+// Exposed light too dark to be seen, which counts as arrived: in a street at night most lamps are hidden from most
+// places, and the moon behind them is not worth a ray each.
+static const float kUnseenExposed = 0.03;
+
+// The probability of a ray towards lights that bring `brought` unless hidden, where `arrived` came from others. What
+// one ray stands for stays within the share.
+float rayChance(FrameConstants* frame, float brought, float arrived)
+{
+    return min(brought / (kFurtherRayShare * (arrived + brought + kUnseenExposed / frame.exposure)), 1.0);
+}
+
 // Light candidates per RIS estimate (§9.1): reactive pixels get little temporal accumulation, so
 // one NEE sample, which picks between a sun and the sky at random, flickers.
 static const uint kRisCandidates = 4;

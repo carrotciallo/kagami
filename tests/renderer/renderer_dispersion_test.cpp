@@ -4,9 +4,9 @@
 // Gates: the color fringes a dispersive glass ball puts on neutral stripes match the reference's,
 // and the four rough refraction paths bring a rough glass ball closer to the reference than one.
 
-#include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
 
@@ -182,7 +182,7 @@ TEST_CASE("M6 dispersion gate: four rough refraction paths at Ultra") {
     MESSAGE("rough glass after 4 frames: mean error Ultra " << ultra.mean << ", High " << high.mean
                                                             << "; |error| Ultra " << ultra.absolute
                                                             << ", High " << high.absolute);
-    // Four paths keep the mean and lower the error; the denoiser leaves little of the gain.
+    // Four paths keep the mean and lower the error; the network leaves little of the gain.
     CHECK(std::abs(ultra.mean) <= 0.02);
     CHECK(ultra.absolute < high.absolute);
 }

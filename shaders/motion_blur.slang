@@ -119,7 +119,7 @@ void motionBlurMain(uint3 id : SV_DispatchThreadID)
     float4 center = gStorageTextures[gParams.radiance][id.xy];
     float halfX = 0.5 * length(x.xy);
     // Interleaved gradient noise: a per-pixel offset of the sample positions trades banding for
-    // fine noise, which TAAU does not see (this runs after it).
+    // fine noise, which the network does not see (this runs after it).
     float dither = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715)))) - 0.5;
     float3 sum = float3(0.0);
     for (int i = 0; i < kSamples; ++i)
