@@ -265,14 +265,20 @@ SteadyState unpackSteady(float packed)
 [numthreads(8, 8, 1)]
 void networkSteadyMain(uint3 id : SV_DispatchThreadID)
 {
-    FrameConstants* frame = gParams.frame;
-    Texture2D<float4> result = gSampledTextures[gParams.result];
     uint2 size;
-    result.GetDimensions(size.x, size.y);
+    gStorageTextures[gParams.steadyOut].GetDimensions(size.x, size.y);
     if (any(id.xy >= size))
     {
         return;
     }
+    // Failed reconstruction leaves the result undefined. Clear both light and packed history.
+    if (gParams.upscaled == 0)
+    {
+        gStorageTextures[gParams.steadyOut][id.xy] = float4(0.0);
+        return;
+    }
+    FrameConstants* frame = gParams.frame;
+    Texture2D<float4> result = gSampledTextures[gParams.result];
     float3 now = result.Load(int3(id.xy, 0)).rgb;
     float3 lowest = now;
     float3 highest = now;
@@ -306,7 +312,7 @@ void networkSteadyMain(uint3 id : SV_DispatchThreadID)
     SteadyState state = {};
     float most = kSteadyFrames;
     float3 steady = now;
-    if (gParams.steadyValid != 0 && gParams.upscaled != 0 && all(previous >= 0.0) && all(previous < float2(size)))
+    if (gParams.steadyValid != 0 && all(previous >= 0.0) && all(previous < float2(size)))
     {
         // Over 5x5 pixels, as edges waver too.
         float3 around = float3(0.0);
@@ -335,9 +341,9 @@ void networkSteadyMain(uint3 id : SV_DispatchThreadID)
     }
     // Counted up to kSteadyFrames, the history is as long as it may get.
     float frames = state.frames + 1.0;
-    frames = gParams.upscaled != 0 ? (frames < kSteadyFrames ? min(frames, most) : most) : 1.0;
+    frames = frames < kSteadyFrames ? min(frames, most) : most;
     steady = lerp(steady, now, 1.0 / frames);
-    state.frames = gParams.upscaled != 0 ? min(frames, kSteadyFrames - 1.0) : 0.0;
+    state.frames = min(frames, kSteadyFrames - 1.0);
     Random random = Random(id.xy, frame.frameIndex, kRandomNetworkSteady);
     gStorageTextures[gParams.steadyOut][id.xy] =
         all(isfinite(steady)) ? float4(steady, packSteady(state, random.next2())) : float4(0.0);
