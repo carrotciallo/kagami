@@ -116,6 +116,23 @@ endif()
 kagami_configure_target(kagami_player)
 add_dependencies(kagami_player kagami_shaders)
 
+# The benchmark (docs/bench.md).
+if(NOT KAGAMI_SHIPPING)
+    add_executable(kagami_bench bench/main.cpp bench/metrics.cpp bench/plan.cpp bench/report.cpp
+        bench/run.cpp bench/stage.cpp bench/watch.cpp common/frame_statistics.cpp
+        common/ui_overlay.cpp)
+    target_link_libraries(kagami_bench PRIVATE kagami_player_host kagami_widgets kagami::agent_mcp
+        kagami_yyjson)
+    target_compile_definitions(kagami_bench PRIVATE
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_BENCH_DIR="${PROJECT_BINARY_DIR}/bench"
+        KAGAMI_BENCH_PLAN="${PROJECT_SOURCE_DIR}/apps/bench/bistro.bench.json"
+        KAGAMI_TOOL_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansSC-Regular.otf"
+        KAGAMI_NUMBER_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansMono-Regular.ttf")
+    kagami_configure_target(kagami_bench)
+    add_dependencies(kagami_bench kagami_shaders)
+endif()
+
 # The editor (RFC 0006). Games never ship it.
 if(NOT KAGAMI_SHIPPING)
     # Without GUI and GPU, so that tests cover it everywhere (§3.1).

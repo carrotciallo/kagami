@@ -149,6 +149,19 @@ target_compile_definitions(kagami_tsnc PRIVATE
 kagami_configure_target(kagami_tsnc)
 
 if(NOT CMAKE_CROSSCOMPILING)
+    # The Bistro of kagami_bench (docs/bench.md §1): a download of 1.6 GB, and minutes of cooking.
+    set(_bistro "${PROJECT_BINARY_DIR}/bench/kagami_bistro")
+    add_custom_target(kagami_bench_bistro
+        COMMAND ${CMAKE_COMMAND} "-DDIR=${_bistro}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiFetchBistro.cmake"
+        COMMAND kagami_cook --source "${_bistro}/kagami-bistro/source"
+            --out "${PROJECT_BINARY_DIR}/bench/bistro"
+            --search-path "${_bistro}/kagami-bistro/content"
+            --search-path "${PROJECT_SOURCE_DIR}/assets/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_bistro}/kagami-bistro/bistro.game.json"
+            "${PROJECT_BINARY_DIR}/bench/bistro/game.json"
+        COMMENT "Fetching and cooking the Bistro"
+        VERBATIM)
     add_custom_target(kagami_stress7b_assets
         COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/tests/renderer/stress7b"
             --out "${PROJECT_BINARY_DIR}/assets/stress7b"

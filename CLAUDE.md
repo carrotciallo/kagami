@@ -61,6 +61,7 @@ Read the relevant LLD before non-trivial edits. **Context tip**: `docs/rendering
 | Prefabs, levels, anim graphs, IK, cameras, sequences, navmesh (`engine/runtime`, `engine/navigation`, `apps/diorama`) | `docs/gameplay.md` |
 | MCP server, tools, layout, perception (`engine/agent_mcp`) | `docs/mcp.md` |
 | Shipping export, saves, settings, notices, release stripping (`tools/export`, `cmake/KagamiGame.cmake`) | `docs/shipping.md` |
+| Benchmark and its metrics (`apps/bench/`, `kagami_bench`) | `docs/bench.md` |
 | Editor (`apps/editor/`, `kagami_editor`) | `AGENTS.md` §1, `docs/editor.md` (user guide), `docs/rfc/0006-editor.md` §§3–6, `docs/ui.md` §6.7, `docs/mcp.md` §1.1, `docs/roadmap.md` Phase 12 |
 
 ---
