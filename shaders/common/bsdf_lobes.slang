@@ -22,6 +22,9 @@ static const float kMirrorRoughness = 0.035;
 // inside a narrow lobe, so DI's estimate of that reflection is high-variance. Must not exceed
 // kSpecTraceMaxRoughness, or the lobes between the two would lose their sky reflection.
 static const float kSkyGlossyRoughness = 0.3;
+// §5.3: the specular lobe of rougher pixels comes from the GI sample; smoother ones trace their own.
+// Rough hits on secondary paths likewise take their specular light from the cache.
+static const float kSpecTraceMaxRoughness = 0.3;
 
 // ---- Material decomposition ----
 

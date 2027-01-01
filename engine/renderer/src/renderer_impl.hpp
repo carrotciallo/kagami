@@ -4,6 +4,7 @@
 // Private state of kagami::renderer::Renderer, shared by its translation units.
 
 #include "acoustics.hpp"
+#include "dynamic_resolution.hpp"
 #include "exposure.hpp"
 #include "frame_ids.hpp"
 #include "pipelines.hpp"
@@ -70,15 +71,13 @@ struct Renderer::Impl {
     LightingPipelines lighting; ///< Selected for all mesh instances by gatherInstances().
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
-    /// The previous frame's dn_dynamic age is bound and not known to be 0 everywhere.
-    bool dynamicAgeValid = false;
     /// A lamp among many stepped, or a glowing surface went on or off: what it lights starts over.
     bool lampsSwitch = false;
     bool lampStepped = false; ///< A lamp among many did, in the last frame that was drawn.
-    /// Temporal frames since the last moving instance or denoiser reset (dn_dynamic, denoise.cpp).
-    std::uint32_t framesSinceMoving = 0;
     rhi::SamplerHandle sampler;
-    rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge: sky LUTs and fog volumes.
+    rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge.
+    /// Frames of dense cache training left after a clear. Here it fills a padding hole.
+    std::uint32_t coldCacheFrames = 0;
     /// AcesParams of one display transform and output primaries (host-visible).
     struct AcesBuffer {
         float peakNits = 0.0F;
@@ -96,14 +95,13 @@ struct Renderer::Impl {
     rhi::BufferHandle radianceCache;
     rhi::BufferHandle cacheStaging;
     bool bsdfLutsWritten = false;
-    bool diHistoryValid = false;
     bool cacheWritten = false; ///< The radiance cache buffers hold zeroed or trained contents.
     /// The radiance cache restarts at the next frame that uses it: this one, or the first after
     /// Converge frames.
     bool clearCache = false;
     /// The lighting stepped (see historyLighting): it changed by more than lights that glide
     /// (lightsGlide()). A step restarts the radiance cache, and after a frame without one also the
-    /// denoiser histories. A light that steps in every frame keeps those, or its pixels would never
+    /// upscaler. A light that steps in every frame keeps its history, or its pixels would never
     /// accumulate. Of the last rendered frame, and of the one being rendered.
     bool lightingStepped = false;
     bool frameLightingSteps = false;
@@ -124,6 +122,8 @@ struct Renderer::Impl {
     /// Live meshes in insertion order; uploaded mesh and material arrays use Handle::index().
     std::vector<MeshId> meshOrder;
     std::uint32_t materialCount = 0; ///< Of the uploaded arrays: past the highest index so far.
+    /// Of the colour that the network reads, and so of its history. Here it fills a padding hole.
+    float networkExposure = 1.0F;
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
@@ -212,17 +212,12 @@ struct Renderer::Impl {
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
     FogResources fog;
-    std::uint32_t jitterIndex = 0; ///< Halton phase of this frame (TAAU).
+    std::uint32_t jitterIndex = 0; ///< Halton phase of this frame.
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
-    std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
-    /// diHistory[historyParity] holds the previous frame's reservoirs when diHistoryValid and
-    /// emitterTable.key == diHistoryEmitters (a Converge frame or a resize invalidates it).
-    std::uint64_t diHistoryEmitters = 0;
-    /// lightingKey() of the frame the reservoir and cache histories were written for, and of the
-    /// frame being rendered. A lighting change drops the reservoirs and clears the cache, whose
-    /// stored radiance would otherwise outlive the light that produced it. Sky samples in the
-    /// reservoirs must not survive a switch away from the atmosphere, whose LUTs then go away.
+    /// lightingKey() of the frame the radiance cache was written for, and of the frame being
+    /// rendered. A lighting change clears the cache, whose stored radiance would otherwise outlive
+    /// the light that produced it.
     std::uint64_t historyLighting = 0;
     std::uint64_t frameLighting = 0;
     /// lightKey() of every light of the same two frames: which ones LightRecord::changed marks.
@@ -236,99 +231,38 @@ struct Renderer::Impl {
     struct TargetExtents {
         platform::Extent internal;
         platform::Extent native;
-        platform::Extent lighting; ///< LightingGrid's.
         bool operator==(const TargetExtents&) const = default;
     } targetExtents;
-    std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
+    std::array<HistoryTexture, 2> history{}; ///< accumulation.cpp: Rgba32Float ping-pong.
     std::uint32_t historyParity = 0;
-    /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them. Only
-    /// the guide and the age where the upscaler denoises.
-    std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
-    /// Of the denoiser, up to kDenoiserWarmFrames.
-    std::uint32_t framesSinceReset = kDenoiserWarmFrames;
-    /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
-    /// taauValid when the previous frame wrote taauHistory[historyParity]. FSR 3.1 keeps its
-    /// colour there as well, and its other histories at the internal extent in fsr3History.
-    bool taauValid = false;
-    bool denoiserValid = false; ///< The previous frame wrote the denoiser's histories.
-    bool upscaled = false;      ///< This frame runs `upscaler`.
-    bool reconstructs = false;  ///< `upscaler` denoises this frame as well.
-    Upscaler upscaler = Upscaler::Taau;
-    Upscaler historyUpscaler = Upscaler::Taau; ///< The one that wrote the histories.
-    /// Of the radiance from compose to bloom: f16 with a lighting grid unless a sun shows.
-    rhi::Format radianceFormat = rhi::Format::Rgba32Float;
-    bool fitSearching = false; ///< FitMemory: no frame has fit at fitExtent yet.
+    /// Native ping-pong histories (taau.cpp) of the albedo, or of the solid view, created by the
+    /// first upscaled frame. taauValid when the previous frame wrote taauHistory[historyParity],
+    /// and `upscaler` its own history.
     std::array<HistoryTexture, 2> taauHistory{};
-    std::array<std::array<HistoryTexture, kFsr3TextureCount>, 2> fsr3History{};
-    /// FitMemory: the render scale in sixteenths, 16 for native (without TAAU unless the frame has
-    /// a frame budget), and the target extent
-    /// it was found for.
-    std::uint32_t fitSteps = kNativeFitSteps;
-    platform::Extent fitExtent;
-    std::uint32_t translucentSlotCount = 0; ///< Fills the 4-byte hole before fitOtherBytes.
-    std::uint64_t fitOtherBytes = 0;        ///< TransientTargets use without the extent's targets.
-    /// What the targets of the last search's result took: the scale to start the next one at.
-    struct FitUse {
-        std::uint64_t bytes = 0; ///< 0 before the first search.
-        TargetExtents extents;
-        bool taau = false; ///< With TAAU's histories.
-    } fitUse;
-    std::unordered_map<std::uint64_t, std::uint32_t> translucentSlots;
-    /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
-    /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
-    /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
-    /// refracting instance; translucentValid when the previous frame wrote the [historyParity] set.
-    std::array<HistoryTexture, 2> translucentHistory{};
-    std::array<HistoryTexture, 2> translucentInstances{};
-    std::array<HistoryTexture, 2> translucentAnchors{};
-    /// What the glass lets pass of the opaque image (Rgba16Float); 1x1 without a lighting grid.
-    std::array<HistoryTexture, 2> translucentThrough{};
-    /// The samples of every pixel of the frame that a lighting grid takes one by one (Rg32Uint,
-    /// PixelSamples in shaders/common/pixel_samples.slang), of glass and of smooth opaque surfaces;
-    /// 1x1 without a grid.
-    std::array<HistoryTexture, 2> glassSamples{};
-    std::array<HistoryTexture, 2> specularSamples{};
-    /// Per stable translucent slot (float), for translucentGainCapacity slots; valid with
-    /// translucentValid.
-    HistoryBuffer translucentGain;
-    std::uint32_t translucentGainCapacity = 0;
-    bool translucentValid = false;
+    bool taauValid = false;
+    /// Of a neural() frame, with taauHistory and as valid as that (network.cpp): the light that the
+    /// network made, held steady, and where the light comes from (gpu::LightWayParams).
+    std::array<HistoryTexture, 2> steadyLight{};
+    std::array<HistoryTexture, 2> lightWays{};
+    bool upscaled = false;     ///< This frame has a native image of its own.
+    bool reconstructs = false; ///< `upscaler` makes it: a Temporal frame that is lit.
+    Upscaler upscaler = Upscaler::Oidn;
+    Upscaler historyUpscaler = Upscaler::Oidn; ///< The one that wrote its history.
+    /// This frame's network takes the light without the albedo.
+    [[nodiscard]] bool neural() const { return reconstructs && upscaler == Upscaler::Oidn; }
     bool refracting = false; ///< This frame has refracting instances (translucent_prepass).
+    bool toonValid = false;  ///< The previous frame wrote the [historyParity] set of toon.cpp.
+    /// FitMemory: the render scale in sixteenths, and the target extent it was found for.
+    std::uint32_t fitSteps = kMostFitSteps;
+    platform::Extent fitExtent;
     /// Key-light visibility of toon surfaces (toon.cpp, Rg16Float), created by the first frame with
     /// one; toonValid when the previous frame wrote toonHistory[historyParity].
     std::array<HistoryTexture, 2> toonHistory{};
-    bool toonValid = false;
-    bool toonPass = false;        ///< This frame shades toon surfaces: toonInView().
-    bool vendorUpscaled = false;  ///< The frame being recorded: the evaluation succeeded.
-    float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
-    float jitterPhases = 8.0F;    ///< Length of the jitter sequence.
-    gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
-    /// The previous frame's jitter and internal extent (commitHistories).
-    gpu::Float2 prevJitter{};
-    platform::Extent prevInternalExtent;
-    /// Dynamic resolution (taau.cpp, §7.3): the controller's scale and the operating point it
-    /// serves (nominal scale, budget, native extent), its integral term (log-scale units) and the
-    /// frame timings of its open window. nominal == 0 when the previous frame did not run it.
-    struct DynamicResolution {
-        static constexpr std::uint32_t kSamples = 8;
-        float scale = 1.0F;
-        float nominal = 0.0F;
-        float budget = 0.0F;
-        std::uint32_t samples = 0;
-        platform::Extent native;
-        double integral = 0.0;
-        double sumMs = 0.0;
-        /// Device frames whose timings are in the window (#96 A28).
-        std::array<std::uint64_t, kSamples> sampleFrames{};
-        /// Internal extent of each recent frame rendered at this operating point, by device
-        /// frame; `frame` is the device frame + 1 (0: none). Timings arrive kFramesInFlight + 1
-        /// frames late and count only when their frame's tag matches the current extent.
-        struct Tag {
-            std::uint64_t frame = 0;
-            platform::Extent extent;
-        };
-        std::array<Tag, rhi::kFramesInFlight + 2> rendered{};
-    } dynamicResolution;
+    std::array<HistoryBuffer, 2> toonSurfaces{}; ///< gpu::ToonSurface per pixel, with them.
+    float taauMaxHistory = 16.0F;                ///< max(16, phaseCount).
+    gpu::Float2 jitter{};                        ///< Internal pixels (gpu::FrameConstants::jitter).
+    platform::Extent prevInternalExtent;         ///< Of the previous frame (commitHistories).
+    DynamicResolution dynamicResolution; ///< nominal == 0 when the previous frame did not run it.
 
     FrameIds ids;
     SceneLayout scene;
@@ -341,10 +275,12 @@ struct Renderer::Impl {
     std::uint32_t drawSlotCount = 0;    ///< visDraws plus one per translucent draw.
     std::uint32_t taskCapacity = 0;     ///< TaskItems the frame's cull items can append.
     std::uint64_t meshletLists = 0;     ///< Offset of the lists in FrameIds::meshlets.
+    std::uint32_t visMeshlets = 0;      ///< Entries of the lists of visDraws in one phase.
+    std::uint32_t meshletEntries = 0;   ///< Of the lists of all draws. Only grows.
     float lodScale = 0.0F;              ///< MeshletCullParams::lodScale of the VisBuffer draws.
     std::uint32_t view = gpu::kViewLit; ///< DrtParams::view. Here it fills a padding hole.
     /// Phase 2's draw slots follow the drawSlotCount phase-1 ones, its task items the
-    /// taskCapacity phase-1 ones.
+    /// taskCapacity phase-1 ones, its meshlet lists the visMeshlets entries of phase 1.
     OcclusionState occlusion;
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
@@ -353,13 +289,16 @@ struct Renderer::Impl {
     std::uint32_t transmissiveInstances = 0;
     /// Some instance carries gpu::kInstanceMoving, or the lights or environment changed.
     bool dynamicLighting = false;
-    HistoryTexture presentUi; ///< The UI of a swapchain with generated frames.
+    bool toonPass = false;        ///< This frame shades toon surfaces: toonInView().
+    bool networkUpscaled = false; ///< The frame being recorded: the evaluation succeeded.
+    HistoryTexture presentUi;     ///< The UI of a swapchain with generated frames.
     platform::Extent presentUiExtent;
-    bool menuShown = false; ///< Menu-only frames followed the last 3D frame.
+    platform::Extent
+        networkExtent{};            ///< What a vendor's upscaler writes; a network only the light.
+    bool menuShown = false;         ///< Menu-only frames followed the last 3D frame.
+    bool ultraTransmission = false; ///< FrameDesc::ultraTransmission of this frame.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
-    /// GI sampling rate of this frame (§5.2.1).
-    GiRate giRate = GiRate::Full;
     /// The particles draw after the first `particleOrder` translucentDraws: their centroid sorts
     /// among the instances like one more instance.
     std::size_t particleOrder = 0;
@@ -373,28 +312,9 @@ struct Renderer::Impl {
     /// Allocated extent of the internal targets and histories: the nominal scale's, so a dynamic
     /// scale change never reallocates (§2.1). Equals frameExtent without dynamic resolution.
     platform::Extent allocExtent;
+    std::uint32_t giBlock = 0;             ///< finestGiBlock, or coarser to hold the frame budget.
+    std::uint32_t finestGiBlock = 0;       ///< FrameDesc::giBlock, which sizes the targets.
     std::array<std::uint32_t, 2> groups{}; ///< 8x8 compute workgroups covering frameExtent.
-    /// The lighting grid (lighting_grid.cpp, docs/rendering.md §6.4): one pixel of each block of
-    /// lightingDivisor² internal pixels. While a lighting pass is declared or recorded, the frame's
-    /// address, extents, groups and geometry ids above and in `ids` are those of the grid, and
-    /// `otherGrid` holds the frame's; at all other times the reverse. With a divisor of 1 there is
-    /// no second grid.
-    struct Grid {
-        std::uint64_t address = 0;
-        platform::Extent extent;
-        platform::Extent alloc;
-        std::array<std::uint32_t, 2> groups{};
-        rg::TextureId visibility;
-        rg::TextureId motion;
-        rg::TextureId reactive;
-        std::array<rg::TextureId, 5> gbuffer;
-        std::array<rg::TextureId, 7> signals;
-    } otherGrid;
-    std::uint32_t lightingDivisor = 1;
-    gpu::UInt2 lightingPick{}; ///< The pixel of each block lit this frame.
-    gpu::Float2 lightingJitter{};
-    gpu::Float2 prevLightingJitter{};
-    platform::Extent prevLightingExtent;
     /// The radiance cache in one frame.
     struct CacheFrame {
         bool fogFirst = false; ///< The fog precedes the training, which uses this frame's.
@@ -407,6 +327,8 @@ struct Renderer::Impl {
     platform::Extent nativeExtent;       ///< Of the viewport; frameExtent without upscaling.
     platform::Extent outputExtent;       ///< Of the frame target.
     std::array<std::uint32_t, 2> nativeGroups{};
+    /// FrameConstants::exposure of what gi_trace or fog_inject left in cacheStaging; 0: nothing.
+    float cacheStagedExposure = 0.0F;
     ReadbackRequest readback;
     Readback frameReadbacks = Readback::None; ///< The declared frame's FrameTarget::readbacks.
     /// The display-linear image for SceneMode::ShowHeld.
@@ -430,9 +352,7 @@ struct Renderer::Impl {
     rg::TextureId heldDisplayFrame;
     HeldScene heldRadiance;  ///< Linear Rec.2020 nits of the last RenderAndHold frame.
     HeldScene heldReference; ///< Linear Rec.2020 nits of the last Converge frame (ED5 split).
-    rhi::BufferHandle denoiserReadback; ///< Shared by the frame slots (Readback::Denoiser).
-    std::uint64_t denoiserReadbackCapacity = 0;
-    bool wasSolid = false; ///< Last submitted 3D frame used the editor solid view.
+    bool wasSolid = false;   ///< Last submitted 3D frame used the editor solid view.
     DebugView lastView = DebugView::Lit;
     bool lastUsedSolidView = false;
     bool lastBuiltAccelerationStructures = false;
@@ -441,17 +361,6 @@ struct Renderer::Impl {
     bool frameTracedRays = false;
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
-    gpu::AccumulateParams accumulateMode{};
-    std::uint32_t diTemporal = 0;     ///< DiCandidatesParams::temporal.
-    std::uint32_t diSpatial = 0;      ///< DiReuseParams::spatial.
-    std::uint32_t diHistoryFrame = 0; ///< FrameDesc::frameIndex when diHistory was written.
-    std::uint32_t diHistoryInstances =
-        0; ///< instanceCount when diHistory was written; 0 after a reset.
-    /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.
-    std::uint32_t giPhase = 0;
-    /// FrameConstants::exposure of what gi_trace or fog_inject left in cacheStaging; 0: nothing.
-    float cacheStagedExposure = 0.0F;
-    std::uint32_t coldCacheFrames = 0; ///< Frames of dense cache training left after a clear.
     gpu::EncodeParams encode{};
     gpu::DofParams dof{};               ///< Slots filled per pass.
     gpu::MotionBlurParams motionBlur{}; ///< Slots filled per pass.
@@ -697,10 +606,8 @@ struct Renderer::Impl {
     /// Retires the graph's transients and every history of targetExtents, and drains them, before
     /// anything is allocated for the new extents: a resize then needs one extent's targets (#278).
     [[nodiscard]] Result<void> releaseExtentTargets();
-    /// Reservoir histories, plus the denoiser's textures for a Temporal frame (`withDenoiser`) or
-    /// the accumulation history otherwise.
-    [[nodiscard]] Result<void> ensureHistory(platform::Extent extent, bool withDenoiser);
-    [[nodiscard]] Result<void> createReservoirHistory(platform::Extent extent);
+    /// Accumulation::Mean and Converge (accumulation.cpp).
+    [[nodiscard]] Result<void> ensureAccumulation(platform::Extent extent);
     [[nodiscard]] Result<void> ensureRadianceCache();
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
     /// SceneMode::ShowHeld and SceneMode::None.
@@ -709,50 +616,8 @@ struct Renderer::Impl {
 
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
     [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context) const;
-    [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context,
-                                               const std::array<rg::TextureId, 7>& signals) const;
-    // lighting_grid.cpp (docs/rendering.md §6.4).
-    /// Sets the frame's lighting grid up from `constants`, which `toonPass` follows.
-    void beginLightingGrid(const FrameDesc& frame, const gpu::FrameConstants& constants);
-    /// The frame's constants as the passes of the lighting grid read them, from its projections
-    /// without jitter.
-    [[nodiscard]] gpu::FrameConstants lightingConstants(gpu::FrameConstants constants,
-                                                        const Mat4& viewProjection,
-                                                        const Mat4& inverseViewProjection,
-                                                        const Mat4& previousViewProjection) const;
-    void swapGrids();
-    /// The grid's allocated extent; allocExtent without one. Not while the grids are swapped.
-    [[nodiscard]] platform::Extent lightingAlloc() const {
-        return lightingDivisor > 1 ? otherGrid.alloc : allocExtent;
-    }
-    /// Fills the grid from the resolved frame and turns to it; the frame returns with swapGrids().
-    void declareLightingInputs();
-    /// While the grid is active: its part of the frame's refracting visibility and motion.
-    void declareGlassInputs();
-    /// Replaces `samples` by textures for the current grid.
-    [[nodiscard]] Result<void> ensurePixelSamples(std::array<HistoryTexture, 2>& samples,
-                                                  std::string_view name) const;
-    /// Adds this frame's samples of smooth surfaces to those of their pixels.
-    void declareSpecularGather(const std::array<rg::TextureId, 4>& filtered, bool reset);
-    /// Adds this frame's refracting samples to those of their pixels; before the denoiser filters
-    /// them.
-    void declareGlassGather(bool reset);
-    /// Spreads ids.refraction.layer over `layer`, the frame's, and the glass's motion with it.
-    void declareGlassUpsample(rg::TextureId& layer);
-    /// A pass over the lighting grid.
-    template <typename F>
-    [[nodiscard]] rg::PassBuilder addLightingPass(std::string_view name, F callback,
-                                                  rhi::QueueType queue = rhi::QueueType::Graphics) {
-        return graph.addPass(name, queue,
-                             [this, callback = std::move(callback)](rg::PassContext& c) {
-                                 swapGrids();
-                                 callback(c);
-                                 swapGrids();
-                             });
-    }
-    /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos,
-    /// and may mark the emission w (markSignal).
-    void addToSignals(rg::PassBuilder& pass);
+    /// Declares the reads of the albedos that a lighting pass divides its light by.
+    void readAlbedos(rg::PassBuilder& pass) const;
     /// Takes over what the acoustics pass of an earlier frame found (docs/audio.md §7).
     void updateAcoustics(std::uint32_t slotIndex);
 
@@ -766,16 +631,16 @@ private:
     void declareTlas(const FrameSlot& slot);
     /// instance_cull (cull.cpp): resets the draw slots and appends the visible task items.
     void declareInstanceCull(const FrameSlot& slot);
-    /// One slot of declareMeshletCull.
+    /// The task items of one DrawSlot for declareMeshletCull.
     void cullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase,
-                  std::uint32_t phase, bool translucent) const;
+                  const MeshletList& list, std::uint32_t phase, bool translucent) const;
     /// Lists the meshlets to draw for every slot of `phase` (cull.cpp).
     void declareMeshletCull(std::string_view name, std::uint32_t phase);
-    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, std::uint32_t slot,
-                                                std::uint32_t taskBase) const;
-    /// The indirect mesh draw of DrawSlot `slot`, whose task items start at `taskBase` (cull.cpp),
-    /// with its push constants; the pass declares readCull.
-    void drawCullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase) const;
+    /// The list that the chunks of a bucket fill in phase 2, `late`, or before.
+    [[nodiscard]] MeshletList visList(const VisDraw& draw, bool late) const;
+    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, const MeshletList& list) const;
+    /// The indirect mesh draw of `list` with its push constants; the pass declares readCull.
+    void drawMeshlets(rg::PassContext& c, const MeshletList& list) const;
     void readCull(rg::PassBuilder& pass) const;
     /// The VisBuffer pass of one cull phase (frame.cpp); `phase` is a gpu::kCull* value.
     void declareVisBuffer(std::string_view name, std::uint32_t phase);
@@ -794,7 +659,7 @@ private:
     void declareOcclusionPhase2();
     /// Copies the drawn-meshlet counter into the slot's host-visible buffer.
     void declareCullStats(FrameSlot& slot);
-    void declareGeometry(bool readbackDepth);
+    void declareGeometry(Readback readbacks);
     /// Generates the BSDF compensation LUTs on the first frame.
     void declareBsdfLuts();
     /// Compute material resolve over the Visibility Buffer.
@@ -803,14 +668,13 @@ private:
     /// Ray-free headlight shading of the resolved G-buffer (RFC 0006 §3.8).
     void declareSolid(bool entityColor);
 #endif
-    /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
+    /// Temporal and Mean: the light of each surface. Converge: the reference path tracer, which
+    /// writes `ids.radiance`.
     void declareLighting(bool reference);
-    /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
+    /// Next-event estimation (direct_light.cpp).
     void declareLightTiles();
-    void importDirectHistory();
-    void declareDirectCandidates();
-    void declareDirectReuse();
-    /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
+    void declareDirectLight();
+    /// Radiance cache, GI and specular rays (indirect.cpp).
     void declareCacheClear(bool table);
     /// The share of their samples that the cells of the radiance cache keep in this frame.
     [[nodiscard]] float fadeCache(bool cleared);
@@ -818,31 +682,14 @@ private:
     [[nodiscard]] CacheFrame beginRadianceCache();
     void declareCacheUpdate(const CacheFrame& cache);
     void declareCacheResolve(const CacheFrame& cache);
-    void beginLighting();
     void declareDirectAndIndirect();
-    [[nodiscard]] bool seesLight() const;
-    [[nodiscard]] gpu::SeenLight seenLight(const rg::PassContext& c) const;
-    void readSeenLight(rg::PassBuilder& pass) const;
     void declareSpecTrace();
     void declareSubsurface();
-    void declareGiFull(); ///< gi_trace per pixel (GiRate::Full).
-    void declareGiRay(std::uint32_t ray, std::uint32_t rays);
-    // §5.2.1: gi_trace runs once per cell at its receiver pixel, gi_trace_glass goes on where it
-    // met glass, and gi_upsample shades every pixel from the cells around it.
-    [[nodiscard]] gpu::UInt2 giBlock() const;
-    [[nodiscard]] std::array<std::uint32_t, 2> giCells(platform::Extent e) const;
-    [[nodiscard]] gpu::GiSparseParams giSparseParams(const rg::PassContext& c, bool trace) const;
-    void useSparseTrace(rg::PassBuilder& pass);
-    void declareSparseTrace();
-    void declareSparseGlass();
-    void declareGiUpsample();
-    void declareGlassQueue(std::uint64_t entries); ///< gi_trace_glass queue of pixels or cells.
-    /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
+    void declareGiTrace(); ///< One ray for each block of pixels.
+    /// Puts the light of each surface together as `ids.radiance`.
+    void declareLightCompose();
+    /// Mean and Converge: the 1/N mean, in place of `ids.radiance`.
     void declareAccumulation(const FrameDesc& frame);
-    /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.
-    [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
-    [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
-    void importDenoiser();
     /// Fills scratchMeshes, indexed as the instances' mesh.
     void gatherMeshes();
     /// Fills scratchToonMaterials and returns the index in the uploaded lights of the frame's toon
@@ -852,49 +699,43 @@ private:
     /// records and the camera planes.
     [[nodiscard]] bool toonInView(const gpu::FrameConstants& constants) const;
     [[nodiscard]] Result<void> ensureToonHistory(platform::Extent extent);
+    void retireToonHistory();
     /// Temporal and Mean (toon.cpp): adds the key light of toon surfaces to the emission signal.
     void declareToon(const FrameDesc& frame, bool reset);
-    void declareDenoiser(bool reset);
-    void declareDynamicAge(bool reset);
-    void declareInstanceGuide();
-    void declareSpread(bool reset);
-    void declareFilters(bool reset);
-    void declareCompose(const std::array<rg::TextureId, 4>& filtered, rg::TextureId guide);
-    void declareAtrous(rg::TextureId guide);
-    void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     [[nodiscard]] Result<void> ensureUpscalerHistory();
-    /// The highest FitMemory scale whose targets at `native`, judged by fitUse, take at most
-    /// `tolerance` times the budget left for them. `nativeTaau`: native resolution runs TAAU too.
-    [[nodiscard]] std::uint32_t estimateFitSteps(platform::Extent native, bool nativeTaau,
-                                                 double tolerance) const;
-    /// At a new target extent: releases the old targets and picks the scale to try first.
-    [[nodiscard]] Result<void> beginFitScale(const FrameDesc& frame, const FrameTarget& target);
-    /// After a frame that fit: whether it ended a search. Measures its targets; `firstTry`: no
-    /// scale failed before it.
-    bool finishFitSearch(const FrameDesc& frame, const FrameTarget& target, bool firstTry);
-    /// The TAAU setting of this frame, or null for native resolution without it.
-    [[nodiscard]] std::optional<Taau> resolveUpscaling(const FrameDesc& frame,
-                                                       const FrameTarget& target) const;
+    /// At a new target extent: back to the highest scale of FitMemory.
+    void beginFitScale(const FrameDesc& frame, const FrameTarget& target);
+    /// The setting that this frame jitters and scales with, or null for neither.
+    [[nodiscard]] std::optional<Upscale> resolveUpscaling(const FrameDesc& frame,
+                                                          const FrameTarget& target) const;
     /// After an OutOfMemory frame: whether FitMemory has a lower scale to retry at, now selected.
     [[nodiscard]] bool lowerFitScale(const FrameDesc& frame, const FrameTarget& target);
-    /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
     void updateJitter(std::uint32_t phases);
-    /// Falls back to Upscaler::Taau where `upscaler` cannot run.
-    [[nodiscard]] Result<void> prepareUpscaler(const FrameDesc& frame, Readback readbacks);
+    /// Prepares the network of a frame that `reconstructs`: Upscaler::Oidn where `upscaler` cannot
+    /// run.
+    [[nodiscard]] Result<void> prepareUpscaler(const CameraDesc& camera);
+    /// Picks this frame's extents and jitter, before writeScene().
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
                                               const FrameTarget& frameTarget);
     /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.
-    [[nodiscard]] float controlScale(const Taau& taau);
-    /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its native upscale.
-    void declareUpscaler(const CameraDesc& camera, bool reset, bool solid = false);
-    void declareTaau(bool valid, bool solid);
-    /// FSR 3.1 (fsr3.cpp): `ids.radiance` to `ids.output`, with TAAU's colour histories.
-    void declareFsr3(bool valid);
-    /// An upscaler of rhi::CommandList (vendor_upscale.cpp): `ids.radiance` to `ids.output`.
-    void declareVendorUpscale(const CameraDesc& camera, bool valid);
-    /// Sets ids.vendorDepth and ids.vendorMotion. Returns `color` once written, if it is valid.
-    rg::TextureId declareVendorInputs(rg::TextureId color);
+    /// Sets giBlock as well.
+    [[nodiscard]] float controlScale(const Upscale& upscale);
+    /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its native image.
+    void declareUpscaler(const CameraDesc& camera, bool reset);
+    /// Accumulates images without light and noise at the native extent: `ids.tint` for the network,
+    /// or else the solid view, as `ids.output`.
+    void declareTaau(bool valid);
+    /// The network (network.cpp): `ids.radiance` to `ids.output`.
+    void declareReconstruction(const CameraDesc& camera, bool valid);
+    /// Sets ids.networkDepth and ids.networkMotion. Returns `color` once written, if it is valid.
+    rg::TextureId declareNetworkInputs(rg::TextureId color);
+    /// Takes the albedo out of `color`, after declareNetworkInputs(). Sets ids.guides and ids.tint.
+    rg::TextureId declareNetworkGuides(rg::TextureId color);
+    /// Sets ids.lightWays, for declareNetworkGuides().
+    void declareLightWays(bool valid);
+    /// The network's light `result`, held steady over frames.
+    [[nodiscard]] rg::TextureId declareSteadyLight(rg::TextureId result, bool valid);
     // frame_generation.cpp
     [[nodiscard]] bool generatesFrames(const FrameTarget& target) const;
     void declareFrameGeneration(const FrameDesc& frame, const FrameTarget& target);
@@ -902,8 +743,6 @@ private:
     [[nodiscard]] Result<rg::TextureId> importPresentUi();
     /// After the frame's submission: hands the UI to the next Device::present().
     void commitPresentUi(const FrameTarget& target);
-    [[nodiscard]] Result<void> ensureFsr3History();
-    void retireFsr3History();
     /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.
     void declareDof(const CameraDesc& camera);
     /// Camera motion blur (post.cpp, §11) on `ids.output`; shutterAngle 0 declares nothing.
@@ -915,17 +754,13 @@ private:
                       float intensity);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
-    void declareTranslucent(bool reset);
+    void declareTranslucent();
+    void declareTranslucentComposite(rg::TextureId translucent);
+    void declareGlassImage();
     void declareRefractionPrepass();
-    void declareRefractionTrace(rg::TextureId layer);
-    void declareGlassGain();
-    void importRefractionHistory();
-    [[nodiscard]] gpu::TranslucentDenoiseParams refractionDenoiseParams(const rg::PassContext& c,
-                                                                        std::uint32_t valid,
-                                                                        std::uint32_t slotCount,
-                                                                        std::uint32_t step) const;
-    void declareRefraction(rg::TextureId& translucent, bool reset);
-    void declareBlending(rg::TextureId& translucent);
+    void declareRefractionTrace();
+    void recordRefractionTrace(rg::PassContext& c) const;
+    [[nodiscard]] rg::TextureId declareBlending();
     /// Chooses the frame's EV100 (Manual, or the adapted auto-exposure) before writeScene().
     void updateExposure(const FrameDesc& frame, std::uint32_t slotIndex);
     /// Auto-exposure histogram of the final radiance, read back by updateExposure().
@@ -959,8 +794,7 @@ private:
     /// before the submission leaves nothing that a second call in the same device frame repeats.
     [[nodiscard]] Result<void> drawFrame(const FrameDesc& frame, const FrameTarget& target,
                                          const OutputSetup& output, std::uint32_t slotIndex);
-    /// Validates the target, sizes the denoiser readback and resolves the display transform
-    /// and AcesParams.
+    /// Validates the target and resolves the display transform and AcesParams.
     [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameDesc& frame,
                                                     const FrameTarget& target);
     /// Stages 6 to 8.
@@ -994,13 +828,6 @@ private:
     void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
                                                           FrameSlot& slot);
-    /// Checks that the frame can serve its Accumulated and Denoiser readbacks; sizes the shared
-    /// denoiser buffer for `extent`.
-    [[nodiscard]] Result<void> prepareReadbacks(const FrameDesc& frame, platform::Extent extent);
-    /// Readback::Denoiser: copies the denoiser's inputs; called right after dn_temporal.
-    void declareDenoiserReadback();
-    /// Readback::Denoiser: copies dnScratch[filtered] after the last À-Trous iteration.
-    void declareFilteredReadback(std::size_t filtered);
 };
 
 /// A material's GPU record from its description (renderer.cpp); errors for unknown images.

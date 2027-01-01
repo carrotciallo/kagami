@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// What a swapchain with generated frames needs from the renderer (docs/rendering.md §7.10): depth
+// What a swapchain with generated frames needs from the renderer (docs/rendering.md §7.7): depth
 // and motion for the frames in between, and the UI apart from the image.
 
 #include "renderer_impl.hpp"
@@ -26,16 +26,16 @@ void Renderer::Impl::declareFrameGeneration(const FrameDesc& frame, const FrameT
     if (!generatesFrames(target)) {
         return;
     }
-    if (!ids.vendorDepth.isValid()) { // The upscaler did not need them.
-        declareVendorInputs({});
+    if (!ids.networkDepth.isValid()) { // The upscaler did not need them.
+        declareNetworkInputs({});
     }
     auto pass =
         graph.addPass("generation_inputs", rhi::QueueType::Graphics,
                       [this, &camera = frame.camera, reset = frame.resetHistory,
                        swapchain = target.swapchain](rg::PassContext& c) {
                           c.commands().prepareFrameGeneration(
-                              swapchain, {.depth = c.texture(ids.vendorDepth),
-                                          .motion = c.texture(ids.vendorMotion),
+                              swapchain, {.depth = c.texture(ids.networkDepth),
+                                          .motion = c.texture(ids.networkMotion),
                                           .extent = frameExtent,
                                           .jitter = {jitter.x, jitter.y},
                                           .nearPlane = camera.nearPlane,
@@ -48,8 +48,8 @@ void Renderer::Impl::declareFrameGeneration(const FrameDesc& frame, const FrameT
                                           .forward = axis(camera.rotation, {0, 0, -1}),
                                           .reset = reset});
                       });
-    pass.read(ids.vendorDepth, rg::Access::SampledRead, kCompute);
-    pass.read(ids.vendorMotion, rg::Access::SampledRead, kCompute);
+    pass.read(ids.networkDepth, rg::Access::SampledRead, kCompute);
+    pass.read(ids.networkMotion, rg::Access::SampledRead, kCompute);
     pass.sideEffect();
 }
 

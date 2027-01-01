@@ -31,7 +31,7 @@ viewer and 0. `common/geometry.slang` derives the view from it:
 | `previousSkyClip` | the direction, reprojected | the pixel itself |
 
 `viewDistance` is a length along the ray: G-buffer `position.w`, fog, aerial perspective, sorting.
-`footprintDistance` is for tolerances that follow the pixel size: similarity tests, denoiser footprints,
+`footprintDistance` is for tolerances that follow the pixel size: similarity tests,
 levels of detail. **`orthographicDistance`** is the distance at which a perspective view of 1 radian has
 pixels as large as this one, `orthographicHeight / (2 tan 0.5)`. A pass must not take either from
 `length(position)`.
@@ -47,9 +47,9 @@ pixels as large as this one, `orthographicHeight / (2 tan 0.5)`. A pass must not
   further away than that sees the closed form beyond the grid. Reprojection takes the previous frame's
   slice along the current view direction.
 - **Depth of field and vignette** do not exist with parallel rays; the lens fields have no effect.
-- **Vendor upscalers and frame generation** expect a perspective view: they get the depth
-  `near / viewDistance` and the field of view 1 radian. DLSS Ray Reconstruction rebuilds positions from the
-  depth, so it falls back to the engine's denoiser and TAAU.
+- **The network** reads view depth and works with either camera. **Frame generation** expects a perspective view: it
+  gets the depth `near / viewDistance` and the field of view 1 radian. DLSS Ray Reconstruction rebuilds positions from the
+  depth, so frames of an orthographic camera use OIDN instead.
 
 ## 4. Verification
 

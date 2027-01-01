@@ -37,7 +37,7 @@ TEST_CASE("F3 shows the debug panel, and hidden it takes no input") {
     f.toggle();
     CHECK(f.shown);
     CHECK(f.shows("2560 x 1440"));
-    CHECK(f.shows("visibility"));
+    CHECK(f.shows("visbuffer"));
     CHECK(f.shows("3.500")); // 350,000 ticks of 10 ns.
     f.toggle();
     CHECK_FALSE(f.shown);
@@ -61,11 +61,11 @@ TEST_CASE("the debug panel leaves the scene its input, except over itself and wh
 
     f.click("statistics-filter");
     CHECK(f.key(p::KeyCode::W));
-    CHECK(f.panel.route(p::TextInputEvent{p::Commit{"restir"}}));
+    CHECK(f.panel.route(p::TextInputEvent{p::Commit{"direct"}}));
     f.frame();
     f.frame();
-    CHECK(f.shows("restir_gi"));
-    CHECK_FALSE(f.shows("visibility"));
+    CHECK(f.shows("direct_light"));
+    CHECK_FALSE(f.shows("visbuffer"));
     CHECK(f.shows("GPU passes, ms"));
     f.move(700, 300); // A press on the scene gives the keys back to it.
     CHECK_FALSE(f.button(true));
@@ -84,7 +84,7 @@ TEST_CASE("the numbers of the debug panel change slowly enough to read, and its 
     CHECK(f.shows("3.25"));
     f.click("statistics-row-0-fold");
     CHECK_FALSE(f.shows("3.25"));
-    CHECK(f.shows("visibility"));
+    CHECK(f.shows("visbuffer"));
 }
 
 TEST_CASE("the debug panel moves by its header") {

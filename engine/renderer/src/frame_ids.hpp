@@ -16,12 +16,6 @@ namespace kagami::renderer {
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
-    /// The samples a lighting grid took at each pixel of the frame: those of the previous frame,
-    /// and with this one's.
-    struct PixelSamples {
-        rg::TextureId in;
-        rg::TextureId out;
-    };
     rg::BufferId scene;
     rg::BufferId drawSlots;       ///< FrameSlot::drawSlots (cull.cpp).
     rg::BufferId tasks;           ///< FrameSlot::tasks (cull.cpp).
@@ -40,92 +34,60 @@ struct FrameIds {
     rg::TextureId visibility;
     rg::TextureId depth;
     rg::TextureId motion;
-    rg::TextureId imageMotion;
     rg::TextureId reactive;
     std::array<rg::TextureId, 5> gbuffer; ///< position, normal, geometric, albedo, lodOffset
-    /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission, direct (gpu::SignalSlots).
-    std::array<rg::TextureId, 7> signals;
-    rg::BufferId marks;            ///< SignalSlots::marks.
-    rg::TextureId direct;          ///< Converge: the reference_pt sample.
-    rg::BufferId denoiserReadback; ///< Readback::Denoiser planes (readback.cpp).
-    std::array<rg::TextureId, kDenoiserTextureCount> denoiserIn;  ///< Previous frame.
-    std::array<rg::TextureId, kDenoiserTextureCount> denoiserOut; ///< This frame.
-    /// À-Trous ping-pong: [buffer][diffuse, specular]; dn_temporal writes buffer 0.
-    std::array<std::array<rg::TextureId, 4>, 2> dnScratch;
+    struct Signals {                      ///< gpu::SignalSlots.
+        rg::TextureId specular;
+        rg::TextureId diffuseAlbedo;
+        rg::TextureId specularAlbedo;
+        rg::TextureId emission;
+        rg::TextureId direct;
+    } signals;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
-    rg::BufferId diHistoryIn;  ///< gpu::DiHistory per pixel, previous frame.
-    rg::BufferId diHistoryOut; ///< gpu::DiHistory per pixel, this frame.
     /// Key light of toon surfaces (toon.cpp).
     struct Toon {
         rg::TextureId sample;
         rg::TextureId historyIn;
         rg::TextureId historyOut;
         rg::TextureId filtered;
+        rg::BufferId surfacesIn; ///< gpu::ToonSurface per pixel.
+        rg::BufferId surfacesOut;
     } toon;
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
-    rg::BufferId diReservoirs;  ///< gpu::DiReservoir per pixel: initial plus temporal.
-    rg::BufferId giSamples;     ///< gpu::GiSample per cell (sparse GiRate only).
-    rg::BufferId giGlassArgs;   ///< gi_trace_glass dispatch (GiTraceParams::glassArgs).
-    rg::BufferId giGlassQueue;  ///< Pixels for gi_trace_glass (GiTraceParams::glassQueue).
+    rg::BufferId blockLights;   ///< gpu::BlockLight per block.
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
     rg::BufferId shafts;        ///< gpu::ShaftTexel, the shaft maps of the frame.
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
     rg::TextureId radiance;     ///< Internal scene radiance.
-    /// What drt and the Radiance readback read: `radiance`, or taau's native output. Pass
+    /// What drt and the Radiance readback read: `radiance`, or its native reconstruction. Pass
     /// callbacks read ids at execution, so a pass never re-points an id at another resource.
     rg::TextureId output;
     rg::TextureId taauHistoryIn;
     rg::TextureId taauHistoryOut;
-    rg::TextureId vendorDepth;  ///< What vendors' libraries read (vendor_upscale.cpp).
-    rg::TextureId vendorMotion; ///< Like vendorDepth.
-    /// FSR 3.1 (fsr3.cpp); slots of gpu::Fsr3Params.
-    struct Fsr3 {
-        std::array<rg::TextureId, kFsr3TextureCount> previous;
-        std::array<rg::TextureId, kFsr3TextureCount> next;
-        rg::BufferId reconstructedDepth;
-        rg::TextureId dilatedMotion;
-        rg::TextureId dilatedDepth;
-        rg::TextureId farthestDepth;
-        rg::TextureId farthestDepthHalf;
-        std::array<rg::TextureId, 3> shadingPyramid;
-        rg::TextureId shadingChange;
-        rg::TextureId dilatedReactive;
-        rg::TextureId lumaInstability;
-        rg::TextureId newLocks;
-    } fsr3;
+    rg::TextureId networkDepth;  ///< What vendors' libraries read (network.cpp).
+    rg::TextureId networkMotion; ///< Like networkDepth.
+    /// What Open Image Denoise reads: normal and roughness, diffuse and specular albedo.
+    std::array<rg::TextureId, 3> guides;
+    rg::TextureId mirrorImage; ///< gpu::SpecTraceParams::image; invalid without.
+    rg::TextureId lightWays;   ///< gpu::LightWayParams::wayOut.
+    rg::TextureId tint;        ///< The albedo that its input lacks.
+    rg::TextureId blended;     ///< What blends over the surfaces; invalid without.
     /// Depth of field (post.cpp): half-resolution source, tiles, far and near fields, native CoC.
     std::array<rg::TextureId, 5> dof;
     /// Motion blur (post.cpp): blurred result, native blur vectors, tiles.
     std::array<rg::TextureId, 3> motionBlur;
-    /// Refracting translucent layer and its denoiser (translucent.cpp, §9.2).
+    /// The nearest refracting surface of each pixel (translucent.cpp, §9.2).
     struct Refraction {
         rg::TextureId visibility;
-        rg::TextureId guide;
-        rg::TextureId layer;
-        rg::TextureId reflection; ///< Unfiltered, added back by the last spatial step.
-        rg::TextureId scratch;
-        rg::TextureId historyIn;
-        rg::TextureId historyOut;
-        rg::TextureId instancesIn;
-        rg::TextureId instancesOut;
-        rg::TextureId anchorsIn;  ///< Previous frame's refraction anchors.
-        rg::TextureId anchorsOut; ///< This frame's, from the resolve.
-        rg::BufferId energy;      ///< Per instance: kept and clamped-off luminance (uint2).
-        rg::BufferId gain;        ///< Per instance: the firefly energy gain (float).
-        // With a lighting grid the glass has its own motion and reactive mask there, and the
-        // prepass writes those of the whole frame.
         rg::TextureId motion;
-        rg::TextureId reactive;
-        rg::TextureId frameVisibility;
-        rg::TextureId frameMotion;
-        rg::TextureId through; ///< What the glass lets pass of the opaque image.
-        rg::TextureId throughIn;
-        rg::TextureId throughOut;
-        rg::TextureId place;  ///< Where in that image.
-        PixelSamples samples; ///< Renderer::Impl::glassSamples.
+        rg::TextureId guide; ///< Normal and roughness.
+        rg::TextureId layer; ///< Its own light.
+        rg::TextureId reflection;
+        rg::TextureId through;  ///< What it lets pass of the opaque image.
+        rg::TextureId place;    ///< Where in that image.
+        rg::TextureId mirrored; ///< The lamps that panes mirror, part of `layer`.
     } refraction;
-    PixelSamples specularSamples; ///< Renderer::Impl's.
     struct {
         rg::TextureId sum;
         float intensity = 0.0F;
@@ -174,7 +136,6 @@ struct ReadbackRequest {
     ReadbackLayout layout;
     Vec3d origin;
     rhi::SyncPoint done;
-    rhi::SyncPoint denoiserDone;
 };
 
 } // namespace kagami::renderer

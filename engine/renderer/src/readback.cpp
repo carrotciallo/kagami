@@ -10,9 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <numeric>
 #include <span>
-#include <variant>
 
 namespace kagami::renderer {
 namespace {
@@ -21,39 +19,18 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr auto kUnusedOffset = std::numeric_limits<std::uint64_t>::max();
 
 struct ReadbackCopy {
-    rg::TextureId FrameIds::* texture;
+    rg::TextureId (*texture)(const FrameIds&);
     std::uint64_t ReadbackLayout::* offset;
 };
 
 constexpr std::array kReadbackCopies{
-    ReadbackCopy{&FrameIds::output, &ReadbackLayout::radiance},
-    ReadbackCopy{&FrameIds::target, &ReadbackLayout::display},
-    ReadbackCopy{&FrameIds::motion, &ReadbackLayout::motion},
-    ReadbackCopy{&FrameIds::visibility, &ReadbackLayout::visibility},
-    ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth},
-    ReadbackCopy{&FrameIds::historyOut, &ReadbackLayout::accumulated}};
-
-/// Readback::Denoiser texel sizes in buffer order: the denoiserTextures(), then the three À-Trous
-/// outputs. The 16-byte position plane goes first, so every plane starts aligned to its texel
-/// size.
-constexpr std::array<std::uint64_t, 17> kDenoiserTexelBytes{16, 8, 8, 8, 8, 8, 8, 8, 8,
-                                                            8,  8, 8, 8, 8, 8, 8, 8};
-constexpr std::size_t kDenoiserInputPlanes = 14;
-constexpr std::uint64_t kDenoiserInputPixelBytes = [] {
-    const auto inputs = std::span(kDenoiserTexelBytes).first<kDenoiserInputPlanes>();
-    return std::accumulate(inputs.begin(), inputs.end(), std::uint64_t{0});
-}();
-constexpr std::uint64_t kDenoiserPixelBytes =
-    std::accumulate(kDenoiserTexelBytes.begin(), kDenoiserTexelBytes.end(), std::uint64_t{0});
-
-/// The Readback::Denoiser textures in buffer order, as dn_temporal left them.
-[[nodiscard]] std::array<rg::TextureId, kDenoiserInputPlanes>
-denoiserTextures(const FrameIds& ids) {
-    return {ids.gbuffer[0],      ids.signals[0],           ids.signals[1], ids.signals[2],
-            ids.signals[3],      ids.signals[4],           ids.gbuffer[1], ids.dnScratch[0][0],
-            ids.dnScratch[0][1], ids.denoiserOut[kDnFast], ids.motion,     ids.visibility,
-            ids.signals[5],      ids.dnScratch[0][2]};
-}
+    ReadbackCopy{[](const FrameIds& i) { return i.output; }, &ReadbackLayout::radiance},
+    ReadbackCopy{[](const FrameIds& i) { return i.target; }, &ReadbackLayout::display},
+    ReadbackCopy{[](const FrameIds& i) { return i.motion; }, &ReadbackLayout::motion},
+    ReadbackCopy{[](const FrameIds& i) { return i.visibility; }, &ReadbackLayout::visibility},
+    ReadbackCopy{[](const FrameIds& i) { return i.depth; }, &ReadbackLayout::depth},
+    ReadbackCopy{[](const FrameIds& i) { return i.historyOut; }, &ReadbackLayout::accumulated},
+    ReadbackCopy{[](const FrameIds& i) { return i.gbuffer[1]; }, &ReadbackLayout::normal}};
 
 [[nodiscard]] std::uint64_t pixelsOf(platform::Extent extent) {
     return std::uint64_t{extent.width} * extent.height;
@@ -82,10 +59,11 @@ denoiserTextures(const FrameIds& ids) {
     l.radiance = reserve(has(flags, Readback::Radiance), pixels * 16, 16);
     l.display =
         reserve(has(flags, Readback::Display), pixelsOf(display) * 4 * displayWords(encoding), 4);
-    l.motion = reserve(has(flags, Readback::Motion), pixels * 8, 8);
+    l.motion = reserve(has(flags, Readback::Motion), pixels * 16, 16);
     l.visibility = reserve(has(flags, Readback::Visibility), pixels * 8, 8);
     l.depth = reserve(has(flags, Readback::Depth), pixels * 4, 4);
     l.accumulated = reserve(has(flags, Readback::Accumulated), pixels * 16, 16);
+    l.normal = reserve(has(flags, Readback::Normal), pixels * 8, 8);
     l.pick = reserve(has(flags, Readback::Pick), sizeof(gpu::PickResult), alignof(gpu::PickResult));
     l.probe = reserve(hasProbe, sizeof(gpu::ProbeResult), alignof(gpu::ProbeResult));
     return l;
@@ -191,14 +169,14 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
                                       for (std::size_t i = 0; i < offsets.size(); ++i) {
                                           if (offsets.at(i) != kUnusedOffset) {
                                               c.commands().copyTextureToBuffer(
-                                                  c.texture(ids.*kReadbackCopies.at(i).texture), 0,
+                                                  c.texture(kReadbackCopies.at(i).texture(ids)), 0,
                                                   c.buffer(ids.readback), offsets.at(i));
                                           }
                                       }
                                   });
         for (std::size_t i = 0; i < offsets.size(); ++i) {
             if (offsets.at(i) != kUnusedOffset) {
-                pass.read(ids.*kReadbackCopies.at(i).texture, rg::Access::TransferSrc);
+                pass.read(kReadbackCopies.at(i).texture(ids), rg::Access::TransferSrc);
             }
         }
         ids.readback = pass.write(ids.readback, rg::Access::TransferDst);
@@ -207,100 +185,12 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
     return layout;
 }
 
-Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::Extent extent) {
-    if (isSolidView(frame.view) &&
-        has(frameReadbacks, Readback::Denoiser | Readback::Accumulated)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "denoiser and accumulated readbacks are unavailable in solid view");
-    }
-    const auto* taau = std::get_if<Taau>(&frame.upscaling);
-    const bool unscaled = taau == nullptr || (taau->renderScale == 1.0F && !taau->frameBudgetMs);
-    const bool temporal = frame.accumulation == Accumulation::Temporal;
-    if (has(frameReadbacks, Readback::Accumulated) && (temporal || !unscaled)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "the accumulated readback needs Mean or Converge frames at the output "
-                         "extent");
-    }
-    if (!has(frameReadbacks, Readback::Denoiser)) {
-        return {};
-    }
-    if (!temporal || !unscaled) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "the denoiser readback needs Temporal frames at the output extent");
-    }
-    const std::uint64_t size = std::uint64_t{extent.width} * extent.height * kDenoiserPixelBytes;
-    if (denoiserReadbackCapacity >= size) {
-        return {};
-    }
-    auto buffer = device->createBuffer(rhi::BufferDesc{.size = size,
-                                                       .usage = rhi::BufferUsage::TransferDst,
-                                                       .location = rhi::MemoryLocation::Readback,
-                                                       .category = rhi::MemoryCategory::Staging,
-                                                       .debugName = "denoiser_readback"});
-    if (!buffer) {
-        return std::unexpected(buffer.error());
-    }
-    // A pending request may name the old buffer; it can no longer be read.
-    if (readback.valid && has(readback.flags, Readback::Denoiser)) {
-        readback.valid = false;
-    }
-    device->destroyBuffer(denoiserReadback);
-    denoiserReadback = *buffer;
-    denoiserReadbackCapacity = size;
-    return {};
-}
-
-void Renderer::Impl::declareDenoiserReadback() {
-    ids.denoiserReadback = graph.importBuffer(
-        denoiserReadback,
-        rg::ImportDesc{.state = rg::ResourceState{.access = rg::Access::TransferDst},
-                       .name = "denoiser_readback"});
-    // Callbacks resolve graph ids by resource, not by version.
-    auto pass = graph.addPass("dn_readback", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-        const std::uint64_t pixels = std::uint64_t{nativeExtent.width} * nativeExtent.height;
-        const auto textures = denoiserTextures(ids);
-        std::uint64_t offset = 0;
-        for (std::size_t i = 0; i < textures.size(); ++i) {
-            c.commands().copyTextureToBuffer(c.texture(textures.at(i)), 0,
-                                             c.buffer(ids.denoiserReadback), offset);
-            offset += pixels * kDenoiserTexelBytes.at(i);
-        }
-    });
-    for (const rg::TextureId t : denoiserTextures(ids)) {
-        pass.read(t, rg::Access::TransferSrc);
-    }
-    ids.denoiserReadback = pass.write(ids.denoiserReadback, rg::Access::TransferDst);
-}
-
-void Renderer::Impl::declareFilteredReadback(std::size_t filtered) {
-    auto pass = graph.addPass(
-        "dn_readback_filtered", rhi::QueueType::Graphics, [this, filtered](rg::PassContext& c) {
-            const std::uint64_t pixels = std::uint64_t{nativeExtent.width} * nativeExtent.height;
-            std::uint64_t offset = pixels * kDenoiserInputPixelBytes;
-            for (const rg::TextureId t : std::span(ids.dnScratch.at(filtered)).first(3)) {
-                c.commands().copyTextureToBuffer(c.texture(t), 0, c.buffer(ids.denoiserReadback),
-                                                 offset);
-                offset += pixels * 8;
-            }
-        });
-    for (const rg::TextureId t : std::span(ids.dnScratch.at(filtered)).first(3)) {
-        pass.read(t, rg::Access::TransferSrc);
-    }
-    ids.denoiserReadback = pass.write(ids.denoiserReadback, rg::Access::TransferDst);
-    graph.exportBuffer(ids.denoiserReadback, rg::ResourceState{.access = rg::Access::HostRead});
-}
-
 Result<FrameReadback> Renderer::Impl::takeReadback() {
     if (!readback.valid) {
         return makeError(ErrorCode::NotFound, "no frame requested readbacks");
     }
     if (readback.done.value != 0) {
         if (auto r = device->wait(readback.done); !r) {
-            return std::unexpected(r.error());
-        }
-    }
-    if (readback.denoiserDone.value != 0) {
-        if (auto r = device->wait(readback.denoiserDone); !r) {
             return std::unexpected(r.error());
         }
     }
@@ -326,7 +216,13 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
              pixelsOf(req.displayExtent) * displayWords(req.encoding));
     }
     if (has(req.flags, Readback::Motion)) {
-        copy(result.motion, req.layout.motion, pixels * 2);
+        std::vector<float> texels; // Whose z is the change of depth.
+        copy(texels, req.layout.motion, pixels * 4);
+        result.motion.resize(pixels * 2);
+        for (std::size_t i = 0; i < pixels; ++i) {
+            result.motion[i * 2] = texels[i * 4];
+            result.motion[(i * 2) + 1] = texels[(i * 4) + 1];
+        }
     }
     if (has(req.flags, Readback::Visibility)) {
         copy(result.visibility, req.layout.visibility, pixels * 2);
@@ -337,30 +233,8 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
     if (has(req.flags, Readback::Accumulated)) {
         copy(result.accumulated, req.layout.accumulated, pixels * 4);
     }
-    if (has(req.flags, Readback::Denoiser)) {
-        const std::span<const std::byte> planes = device->mappedBytes(denoiserReadback);
-        DenoiserReadback& d = result.denoiser;
-        std::uint64_t offset = 0;
-        std::size_t plane = 0;
-        const auto next = [&](auto& vector, std::size_t channels) {
-            vector.resize(pixels * channels);
-            std::memcpy(vector.data(), planes.subspan(offset).data(),
-                        vector.size() * sizeof(vector[0]));
-            offset += pixels * kDenoiserTexelBytes.at(plane++);
-        };
-        next(d.position, 4);
-        for (auto* half :
-             {&d.diffuse, &d.specular, &d.diffuseAlbedo, &d.specularAlbedo, &d.emission, &d.normal,
-              &d.temporalDiffuse, &d.temporalSpecular, &d.fast}) {
-            next(*half, 4);
-        }
-        next(d.motion, 2);
-        next(d.visibility, 2);
-        next(d.direct, 4);
-        next(d.temporalDirect, 4);
-        next(d.filteredDiffuse, 4);
-        next(d.filteredSpecular, 4);
-        next(d.filteredDirect, 4);
+    if (has(req.flags, Readback::Normal)) {
+        copy(result.normal, req.layout.normal, pixels * 4);
     }
     if (has(req.flags, Readback::Pick)) {
         gpu::PickResult pick{};

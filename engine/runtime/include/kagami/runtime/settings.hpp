@@ -30,7 +30,7 @@ struct Settings {
     renderer::QualityTier quality = renderer::QualityTier::High;
     float renderScale = 0.0F; ///< In [0.5, 1], or 0: what holds `frameRate`.
     float frameRate = 60.0F;  ///< In [30, 240].
-    renderer::Upscaler upscaler = renderer::Upscaler::Taau;
+    renderer::Upscaler upscaler = renderer::Upscaler::Oidn;
 
     Volumes volumes; ///< In [0, 1].
 

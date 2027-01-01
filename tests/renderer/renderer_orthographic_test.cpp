@@ -3,8 +3,8 @@
 // forms, and the Temporal path against Converge in a scene with fog, glass, metal and lamps, still
 // and with a camera that pans and turns. Gate D-d has a moving figure in such a view.
 
-#include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
+#include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
 

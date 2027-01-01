@@ -484,14 +484,14 @@ struct CameraDesc {
 };
 
 enum class Accumulation : std::uint8_t {
-    Temporal, ///< The real-time path: demodulated signals through the denoiser (docs/rendering.md
-              ///< §6).
+    /// The real-time path: a network denoises the light and reconstructs the native image
+    /// (docs/rendering.md §7).
+    Temporal,
     /// Unbiased 1/N mean of a static view through the reference path tracer (docs/rendering.md
     /// §3.3): the ground truth the real-time path is gated against. No filter.
     Converge,
     /// The real-time (Temporal) lighting averaged with an unbiased 1/N mean of a static view, with
-    /// no spatial filter: what the R-DI and R-GI gates compare against Converge. Switching to it
-    /// restarts the average but keeps the ReSTIR reservoirs, so warm-up frames run in Temporal.
+    /// no spatial filter: what the lighting gates compare against Converge.
     Mean,
 };
 
@@ -506,30 +506,10 @@ enum class DebugView : std::uint8_t {
 /// Whether this build includes the editor solid view (RFC 0006 §3.8); false in shipping builds.
 [[nodiscard]] bool solidViewSupported() noexcept;
 
-/// Sampling rate of GI (docs/rendering.md §5.2.1): one GI path per pixel, or one per 2 x 1 or
-/// 2 x 2 cell of internal pixels at a pixel that rotates every frame, which gi_upsample then
-/// reconnects at every pixel of the neighborhood. A quality tier (RFC 0002 direction 8):
-/// Checkerboard and Quarter cut the GI trace cost to about 1/2 and 1/4 for a softer, noisier
-/// indirect term.
-enum class GiRate : std::uint8_t { Full, Checkerboard, Quarter };
-
 /// Quality tiers (docs/rendering.md §12.1, RFC 0002 §5.1). Output resolution is native in every
 /// tier; the tiers differ in per-signal sampling rates and budgets. FrameDesc keeps each setting
 /// independent from renderer creation settings. Applications can apply the tier defaults below.
 enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
-
-[[nodiscard]] constexpr GiRate qualityGiRate(QualityTier tier) noexcept {
-    switch (tier) {
-    case QualityTier::Low:
-        return GiRate::Quarter;
-    case QualityTier::Medium:
-        return GiRate::Checkerboard;
-    case QualityTier::High:
-    case QualityTier::Ultra:
-        return GiRate::Full;
-    }
-    return GiRate::Full; // Unreachable: GCC warns without a return after an exhaustive switch.
-}
 
 [[nodiscard]] constexpr FogGrid qualityFogGrid(QualityTier tier) noexcept {
     switch (tier) {
@@ -544,42 +524,50 @@ enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
     return FogGrid::High; // Unreachable: GCC warns without a return after an exhaustive switch.
 }
 
-/// Internal resolution equals the target extent, without jitter or upscaler.
-struct NoUpscale {};
-/// The temporal upscaler of Taau and FitMemory frames.
+/// FrameDesc::giBlock of a tier.
+[[nodiscard]] constexpr std::uint32_t qualityGiBlock(QualityTier tier) noexcept {
+    switch (tier) {
+    case QualityTier::Low:
+        return 4;
+    case QualityTier::Medium:
+    case QualityTier::High:
+        return 2;
+    case QualityTier::Ultra:
+        return 1;
+    }
+    return 2; // Unreachable: GCC warns without a return after an exhaustive switch.
+}
+
+/// The network that denoises a Temporal frame and upscales it to the target extent
+/// (docs/rendering.md §7).
 enum class Upscaler : std::uint8_t {
-    Taau, ///< The engine's own (docs/rendering.md §7.2).
-    Fsr3, ///< AMD FSR 3.1 (§7.4), on every GPU. No sharpening.
-    Dlss, ///< NVIDIA DLSS (§7.5). Taau where Renderer::upscalerAvailable() says no.
-    /// DLSS Ray Reconstruction (§7.6): denoises as well, in place of the engine denoiser. Taau
-    /// where unavailable and for frames with Readback::Denoiser.
+    Oidn, ///< Open Image Denoise 3 (§7.4), on every GPU.
+    /// NVIDIA DLSS Ray Reconstruction (§7.5). Oidn where Renderer::upscalerAvailable() says no, and
+    /// for orthographic views.
     DlssRr,
-    /// AMD FSR 4 (§7.7), a neural upscaler for Radeon GPUs. Taau where unavailable.
-    Fsr4,
-    /// Intel XeSS (§7.8), a neural upscaler for GPUs of all vendors. Taau where unavailable.
-    Xess,
 };
-/// Temporal upscaling (docs/rendering.md §7): jittered internal frames at `renderScale` per axis,
-/// in [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
-/// only; internal-resolution readbacks (Motion, Visibility, Depth) are unavailable.
-/// With `frameBudgetMs`, dynamic resolution (§7.3) lowers the scale from `renderScale` (the
-/// nominal, allocated scale) down to 0.5 to hold the frame's GPU time to the budget.
-struct Taau {
-    float renderScale = 1.0F;
+/// Internal resolution equals the target extent, without jitter. Temporal frames run
+/// Upscaler::Oidn.
+struct NoUpscale {};
+/// Jittered internal frames at `renderScale` per axis, in [0.375, 1], rounded to a multiple of 8 px
+/// (docs/rendering.md §7.1). Temporal accumulation only; internal-resolution readbacks (Motion,
+/// Visibility, Depth) are unavailable. With `frameBudgetMs`, dynamic resolution (§7.3) lowers the
+/// scale from `renderScale` (the nominal, allocated scale) down to 0.375 to hold the frame's GPU
+/// time to the budget.
+struct Upscale {
+    float renderScale = 0.5F;
     std::optional<float> frameBudgetMs;
-    Upscaler upscaler = Upscaler::Taau;
+    Upscaler upscaler = Upscaler::Oidn;
 };
-/// NoUpscale while its targets fit the TransientTargets budget, else Taau at the highest scale that
-/// does, in steps of 1/16 down to 0.5 (docs/rendering.md §7.3). A frame that runs out of memory
-/// retries at the next scale before it submits anything; a new target extent starts at the scale
-/// that the last extent's targets predict. Only Temporal frames without internal-resolution
-/// readbacks scale. `frameBudgetMs` holds the frame time as in Taau, from the scale that fits
-/// downwards; these frames always run the upscaler.
+/// Upscale at the highest scale, 0.5 or steps of 1/16 below it, whose targets fit the
+/// TransientTargets budget (docs/rendering.md §7.3). A frame that runs out of memory retries at the
+/// next scale before it submits anything; a new target extent starts at 0.5 again. Frames that
+/// Upscale does not serve are as with NoUpscale.
 struct FitMemory {
     std::optional<float> frameBudgetMs;
-    Upscaler upscaler = Upscaler::Taau;
+    Upscaler upscaler = Upscaler::Oidn;
 };
-using Upscaling = std::variant<NoUpscale, Taau, FitMemory>;
+using Upscaling = std::variant<NoUpscale, Upscale, FitMemory>;
 
 struct FrameDesc {
     CameraDesc camera;
@@ -602,11 +590,9 @@ struct FrameDesc {
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
-    GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
-    /// Edge of the block of internal pixels that shares one lit pixel, 1 to 4 (docs/rendering.md
-    /// §6.4). Geometry, materials and TAAU keep every pixel. Frames that TAAU does not resolve, or
-    /// that show toon surfaces, light every pixel.
-    std::uint32_t lightingDivisor = 1;
+    /// Indirect light of Temporal frames (docs/rendering.md §5.2): one path per block of this many
+    /// internal pixels per side, 1, 2 or 4. A frame budget in `upscaling` can make it coarser.
+    std::uint32_t giBlock = 2;
     /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the
     /// Low and Medium tiers turn it off and keep the Lambert lobe. Converge frames always trace it.
     bool subsurface = true;
@@ -660,13 +646,11 @@ enum class Readback : std::uint8_t {
     Visibility = 1U << 3U, ///< VisBuffer (instance, meshlet << 7 | triangle), RG uint.
     Pick = 1U << 4U,
     Depth = 1U << 5U, ///< D32 infinite Reverse-Z: near = 1, background = 0.
-    /// DenoiserReadback (docs/rfc/0005-neural-denoising.md §4.2): Temporal frames whose internal
-    /// extent equals the output extent only. One buffer serves every frame slot, so read each
-    /// frame's planes back before the next frame that requests them.
-    Denoiser = 1U << 6U,
-    /// Mean and Converge frames at the output extent: the accumulated radiance before aerial
-    /// perspective, fog and post-processing; linear Rec.2020 nits, RGBA float.
-    Accumulated = 1U << 7U,
+    /// Mean and Converge frames at the output extent: the accumulated radiance before
+    /// post-processing, in Converge also before aerial perspective; linear Rec.2020 nits, RGBA
+    /// float.
+    Accumulated = 1U << 6U,
+    Normal = 1U << 7U, ///< G-buffer: shading normal and roughness, RGBA half float.
 };
 
 [[nodiscard]] constexpr Readback operator|(Readback a, Readback b) noexcept {
@@ -783,35 +767,6 @@ struct PickHit {
     Vec3d position; ///< Absolute world position (camera origin added in double).
 };
 
-/// The denoiser's inputs as dn_temporal saw them, copied right after it (docs/rendering.md §6).
-/// Each plane holds one texel per pixel in row order; halves are IEEE f16 bit patterns, RGBA.
-/// Readback::Denoiser fills it; other frames leave it empty.
-struct DenoiserReadback {
-    std::vector<std::uint16_t> diffuse;        ///< Demodulated, pre-exposed; w hit distance (m).
-    std::vector<std::uint16_t> specular;       ///< Demodulated, pre-exposed; w hit distance (m).
-    std::vector<std::uint16_t> diffuseAlbedo;  ///< Diffuse demodulation factor.
-    std::vector<std::uint16_t> specularAlbedo; ///< Specular demodulation factor.
-    std::vector<std::uint16_t> emission;       ///< Pre-exposed, added after remodulation.
-    std::vector<std::uint16_t> normal;         ///< Shading normal; w roughness.
-    /// dn_temporal's output, the first À-Trous input: rgb, w filter standard deviation.
-    std::vector<std::uint16_t> temporalDiffuse;
-    std::vector<std::uint16_t> temporalSpecular;
-    /// dn_temporal's fast history: diffuse luminance and hit distance, then specular; the hit
-    /// distances set the À-Trous radii.
-    std::vector<std::uint16_t> fast;
-    std::vector<float> position;           ///< Camera-relative xyz; w distance (0 = empty).
-    std::vector<float> motion;             ///< Surface motion in pixels, RG.
-    std::vector<std::uint32_t> visibility; ///< VisBuffer RG: instance, meshlet << 7 | triangle.
-    /// The last À-Trous iteration's output, dn_compose's input: rgb, w standard deviation.
-    std::vector<std::uint16_t> filteredDiffuse;
-    std::vector<std::uint16_t> filteredSpecular;
-    /// The direct signal (pre-exposed, over the sum of both demodulation factors) as lit, after
-    /// dn_temporal and after the last À-Trous iteration.
-    std::vector<std::uint16_t> direct;
-    std::vector<std::uint16_t> temporalDirect;
-    std::vector<std::uint16_t> filteredDirect;
-};
-
 struct FrameReadback {
     std::uint32_t width = 0; ///< Of the viewport, as all planes but `display`.
     std::uint32_t height = 0;
@@ -823,10 +778,10 @@ struct FrameReadback {
     std::vector<std::uint32_t> visibility; ///< RG per pixel.
     std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.
     std::vector<float> accumulated;        ///< RGBA per pixel.
+    std::vector<std::uint16_t> normal;     ///< RGBA per pixel: world-space normal, roughness.
     std::optional<PickHit> pick;
     std::optional<float> probeNits;    ///< CIE Y luminance (cd/m²) at FrameTarget::probePixel.
     std::optional<Vec3> probeRadiance; ///< Linear Rec.2020 radiance (cd/m²) at probePixel.
-    DenoiserReadback denoiser;
 };
 
 inline constexpr std::uint8_t kNotInTlas = 0xFF;
@@ -952,7 +907,7 @@ public:
     /// What FrameDesc::acousticSources sound like, once rhi::Device::beginFrame() opened a frame:
     /// that of kFramesInFlight frames ago. Empty after FrameDesc::resetHistory until the next one.
     [[nodiscard]] const Acoustics& acoustics();
-    /// Whether this build, GPU and driver run `upscaler`; Taau and Fsr3 always run.
+    /// Whether this build, GPU and driver run `upscaler`; Oidn always runs.
     [[nodiscard]] bool upscalerAvailable(Upscaler upscaler) const;
 
     struct Impl;

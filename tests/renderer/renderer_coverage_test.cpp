@@ -41,10 +41,8 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "meshlet_cull",
                                                           "resolve",
                                                           "di_presample",
-                                                          "di_candidates",
-                                                          "di_reuse",
+                                                          "direct_light",
                                                           "gi_trace",
-                                                          "gi_upsample",
                                                           "cache_clear",
                                                           "cache_update",
                                                           "cache_resolve",
@@ -56,37 +54,20 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "fog_tiles",
                                                           "fog_inject",
                                                           "fog_integrate",
+                                                          "shaft_maps",
                                                           "translucent_prepass",
                                                           "translucent_resolve",
-                                                          "translucent_temporal",
-                                                          "translucent_spatial",
-                                                          "translucent_energy_clear",
-                                                          "translucent_gain",
+                                                          "glass_image",
                                                           "translucent",
                                                           "translucent_composite",
-                                                          "lighting_inputs",
-                                                          "lighting_inputs_glass",
-                                                          "resolve_lit",
-                                                          "dn_spread",
-                                                          "specular_gather",
-                                                          "glass_gather",
-                                                          "translucent_upsample",
-                                                          "dn_temporal",
-                                                          "dn_atrous",
-                                                          "dn_atrous_wide",
-                                                          "dn_compose",
+                                                          "light_compose",
                                                           "accumulate",
-                                                          "spatial",
                                                           "reference_pt",
-                                                          "taau",
-                                                          "fsr3_clear",
-                                                          "fsr3_inputs",
-                                                          "fsr3_luma_pyramid",
-                                                          "fsr3_shading_pyramid",
-                                                          "fsr3_shading",
-                                                          "fsr3_reactivity",
-                                                          "fsr3_instability",
-                                                          "fsr3_accumulate",
+                                                          "network_inputs",
+                                                          "network_guides",
+                                                          "network",
+                                                          "tint_upscale",
+                                                          "network_output",
                                                           "bloom_down",
                                                           "bloom_up",
                                                           "bloom_composite",
@@ -270,7 +251,7 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
                                            : value(f.renderer->readback(), "readback");
     };
 
-    // Real-time path: ReSTIR DI/GI, radiance cache, specular trace and the denoiser.
+    // Real-time path: direct light, GI, radiance cache, specular trace and the network.
     for (int i = 0; i < 3; ++i) {
         (void)renderOne(Readback::None);
     }
@@ -279,19 +260,7 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     CHECK(lit.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(lit.pick.has_value());
 
-    // The denoiser dump (docs/rfc/0005-neural-denoising.md §4.2), next to a VisBuffer readback
-    // of the same frame.
-    const auto dumped = renderOne(Readback::Denoiser | Readback::Visibility);
-    const renderer::DenoiserReadback& dn = dumped.denoiser;
-    constexpr std::size_t kPixels = std::size_t{48} * 32;
-    for (const auto* half : {&dn.diffuse, &dn.specular, &dn.diffuseAlbedo, &dn.specularAlbedo,
-                             &dn.emission, &dn.normal, &dn.temporalDiffuse, &dn.temporalSpecular,
-                             &dn.fast, &dn.filteredDiffuse, &dn.filteredSpecular}) {
-        CHECK(half->size() == kPixels * 4);
-    }
-    CHECK(dn.position.size() == kPixels * 4);
-    CHECK(dn.motion.size() == kPixels * 2);
-    CHECK(dn.visibility == dumped.visibility);
+    CHECK(renderOne(Readback::Normal).normal.size() == std::size_t{48} * 32 * 4);
     target.readbacks = Readback::Accumulated; // Mean and Converge frames only.
     CHECK_FALSE(f.renderer->renderFrame(frame, target).has_value());
 
@@ -301,7 +270,7 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Motion);
     frame.instances = still;
 
-    // Uniform environment, Mean (accumulate, spatial), Converge (reference_pt).
+    // Uniform environment, Mean (accumulate), Converge (reference_pt).
     frame.environment = {.mode = renderer::EnvironmentMode::Uniform,
                          .radiance = {0.5F, 0.5F, 0.5F}};
     frame.accumulation = Accumulation::Mean;
@@ -322,18 +291,15 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.view = renderer::DebugView::Lit;
 
-    // TAAU at half resolution (24x16 internal), with a pick through the upscaled frame; bloom
-    // over the native output, then over the internal radiance of a frame without TAAU.
-    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    // Half resolution (24x16 internal), with a pick through the upscaled frame, then bloom.
+    frame.upscaling = renderer::Upscale{.renderScale = 0.5F};
     (void)renderOne(Readback::None);
-    target.readbacks = Readback::Denoiser; // Needs the internal extent to equal the output's.
+    target.readbacks = Readback::Normal; // Needs the internal extent to equal the output's.
     CHECK_FALSE(f.renderer->renderFrame(frame, target).has_value());
     frame.bloom = 0.04F;
     const auto upscaled = renderOne(Readback::Radiance | Readback::Display | Readback::Pick);
     CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(upscaled.pick.has_value());
-    frame.upscaling = renderer::Taau{.renderScale = 0.5F, .upscaler = renderer::Upscaler::Fsr3};
-    CHECK(renderOne(Readback::Radiance).radiance.size() == std::size_t{48} * 32 * 4);
     frame.upscaling = renderer::NoUpscale{};
     (void)renderOne(Readback::Display);
     frame.bloom = 0.0F;
@@ -359,38 +325,32 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.camera.fNumber = 0.0F;
     frame.camera.tiltShift = {0.0F, 0.0F};
-    // Motion blur under a moving instance, after TAAU and without it.
+    // Motion blur under a moving instance, without and with upscaling.
     frame.camera.shutterAngle = 3.0F;
     frame.instances = moving;
     (void)renderOne(Readback::Display);
-    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    frame.upscaling = renderer::Upscale{.renderScale = 0.5F};
     (void)renderOne(Readback::Display);
     frame.upscaling = renderer::NoUpscale{};
     frame.instances = still;
     frame.camera.shutterAngle = 0.0F;
 
-    // Sparse GI rates (gi_upsample): the glass ball runs the sparse glass gi_trace, and Quarter
-    // also runs through TAAU.
-    frame.giRate = renderer::GiRate::Checkerboard;
-    (void)renderOne(Readback::None);
-    (void)renderOne(Readback::Radiance);
-    frame.giRate = renderer::GiRate::Quarter;
-    (void)renderOne(Readback::None);
-    frame.instances = moving;
-    (void)renderOne(Readback::Motion);
-    frame.instances = still;
-    frame.accumulation = Accumulation::Mean;
-    (void)renderOne(Readback::None);
-    frame.accumulation = Accumulation::Temporal;
-    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
-    (void)renderOne(Readback::None);
-    target.readbacks = Readback::Denoiser; // Needs the internal extent to equal the output's.
-    CHECK_FALSE(f.renderer->renderFrame(frame, target).has_value());
-    (void)renderOne(Readback::Radiance);
-    frame.upscaling = renderer::NoUpscale{};
-    frame.giRate = renderer::GiRate::Full;
+    // GI rays for blocks of pixels, at native resolution and upscaled.
+    for (const std::uint32_t giBlock : {1U, 4U}) {
+        frame.giBlock = giBlock;
+        frame.instances = moving;
+        (void)renderOne(Readback::Motion);
+        frame.instances = still;
+        frame.accumulation = Accumulation::Mean;
+        (void)renderOne(Readback::None);
+        frame.accumulation = Accumulation::Temporal;
+        frame.upscaling = renderer::Upscale{.renderScale = 0.5F};
+        (void)renderOne(Readback::Radiance);
+        frame.upscaling = renderer::NoUpscale{};
+    }
+    frame.giBlock = 2;
 
-    // Froxel fog under the atmosphere: the history frame after a reset, a sparse rate, Mean, and
+    // Froxel fog under the atmosphere: the history frame after a reset, Mean, and
     // Converge (reference_pt traces the fog, no froxel passes).
     frame.environment = {.mode = renderer::EnvironmentMode::Atmosphere};
     frame.fog = {.density = 0.05F, .heightFalloff = 0.2F, .albedo = {0.8F, 0.8F, 0.8F}, .g = 0.3F};
@@ -405,18 +365,16 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
                                 .medium = {.density = 0.5F, .g = 0.5F}}};
     frame.fogVolumes = fogVolumes;
     (void)renderOne(Readback::Radiance);
-    frame.giRate = renderer::GiRate::Checkerboard;
-    (void)renderOne(Readback::Radiance);
-    frame.giRate = renderer::GiRate::Full;
     frame.accumulation = Accumulation::Mean;
     (void)renderOne(Readback::None);
     frame.accumulation = Accumulation::Converge;
-    // The accumulated readback precedes aerial perspective and fog.
+    // The accumulated readback precedes aerial perspective.
     const auto converged = renderOne(Readback::Radiance | Readback::Accumulated);
     CHECK(converged.accumulated.size() == converged.radiance.size());
     CHECK(converged.accumulated != converged.radiance);
     frame.accumulation = Accumulation::Temporal;
-    frame.fog = {};
+    frame.fog = {}; // The local volumes alone have light shafts.
+    (void)renderOne(Readback::Radiance);
     frame.fogVolumes = {};
 
     // The key light of toon surfaces (§4.6), every shading model with its textures: a ball, the
@@ -447,22 +405,14 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
         (void)renderOne(Readback::Radiance);
         frame.accumulation = Accumulation::Temporal;
     }
-    // The lighting grid (§6.4) with the glass of `still`: the first frame and one with history.
-    frame.instances = still;
-    frame.upscaling = renderer::Taau{.renderScale = 1.0F};
-    frame.lightingDivisor = 2;
-    (void)renderOne(Readback::None);
-    (void)renderOne(Readback::Radiance);
-    frame.lightingDivisor = 1;
-    // The upscalers of vendors, on an extent they accept.
-    target.extent = {.width = 320, .height = 180};
-    for (const auto upscaler : {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr,
-                                renderer::Upscaler::Fsr4, renderer::Upscaler::Xess}) {
-        if (f.renderer->upscalerAvailable(upscaler)) {
-            frame.upscaling = renderer::Taau{.renderScale = 0.5F, .upscaler = upscaler};
-            (void)renderOne(Readback::None);
-            CHECK(renderOne(Readback::Radiance).radiance.size() == std::size_t{320} * 180 * 4);
-        }
+    // DLSS Ray Reconstruction, on an extent that it accepts.
+    if (f.renderer->upscalerAvailable(renderer::Upscaler::DlssRr)) {
+        frame.instances = still;
+        target.extent = {.width = 320, .height = 180};
+        frame.upscaling =
+            renderer::Upscale{.renderScale = 0.5F, .upscaler = renderer::Upscaler::DlssRr};
+        (void)renderOne(Readback::None);
+        CHECK(renderOne(Readback::Radiance).radiance.size() == std::size_t{320} * 180 * 4);
     }
 
     // Pass timings lag kFramesInFlight frames: flush them.

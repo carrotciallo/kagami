@@ -22,11 +22,11 @@
 
 namespace kagami::mirror0 {
 
-/// Both measurements upscale (TAAU) to 1440p from at most 1080p internal.
+/// Both measurements upscale to 1440p from at most 1080p internal.
 inline constexpr platform::Extent kPerfExtent{.width = 2560, .height = 1440};
 inline constexpr float kPerfScale = 0.75F;
 
-/// The least mean render scale (Taau::renderScale) at which an adapter must hold a frame budget.
+/// The least mean render scale (Upscale::renderScale) at which an adapter must hold a frame budget.
 struct ScaleFloor {
     std::uint32_t vendorId = 0;
     std::uint32_t deviceId = 0;
@@ -44,14 +44,14 @@ struct PerfGate {
     std::string_view name;
     double frameBudgetMs = 0.0;
     double framePercentile = 0.5; ///< Of the GPU frame times the frame budget applies to.
-    float controllerMs = 0.0F;    ///< Taau::frameBudgetMs: the budget less spread and queue gaps.
+    float controllerMs = 0.0F; ///< Upscale::frameBudgetMs: the budget less spread and queue gaps.
     double memoryBudgetBytes = 0.0;
     std::uint32_t minTriangles = 0;
     std::span<const ScaleFloor> floors;
 };
 /// docs/rendering.md §12, at High.
 inline constexpr std::array kA4Floors{
-    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.54}};
+    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.51}};
 inline constexpr PerfGate kA4Gate{.name = "A4",
                                   .frameBudgetMs = 8.0,
                                   .framePercentile = 0.5,
@@ -61,7 +61,7 @@ inline constexpr PerfGate kA4Gate{.name = "A4",
                                   .floors = kA4Floors};
 /// docs/geometry.md §2.
 inline constexpr std::array kGBudgetFloors{
-    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.60},
+    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.67},
     ScaleFloor{.vendorId = kNvidia, .deviceId = kL4, .scale = 0.50}}; // the least there is
 inline constexpr PerfGate kGBudgetGate{.name = "G-budget",
                                        .frameBudgetMs = 16.6,

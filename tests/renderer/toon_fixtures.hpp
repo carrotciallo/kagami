@@ -239,7 +239,7 @@ struct ModelError {
     return error;
 }
 
-/// Behaviour of the still ball's pixels over 64 frames under TAAU at 75 %, after 32 frames to
+/// Behaviour of the still ball's pixels over 64 frames at 75 % scale, after 32 frames to
 /// settle.
 struct Stability {
     std::uint32_t toggles = 0;  ///< Most crossings of the middle of [low, high] by one pixel.
@@ -252,7 +252,7 @@ struct Stability {
     const std::array instances{ball};
     const std::array lights{keyLight(normalize(Vec3{1.0F, 0.4F, 0.3F}), 0.004654F)};
     renderer::FrameDesc frame = s.frame(instances, lights, Accumulation::Temporal);
-    frame.upscaling = renderer::Taau{.renderScale = 0.75F};
+    frame.upscaling = renderer::Upscale{.renderScale = 0.75F};
     const std::size_t pixels = std::size_t{kExtent.width} * kExtent.height;
     std::vector<bool> above(pixels);
     std::vector<std::uint32_t> toggles(pixels);

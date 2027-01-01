@@ -34,9 +34,7 @@ constexpr std::array kPageNames{
 
 constexpr std::array<std::string_view, 4> kQualityNames{"quality.low", "quality.medium",
                                                         "quality.high", "quality.ultra"};
-constexpr std::array<std::string_view, 6> kUpscalerNames{"upscaler.taau", "upscaler.fsr3",
-                                                         "upscaler.dlss", "upscaler.dlss_rr",
-                                                         "upscaler.fsr4", "upscaler.xess"};
+constexpr std::array<std::string_view, 2> kUpscalerNames{"upscaler.oidn", "upscaler.dlss_rr"};
 constexpr std::array kRenderScales{0.0F, 0.5F, 0.67F, 0.75F, 0.85F, 1.0F};
 constexpr std::array kFrameRates{30.0F, 60.0F, 90.0F, 120.0F, 144.0F, 165.0F, 240.0F};
 

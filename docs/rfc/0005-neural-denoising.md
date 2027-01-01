@@ -1,7 +1,12 @@
 # RFC 0005 — Neural Denoising
 
-Status: Draft · Date: 2026-12-15 · Research track (Charter §23), Phase 7b ([rendering.md](../rendering.md) §6)
+Status: **Superseded 2027-01-01** · Date: 2026-12-15 · Research track (Charter §23), Phase 7b
 · External review: Gemini 4 Neon, 2026-12-15
+
+> The engine now denoises and upscales with a published network, Open Image Denoise 3, without training one of its
+> own ([rendering.md §7.4](../rendering.md#74-open-image-denoise-3-upscaleroidn-rhisrcoidncpp)). The denoiser written by hand that this RFC builds on, its dumps
+> (`--dump-denoiser`, `Readback::Denoiser`) and `tools/denoiser_train/` are gone; Git has them up to `514d9f92`. The text
+> below is the record of the study, and its section numbers of rendering.md are those of its date.
 
 The owner put a learned denoiser on the agenda (2026-12-15) and offered a Colab L4 for training.
 This RFC scopes it. It covers what a network should and should not fix, the cost envelope set by
@@ -419,7 +424,7 @@ needs per-frame activation checkpointing to stay well inside 24 GB.
    Green: the fused 768-MAC case adds ≤ 0.7 ms over `dn_atrous`. Yellow: 0.7–1.0 ms, N1a only.
    Red: > 1.0 ms, or no WMMA in the shader; the track stops.
 
-**Probe result** (step 3, 2026-12-15; `tests/rhi/rhi_coop_matrix_probe_gpu_test.cpp`, RX 7900 XT,
+**Probe result** (step 3, 2026-12-15; `rhi_coop_matrix_probe_gpu_test.cpp`, removed since, RX 7900 XT,
 RADV Mesa 26.3.1, release build, 3840×2160, median of 400 frames after 60 warm-up). Each
 8×8 tile is one 64-invocation workgroup of two wave32 subgroups. Weights go to LDS once per
 workgroup, the features are packed into LDS, there is one barrier per layer, and the

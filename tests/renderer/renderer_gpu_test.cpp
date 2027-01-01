@@ -108,8 +108,8 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
     };
     const auto baselineSlots = probeDescriptorSlots();
 
-    for (const bool taau : {false, true}) {
-        CAPTURE(taau);
+    for (const bool upscaled : {false, true}) {
+        CAPTURE(upscaled);
         f.renderer =
             value(renderer::Renderer::create(*f.device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
                   "recreate renderer");
@@ -120,8 +120,8 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
             .previous = placement};
         renderer::FrameDesc frame{
             .camera = camera, .previousCamera = camera, .instances = std::span(&glass, 1)};
-        if (taau) {
-            frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+        if (upscaled) {
+            frame.upscaling = renderer::Upscale{.renderScale = 0.5F};
         }
         (void)f.render(frame, {.extent = kExtent, .readbacks = Readback::Display});
         f.renderer.reset();
@@ -296,8 +296,9 @@ TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
         return bytes;
     };
     const auto pickCharge = chargedBytes(kPickBytes);
-    // Display is four bytes per pixel. The following RG32 motion plane needs four bytes of padding.
-    const auto combinedCharge = chargedBytes((kPixels * 12) + 4 + kPickBytes);
+    // Display is four bytes per pixel. The RGBA32 motion plane after it starts at a multiple of 16.
+    static_assert(kPixels % 4 == 3);
+    const auto combinedCharge = chargedBytes((kPixels * 20) + 4 + kPickBytes);
 
     renderer::FrameTarget target{
         .extent = kReadbackExtent, .readbacks = Readback::Pick, .pickPixel = {44, 31}};
@@ -382,9 +383,9 @@ TEST_CASE("pick resolves entity and absolute position far from the origin") {
     CHECK(std::abs(pick.position.y - origin.y) < 0.05);
     CHECK(std::abs(pick.position.z - origin.z) < 1.0e-3);
 
-    // Under TAAU at half resolution the pick traces the same unjittered native ray.
+    // At half resolution the pick traces the same unjittered native ray.
     renderer::FrameDesc upscaledFrame = scene.frame;
-    upscaledFrame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    upscaledFrame.upscaling = renderer::Upscale{.renderScale = 0.5F};
     const auto u = f.render(
         upscaledFrame, {.extent = kExtent, .readbacks = Readback::Pick, .pickPixel = {44, 32}});
     const renderer::PickHit upscaled = u.pick.value_or(renderer::PickHit{});
@@ -614,13 +615,13 @@ TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without re
         .camera = camera, .previousCamera = camera, .instances = instances, .lights = lights};
     constexpr platform::Extent kNative{.width = 128, .height = 128};
 
-    // An unreachable budget walks the scale down to 0.5 (64 px), a generous one back up to the
+    // An unreachable budget walks the scale down to 0.375 (48 px), a generous one back up to the
     // nominal 0.75 (96 px); each step waits for the timings of its own scale (4 frames).
     std::vector<std::uint32_t> widths;
     std::uint64_t memory = 0;
     for (std::uint32_t i = 0; i < 120; ++i) {
         const float budget = i < 60 ? 1.0e-4F : 1.0e3F;
-        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .frameBudgetMs = budget};
+        frame.upscaling = renderer::Upscale{.renderScale = 0.75F, .frameBudgetMs = budget};
         frame.frameIndex = i;
         frame.resetHistory = i == 0;
         unwrap(f.device->beginFrame(), "beginFrame");
@@ -638,7 +639,7 @@ TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without re
     }
     const renderer::FrameReadback last = value(f.renderer->readback(), "readback");
     CHECK(widths.front() == 96);
-    CHECK(widths[59] == 64);
+    CHECK(widths[59] == 48);
     CHECK(widths.back() == 96);
     std::optional<std::size_t> lastChange;
     for (std::size_t i = 1; i < widths.size(); ++i) {
@@ -676,7 +677,7 @@ TEST_CASE("A28: dynamic resolution samples only frames of its operating point") 
         const std::optional<float> budget = i < 20 ? std::nullopt : std::optional<float>{1.0e3F};
         const platform::Extent native = i < 40 ? platform::Extent{.width = 128, .height = 128}
                                                : platform::Extent{.width = 96, .height = 96};
-        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .frameBudgetMs = budget};
+        frame.upscaling = renderer::Upscale{.renderScale = 0.75F, .frameBudgetMs = budget};
         frame.frameIndex = i;
         frame.resetHistory = i == 0 || i == 40;
         unwrap(f.device->beginFrame(), "beginFrame");

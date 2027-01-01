@@ -13,6 +13,8 @@ static const uint kAcousticStart = 2147483648u;
 static const uint kAcousticSamples = 8704u;
 static const uint kAcousticBins = 150u;
 static const float kAcousticBinSeconds = 0.01;
+static const uint kLightWayTile = 8u;
+static const uint kNoBlockLight = 4294967295u;
 static const uint kTsncMaxLatents = 5u;
 static const uint kTsncMaxMaps = 4u;
 static const uint kTsncWeightCount = 2128u;
@@ -26,16 +28,10 @@ static const uint kHizTile = 32u;
 static const uint kHizTopTexels = 64u;
 static const uint kParticlesPerGroup = 32u;
 static const uint kBloomLevels = 6u;
-static const uint kAccumulateConverge = 1u;
-static const uint kAccumulateMean = 2u;
 static const uint kDiLightSky = 4294967294u;
 static const uint kDiLightNone = 4294967295u;
 static const uint kDiTileCount = 128u;
 static const uint kDiTileSize = 1024u;
-static const uint kDiReuseTemporal = 1u;
-static const uint kDiReuseSpatial = 2u;
-static const uint kDiBlockerLights = 3u;
-static const uint kDiReuseBlockers = 4u;
 static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
 static const uint kViewSolid = 2u;
@@ -50,27 +46,26 @@ static const uint kExposureBins = 128u;
 static const float kExposureMinEv = -8.0;
 static const float kExposureMaxEv = 20.0;
 static const uint kRandomAcoustics = 0u;
-static const uint kRandomDiCandidates = 1u;
+static const uint kRandomDirectLight = 1u;
 static const uint kRandomReference = 2u;
-static const uint kRandomDiReuse = 3u;
-static const uint kRandomDiPresample = 4u;
-static const uint kRandomDiTile = 5u;
-static const uint kRandomCacheUpdate = 6u;
-static const uint kRandomGiTrace = 7u;
-static const uint kRandomSpecTrace = 8u;
-static const uint kRandomFroxelFog = 9u;
-static const uint kRandomParticles = 10u;
-static const uint kRandomDenoise = 11u;
-static const uint kRandomTranslucentResolve = 12u;
-static const uint kRandomSubsurface = 13u;
-static const uint kRandomCacheResolve = 14u;
-static const uint kRandomToonVisibility = 15u;
-static const uint kRandomTranslucentBlend = 16u;
-static const uint kRandomDenoisePreBlur = 17u;
-static const uint kRandomGiUpsample = 18u;
-static const uint kRandomToonTemporal = 19u;
-static const uint kRandomFogCells = 20u;
-static const uint kRandomDiDirectional = 21u;
+static const uint kRandomDiPresample = 3u;
+static const uint kRandomCacheUpdate = 4u;
+static const uint kRandomGiTrace = 5u;
+static const uint kRandomSpecTrace = 6u;
+static const uint kRandomFroxelFog = 7u;
+static const uint kRandomParticles = 8u;
+static const uint kRandomTranslucentResolve = 9u;
+static const uint kRandomSubsurface = 10u;
+static const uint kRandomCacheResolve = 11u;
+static const uint kRandomToonVisibility = 12u;
+static const uint kRandomTranslucentBlend = 13u;
+static const uint kRandomToonTemporal = 14u;
+static const uint kRandomFogCells = 15u;
+static const uint kRandomGiPixel = 16u;
+static const uint kRandomGlassPixel = 17u;
+static const uint kRandomGiShare = 18u;
+static const uint kRandomGlassRefraction = 19u;
+static const uint kRandomNetworkSteady = 20u;
 
 struct OcclusionParams
 {
@@ -98,7 +93,7 @@ struct MeshletCullParams
     uint taskBase;
     uint ordered;
     float lodScale;
-    uint padding;
+    uint capacity;
     OcclusionParams occlusion;
 };
 
@@ -148,15 +143,11 @@ struct GBufferSlots
 
 struct SignalSlots
 {
-    uint diffuse;
     uint specular;
     uint diffuseAlbedo;
     uint specularAlbedo;
     uint emission;
     uint direct;
-    uint direction;
-    uint padding;
-    uint* marks;
 };
 
 struct ResolveParams
@@ -164,13 +155,12 @@ struct ResolveParams
     FrameConstants* frame;
     uint visibility;
     GBufferSlots gbuffer;
-    uint padding0;
     SignalSlots signals;
     uint motion;
     uint reactive;
     uint* feedback;
     float textureLod;
-    uint padding1;
+    uint padding;
 };
 
 struct BsdfLutParams
@@ -192,76 +182,10 @@ struct DiTileSample
     float pdf;
 };
 
-struct DiReservoir
-{
-    DiSample sample;
-    float weight;
-    float confidence;
-};
-
-struct DiSurface
-{
-    float3 position;
-    uint normal;
-    uint baseColor;
-    uint material;
-};
-
-struct DiHistory
-{
-    DiReservoir reservoir;
-    DiSurface surface;
-};
-
-struct SeenLight
-{
-    DiHistory* surfaces;
-    uint diffuse;
-    uint specular;
-    uint direct;
-    uint padding;
-};
-
-struct DiBlockers
-{
-    uint instance[kDiBlockerLights];
-};
-
-struct DiCandidatesParams
-{
-    FrameConstants* frame;
-    GBufferSlots gbuffer;
-    uint motion;
-    uint dynamic;
-    uint directHistory;
-    uint padding0;
-    uint* marks;
-    uint reuse;
-    uint padding1;
-    DiHistory* history;
-    DiReservoir* reservoirs;
-    DiTileSample* tiles;
-};
-
 struct DiPresampleParams
 {
     FrameConstants* frame;
     DiTileSample* tiles;
-};
-
-struct DiReuseParams
-{
-    FrameConstants* frame;
-    GBufferSlots gbuffer;
-    SignalSlots signals;
-    uint spatial;
-    uint motion;
-    DiBlockers* previousBlockers;
-    DiBlockers* blockers;
-    DiReservoir* reservoirs;
-    DiHistory* history;
-    uint previousFrame;
-    uint padding;
 };
 
 struct CacheStaging
@@ -293,12 +217,12 @@ struct CacheResolveParams
     float kept;
 };
 
-struct GiSample
+struct BlockLight
 {
-    float3 position;
-    uint normal;
-    uint radiance;
-    float weight;
+    float3 light;
+    uint pixel;
+    float distance;
+    uint way;
 };
 
 struct GiTraceParams
@@ -306,27 +230,9 @@ struct GiTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    CacheStaging* cacheStaging;
-    uint* glassArgs;
-    uint* glassQueue;
-    uint ray;
-    float share;
-    SeenLight seen;
-};
-
-struct GiSparseParams
-{
-    FrameConstants* frame;
-    GBufferSlots gbuffer;
-    SignalSlots signals;
-    uint2 block;
-    uint phase;
     uint padding;
-    GiSample* samples;
     CacheStaging* cacheStaging;
-    uint* glassArgs;
-    uint* glassQueue;
-    SeenLight seen;
+    BlockLight* blockLights;
 };
 
 struct SpecTraceParams
@@ -334,10 +240,10 @@ struct SpecTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint imageMotion;
     uint fogSourceSoft;
+    uint image;
+    uint padding;
     ShaftTexel* shafts;
-    SeenLight seen;
 };
 
 struct SubsurfaceParams
@@ -345,6 +251,7 @@ struct SubsurfaceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint padding;
 };
 
 struct ReferenceParams
@@ -357,115 +264,28 @@ struct ReferenceParams
 struct AccumulateParams
 {
     FrameConstants* frame;
-    SignalSlots signals;
-    uint reference;
+    uint radiance;
     uint historyIn;
     uint historyOut;
-    uint mode;
     uint reset;
+    uint position;
     uint padding;
 };
 
-struct SpatialParams
+struct ToonSurface
 {
-    FrameConstants* frame;
-    GBufferSlots gbuffer;
-    uint history;
-    uint output;
-};
-
-struct DenoiseSignals
-{
-    uint diffuse;
-    uint specular;
-    uint direct;
-    uint direction;
-};
-
-struct DenoiseTemporalParams
-{
-    FrameConstants* frame;
-    GBufferSlots gbuffer;
-    uint motion;
-    uint guide;
-    uint guideOut;
-    uint reset;
-    DenoiseSignals input;
-    DenoiseSignals slowIn;
-    DenoiseSignals slowOut;
-    uint fastIn;
-    uint fastOut;
-    uint filterGuide;
-    uint momentsIn;
-    uint momentsOut;
-    DenoiseSignals filtered;
-    uint padding0;
-    DiHistory* surfaces;
-    uint dynamic;
-    uint directIn;
-    uint directOut;
-    uint changeIn;
-    uint changeOut;
-    uint imageMotion;
-    uint diffuseAlbedo;
-    uint specularAlbedo;
-    uint reactive;
-    uint padding1;
-    uint* marks;
-};
-
-struct DenoiseSpreadParams
-{
-    FrameConstants* frame;
-    uint visibility;
-    uint normals;
-    uint geometric;
-    uint diffuse;
-    uint specular;
-    uint direct;
-    uint direction;
-    uint motion;
-    uint slowDiffuse;
-    uint slowSpecular;
-    uint slowDirect;
-    uint padding;
-};
-
-struct DenoiseDynamicParams
-{
-    FrameConstants* frame;
-    uint motion;
-    uint padding0;
-    uint* marks;
-    uint direct;
-    uint diffuse;
-    uint directHistory;
-    uint diffuseHistory;
-    uint ageIn;
-    uint ageOut;
-    uint reset;
-    uint padding1;
-};
-
-struct DenoiseAtrousParams
-{
-    FrameConstants* frame;
-    uint guide;
-    DenoiseSignals source;
-    DenoiseSignals target;
-    uint step;
-    float strength;
-    float smoothNoise;
-    uint* marks;
+    float3 position;
+    uint normal;
+    uint instance;
 };
 
 struct ToonParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    DiHistory* surfaces;
+    ToonSurface* surfaces;
+    ToonSurface* surfacesOut;
     uint motion;
-    uint guide;
     uint sample;
     uint historyIn;
     uint historyOut;
@@ -475,99 +295,18 @@ struct ToonParams
     uint specularAlbedo;
     uint reset;
     uint mean;
-    uint padding;
 };
 
-struct DenoiseComposeParams
+struct LightComposeParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    DenoiseSignals filtered;
+    uint padding0;
     ShaftTexel* shafts;
-    uint dynamic;
     uint radiance;
-    FrameConstants* lighting;
-    uint guide;
-    uint divisor;
-    uint motion;
-    uint litMotion;
-    float maxRadiance;
-    uint samples;
-};
-
-struct LightingInputsParams
-{
-    FrameConstants* frame;
-    FrameConstants* lighting;
-    uint sourceVisibility;
-    uint targetVisibility;
-    uint2 pick;
-    uint divisor;
-    uint glass;
-    uint sourceMotion;
-    uint targetMotion;
-    uint targetReactive;
-    uint padding;
-};
-
-struct GlassGatherParams
-{
-    FrameConstants* frame;
-    uint visibility;
-    uint motion;
-    uint litVisibility;
-    uint layer;
-    uint reflection;
-    uint through;
-    uint place;
-    uint radiance;
-    uint samplesIn;
-    uint samples;
-    uint2 pick;
-    uint divisor;
-    uint historyValid;
-};
-
-struct SpecularGatherParams
-{
-    FrameConstants* frame;
-    uint visibility;
-    uint normal;
-    uint diffuseAlbedo;
-    uint specularAlbedo;
-    uint motion;
-    uint litMotion;
-    uint specular;
-    uint direct;
-    DenoiseSignals filtered;
-    uint dynamic;
-    uint samplesIn;
-    uint samples;
-    uint2 pick;
-    uint divisor;
-    uint historyValid;
-    uint padding;
-};
-
-struct TranslucentUpsampleParams
-{
-    FrameConstants* frame;
-    FrameConstants* lighting;
-    uint visibility;
-    uint litVisibility;
-    uint litLayer;
-    uint layer;
-    uint litMotion;
-    uint motion;
-    uint litReactive;
-    uint reactive;
-    uint divisor;
-    uint through;
-    uint place;
-    uint radiance;
-    uint samples;
-    uint samplesIn;
+    uint padding1;
+    BlockLight* blockLights;
 };
 
 struct BloomParams
@@ -663,52 +402,15 @@ struct TaauParams
     uint motion;
     uint reactive;
     uint depth;
-    uint dynamic;
-    uint surfaceHistory;
     uint historyIn;
     uint historyOut;
     uint output;
     uint historyValid;
     float maxHistory;
-    uint solid;
-    uint lightingDivisor;
     uint padding;
 };
 
-struct Fsr3Params
-{
-    FrameConstants* frame;
-    uint* reconstructedDepth;
-    uint2 allocatedExtent;
-    uint radiance;
-    uint motion;
-    uint reactive;
-    uint position;
-    uint dilatedMotion;
-    uint dilatedDepth;
-    uint farthestDepth;
-    uint farthestDepthHalf;
-    uint luma;
-    uint lumaOut;
-    uint previousLuma;
-    uint shadingPyramid[3];
-    uint shadingChange;
-    uint dilatedReactive;
-    uint accumulationIn;
-    uint accumulationOut;
-    uint newLocks;
-    uint lumaHistoryIn;
-    uint lumaHistoryOut;
-    uint lumaInstability;
-    uint historyIn;
-    uint historyOut;
-    uint output;
-    uint historyValid;
-    float jitterPhases;
-    uint padding;
-};
-
-struct VendorUpscaleParams
+struct NetworkParams
 {
     FrameConstants* frame;
     uint radiance;
@@ -716,11 +418,68 @@ struct VendorUpscaleParams
     uint position;
     uint color;
     uint depth;
-    uint vendorMotion;
+    uint networkMotion;
     uint result;
     uint output;
     uint upscaled;
+    uint tint;
+    float exposure;
+    uint steadyIn;
+    uint steadyOut;
+    uint steadyValid;
+    uint shiny;
+    uint reactive;
+};
+
+struct DirectLightParams
+{
+    FrameConstants* frame;
+    DiTileSample* tiles;
+    GBufferSlots gbuffer;
+    SignalSlots signals;
     uint padding;
+};
+
+struct LightWayParams
+{
+    FrameConstants* frame;
+    BlockLight* blockLights;
+    GBufferSlots gbuffer;
+    uint direct;
+    uint motion;
+    uint wayIn;
+    uint wayOut;
+    uint wayValid;
+    uint padding;
+};
+
+struct NetworkGuidesParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint guide;
+    uint through;
+    uint place;
+    uint mirrored;
+    uint glassMotion;
+    uint motion;
+    uint position;
+    uint normal;
+    uint diffuseAlbedo;
+    uint specularAlbedo;
+    uint emission;
+    uint outNormal;
+    uint outDiffuseAlbedo;
+    uint outSpecularAlbedo;
+    uint color;
+    uint tint;
+    uint depth;
+    uint networkMotion;
+    uint blended;
+    uint specular;
+    uint image;
+    float exposure;
+    uint way;
 };
 
 struct FogParams
@@ -795,6 +554,17 @@ struct TranslucentCompositeParams
     uint radiance;
 };
 
+struct GlassImageParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint translucent;
+    uint reflection;
+    uint through;
+    uint place;
+    uint radiance;
+};
+
 struct TranslucentResolveParams
 {
     FrameConstants* frame;
@@ -802,42 +572,13 @@ struct TranslucentResolveParams
     uint translucent;
     uint guide;
     uint reflection;
-    uint anchor;
-    uint padding0;
     uint* feedback;
     DiTileSample* tiles;
-    FrameConstants* whole;
     uint opaque;
     uint through;
     uint place;
-    uint padding1;
-    SeenLight seen;
-};
-
-struct TranslucentDenoiseParams
-{
-    FrameConstants* frame;
-    uint visibility;
-    uint guide;
-    uint layer;
-    uint scratch;
-    uint motion;
-    uint reactive;
-    uint historyIn;
-    uint historyOut;
-    uint instancesIn;
-    uint instancesOut;
-    uint historyValid;
-    uint reflection;
-    uint* energy;
-    float* gain;
-    uint instanceCount;
-    uint step;
-    uint anchorIn;
-    uint anchorOut;
-    uint through;
-    uint throughIn;
-    uint throughOut;
+    uint block;
+    uint mirrored;
     uint padding;
 };
 

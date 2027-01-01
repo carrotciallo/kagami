@@ -26,6 +26,8 @@
     {"name": "kAcousticSamples", "type": "uint32", "value": 8704, "doc": "AcousticSample records per frame: kMaxAcousticSources * kAcousticPoints of the direct rays, then kAcousticPaths * kAcousticBounces."},
     {"name": "kAcousticBins", "type": "uint32", "value": 150, "doc": "Time bins of the reflected energy."},
     {"name": "kAcousticBinSeconds", "type": "float", "value": 0.01},
+    {"name": "kLightWayTile", "type": "uint32", "value": 8, "doc": "Side of a tile of LightWayParams, pixels."},
+    {"name": "kNoBlockLight", "type": "uint32", "value": 4294967295, "doc": "BlockLight::pixel of a block without a ray."},
     {"name": "kTsncMaxLatents", "type": "uint32", "value": 5, "doc": "Maximum BC1 latent planes in one TSNC neural texture set."},
     {"name": "kTsncMaxMaps", "type": "uint32", "value": 4, "doc": "Maximum RGBA8 target images unpacked from one TSNC neural texture set."},
     {"name": "kTsncWeightCount", "type": "uint32", "value": 2128, "doc": "FP16 weights and biases of the 16 -> 32 -> 32 -> 16 TSNC decoder MLP."},
@@ -75,18 +77,6 @@
       "doc": "Levels of the bloom chain, from half resolution down (docs/rendering.md §11)."
     },
     {
-      "name": "kAccumulateConverge",
-      "type": "uint32",
-      "value": 1,
-      "doc": "AccumulateParams::mode"
-    },
-    {
-      "name": "kAccumulateMean",
-      "type": "uint32",
-      "value": 2,
-      "doc": "The real-time lighting averaged as an unbiased 1/N mean of a static view (gates)."
-    },
-    {
       "name": "kDiLightSky",
       "type": "uint32",
       "value": 4294967294,
@@ -97,42 +87,8 @@
       "type": "uint32",
       "value": 4294967295
     },
-    {
-      "name": "kDiTileCount",
-      "type": "uint32",
-      "value": 128,
-      "doc": "ReSTIR DI light tiles presampled per frame (docs/rendering.md \u00a74.2)."
-    },
-    {
-      "name": "kDiTileSize",
-      "type": "uint32",
-      "value": 1024,
-      "doc": "Light samples per ReSTIR DI tile."
-    },
-    {
-      "name": "kDiReuseTemporal",
-      "type": "uint32",
-      "value": 1,
-      "doc": "DiCandidatesParams::reuse: `history` holds the previous frame's reservoirs for the same emitter table."
-    },
-    {
-      "name": "kDiReuseSpatial",
-      "type": "uint32",
-      "value": 2,
-      "doc": "DiCandidatesParams::reuse: di_reuse reuses the reservoirs of neighbors."
-    },
-    {
-      "name": "kDiBlockerLights",
-      "type": "uint32",
-      "value": 3,
-      "doc": "Directional lights whose blockers DiBlockers keeps, the first of the frame."
-    },
-    {
-      "name": "kDiReuseBlockers",
-      "type": "uint32",
-      "value": 4,
-      "doc": "DiCandidatesParams::reuse: `history` holds the previous frame's blockers (DiSample::normal), of the same instances."
-    },
+    {"name": "kDiTileCount", "type": "uint32", "value": 128, "doc": "Light tiles presampled per frame (docs/rendering.md §4.2)."},
+    {"name": "kDiTileSize", "type": "uint32", "value": 1024, "doc": "Light samples per tile."},
     {
       "name": "kViewLit",
       "type": "uint32",
@@ -210,14 +166,15 @@
     {"name": "RandomStream", "slang_prefix": "kRandom",
      "doc": "Independent shader PRNG domains, one per use. The low eight bits identify the stream; GI uses the higher ones for the ray within the pixel.",
      "values": [
-       {"name": "Acoustics"}, {"name": "DiCandidates"}, {"name": "Reference"},
-       {"name": "DiReuse"}, {"name": "DiPresample"}, {"name": "DiTile"},
+       {"name": "Acoustics"}, {"name": "DirectLight"}, {"name": "Reference"},
+       {"name": "DiPresample"},
        {"name": "CacheUpdate"}, {"name": "GiTrace"}, {"name": "SpecTrace"},
-       {"name": "FroxelFog"}, {"name": "Particles"}, {"name": "Denoise"},
+       {"name": "FroxelFog"}, {"name": "Particles"},
        {"name": "TranslucentResolve"}, {"name": "Subsurface"}, {"name": "CacheResolve"},
        {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
-       {"name": "DenoisePreBlur"}, {"name": "GiUpsample"}, {"name": "ToonTemporal"},
-       {"name": "FogCells"}, {"name": "DiDirectional"}
+       {"name": "ToonTemporal"}, {"name": "FogCells"}, {"name": "GiPixel"},
+       {"name": "GlassPixel"}, {"name": "GiShare"},
+       {"name": "GlassRefraction"}, {"name": "NetworkSteady"}
      ]}
   ],
   "structs": [
@@ -330,10 +287,8 @@
           "type": "float",
           "doc": "Cluster LOD selection (docs/geometry.md §4.3): pixels per meter at 1 m divided by the threshold in pixels, so an error e at distance d passes when e * lodScale <= d. 0 draws level 0 only."
         },
-        {
-          "name": "padding",
-          "type": "uint32"
-        },
+        {"name": "capacity", "type": "uint32",
+       "doc": "Entries that `meshlets` has room for; unless `ordered`, what comes later is not drawn."},
         {
           "name": "occlusion",
           "type": "OcclusionParams"
@@ -513,16 +468,7 @@
       "name": "SignalSlots",
       "gpu": true,
       "fields": [
-        {
-          "name": "diffuse",
-          "type": "uint32",
-          "doc": "Rgba16Float: demodulated diffuse radiance * exposure, w hit distance in m (docs/rendering.md \u00a76.1)."
-        },
-        {
-          "name": "specular",
-          "type": "uint32",
-          "doc": "Rgba16Float: demodulated specular radiance * exposure, w hit distance in m."
-        },
+        {"name": "specular", "type": "uint32", "doc": "Rgba16Float: demodulated specular radiance * exposure (docs/rendering.md §6.1)."},
         {
           "name": "diffuseAlbedo",
           "type": "uint32",
@@ -538,13 +484,7 @@
           "type": "uint32",
           "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation."
         },
-        {
-          "name": "direct",
-          "type": "uint32",
-          "doc": "Rgba16Float: direct lighting of the diffuse and rough specular lobes * exposure, over the sum of both demodulation factors (docs/rendering.md §6.1)."
-        },
-        {"name": "direction", "type": "uint32", "doc": "Rgba16Float, on a lighting grid only: where the light of `direct` comes from (docs/rendering.md \u00a76.4). xyz: the sum over its samples of the luminance they would bring a surface that faces them times their direction, w: the dot product of that with the normal of the pixel."},
-        {"name": "marks", "type": "address", "pointee": "uint", "doc": "uint per pixel, in rows of the frame's extent: the marks for the denoiser (markSignal, shaders/common/signals.slang)."}
+        {"name": "direct", "type": "uint32", "doc": "Rgba16Float: direct and subsurface light * exposure, over the sum of both demodulation factors (docs/rendering.md §6.1)."}
       ]
     },
     {
@@ -574,7 +514,7 @@
         {
           "name": "motion",
           "type": "uint32",
-          "doc": "Rg32Float, pixels: motion from the analytic surface (docs/rendering.md §7.1)"
+          "doc": "Rgba32Float: reprojectedMotion() of the analytic surface, pixels and metres (docs/rendering.md §7.1)"
         },
         {
           "name": "reactive",
@@ -587,7 +527,7 @@
           "pointee": "uint",
           "doc": "Texture feedback (docs/geometry.md \u00a76.3): one word per sampled slot, minimized; null while no image streams."
         },
-        {"name": "textureLod", "type": "float", "doc": "Added to the texture levels: the lighting grid reads those of the frame."}
+        {"name": "textureLod", "type": "float", "doc": "Added to the texture levels."}
       ]
     },
     {
@@ -601,7 +541,7 @@
     {
       "name": "DiSample",
       "gpu": true,
-      "doc": "One ReSTIR DI light sample (docs/rendering.md \u00a74.2): an emitter and a point on it, shared by every pixel that reuses it.",
+      "doc": "One sample of direct light (docs/rendering.md §4.2): an emitter and a point on it.",
       "fields": [
         {
           "name": "light",
@@ -618,17 +558,13 @@
           "type": "float3",
           "doc": "Emissive triangles: emitted radiance (textured emission, so stored rather than re-evaluated)."
         },
-        {
-          "name": "normal",
-          "type": "uint32",
-          "doc": "Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back. kDiLightNone: the instance that blocked the sample, or kInvalidInstance."
-        }
+        {"name": "normal", "type": "uint32", "doc": "Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back."}
       ]
     },
     {
       "name": "DiTileSample",
       "gpu": true,
-      "doc": "One presampled ReSTIR DI light candidate, independent of any receiver.",
+      "doc": "One presampled light candidate, independent of any receiver.",
       "fields": [
         {
           "name": "sample",
@@ -639,145 +575,6 @@
           "name": "pdf",
           "type": "float",
           "doc": "Emissive triangles and the sky: light-sampling pdf in the sample's measure, selection included. lights[]: the selection pdf."
-        }
-      ]
-    },
-    {
-      "name": "DiReservoir",
-      "gpu": true,
-      "doc": "A ReSTIR DI reservoir in the GRIS formulation.",
-      "fields": [
-        {
-          "name": "sample",
-          "type": "DiSample"
-        },
-        {
-          "name": "weight",
-          "type": "float",
-          "doc": "Unbiased contribution weight W (0 = empty or occluded)."
-        },
-        {
-          "name": "confidence",
-          "type": "float",
-          "doc": "Confidence weight c."
-        }
-      ]
-    },
-    {
-      "name": "DiSurface",
-      "gpu": true,
-      "doc": "The receiving surface a history reservoir was resampled for, compressed for temporal reuse.",
-      "fields": [
-        {
-          "name": "position",
-          "type": "float3",
-          "doc": "Camera-relative position of the frame that wrote it."
-        },
-        {
-          "name": "normal",
-          "type": "uint32",
-          "doc": "Octahedral (2 x snorm16) shading normal."
-        },
-        {
-          "name": "baseColor",
-          "type": "uint32",
-          "doc": "RGB unorm8 base color, unorm8 specular."
-        },
-        {
-          "name": "material",
-          "type": "uint32",
-          "doc": "Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid, bit 25 toon-shaded."
-        }
-      ]
-    },
-    {
-      "name": "DiHistory",
-      "gpu": true,
-      "doc": "Per-pixel ReSTIR DI state kept for the next frame.",
-      "fields": [
-        {
-          "name": "reservoir",
-          "type": "DiReservoir"
-        },
-        {
-          "name": "surface",
-          "type": "DiSurface"
-        }
-      ]
-    },
-    {
-      "name": "SeenLight",
-      "gpu": true,
-      "doc": "The light of the surfaces that the previous frame showed, for rays that end on them (shaders/common/seen_light.slang, docs/rendering.md §6.4).",
-      "fields": [
-        {"name": "surfaces", "type": "address", "pointee": "DiHistory", "doc": "Of the previous frame; null without a lighting grid or a history."},
-        {"name": "diffuse", "type": "uint32", "doc": "Rgba16Float history of the indirect light, demodulated."},
-        {"name": "specular", "type": "uint32", "doc": "The same of the indirect specular light."},
-        {"name": "direct", "type": "uint32", "doc": "The same of the direct light."},
-        {"name": "padding", "type": "uint32", "doc": "0."}
-      ]
-    },
-    {
-      "name": "DiBlockers",
-      "gpu": true,
-      "doc": "What blocked the directional lights at a pixel, kept for the next frame behind the DiHistory array.",
-      "fields": [
-        {"name": "instance", "type": "uint32", "count": "kDiBlockerLights", "doc": "Opaque instance that blocked the first shadow ray to directional light i, or kInvalidInstance."}
-      ]
-    },
-    {
-      "name": "DiCandidatesParams",
-      "gpu": true,
-      "push_constant": true,
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
-          "name": "motion",
-          "type": "uint32",
-          "doc": "Rg32Float, pixels."
-        },
-        {
-          "name": "dynamic",
-          "type": "uint32",
-          "doc": "R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge."
-        },
-        {
-          "name": "directHistory",
-          "type": "uint32",
-          "doc": "DenoiseTemporalParams::slowIn.direct, whose w tells how many frames a pixel has averaged, or kNoDirectHistory (read)."
-        },
-        {"name": "marks", "type": "address", "pointee": "uint", "doc": "SignalSlots::marks."},
-        {
-          "name": "reuse",
-          "type": "uint32",
-          "doc": "kDiReuse* bits. Without temporal or spatial reuse, di_reuse tests the visibility of the samples."
-        },
-        {
-          "name": "history",
-          "type": "address",
-          "pointee": "DiHistory",
-          "doc": "DiHistory[extent.x * extent.y], previous frame (read)."
-        },
-        {
-          "name": "reservoirs",
-          "type": "address",
-          "pointee": "DiReservoir",
-          "doc": "DiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written)."
-        },
-        {
-          "name": "tiles",
-          "type": "address",
-          "pointee": "DiTileSample",
-          "doc": "DiTileSample[kDiTileCount * kDiTileSize], this frame's light tiles (read)."
         }
       ]
     },
@@ -798,49 +595,6 @@
           "pointee": "DiTileSample",
           "doc": "DiTileSample[kDiTileCount * kDiTileSize] (written)."
         }
-      ]
-    },
-    {
-      "name": "DiReuseParams",
-      "gpu": true,
-      "push_constant": true,
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
-          "name": "signals",
-          "type": "SignalSlots"
-        },
-        {
-          "name": "spatial",
-          "type": "uint32",
-          "doc": "1: resample neighbors; 0: shade each pixel's own reservoir."
-        },
-        {"name": "motion", "type": "uint32", "doc": "Rg32Float, pixels."},
-        {"name": "previousBlockers", "type": "address", "pointee": "DiBlockers", "doc": "DiBlockers[] of the previous frame's extent, null when invalid."},
-        {"name": "blockers", "type": "address", "pointee": "DiBlockers", "doc": "DiBlockers[extent.x * extent.y] for the next frame (written)."},
-        {
-          "name": "reservoirs",
-          "type": "address",
-          "pointee": "DiReservoir",
-          "doc": "DiCandidatesParams::reservoirs (read)."
-        },
-        {
-          "name": "history",
-          "type": "address",
-          "pointee": "DiHistory",
-          "doc": "DiHistory[extent.x * extent.y] for the next frame (written)."
-        },
-        {"name": "previousFrame", "type": "uint32", "doc": "FrameConstants::frameIndex that previousBlockers was written with."},
-        {"name": "padding", "type": "uint32"}
       ]
     },
     {
@@ -945,30 +699,14 @@
       ]
     },
     {
-      "name": "GiSample",
+      "name": "BlockLight",
       "gpu": true,
-      "doc": "One cell's indirect light at a sparse GiRate (docs/rendering.md §5.2.1): a hit with its outgoing radiance, or the environment a ray saw. All zero: no light.",
+      "doc": "Indirect light that one pixel found for its block (shaders/common/pixel_pick.slang).",
       "fields": [
-        {
-          "name": "position",
-          "type": "float3",
-          "doc": "Hit (weight > 0): camera-relative hit point. Miss: direction of the ray."
-        },
-        {
-          "name": "normal",
-          "type": "uint32",
-          "doc": "Hit: octahedral (2 x snorm16) geometric normal, on the side the ray arrived from."
-        },
-        {
-          "name": "radiance",
-          "type": "uint32",
-          "doc": "RGB9E5, scaled by 1/16 (common/indirect.slang). Hit: radiance leaving it towards the cell's receiver. Miss: environment radiance over the ray's pdf."
-        },
-        {
-          "name": "weight",
-          "type": "float",
-          "doc": "Hit: 1 / pdf in the area measure at the hit. Miss: 0."
-        }
+        {"name": "light", "type": "float3", "doc": "As a white surface would reflect it (shaders/common/signals.slang indirectTint)."},
+        {"name": "pixel", "type": "uint32", "doc": "x | y << 16 of that pixel; kNoBlockLight: none."},
+        {"name": "distance", "type": "float", "doc": "From there to what sent it, metres."},
+        {"name": "way", "type": "uint32", "doc": "The direction it came from (common/light_samples.slang packOctahedral)."}
       ]
     },
     {
@@ -996,86 +734,7 @@
           "pointee": "CacheStaging",
           "doc": "CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing."
         },
-        {
-          "name": "glassArgs",
-          "type": "address",
-          "pointee": "uint",
-          "doc": "uint[3]: the gi_trace_glass dispatch, one 64-thread group per 64 queued pixels (gi_trace counts groups; reset to {0, 1, 1})."
-        },
-        {
-          "name": "glassQueue",
-          "type": "address",
-          "pointee": "uint",
-          "doc": "uint[1 + extent.x * extent.y]: the count, then x | y << 16 of each pixel whose GI ray hit a dielectric; gi_trace appends, gi_trace_glass shades them (reset to count 0)."
-        },
-        {
-          "name": "ray",
-          "type": "uint32",
-          "doc": "Index of this ray among the frame's 1 / share rays of each pixel."
-        },
-        {
-          "name": "share",
-          "type": "float",
-          "doc": "Weight of the ray's light."
-        },
-        {"name": "seen", "type": "SeenLight"}
-      ]
-    },
-    {
-      "name": "GiSparseParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "The sparse GI passes (docs/rendering.md §5.2.1): gi_trace at one GI receiver per `block` of pixels, then gi_upsample at every pixel.",
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
-          "name": "signals",
-          "type": "SignalSlots"
-        },
-        {
-          "name": "block",
-          "type": "uint2",
-          "doc": "Pixels per cell: 2 x 1 (checkerboard) or 2 x 2 (quarter)."
-        },
-        {
-          "name": "phase",
-          "type": "uint32",
-          "doc": "Selects the receiver pixel of each cell this frame."
-        },
-        {
-          "name": "samples",
-          "type": "address",
-          "pointee": "GiSample",
-          "doc": "GiSample per cell (written by gi_trace, read by gi_upsample)."
-        },
-        {
-          "name": "cacheStaging",
-          "type": "address",
-          "pointee": "CacheStaging",
-          "doc": "CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing."
-        },
-        {
-          "name": "glassArgs",
-          "type": "address",
-          "pointee": "uint",
-          "doc": "uint[3]: the gi_trace_glass dispatch over queued cells, as GiTraceParams::glassArgs."
-        },
-        {
-          "name": "glassQueue",
-          "type": "address",
-          "pointee": "uint",
-          "doc": "uint[1 + cells]: the count, then x | y << 16 of each cell whose GI ray hit a dielectric, as GiTraceParams::glassQueue."
-        },
-        {"name": "seen", "type": "SeenLight"}
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "One per block of FrameConstants::giBlock squared pixels (written)."}
       ]
     },
     {
@@ -1098,22 +757,21 @@
           "type": "SignalSlots"
         },
         {
-          "name": "imageMotion",
-          "type": "uint32",
-          "doc": "Rgba16Float, meters: previous minus current position of the image a mirror pixel shows; 0 elsewhere (written)."
-        },
-        {
           "name": "fogSourceSoft",
           "type": "uint32",
           "doc": "With kFrameLightShafts: gSampledTextures3D index of the froxels' source without the light in the shaft maps."
+        },
+        {
+          "name": "image",
+          "type": "uint32",
+          "doc": "Rgba16Float for the network, or kNoSignal: of what a mirror shows, where SignalSlots::specular has an alpha of 1, its motion (reprojectedMotion in common/geometry.slang) and in w the length of the camera ray to its image."
         },
         {
           "name": "shafts",
           "type": "address",
           "pointee": "ShaftTexel",
           "doc": "With kFrameLightShafts: the shaft maps."
-        },
-        {"name": "seen", "type": "SeenLight"}
+        }
       ]
     },
     {
@@ -1167,16 +825,7 @@
           "pointee": "FrameConstants",
           "doc": "FrameConstants"
         },
-        {
-          "name": "signals",
-          "type": "SignalSlots",
-          "doc": "Mean: the lighting, recomposed here."
-        },
-        {
-          "name": "reference",
-          "type": "uint32",
-          "doc": "Converge: the reference_pt sample (Rgba32Float, complete radiance)."
-        },
+        {"name": "radiance", "type": "uint32", "doc": "Rgba32Float: this frame's sample, replaced by the mean of all."},
         {
           "name": "historyIn",
           "type": "uint32",
@@ -1187,310 +836,24 @@
           "type": "uint32"
         },
         {
-          "name": "mode",
-          "type": "uint32",
-          "doc": "kAccumulate*"
-        },
-        {
           "name": "reset",
           "type": "uint32"
+        },
+        {
+          "name": "position",
+          "type": "uint32",
+          "doc": "GBufferSlots::position of a reference frame, whose mean then gets aerial perspective, or kNoSignal."
         }
       ]
     },
     {
-      "name": "SpatialParams",
+      "name": "ToonSurface",
       "gpu": true,
-      "push_constant": true,
+      "doc": "What a pixel of the previous frame showed, for the key-light history of toon surfaces.",
       "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
-          "name": "history",
-          "type": "uint32"
-        },
-        {
-          "name": "output",
-          "type": "uint32",
-          "doc": "Rgba32Float pre-DRT scene radiance."
-        }
-      ]
-    },
-    {
-      "name": "DenoiseSignals",
-      "gpu": true,
-      "fields": [
-        {
-          "name": "diffuse",
-          "type": "uint32",
-          "doc": "Rgba16Float"
-        },
-        {
-          "name": "specular",
-          "type": "uint32",
-          "doc": "Rgba16Float"
-        },
-        {
-          "name": "direct",
-          "type": "uint32",
-          "doc": "Rgba16Float"
-        },
-        {"name": "direction", "type": "uint32", "doc": "Rgba16Float, on a lighting grid only: SignalSlots::direction."}
-      ]
-    },
-    {
-      "name": "DenoiseTemporalParams",
-      "gpu": true,
-      "push_constant": true,
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
-          "name": "motion",
-          "type": "uint32",
-          "doc": "Rg32Float, pixels; mirrors get the motion of the image they show (written)."
-        },
-        {
-          "name": "guide",
-          "type": "uint32",
-          "doc": "R32Uint: the previous frame's instance ids."
-        },
-        {
-          "name": "guideOut",
-          "type": "uint32",
-          "doc": "R32Uint: this frame's instance ids, kept for the next frame's history test (written)."
-        },
-        {
-          "name": "reset",
-          "type": "uint32",
-          "doc": "1 when there is no usable history."
-        },
-        {
-          "name": "input",
-          "type": "DenoiseSignals",
-          "doc": "SignalSlots::diffuse, specular and direct: rgb exposed demodulated radiance, w hit distance (direct: unused) (read)."
-        },
-        {
-          "name": "slowIn",
-          "type": "DenoiseSignals",
-          "doc": "Previous slow history: rgb, w history length."
-        },
-        {
-          "name": "slowOut",
-          "type": "DenoiseSignals"
-        },
-        {
-          "name": "fastIn",
-          "type": "uint32",
-          "doc": "Previous fast history, Rgba16Float: diffuse (luminance, hit distance), specular (luminance, hit distance)."
-        },
-        {
-          "name": "fastOut",
-          "type": "uint32",
-          "doc": "This frame's fast history (written)."
-        },
-        {
-          "name": "filterGuide",
-          "type": "uint32",
-          "doc": "Rg32Uint: the surface and filter radii of dn_atrous, FilterGuide in common/denoise.slang (written)."
-        },
-        {
-          "name": "momentsIn",
-          "type": "uint32",
-          "doc": "Rgba16Float: diffuse (m1, m2), specular (m1, m2) of the exposed luminance."
-        },
-        {
-          "name": "momentsOut",
-          "type": "uint32"
-        },
-        {
-          "name": "filtered",
-          "type": "DenoiseSignals",
-          "doc": "Written: slow history rgb, w luminance variance, for the first \u00c0-Trous iteration."
-        },
-        {
-          "name": "surfaces",
-          "type": "address",
-          "pointee": "DiHistory",
-          "doc": "DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (read)."
-        },
-        {
-          "name": "dynamic",
-          "type": "uint32",
-          "doc": "R8Unorm: this frame's dynamic-lighting age from dn_dynamic (read)."
-        },
-        {
-          "name": "directIn",
-          "type": "uint32",
-          "doc": "Previous direct-signal statistics, Rgba16Float: antilag reference (fast mean, slow mean), m1, deviation."
-        },
-        {
-          "name": "directOut",
-          "type": "uint32"
-        },
-        {
-          "name": "changeIn",
-          "type": "uint32",
-          "doc": "Rgba16Float, one texel per 8x8 pixels, the previous frame's: the diffuse samples minus their histories, the light of those, their length, and the second moment of the difference (read)."
-        },
-        {
-          "name": "changeOut",
-          "type": "uint32"
-        },
-        {
-          "name": "imageMotion",
-          "type": "uint32",
-          "doc": "SpecTraceParams::imageMotion (read)."
-        },
-        {
-          "name": "diffuseAlbedo",
-          "type": "uint32",
-          "doc": "SignalSlots::diffuseAlbedo (read)."
-        },
-        {
-          "name": "specularAlbedo",
-          "type": "uint32",
-          "doc": "SignalSlots::specularAlbedo (read)."
-        },
-        {
-          "name": "reactive",
-          "type": "uint32",
-          "doc": "ResolveParams::reactive: how fast moving waves turn the reflection of a pixel (read)."
-        },
-        {"name": "marks", "type": "address", "pointee": "uint", "doc": "SignalSlots::marks."}
-      ]
-    },
-    {
-      "name": "DenoiseSpreadParams",
-      "gpu": true,
-      "push_constant": true,
-      "fields": [
-        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
-        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint visibility (read)."},
-        {"name": "normals", "type": "uint32", "doc": "GBufferSlots::normal (read)."},
-        {"name": "geometric", "type": "uint32", "doc": "GBufferSlots::geometric (read)."},
-        {"name": "diffuse", "type": "uint32", "doc": "SignalSlots::diffuse (read and written)."},
-        {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular (read and written)."},
-        {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct (read and written)."},
-        {"name": "direction", "type": "uint32", "doc": "SignalSlots::direction (read and written)."},
-        {"name": "motion", "type": "uint32", "doc": "Rg32Float, pixels (read)."},
-        {"name": "slowDiffuse", "type": "uint32", "doc": "The previous frame's slow histories (read): what each pixel held decides its share. kNoSignal after a reset."},
-        {"name": "slowSpecular", "type": "uint32", "doc": "The same of the specular light."},
-        {"name": "slowDirect", "type": "uint32", "doc": "The same of the direct light."},
-        {"name": "padding", "type": "uint32", "doc": "0."}
-      ]
-    },
-    {
-      "name": "DenoiseDynamicParams",
-      "gpu": true,
-      "push_constant": true,
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "motion",
-          "type": "uint32",
-          "doc": "Rg32Float, pixels."
-        },
-        {"name": "marks", "type": "address", "pointee": "uint", "doc": "SignalSlots::marks."},
-        {
-          "name": "direct",
-          "type": "uint32",
-          "doc": "SignalSlots::direct (read)."
-        },
-        {
-          "name": "diffuse",
-          "type": "uint32",
-          "doc": "SignalSlots::diffuse (read)."
-        },
-        {
-          "name": "directHistory",
-          "type": "uint32",
-          "doc": "The slow history of direct light of the previous frame (read)."
-        },
-        {
-          "name": "diffuseHistory",
-          "type": "uint32",
-          "doc": "The slow history of diffuse light of the previous frame (read)."
-        },
-        {
-          "name": "ageIn",
-          "type": "uint32",
-          "doc": "R8Unorm: the previous frame's ages of dynamic light (shaders/common/signals.slang packAges)."
-        },
-        {
-          "name": "ageOut",
-          "type": "uint32",
-          "doc": "This frame's dynamic-lighting age (written)."
-        },
-        {
-          "name": "reset",
-          "type": "uint32",
-          "doc": "1 when there is no usable history."
-        }
-      ]
-    },
-    {
-      "name": "DenoiseAtrousParams",
-      "gpu": true,
-      "push_constant": true,
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "guide",
-          "type": "uint32",
-          "doc": "DenoiseTemporalParams::filterGuide (read)."
-        },
-        {
-          "name": "source",
-          "type": "DenoiseSignals",
-          "doc": "rgb, w variance (read)."
-        },
-        {
-          "name": "target",
-          "type": "DenoiseSignals",
-          "doc": "rgb, w variance (written)."
-        },
-        {
-          "name": "step",
-          "type": "uint32",
-          "doc": "Tap spacing in pixels."
-        },
-        {
-          "name": "strength",
-          "type": "float",
-          "doc": "Share of the filtered result, 0 to 1."
-        },
-        {
-          "name": "smoothNoise",
-          "type": "float",
-          "doc": "Wide steps: relative deviation from which the specular light of smooth surfaces that reflect a mirror takes part."
-        },
-        {"name": "marks", "type": "address", "pointee": "uint", "doc": "SignalSlots::marks."}
+        {"name": "position", "type": "float3", "doc": "Camera-relative position of the frame that wrote it."},
+        {"name": "normal", "type": "uint32", "doc": "Octahedral (2 x snorm16) shading normal."},
+        {"name": "instance", "type": "uint32", "doc": "kInvalidInstance: nothing."}
       ]
     },
     {
@@ -1509,21 +872,12 @@
           "name": "gbuffer",
           "type": "GBufferSlots"
         },
-        {
-          "name": "surfaces",
-          "type": "address",
-          "pointee": "DiHistory",
-          "doc": "DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (temporal)."
-        },
+        {"name": "surfaces", "type": "address", "pointee": "ToonSurface", "doc": "ToonSurface[extent.x * extent.y] of the previous frame (toon_temporal)."},
+        {"name": "surfacesOut", "type": "address", "pointee": "ToonSurface", "doc": "The same of this frame (toon_temporal, written)."},
         {
           "name": "motion",
           "type": "uint32",
-          "doc": "Rg32Float, pixels."
-        },
-        {
-          "name": "guide",
-          "type": "uint32",
-          "doc": "R32Uint: the previous frame's instance ids (temporal, unless mean)."
+          "doc": "GBuffer motion: ResolveParams::motion."
         },
         {
           "name": "sample",
@@ -1571,9 +925,10 @@
       ]
     },
     {
-      "name": "DenoiseComposeParams",
+      "name": "LightComposeParams",
       "gpu": true,
       "push_constant": true,
+      "doc": "Remodulates the lighting signals of each pixel (shaders/light_compose.slang, docs/rendering.md §6.1).",
       "fields": [
         {
           "name": "frame",
@@ -1591,122 +946,13 @@
           "doc": "Demodulation factors and emission (read)."
         },
         {
-          "name": "filtered",
-          "type": "DenoiseSignals",
-          "doc": "The last \u00c0-Trous output (read)."
-        },
-        {
           "name": "shafts",
           "type": "address",
           "pointee": "ShaftTexel",
           "doc": "With kFrameLightShafts: the shaft maps."
         },
-        {
-          "name": "dynamic",
-          "type": "uint32",
-          "doc": "R8Unorm dn_dynamic age of this frame (read)."
-        },
-        {
-          "name": "radiance",
-          "type": "uint32",
-          "doc": "Pre-DRT scene radiance, Rgba32Float or, with `lighting`, Rgba16Float (written)."
-        },
-        {"name": "lighting", "type": "address", "pointee": "FrameConstants", "doc": "Of the lighting grid, whose filtered signals and age these are; 0 when that is the frame's own."},
-        {"name": "guide", "type": "uint32", "doc": "With `lighting`: Rg32Uint FilterGuide (read)."},
-        {"name": "divisor", "type": "uint32", "doc": "With `lighting`: edge of a block, pixels."},
-        {"name": "motion", "type": "uint32", "doc": "With `lighting`: Rg32Float motion of the frame, which takes that of mirror images (written)."},
-        {"name": "litMotion", "type": "uint32", "doc": "With `lighting`: that of the lighting grid (read)."},
-        {"name": "maxRadiance", "type": "float", "doc": "With `lighting`: the largest value that `radiance` holds."},
-        {"name": "samples", "type": "uint32", "doc": "With `lighting`: SpecularGatherParams::samples (read)."}
-      ]
-    },
-    {
-      "name": "LightingInputsParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "Picks one pixel of every block of the frame for the lighting grid (docs/rendering.md §6.4; shaders/lighting_grid.slang).",
-      "fields": [
-        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame."},
-        {"name": "lighting", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the lighting grid."},
-        {"name": "sourceVisibility", "type": "uint32", "doc": "Rg32Uint of the whole frame (read)."},
-        {"name": "targetVisibility", "type": "uint32", "doc": "Rg32Uint of the lighting grid (written)."},
-        {"name": "pick", "type": "uint2", "doc": "The pixel of each block that is lit this frame."},
-        {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
-        {"name": "glass", "type": "uint32", "doc": "Nonzero for the refracting layer, which has no resolve: motion and reactive, too."},
-        {"name": "sourceMotion", "type": "uint32", "doc": "Rg32Float (read)."},
-        {"name": "targetMotion", "type": "uint32", "doc": "Rg32Float, in lighting pixels (written)."},
-        {"name": "targetReactive", "type": "uint32", "doc": "R8Unorm (cleared)."}
-      ]
-    },
-    {
-      "name": "GlassGatherParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "The samples of the refracting layer that a lighting grid took at each pixel of the frame (docs/rendering.md §6.4; shaders/lighting_grid.slang).",
-      "fields": [
-        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame."},
-        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint translucent visibility of the whole frame (read)."},
-        {"name": "motion", "type": "uint32", "doc": "Rg32Float of the refracting surfaces (read)."},
-        {"name": "litVisibility", "type": "uint32", "doc": "The lighting grid's translucent visibility (read)."},
-        {"name": "layer", "type": "uint32", "doc": "TranslucentResolveParams::translucent (read)."},
-        {"name": "reflection", "type": "uint32", "doc": "TranslucentResolveParams::reflection (read)."},
-        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
-        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
-        {"name": "radiance", "type": "uint32", "doc": "Opaque radiance of the whole frame (read)."},
-        {"name": "samplesIn", "type": "uint32", "doc": "Rg32Uint: PixelSamples (shaders/common/pixel_samples.slang) of the previous frame (read)."},
-        {"name": "samples", "type": "uint32", "doc": "The same of this frame (written)."},
-        {"name": "pick", "type": "uint2", "doc": "LightingInputsParams::pick."},
-        {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
-        {"name": "historyValid", "type": "uint32", "doc": "0: samplesIn holds nothing."}
-      ]
-    },
-    {
-      "name": "SpecularGatherParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "The reflections that a lighting grid sampled at each smooth opaque pixel of the frame (docs/rendering.md §6.4; shaders/lighting_grid.slang).",
-      "fields": [
-        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame."},
-        {"name": "visibility", "type": "uint32", "doc": "Of the whole frame (read), as the next four."},
-        {"name": "normal", "type": "uint32", "doc": "GBufferSlots::normal."},
-        {"name": "diffuseAlbedo", "type": "uint32", "doc": "SignalSlots::diffuseAlbedo."},
-        {"name": "specularAlbedo", "type": "uint32", "doc": "SignalSlots::specularAlbedo."},
-        {"name": "motion", "type": "uint32", "doc": "Rg32Float."},
-        {"name": "litMotion", "type": "uint32", "doc": "That of the grid, which in mirrors is their image's (dn_temporal; read)."},
-        {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular of the grid (read)."},
-        {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct of the grid (read)."},
-        {"name": "filtered", "type": "DenoiseSignals", "doc": "DenoiseComposeParams::filtered (read)."},
-        {"name": "dynamic", "type": "uint32", "doc": "DenoiseDynamicParams::ageOut (read)."},
-        {"name": "samplesIn", "type": "uint32", "doc": "Rg32Uint: PixelSamples of the previous frame (read)."},
-        {"name": "samples", "type": "uint32", "doc": "The same of this frame (written)."},
-        {"name": "pick", "type": "uint2", "doc": "LightingInputsParams::pick."},
-        {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
-        {"name": "historyValid", "type": "uint32", "doc": "0: samplesIn holds nothing."},
-        {"name": "padding", "type": "uint32", "doc": "Explicit padding; always 0."}
-      ]
-    },
-    {
-      "name": "TranslucentUpsampleParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "The refracting layer of the whole frame from that of the lighting grid (docs/rendering.md §6.4; shaders/lighting_grid.slang).",
-      "fields": [
-        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame."},
-        {"name": "lighting", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the lighting grid."},
-        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint translucent visibility of the whole frame (read)."},
-        {"name": "litVisibility", "type": "uint32", "doc": "The same of the lighting grid (read)."},
-        {"name": "litLayer", "type": "uint32", "doc": "Rgba16Float layer of the lighting grid (read)."},
-        {"name": "layer", "type": "uint32", "doc": "Rgba16Float layer of the whole frame (written)."},
-        {"name": "litMotion", "type": "uint32", "doc": "Rg32Float (read)."},
-        {"name": "motion", "type": "uint32", "doc": "Rg32Float (written)."},
-        {"name": "litReactive", "type": "uint32", "doc": "R8Unorm (read)."},
-        {"name": "reactive", "type": "uint32", "doc": "R8Unorm (read, written)."},
-        {"name": "divisor", "type": "uint32", "doc": "Edge of a block, pixels."},
-        {"name": "through", "type": "uint32", "doc": "TranslucentDenoiseParams::throughOut (read)."},
-        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
-        {"name": "radiance", "type": "uint32", "doc": "Opaque radiance of the whole frame (read)."},
-        {"name": "samples", "type": "uint32", "doc": "GlassGatherParams::samples (read)."},
-        {"name": "samplesIn", "type": "uint32", "doc": "GlassGatherParams::samplesIn (read)."}
+        {"name": "radiance", "type": "uint32", "doc": "Pre-DRT scene radiance, Rgba32Float (written)."},
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "GiTraceParams::blockLights (read)."}
       ]
     },
     {
@@ -2017,65 +1263,25 @@
       "name": "TaauParams",
       "gpu": true,
       "push_constant": true,
-      "doc": "Temporal anti-aliasing and upscaling, internal to native (docs/rendering.md §7.2; shaders/taau.slang).",
+      "doc": "Temporal accumulation of an image without light or noise, internal to native (docs/rendering.md §7.2; shaders/taau.slang).",
       "fields": [
         {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
-        {"name": "radiance", "type": "uint32", "doc": "Internal Rgba32Float scene radiance (storage slot)."},
+        {"name": "radiance", "type": "uint32", "doc": "Internal image (storage slot)."},
         {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels (storage slot)."},
         {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
-        {"name": "depth", "type": "uint32", "doc": "Internal reversed depth with the nearest glass, whose motion `motion` holds too (sampled slot); 0 is the sky."},
-        {"name": "dynamic", "type": "uint32", "doc": "Internal R8Unorm dn_dynamic age of this frame (storage slot)."},
-        {"name": "surfaceHistory", "type": "uint32", "doc": "Internal diffuse history of dn_temporal (storage slot): a is its length, 1 where the previous frame did not show the surface, 0 in the sky."},
-        {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a."},
+        {"name": "depth", "type": "uint32", "doc": "Internal reversed depth of what `motion` is of (sampled slot); 0 is the sky."},
+        {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): rgb, history length in a."},
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
-        {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},
+        {"name": "output", "type": "uint32", "doc": "Native image (storage slot), or kNoSignal where the history is all that is read."},
         {"name": "historyValid", "type": "uint32", "doc": "0 restarts every pixel (resetHistory or a new history)."},
-        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."},
-        {"name": "solid", "type": "uint32", "doc": "Nonzero in solid view: skip denoiser dynamic/surfaceHistory reads and use neutral exposure 1.0."},
-        {"name": "lightingDivisor", "type": "uint32", "doc": "Internal pixels per texel of `dynamic` and `surfaceHistory`, per axis."}
+        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."}
       ]
     },
     {
-      "name": "Fsr3Params",
+      "name": "NetworkParams",
       "gpu": true,
       "push_constant": true,
-      "doc": "FSR 3.1 upscaler passes (docs/rendering.md §7.4; shaders/fsr3_upscale.slang). A pass sets only the slots it uses.",
-      "fields": [
-        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
-        {"name": "reconstructedDepth", "type": "address", "pointee": "uint", "doc": "fsr3_clear, fsr3_inputs, fsr3_reactivity: a float's bits per internal pixel, the nearest depth reprojected into the previous frame."},
-        {"name": "allocatedExtent", "type": "uint2", "doc": "Extent of the internal textures, at least FrameConstants::extent."},
-        {"name": "radiance", "type": "uint32", "doc": "Internal Rgba32Float scene radiance (storage slot)."},
-        {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels (storage slot)."},
-        {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
-        {"name": "position", "type": "uint32", "doc": "G-buffer position (storage slot): w > 0 marks geometry."},
-        {"name": "dilatedMotion", "type": "uint32", "doc": "Rg16Float motion of the nearest neighbour, uv (storage slot)."},
-        {"name": "dilatedDepth", "type": "uint32", "doc": "R32Float 1 / view z of the nearest neighbour (storage slot)."},
-        {"name": "farthestDepth", "type": "uint32", "doc": "R16Float farthest neighbour, meters (storage slot)."},
-        {"name": "farthestDepthHalf", "type": "uint32", "doc": "The same at half resolution: a storage slot in fsr3_luma_pyramid, a sampled slot after it."},
-        {"name": "luma", "type": "uint32", "doc": "R16Float pre-exposed luminance (sampled slot)."},
-        {"name": "lumaOut", "type": "uint32", "doc": "The same texture in fsr3_inputs (storage slot)."},
-        {"name": "previousLuma", "type": "uint32", "doc": "The previous frame's luma (sampled slot)."},
-        {"name": "shadingPyramid", "type": "uint32", "count": 3, "doc": "Rg16Float levels of the luminance change: storage slots in fsr3_shading_pyramid, sampled slots after it."},
-        {"name": "shadingChange", "type": "uint32", "doc": "R8Unorm, half resolution: a storage slot in fsr3_shading, a sampled slot after it."},
-        {"name": "dilatedReactive", "type": "uint32", "doc": "Rgba8Unorm reactiveness, disocclusion, shading change, accumulation: a storage slot in fsr3_reactivity, a sampled slot after it."},
-        {"name": "accumulationIn", "type": "uint32", "doc": "R8Unorm accumulation of the previous frame (sampled slot)."},
-        {"name": "accumulationOut", "type": "uint32", "doc": "This frame's (storage slot)."},
-        {"name": "newLocks", "type": "uint32", "doc": "R8Unorm thin features at the native extent (storage slot)."},
-        {"name": "lumaHistoryIn", "type": "uint32", "doc": "Rgba16Float luminance of the last four frames (sampled slot)."},
-        {"name": "lumaHistoryOut", "type": "uint32", "doc": "This frame's (storage slot)."},
-        {"name": "lumaInstability", "type": "uint32", "doc": "R16Float: a storage slot in fsr3_instability, a sampled slot after it."},
-        {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output: pre-exposed rgb, lock in a (sampled slot)."},
-        {"name": "historyOut", "type": "uint32", "doc": "This frame's (storage slot)."},
-        {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},
-        {"name": "historyValid", "type": "uint32", "doc": "0 restarts every pixel."},
-        {"name": "jitterPhases", "type": "float", "doc": "Length of the jitter sequence."}
-      ]
-    },
-    {
-      "name": "VendorUpscaleParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "The passes around a vendor's upscaler (docs/rendering.md §7.5; shaders/vendor_upscale.slang). A pass sets only the slots it uses. All are storage slots.",
+      "doc": "The passes around a vendor's upscaler (docs/rendering.md §7.5; shaders/network.slang). A pass sets only the slots it uses. All are storage slots.",
       "fields": [
         {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
         {"name": "radiance", "type": "uint32", "doc": "Internal Rgba32Float scene radiance."},
@@ -2083,11 +1289,78 @@
         {"name": "position", "type": "uint32", "doc": "G-buffer position: w > 0 marks geometry."},
         {"name": "color", "type": "uint32", "doc": "Internal Rgba16Float pre-exposed radiance."},
         {"name": "depth", "type": "uint32", "doc": "Internal R32Float reversed infinite depth, 0 for the sky."},
-        {"name": "vendorMotion", "type": "uint32", "doc": "Internal Rg16Float motion, pixels, with that of the sky."},
-        {"name": "result", "type": "uint32", "doc": "Native Rgba16Float pre-exposed output of the upscaler."},
+        {"name": "networkMotion", "type": "uint32", "doc": "Internal reprojectedMotion(), with that of the sky; in z for a format that holds it."},
+        {"name": "result", "type": "uint32", "doc": "Rgba16Float pre-exposed output of the upscaler, native; with `tint` of any extent and a sampled slot."},
         {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits."},
         {"name": "upscaled", "type": "uint32", "doc": "0: the upscaler did not run and result is undefined."},
-        {"name": "padding", "type": "uint32", "doc": "Keeps the size a multiple of 8."}
+        {"name": "tint", "type": "uint32", "doc": "Native Rgba16Float albedo that `result` lacks, or kNoSignal."},
+        {"name": "exposure", "type": "float", "doc": "That of `color` and `result`: the history of a network may not change scale with every frame."},
+        {"name": "steadyIn", "type": "uint32", "doc": "Sampled slot of the previous frame's steadyOut."},
+        {"name": "steadyOut", "type": "uint32", "doc": "Rgba16Float `result`, held steady over frames (written): its extent, a: packSteady()."},
+        {"name": "steadyValid", "type": "uint32", "doc": "1 when `steadyIn` holds the previous frame."},
+        {"name": "shiny", "type": "uint32", "doc": "Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces."},
+        {"name": "reactive", "type": "uint32", "doc": "TaauParams::reactive (read): 1 where the history of a pixel shows something else."}
+      ]
+    },
+    {
+      "name": "DirectLightParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Direct light of every pixel (shaders/direct_light.slang, docs/rendering.md §4.2).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiPresampleParams::tiles."},
+        {"name": "gbuffer", "type": "GBufferSlots"},
+        {"name": "signals", "type": "SignalSlots"}
+      ]
+    },
+    {
+      "name": "LightWayParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Where the light comes from, per tile (shaders/light_way.slang, docs/rendering.md §7.5).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "GiTraceParams::blockLights (read)."},
+        {"name": "gbuffer", "type": "GBufferSlots"},
+        {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct (read)."},
+        {"name": "motion", "type": "uint32", "doc": "ResolveParams::motion (read)."},
+        {"name": "wayIn", "type": "uint32", "doc": "Sampled slot of the previous frame's wayOut."},
+        {"name": "wayOut", "type": "uint32", "doc": "Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and its WayState."},
+        {"name": "wayValid", "type": "uint32", "doc": "1 when `wayIn` holds the previous frame."}
+      ]
+    },
+    {
+      "name": "NetworkGuidesParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "What a network that denoises reads of the surfaces of the frame, with those that glass shows in its place, and their light without their albedo (shaders/network.slang). All are storage slots.",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint of the refracting surfaces (read), or kNoSignal, and then the next five hold nothing."},
+        {"name": "guide", "type": "uint32", "doc": "TranslucentResolveParams::guide (read)."},
+        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
+        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "mirrored", "type": "uint32", "doc": "TranslucentResolveParams::mirrored (read)."},
+        {"name": "glassMotion", "type": "uint32", "doc": "Motion of the refracting surfaces (read)."},
+        {"name": "motion", "type": "uint32", "doc": "That of the opaque ones (read)."},
+        {"name": "position", "type": "uint32", "doc": "GBufferSlots::position (read)."},
+        {"name": "normal", "type": "uint32", "doc": "GBufferSlots::normal (read)."},
+        {"name": "diffuseAlbedo", "type": "uint32", "doc": "SignalSlots::diffuseAlbedo (read)."},
+        {"name": "specularAlbedo", "type": "uint32", "doc": "SignalSlots::specularAlbedo (read)."},
+        {"name": "emission", "type": "uint32", "doc": "SignalSlots::emission (read)."},
+        {"name": "outNormal", "type": "uint32", "doc": "As `normal` (written), like the next two."},
+        {"name": "outDiffuseAlbedo", "type": "uint32", "doc": "As `diffuseAlbedo`."},
+        {"name": "outSpecularAlbedo", "type": "uint32", "doc": "As `specularAlbedo`, a: NetworkParams::shiny."},
+        {"name": "color", "type": "uint32", "doc": "NetworkParams::color (read, and written divided by `tint`)."},
+        {"name": "tint", "type": "uint32", "doc": "Rgba16Float sum of both albedos and the emission (written)."},
+        {"name": "depth", "type": "uint32", "doc": "NetworkParams::depth (written where there is glass)."},
+        {"name": "networkMotion", "type": "uint32", "doc": "NetworkParams::networkMotion (likewise)."},
+        {"name": "blended", "type": "uint32", "doc": "Premultiplied light and coverage of what blends over the surfaces (read), or kNoSignal."},
+        {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular (read)."},
+        {"name": "image", "type": "uint32", "doc": "SpecTraceParams::image (read), or kNoSignal."},
+        {"name": "exposure", "type": "float", "doc": "NetworkParams::exposure."},
+        {"name": "way", "type": "uint32", "doc": "Sampled slot of LightWayParams::wayOut (read)."}
       ]
     },
     {
@@ -2278,6 +1551,21 @@
       ]
     },
     {
+      "name": "GlassImageParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Sum of what the glass shows (shaders/translucent_composite.slang, docs/rendering.md §9.2).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "visibility", "type": "uint32", "doc": "TranslucentResolveParams::visibility."},
+        {"name": "translucent", "type": "uint32", "doc": "TranslucentResolveParams::translucent, changed in place."},
+        {"name": "reflection", "type": "uint32", "doc": "TranslucentResolveParams::reflection (read)."},
+        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
+        {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "radiance", "type": "uint32", "doc": "Storage slot of the opaque radiance (read)."}
+      ]
+    },
+    {
       "name": "TranslucentResolveParams",
       "gpu": true,
       "push_constant": true,
@@ -2299,143 +1587,20 @@
           "type": "uint32",
           "doc": "Storage slot of the premultiplied translucent layer: the refraction, in exposed radiance; written at every pixel."
         },
-        {
-          "name": "guide",
-          "type": "uint32",
-          "doc": "Storage slot of the denoiser guide: shading normal (xyz) and path roughness (w), the roughest interface the refraction path crossed."
-        },
-        {
-          "name": "reflection",
-          "type": "uint32",
-          "doc": "Storage slot of the reflection off the refracting surface and the chains it splits into, in exposed radiance; written at every pixel and added back after the denoiser, unfiltered."
-        },
-        {
-          "name": "anchor",
-          "type": "uint32",
-          "doc": "Storage slot of this frame's refraction anchors (Rgba32Float): object-space position of the first non-delta vertex the pixel shows and its instance + 1, positive behind a delta surface and negative for the refracting surface itself, 0 for none; written at every pixel."
-        },
+        {"name": "guide", "type": "uint32", "doc": "Storage slot of the surface that the pixel shows: shading normal (xyz) and path roughness (w), the roughest interface the refraction path crossed."},
+        {"name": "reflection", "type": "uint32", "doc": "Storage slot of the reflection off the refracting surface and the chains it splits into, in exposed radiance; written at every pixel."},
         {
           "name": "feedback",
           "type": "address",
           "pointee": "uint",
           "doc": "Texture feedback (docs/geometry.md \u00a76.3): one word per sampled slot, minimized; null while no image streams."
         },
-        {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiCandidatesParams::tiles."},
-        {"name": "whole", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants of the whole frame beside a lighting grid, else null."},
-        {"name": "opaque", "type": "uint32", "doc": "With a grid, Rg32Uint visibility of the opaque surfaces of the whole frame."},
-        {"name": "through", "type": "uint32", "doc": "With a grid, Rgba16Float (written): what the glass lets pass of the opaque image at `place`; alpha 1 where the pixel was traced."},
-        {"name": "place", "type": "uint32", "doc": "With a grid, Rg32Float (written): pixel of the whole frame that the pixel shows, negative for none."},
-        {"name": "seen", "type": "SeenLight"}
-      ]
-    },
-    {
-      "name": "TranslucentDenoiseParams",
-      "gpu": true,
-      "push_constant": true,
-      "doc": "Temporal and spatial filtering of the refracting translucent layer (shaders/translucent_denoise.slang, docs/rendering.md §9.2).",
-      "fields": [
-        {
-          "name": "frame",
-          "type": "address",
-          "pointee": "FrameConstants",
-          "doc": "FrameConstants"
-        },
-        {
-          "name": "visibility",
-          "type": "uint32",
-          "doc": "Storage slot of the translucent prepass visibility; kInvalidInstance where no surface refracts."
-        },
-        {
-          "name": "guide",
-          "type": "uint32",
-          "doc": "Storage slot of the resolve's guide: shading normal and path roughness of the refracting surface."
-        },
-        {
-          "name": "layer",
-          "type": "uint32",
-          "doc": "Storage slot of the translucent layer (premultiplied exposed radiance): read, and written filtered with the reflection added."
-        },
-        {
-          "name": "scratch",
-          "type": "uint32",
-          "doc": "Storage slot of the spatial filter's ping-pong target."
-        },
-        {
-          "name": "motion",
-          "type": "uint32",
-          "doc": "Storage slot of the motion vectors, which hold the refracting surface's where it is nearest."
-        },
-        {
-          "name": "reactive",
-          "type": "uint32",
-          "doc": "Storage slot of the reactive mask, raised where a surface refracts."
-        },
-        {
-          "name": "historyIn",
-          "type": "uint32",
-          "doc": "Storage slot of the previous frame's translucent history (rgb, history length)."
-        },
-        {
-          "name": "historyOut",
-          "type": "uint32",
-          "doc": "Storage slot of this frame's translucent history."
-        },
-        {
-          "name": "instancesIn",
-          "type": "uint32",
-          "doc": "Storage slot of the previous frame's refracting instance per pixel."
-        },
-        {
-          "name": "instancesOut",
-          "type": "uint32",
-          "doc": "Storage slot of this frame's refracting instance per pixel."
-        },
-        {
-          "name": "historyValid",
-          "type": "uint32",
-          "doc": "1 when the previous frame wrote historyIn and instancesIn at this extent."
-        },
-        {
-          "name": "reflection",
-          "type": "uint32",
-          "doc": "Storage slot of the resolve's unfiltered reflection, which the last spatial step adds to the layer."
-        },
-        {
-          "name": "energy",
-          "type": "address",
-          "pointee": "uint",
-          "doc": "Per instance: luminance of this frame's refracting samples kept and clamped off by translucent_temporal, 1/256 fixed point (uint2, cleared each frame)."
-        },
-        {
-          "name": "gain",
-          "type": "address",
-          "pointee": "float",
-          "doc": "Per instance: the energy gain the first spatial step applies, an exponential mean of (kept + clamped off) / kept."
-        },
-        {
-          "name": "instanceCount",
-          "type": "uint32",
-          "doc": "Instances in the frame, the gain pass's dispatch width."
-        },
-        {
-          "name": "step",
-          "type": "uint32",
-          "doc": "Spatial pass: tap spacing in pixels (1, 2, 4); also selects the ping-pong direction."
-        },
-        {
-          "name": "anchorIn",
-          "type": "uint32",
-          "doc": "Storage slot of the previous frame's refraction anchors, which translucent_temporal searches for this frame's (valid with historyValid)."
-        },
-        {
-          "name": "anchorOut",
-          "type": "uint32",
-          "doc": "Storage slot of this frame's refraction anchors, from the resolve."
-        },
-        {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
-        {"name": "throughIn", "type": "uint32", "doc": "With a lighting grid, Rgba16Float history of `through` (read)."},
-        {"name": "throughOut", "type": "uint32", "doc": "The same, of this frame (written)."},
-        {"name": "padding", "type": "uint32", "doc": "0."}
+        {"name": "tiles", "type": "address", "pointee": "DiTileSample", "doc": "DiPresampleParams::tiles."},
+        {"name": "opaque", "type": "uint32", "doc": "Rg32Uint visibility of the opaque surfaces."},
+        {"name": "through", "type": "uint32", "doc": "Rgba16Float (written): what the glass lets pass of the opaque image at `place`, or where that is none the albedo that the pixel shows; alpha is the share of the light that the glass reflects."},
+        {"name": "place", "type": "uint32", "doc": "Rgba32Float (written): the pixel whose surface the glass shows, negative for none; z is the distance of the glass, and w is 1 where the glass is smooth."},
+        {"name": "block", "type": "uint32", "doc": "Edge of the blocks of which one pixel follows the reflections."},
+        {"name": "mirrored", "type": "uint32", "doc": "Storage slot of the lamps that panes mirror, part of `translucent`, in exposed radiance; holds nothing where there is no such surface."}
       ]
     },
     {

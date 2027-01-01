@@ -113,7 +113,7 @@ float4 clampBands(float4 bands)
 // `uvw`, rescaled from that frame's exposure.
 void previousSource(float3 uvw, out float4 camera, out float4 nee, out float4 indirect)
 {
-    SamplerState s = gSamplers[NonUniformResourceIndex(gParams.frame.fogSampler)];
+    SamplerState s = gSamplers[NonUniformResourceIndex(gParams.frame.clampSampler)];
     float ratio = gParams.frame.exposureRatio;
     camera = gSampledTextures3D[NonUniformResourceIndex(gParams.history)].SampleLevel(s, saturate(uvw), 0.0);
     camera.rgb *= ratio;

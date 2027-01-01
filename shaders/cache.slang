@@ -16,6 +16,7 @@
 //   early samples lack bounces (§4.5). While instances move, every cell loses a share of its count
 //   each frame: a fine cell gets a sample every few frames and held its old light for seconds. Its
 //   lookups then take most of their samples from the coarser cells, which refresh within a few frames.
+//   It also finds the bound of the next frame's rays (common/light_bound.slang).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -27,6 +28,7 @@ import "common/fog.slang";
 import "common/gbuffer.slang";
 import "common/material.slang";
 import "common/geometry.slang";
+import "common/light_bound.slang";
 import "common/path.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
@@ -218,6 +220,14 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
 {
     FrameConstants* frame = gResolve.frame;
     uint index = id.x;
+    if (index == 0)
+    {
+        resolveRayLightBound(frame);
+    }
+    if (index < kRegions)
+    {
+        resolveRayLightRegion(frame, index);
+    }
     CacheStaging staging = gResolve.staging[index];
     CacheSlot s = frame.radianceCache[index];
     // Randomly rounded: a cell with few samples loses them too.

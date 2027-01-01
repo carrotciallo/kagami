@@ -201,9 +201,19 @@ Result<void> PlaySession::stepOne() {
     return stepTick(mapper_.sample(platform::monotonicNanoseconds()));
 }
 
-bool PlaySession::advance(std::uint64_t nowNs, std::uint64_t elapsedNs) {
+bool PlaySession::advance(std::uint64_t nowNs, std::uint64_t elapsedNs, bool hidden) {
     if (levels_.progress()) {
         return false;
+    }
+    const bool wasHidden = std::exchange(wasHidden_, hidden);
+    if (hidden) {
+        if (!std::exchange(placing_, false)) {
+            return false;
+        }
+        constexpr std::uint64_t kSecond = 1'000'000'000;
+        elapsedNs = (kSecond / runtime::World::kTicksPerSecond) + 1; // Rounded up to one tick.
+    } else if (wasHidden) {
+        elapsedNs = 0;
     }
     const bool menuOpen = menu_ && menu_->open();
     const bool effectivePause = paused_ || menuOpen;
@@ -240,12 +250,14 @@ void PlaySession::route(const Event& event, bool loading) {
 
 bool PlaySession::updateLevel(runtime::AssetLibrary& assets, renderer::Renderer& renderer,
                               runtime::FrameBuilder& builder, double budgetSeconds) {
-    return levels_.update({.world = world_,
-                           .assets = assets,
-                           .renderer = renderer,
-                           .builder = builder,
-                           .player = audio_},
-                          budgetSeconds);
+    const bool changed = levels_.update({.world = world_,
+                                         .assets = assets,
+                                         .renderer = renderer,
+                                         .builder = builder,
+                                         .player = audio_},
+                                        budgetSeconds);
+    placing_ = placing_ || changed;
+    return changed;
 }
 
 Result<renderer::FrameDesc> PlaySession::buildFrame(runtime::FrameBuilder& builder,
@@ -362,23 +374,6 @@ void PlaySession::setLocale(std::string_view locale) {
     }
     if (menu_) {
         menu_->ui().setLocale(locale);
-    }
-}
-
-void lightOnGrid(renderer::FrameDesc& frame, renderer::QualityTier quality,
-                 std::uint32_t lightingRows, std::uint32_t height) {
-    if (lightingRows == 0) {
-        return;
-    }
-    const bool ultra = quality == renderer::QualityTier::Ultra;
-    const auto* taau = std::get_if<renderer::Taau>(&frame.upscaling);
-    const float scale = taau != nullptr ? taau->renderScale : 1.0F;
-    const float rows = static_cast<float>(height) * scale;
-    const float lit = static_cast<float>(lightingRows) * (ultra ? 2.0F : 1.0F);
-    frame.lightingDivisor =
-        static_cast<std::uint32_t>(std::clamp(std::round(rows / lit), 1.0F, 4.0F));
-    if (frame.lightingDivisor > 1) {
-        frame.giRate = ultra ? renderer::GiRate::Checkerboard : renderer::GiRate::Quarter;
     }
 }
 

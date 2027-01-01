@@ -91,9 +91,8 @@ Graphics:        └──► VisBuffer ... (overlaps the refit)      lighting (
 Every skinned instance gets a `MeshRecord` of its own, appended after the real meshes: a copy of the
 mesh's record with `vertices` replaced and the new `prevPositions` set. All shaders reach vertices
 through `meshes[instance.mesh]`, so rays, resolve, alpha tests and picks see the pose
-without a change. `prevPositions`, null for rigid meshes, changes three places:
+without a change. `prevPositions`, null for rigid meshes, changes two places:
 - the mesh shader and `resolve` take last frame's position from it for motion vectors;
-- ReSTIR DI takes the previous position of an emissive triangle from it;
 - `meshlet_cull` replaces the meshlet's rest-pose sphere by the instance's sphere and skips the
   normal cone.
 
@@ -152,5 +151,5 @@ translucent sort use the sphere around it.
 | G-track | A posed part casts its shadow and shows its reflection where the pose is, not at the bind pose |
 | G-rebuild | Structures are rebuilt on schedule, and refit and rebuilt frames render the same image |
 | G-head | A toon face turned by its joint matches the CPU evaluation in the frame of the joint |
-| G-ghost | A swinging limb with its shadow and reflection, under Temporal + TAAU at three render scales: LDR-FLIP against Converge of the same pose exceeds that of the held limb by at most 0.02. Without motion vectors it is higher than with them |
+| G-ghost | A swinging limb with its shadow and reflection, under Temporal at three render scales: LDR-FLIP against Converge of the same pose exceeds that of the held limb by at most 0.02. Without motion vectors it is higher than with them |
 | G-vlm | A multimodal model inspects motion, shadow and reflection captures (`gallery_animation`, [rendering.md §15](./rendering.md#15-optical-gallery-and-vlm-gate)) |

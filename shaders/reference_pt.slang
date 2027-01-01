@@ -35,7 +35,7 @@
 // its throughput and one that scatters takes the albedo; scattering vertices count as opaque
 // bounces, with NEE and Henyey-Greenstein phase sampling MIS-weighted like a BSDF. Shadow rays
 // take the fog's transmittance in closed form.
-// Excluded: radiance cache, denoiser, TAAU, particles.
+// Excluded: radiance cache, network, particles.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";

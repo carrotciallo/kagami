@@ -294,7 +294,7 @@ void Renderer::Impl::declarePost(const FrameDesc& frame) {
         down.at(i) =
             graph.createTexture(rhi::TextureDesc{.width = extent.x,
                                                  .height = extent.y,
-                                                 .format = radianceFormat,
+                                                 .format = rhi::Format::Rgba32Float,
                                                  .usage = rhi::TextureUsage::Storage,
                                                  .category = rhi::MemoryCategory::TransientTargets,
                                                  .debugName = "bloom_down"});

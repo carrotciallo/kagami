@@ -98,11 +98,10 @@ template <typename T, typename Out>
                      },
                      .write = {},
                      .call = {}});
-    using enum renderer::Upscaler;
-    std::vector<renderer::Upscaler> upscalers{Taau, Fsr3};
-    std::ranges::copy_if(
-        std::array{Dlss, DlssRr, Fsr4, Xess}, std::back_inserter(upscalers),
-        [&](renderer::Upscaler upscaler) { return game.renderer->upscalerAvailable(upscaler); });
+    std::vector upscalers{renderer::Upscaler::Oidn};
+    if (game.renderer->upscalerAvailable(renderer::Upscaler::DlssRr)) {
+        upscalers.push_back(renderer::Upscaler::DlssRr);
+    }
     auto menu = document("menu").and_then([&](const std::string& json) {
         std::optional<runtime::SaveSlots> slots;
         if (setup.window && setup.user && setup.input.empty()) {
@@ -258,7 +257,7 @@ Result<void> renderWorld(Game& game, renderer::FrameTarget target, double scale,
     const renderer::QualityTier quality = game.applied.quality;
     frame->upscaling = runtime::upscalingOf(game.applied.renderScale, game.applied.frameRate,
                                             game.applied.upscaler);
-    frame->giRate = renderer::qualityGiRate(quality);
+    frame->giBlock = renderer::qualityGiBlock(quality);
     frame->subsurface = quality >= renderer::QualityTier::High;
     frame->ultraTransmission = quality == renderer::QualityTier::Ultra;
     frame->deltaSeconds = static_cast<float>(static_cast<double>(sinceLastFrame) * 1e-9);

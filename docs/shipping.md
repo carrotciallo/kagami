@@ -58,8 +58,8 @@ of display modes: the size of the image is set by the render scale, and the UI s
 
 | Group | Fields |
 | :--- | :--- |
-| Display | `fullscreen`, `windowSize`, `hdr`, `paperWhiteNits`, `vsync`, `frameGeneration` (rendering.md §7.10) |
-| Graphics | `quality` (tier), `renderScale` (0: dynamic, holds the frame rate), `frameRate` (the target), `upscaler` (TAAU, FSR 3.1 or, in builds with their SDKs, DLSS without or with ray reconstruction, FSR 4 and XeSS; rendering.md §7.4–§7.8) |
+| Display | `fullscreen`, `windowSize`, `hdr`, `paperWhiteNits`, `vsync`, `frameGeneration` (rendering.md §7.7) |
+| Graphics | `quality` (tier), `renderScale` (0: dynamic, holds the frame rate), `frameRate` (the target), `upscaler` (OIDN or, in builds with its SDK, DLSS Ray Reconstruction; rendering.md §7.4, §7.5) |
 | Audio | `master`, `music`, `effects`, `voice` |
 | Game | `locale`, and a map of named numbers for the game itself |
 | Input | `bindings`: action → list of bindings, only for actions that the player changed |
@@ -178,9 +178,7 @@ The description of a game:
 ```
 
 From `start` on, the members are for `kagami_player` (below) and optional. What `start`, `fonts`, `hud` and `menu` name ships
-like the roots. `lighting_rows` (0, the default: off) is for scenes too heavy to light every pixel: the player lights
-about that many rows of the frame, twice as many at Ultra, and TAAU adds them up over the frames (rendering.md §6.4).
-540 lights one pixel in 16 at 4K and one in 4 at 1080p. `executable` names the own program of a game for the editor.
+like the roots. `executable` names the own program of a game for the editor.
 
 The build gives the program its id from this file, so the package does not contain it.
 
@@ -207,7 +205,7 @@ kagami-diorama-0.1.0-linux-x86_64/
 - **Shaders**: all of `kagami_shaders`, 16 MB today. The renderer opens every one of them at its start, also the reference path tracer.
 - **The same input gives the same bytes**: files in order of their names, no times, and archives with fixed owner, mode and date.
 - The exporter refuses to write into a directory that is not empty, and checks the package that it wrote (§8).
-- **Vendor runtimes** (rendering.md §7.5–§7.8, §7.10) go in only on request. A shipping build that is configured with the SDK of a vendor stops
+- **Vendor runtimes** (rendering.md §7.5, §7.7) go in only on request. A shipping build that is configured with the SDK of a vendor stops
   until `KAGAMI_PACKAGE_VENDOR_RUNTIMES=ON` says that its files may be handed out. The runtime libraries then lie next to the program,
   where shipping builds look for them, and the license texts, byte for byte, in `licenses/<SDK>/`. CMake collects them in
   `<build>/vendor`, and `--vendor` copies that directory. A file that would replace one of the package stops the export. Whoever hands

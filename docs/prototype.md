@@ -88,7 +88,7 @@ time**: the span less what overlaps the previous frame, so the smaller of the tw
 it applied to the span on the RX 7900 XT only, where frames barely overlap; on an NVIDIA L4 the same
 frames have a span of 18.8 ms and a completion interval of 9.5 ms. From Phase 7a M3 until M5 the gate was
 relaxed (10.5 ms in M3, 11.5 ms in M4, 10.5 ms from M4b; docs/rendering.md §12). Since M5 the
-scene renders at 2560×1440 through TAAU from at most 1920×1080 internal, with dynamic resolution
+scene renders at 2560×1440 from at most 1920×1080 internal, with dynamic resolution
 (docs/rendering.md §7.3), and the gate is back at 8 ms.
 
 ## 5. Work Breakdown
@@ -164,7 +164,6 @@ Run a sample two-shot, 1080p SDR sequence from the repository root:
 ```sh
 kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --out capture
 kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark
-kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark --upscaler fsr3
 ```
 
 `--sequence` takes the path of a JSON track or, without `.json`, the name of a cooked one in
@@ -208,12 +207,9 @@ With `--exr` it also writes `000001.exr`, etc.: the scene radiance before the DR
 Rec.2020 nits, as uncompressed 32-bit float R, G and B (24 MB per 1080p frame).
 CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
 assigned by device submission frame and missing observations have blank cells.
-Both modes use native render scale and honor `--upscaler taau|fsr3` (default TAAU).
-Vendor upscalers are rejected here until their runtime fallbacks can be distinguished
-from successful dispatches. The log identifies the observed GPU upscaler pass and
+Both modes render at half scale and honor `--upscaler oidn|dlss-rr` (default OIDN). The log identifies the observed GPU upscaler pass and
 whether pixel readback was present in the first timed frame.
 Benchmark mode uses the same track without any pixel readback or PNG encoding.
 It reports GPU span p50/p95 separately from export throughput. Use
 `python3 tests/support/mirror0_sequence.py PATH_TO_BINARY` for CPU-side CLI
-validation, add `--gpu` for the Mirror-0 capture/history smoke, or `--upscalers`
-for both export and benchmark of each supported upscaler.
+validation, and add `--gpu` for the Mirror-0 capture/history smoke.

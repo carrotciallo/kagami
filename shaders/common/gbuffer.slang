@@ -34,8 +34,10 @@ float3 gbufferBackPosition(float3 position, float3 geometric, float lodOffset)
     return (position - lodOffset * geometric) / (1.0 - kGBufferPullback) - lodOffset * geometric;
 }
 
-GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
+// `extended`: the material has the M6 lobes, which the G-buffer does not carry; the pixel comes without them.
+GBufferPixel loadCoreGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel, out bool extended)
 {
+    extended = false;
     float4 position = gStorageTextures[slots.position][pixel];
     GBufferPixel g = {};
     if (position.w <= 0.0)
@@ -66,21 +68,31 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     g.material.emission = float3(0.0);
     uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
     g.toon = toonShaded(frame, vis.x);
-    if (!kExtendedMaterials)
+    extended = kExtendedMaterials &&
+               (frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0;
+    return g;
+}
+
+// A material with the M6 lobes is evaluated again from the VisBuffer, as resolve did (docs/rendering.md §3.1);
+// transmission stays off, because the real-time passes shade transmissive surfaces as opaque.
+void extendMaterial(FrameConstants* frame, GBufferSlots slots, uint2 pixel, inout GBufferPixel g)
+{
+    uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
+    MaterialSample m = evaluateMaterial(frame, visBufferSurface(frame, vis, pixel), 0.0);
+    m.normal = g.material.normal;
+    m.transmission = 0.0;
+    m.thickness = 0.0;
+    m.emission = float3(0.0);
+    g.material = m;
+}
+
+GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
+{
+    bool extended;
+    GBufferPixel g = loadCoreGBuffer(frame, slots, pixel, extended);
+    if (extended)
     {
-        return g;
-    }
-    // The G-buffer carries only the core metallic-roughness inputs. A material with the M6 lobes is
-    // evaluated again from the VisBuffer, as resolve did (docs/rendering.md §3.1); transmission stays
-    // off, because the real-time passes shade transmissive surfaces as opaque.
-    if ((frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0)
-    {
-        MaterialSample m = evaluateMaterial(frame, visBufferSurface(frame, vis, pixel), 0.0);
-        m.normal = g.material.normal;
-        m.transmission = 0.0;
-        m.thickness = 0.0;
-        m.emission = float3(0.0);
-        g.material = m;
+        extendMaterial(frame, slots, pixel, g);
     }
     return g;
 }

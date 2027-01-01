@@ -51,12 +51,10 @@ struct CaptureMotion {
 };
 
 /// Writes `<dir>/<scene>.{converge,temporal64}.{sdr,false_color}.png` and `<dir>/<scene>.json`
-/// (luminance per capture). Renders at kCaptureExtent; Temporal frames use TAA at native scale.
-/// With `denoiserSeed`, also writes the denoiser dataset dump to `<dir>/<scene>.dn/`
-/// (denoiser_dump.hpp), its crops placed by the seed.
+/// (luminance per capture). Renders at kCaptureExtent; Temporal frames use the upscaling of the
+/// session.
 [[nodiscard]] Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
                                           const std::string& dir, std::string_view scene,
-                                          std::uint32_t convergeFrames, CaptureMotion motion,
-                                          std::optional<std::uint32_t> denoiserSeed);
+                                          std::uint32_t convergeFrames, CaptureMotion motion);
 
 } // namespace kagami::mirror0

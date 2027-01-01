@@ -4,9 +4,9 @@
 // real-time path (Temporal) against the reference path tracer (Converge) for a view with
 // overlapping volumes under a spot light.
 
-#include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
 

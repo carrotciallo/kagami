@@ -25,7 +25,7 @@ kagami_add_module(NAME shader_lib LAYER 0 DEPS core)
 # Layer 1
 kagami_add_module(NAME rhi LAYER 1 DEPS core platform shader_lib)
 # Vulkan headers, volk and VMA stay private: only engine/rhi/src may see them (Charter §5).
-target_link_libraries(kagami_rhi PRIVATE kagami_volk kagami_vma)
+target_link_libraries(kagami_rhi PRIVATE kagami_volk kagami_vma kagami_oidn)
 if(KAGAMI_SHIPPING)
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_SHIPPING=1)
 endif()
@@ -42,8 +42,7 @@ if(KAGAMI_NGX_ROOT)
         "Directory containing the installed NGX ray reconstruction runtime")
     target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_NGX=1
         "KAGAMI_NGX_FEATURE_DIR=L\"${KAGAMI_NGX_FEATURE_DIR}\"")
-    file(GLOB kagami_ngx_runtimes "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlss.so.*"
-        "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlssd.so.*")
+    file(GLOB kagami_ngx_runtimes "${KAGAMI_NGX_FEATURE_DIR}/libnvidia-ngx-dlssd.so.*")
     kagami_vendor_runtime(DLSS FILES ${kagami_ngx_runtimes} LICENSES "${KAGAMI_NGX_ROOT}/LICENSE.txt")
 endif()
 # External SDK only, like the one above. AMD ships FSR as signed Windows DLLs.
@@ -54,28 +53,13 @@ if(KAGAMI_FSR_SDK_ROOT)
     endif()
     set(kagami_fsr_kit "${KAGAMI_FSR_SDK_ROOT}/Kits/FidelityFX")
     target_include_directories(kagami_rhi SYSTEM PRIVATE "${kagami_fsr_kit}/api/include"
-        "${kagami_fsr_kit}/upscalers/include" "${kagami_fsr_kit}/framegeneration/include")
+        "${kagami_fsr_kit}/framegeneration/include")
     set(KAGAMI_FSR_RUNTIME_DIR "${kagami_fsr_kit}/signedbin" CACHE PATH
-        "Directory containing amd_fidelityfx_upscaler_vk.dll and amd_fidelityfx_framegeneration_vk.dll")
-    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_FSR4=1
+        "Directory containing amd_fidelityfx_framegeneration_vk.dll")
+    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_FSR=1
         "KAGAMI_FSR_RUNTIME_DIR=L\"${KAGAMI_FSR_RUNTIME_DIR}\"")
-    kagami_vendor_runtime(FSR FILES "${KAGAMI_FSR_RUNTIME_DIR}/amd_fidelityfx_upscaler_vk.dll"
-        "${KAGAMI_FSR_RUNTIME_DIR}/amd_fidelityfx_framegeneration_vk.dll"
+    kagami_vendor_runtime(FSR FILES "${KAGAMI_FSR_RUNTIME_DIR}/amd_fidelityfx_framegeneration_vk.dll"
         LICENSES "${kagami_fsr_kit}/docs/license.md")
-endif()
-# External SDK only, like the ones above.
-set(KAGAMI_XESS_ROOT "" CACHE PATH "Optional Intel XeSS SDK root, 3.0.2 or later (Windows x86-64)")
-if(KAGAMI_XESS_ROOT)
-    if(NOT WIN32)
-        message(FATAL_ERROR "KAGAMI_XESS_ROOT supports Windows targets only")
-    endif()
-    target_include_directories(kagami_rhi SYSTEM PRIVATE "${KAGAMI_XESS_ROOT}/inc")
-    set(KAGAMI_XESS_RUNTIME_DIR "${KAGAMI_XESS_ROOT}/bin" CACHE PATH
-        "Directory containing libxess.dll")
-    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_XESS=1
-        "KAGAMI_XESS_RUNTIME_DIR=L\"${KAGAMI_XESS_RUNTIME_DIR}\"")
-    kagami_vendor_runtime(XeSS FILES "${KAGAMI_XESS_RUNTIME_DIR}/libxess.dll"
-        LICENSES "${KAGAMI_XESS_ROOT}/LICENSE.txt" "${KAGAMI_XESS_ROOT}/third-party-programs.txt")
 endif()
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 # Jolt stays private: the public API exposes only kagami ids and POD descriptors.

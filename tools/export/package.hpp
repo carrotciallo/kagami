@@ -39,8 +39,6 @@ struct GameDescription {
     std::string executable;         ///< Optional custom C++ game binary path (RFC 0006 §3.6).
     float bloom = 0.04F;
     float vignette = 0.2F;
-    /// Rows of the frame that are lit (docs/shipping.md §7); 0 lights every pixel.
-    std::uint32_t lightingRows = 0;
     std::vector<ActionSpec> actions;
 
     friend bool operator==(const GameDescription&, const GameDescription&) = default;

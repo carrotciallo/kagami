@@ -150,8 +150,8 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
     float3 geometric = normalize(cross(p1 - p0, p2 - p0));
     float3 normal = v0.normal * w.x + v1.normal * w.y + v2.normal * w.z;
     normal = mul(instance.normalToWorld, normal);
-    // Vertex normals that cancel, or are zero, have no direction: one NaN of a pixel spreads over the whole kernel of
-    // the denoiser.
+    // Vertex normals that cancel, or are zero, have no direction: one NaN of a pixel spreads over the whole image through
+    // the network.
     float square = dot(normal, normal);
     normal = square > 0.0 ? normal / sqrt(square) : geometric;
     s.frontFace = dot(geometric, incoming) <= 0.0;
@@ -241,6 +241,29 @@ float viewDistance(FrameConstants* frame, float3 p)
     return orthographic(frame) ? -dot(p, frame.eye.xyz) : length(p);
 }
 
+// Distance along the view of a point whose clip position under `viewProjection` is `clip`.
+float linearDepth(FrameConstants* frame, float4x4 viewProjection, float4 clip)
+{
+    return orthographic(frame) ? (1.0 - clip.z) / length(viewProjection[2].xyz) : clip.w;
+}
+
+// How the point now at `p`, the surface of `pixel`, has moved since the previous frame, when it was at `before`:
+// previous minus current pixel position, and the same of its distance along the view. Out of the image if it was
+// behind the camera.
+float3 reprojectedMotion(FrameConstants* frame, uint2 pixel, float3 p, float3 before)
+{
+    float2 center = float2(pixel) + 0.5;
+    float4 clip = mul(frame.prevViewProjection, float4(before, 1.0));
+    if (clip.w <= 0.0)
+    {
+        return float3(-center - float2(1.0), 0.0);
+    }
+    float2 previous = (clip.xy / clip.w * 0.5 + 0.5) * float2(frame.extent);
+    float depthChange = linearDepth(frame, frame.prevViewProjection, clip) -
+                        linearDepth(frame, frame.viewProjection, mul(frame.viewProjection, float4(p, 1.0)));
+    return clamp(float3(previous - (center + frame.jitter), depthChange), float3(-6e4), float3(6e4));
+}
+
 // Distance at which a perspective view sees a pixel as large as this one does at `p`: the measure
 // for tolerances that follow the pixel size.
 float footprintDistance(FrameConstants* frame, float3 p)
@@ -267,27 +290,6 @@ float4 previousSkyClip(FrameConstants* frame, float2 pixel)
         return float4((pixel + frame.jitter) / float2(frame.extent) * 2.0 - 1.0, 0.0, 1.0);
     }
     return mul(frame.prevViewProjection, float4(cameraRay(frame, pixel), 0.0));
-}
-
-// Continuous pixel position in the previous frame's internal grid of the screen point `uv` (in
-// [0, 1]^2, unjittered): rescaled to prevInternalExtent and shifted by the previous jitter, so it
-// addresses the texels the previous frame actually wrote (docs/rendering.md §7.1).
-float2 previousRaster(FrameConstants* frame, float2 uv)
-{
-    return uv * float2(frame.prevInternalExtent) - frame.prevJitter;
-}
-
-// Refraction anchor w of a path that leaves the scene (translucent.slang, refractionAnchor):
-// 2^24 - 1, above any instance + 1 and exact in float.
-static const float kSkyAnchor = 16777215.0;
-// Alpha of a sample of the refracting layer whose path met a moving instance; that of others is 1, or 0 for none.
-static const float kMovingAlpha = 0.5;
-
-// Where internal pixel `pixel` was in the previous frame's internal grid, from its unjittered
-// motion (current internal pixels): the sample sits at pixel + 0.5 + jitter.
-float2 previousPixel(FrameConstants* frame, uint2 pixel, float2 motion)
-{
-    return previousRaster(frame, (float2(pixel) + 0.5 + frame.jitter + motion) / float2(frame.extent));
 }
 
 // Where internal pixel `pixel` was in the previous frame's unjittered pixel grid (§7.1):

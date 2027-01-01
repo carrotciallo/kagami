@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Generated frames (docs/rendering.md §7.10): a moving object lies halfway in between, the UI over
+// Generated frames (docs/rendering.md §7.7): a moving object lies halfway in between, the UI over
 // it does not move, and menu-only frames and rebuilds pass between them. Opens a window, so it runs
 // only on request: KAGAMI_REQUIRE_FRAME_GENERATION=1.
 

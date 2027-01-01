@@ -144,8 +144,10 @@ Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameDes
         return std::unexpected(valid.error());
     }
     frameReadbacks = target.readbacks;
-    if (auto r = prepareReadbacks(frame, sceneRect(target).extent); !r) {
-        return std::unexpected(r.error());
+    if (has(frameReadbacks, Readback::Accumulated) &&
+        (isSolidView(frame.view) || frame.accumulation == Accumulation::Temporal)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "the accumulated readback needs lit Mean or Converge frames");
     }
     const auto transform = displayTransform(target);
     if (!transform) {
@@ -522,10 +524,7 @@ Result<void> Renderer::Impl::executeFrame(const FrameTarget& target, std::uint32
                     .layout = layout,
                     .origin = origin,
                     .done = ids.readback.isValid() ? graph.exportSyncPoint(ids.readback)
-                                                   : rhi::SyncPoint{},
-                    .denoiserDone = ids.denoiserReadback.isValid()
-                                        ? graph.exportSyncPoint(ids.denoiserReadback)
-                                        : rhi::SyncPoint{}};
+                                                   : rhi::SyncPoint{}};
     }
     return {};
 }

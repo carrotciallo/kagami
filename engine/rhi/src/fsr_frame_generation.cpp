@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// AMD FSR frame generation (docs/rendering.md §7.10). The library's swapchain takes the rendered
+// AMD FSR frame generation (docs/rendering.md §7.7). The library's swapchain takes the rendered
 // frames without their UI. present() generates a frame in between, and composes the UI over both,
 // on the graphics queue and the calling thread; the library's own threads only time and present
 // the images, on two queues that the engine does not use.
@@ -10,7 +10,7 @@
 #include "frame_generation.hpp"
 // clang-format on
 
-#ifdef KAGAMI_HAS_FSR4
+#ifdef KAGAMI_HAS_FSR
 #include "fsr.hpp"
 
 #include <kagami/core/log.hpp>

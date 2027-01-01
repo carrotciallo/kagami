@@ -223,7 +223,7 @@ TEST_CASE("toon gate 1: the Hair model matches its CPU evaluation and keeps its 
     }
 }
 
-TEST_CASE("toon gate 3: the painted shadow's edge and thin highlights are stable under TAAU") {
+TEST_CASE("toon gate 3: the painted shadow's edge and thin highlights are stable") {
     const ToonScene s;
     const auto check = [&](const renderer::InstanceDesc& ball, double low, double high) {
         const Stability still = stability(s, ball, low, high);

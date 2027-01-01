@@ -107,7 +107,7 @@ temporal history is reprojected.
 
 UI never enters `HUDless` (Invariant 2). For a swapchain with generated frames, `encodeMain` writes
 `HUDless` alone, and `composeMain` puts the UI over the generated and the rendered frame in `present()`
-([rendering.md](./rendering.md) §7.10).
+([rendering.md](./rendering.md) §7.7).
 
 ### 2.5 Viewport and held image
 

@@ -10,29 +10,11 @@
 namespace kagami::renderer {
 
 struct LightingPipelines {
-    rhi::PipelineHandle diCandidates;
-    rhi::PipelineHandle diReuse;
+    rhi::PipelineHandle directLight;
+    rhi::PipelineHandle directLightSmooth;
     rhi::PipelineHandle cacheUpdate;
     rhi::PipelineHandle giTrace;
-    /// Frames with transmissive instances: gi_trace_glass over the pixels gi_trace queued.
-    rhi::PipelineHandle giTraceGlass;
-    rhi::PipelineHandle giTraceSparseGlass; ///< The same over queued sparse cells.
     rhi::PipelineHandle specTrace;
-    /// GiRate::Checkerboard and Quarter (docs/rendering.md §5.2.1).
-    rhi::PipelineHandle giTraceSparse;
-    rhi::PipelineHandle giUpsample;
-};
-
-/// FSR 3.1 (docs/rendering.md §7.4).
-struct Fsr3Pipelines {
-    rhi::PipelineHandle clear;
-    rhi::PipelineHandle inputs;
-    rhi::PipelineHandle lumaPyramid;
-    rhi::PipelineHandle shadingPyramid;
-    rhi::PipelineHandle shading;
-    rhi::PipelineHandle reactivity;
-    rhi::PipelineHandle instability;
-    rhi::PipelineHandle accumulate;
 };
 
 struct Pipelines {
@@ -44,13 +26,13 @@ struct Pipelines {
     rhi::PipelineHandle hizTiles;        ///< Hi-Z levels 0 to 5 (docs/geometry.md §4.2).
     rhi::PipelineHandle hizTop;          ///< Hi-Z levels 6 and up.
     rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
-    /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
+    /// Nearest refracting surface per pixel (docs/rendering.md §9.2), which the next three shade:
+    /// what is behind it, its reflections, and both of them for FrameDesc::ultraTransmission.
     rhi::PipelineHandle translucentPrepass;
-    rhi::PipelineHandle translucentResolve;
-    rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
-    rhi::PipelineHandle translucentSpatial;
-    rhi::PipelineHandle translucentGain;
+    rhi::PipelineHandle glassRefraction, glassReflection, translucentUltra;
+    rhi::PipelineHandle glassImage; ///< Joins the parts of the glass.
     rhi::PipelineHandle translucentComposite;
+    rhi::PipelineHandle networkGuides;
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
     rhi::PipelineHandle diPresample;
@@ -58,30 +40,17 @@ struct Pipelines {
     LightingPipelines extended;
     rhi::PipelineHandle cacheResolve;
     rhi::PipelineHandle cacheUpdateGlass;
-    rhi::PipelineHandle giTraceGlass;
-    rhi::PipelineHandle giTraceSparseGlass;
     rhi::PipelineHandle subsurface;
     rhi::PipelineHandle toonVisibility; ///< Key light of toon surfaces (docs/rendering.md §4.6).
     rhi::PipelineHandle toonTemporal;
     rhi::PipelineHandle toonShade;
-    rhi::PipelineHandle dnDynamic;
-    rhi::PipelineHandle dnSpread;
-    rhi::PipelineHandle dnGuide;
-    rhi::PipelineHandle dnTemporal;
-    rhi::PipelineHandle dnAtrous;
-    rhi::PipelineHandle dnAtrousWide;
-    rhi::PipelineHandle dnCompose;
-    rhi::PipelineHandle dnComposeSparse;
-    rhi::PipelineHandle lightingInputs;
-    rhi::PipelineHandle glassGather;
-    rhi::PipelineHandle specularGather;
-    rhi::PipelineHandle translucentUpsample;
+    rhi::PipelineHandle lightCompose;
     rhi::PipelineHandle accumulate;
-    rhi::PipelineHandle spatial;
     rhi::PipelineHandle taau;
-    Fsr3Pipelines fsr3;
-    rhi::PipelineHandle vendorInputs;
-    rhi::PipelineHandle vendorOutput;
+    rhi::PipelineHandle networkInputs;
+    rhi::PipelineHandle networkOutput;
+    rhi::PipelineHandle networkSteady;
+    rhi::PipelineHandle lightWay;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle compose; ///< The UI over a presented frame (frame_generation.cpp).
@@ -124,15 +93,13 @@ struct Pipelines {
     rhi::PipelineHandle tsncMipDownsample;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 102;
+    static constexpr std::size_t kPipelineCount = 79;
 #else
-    static constexpr std::size_t kPipelineCount = 100;
+    static constexpr std::size_t kPipelineCount = 77;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
-        // 4 slots are LightingPipelines::giTrace{,Sparse}Glass on base/extended (used only on
-        // Impl::lighting, aliased from pipelines.giTrace{,Sparse}Glass).
-        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * (kPipelineCount + 4),
+        static_assert(sizeof(Pipelines) == sizeof(rhi::PipelineHandle) * kPipelineCount,
                       "update Pipelines::all() when adding or removing a pipeline");
         return {visbuffer,
                 visbufferMasked,
@@ -143,11 +110,12 @@ struct Pipelines {
                 hizTop,
                 translucent,
                 translucentPrepass,
-                translucentResolve,
-                translucentTemporal,
-                translucentSpatial,
-                translucentGain,
+                glassRefraction,
+                glassReflection,
+                translucentUltra,
+                glassImage,
                 translucentComposite,
+                networkGuides,
                 particles,
                 resolve,
                 subsurface,
@@ -155,38 +123,20 @@ struct Pipelines {
                 toonTemporal,
                 toonShade,
                 diPresample,
-                base.diCandidates,
-                base.diReuse,
+                base.directLight,
+                base.directLightSmooth,
                 base.cacheUpdate,
                 base.giTrace,
                 base.specTrace,
-                base.giTraceSparse,
-                base.giUpsample,
-                extended.diCandidates,
-                extended.diReuse,
+                extended.directLight,
+                extended.directLightSmooth,
                 extended.cacheUpdate,
                 extended.giTrace,
                 extended.specTrace,
-                extended.giTraceSparse,
-                extended.giUpsample,
                 cacheResolve,
                 cacheUpdateGlass,
-                giTraceGlass,
-                giTraceSparseGlass,
-                dnDynamic,
-                dnSpread,
-                dnGuide,
-                dnTemporal,
-                dnAtrous,
-                dnAtrousWide,
-                dnCompose,
-                dnComposeSparse,
-                lightingInputs,
-                glassGather,
-                specularGather,
-                translucentUpsample,
+                lightCompose,
                 accumulate,
-                spatial,
                 drt,
                 encode,
                 compose,
@@ -221,16 +171,10 @@ struct Pipelines {
                 motionBlur,
                 motionResolve,
                 taau,
-                fsr3.clear,
-                fsr3.inputs,
-                fsr3.lumaPyramid,
-                fsr3.shadingPyramid,
-                fsr3.shading,
-                fsr3.reactivity,
-                fsr3.instability,
-                fsr3.accumulate,
-                vendorInputs,
-                vendorOutput,
+                networkInputs,
+                networkOutput,
+                networkSteady,
+                lightWay,
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
                 solid,
                 pickVisBuffer,

@@ -3,7 +3,7 @@
 // fog_tiles (the farthest surface per froxel column), fog_inject (in-scattering per froxel, blended
 // into the reprojected history) and fog_integrate (front-to-back accumulation) after the radiance
 // cache update, or before it in the first frame after a reset; the GI and specular rays take their
-// segments' in-scattering from the source, and remodulate (dn_compose) and spatial apply the
+// segments' in-scattering from the source, and light_compose applies the
 // integrated volume to surfaces and the sky. Converge frames trace the fog in reference_pt.
 
 #include "history_textures.hpp"
@@ -176,7 +176,6 @@ Result<void> Renderer::Impl::prepareFog(const FrameDesc& frame, gpu::FrameConsta
     constants.fogSource = device->sampledIndex(fog.source[1 - fog.parity]);
     constants.fogSourceDirection = device->sampledIndex(fog.direction[1 - fog.parity]);
     constants.fogSourceIndirect = device->sampledIndex(fog.indirect[1 - fog.parity]);
-    constants.fogSampler = device->samplerIndex(clampSampler);
     fog.range = froxelRange(constants, scratchFogVolumes);
     constants.fogRange = fog.range;
     constants.prevFogRange = fog.historyValid ? fog.previousRange : fog.range;

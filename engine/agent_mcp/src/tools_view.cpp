@@ -115,7 +115,7 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
 }
 
 void Session::applyGraphics(renderer::FrameDesc& frame) const noexcept {
-    frame.giRate = giRate_;
+    frame.giBlock = giBlock_;
     frame.subsurface = subsurface_;
     frame.ultraTransmission = ultraTransmission_;
     frame.upscaling = upscaling_;
@@ -132,8 +132,7 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
          {"High", QualityTier::High},
          {"Ultra", QualityTier::Ultra}}};
     using renderer::Upscaler;
-    constexpr std::array<std::string_view, 6> kUpscalers{"TAAU",    "FSR3", "DLSS",
-                                                         "DLSS-RR", "FSR4", "XeSS"}; // As the enum.
+    constexpr std::array<std::string_view, 2> kUpscalers{"OIDN", "DLSS-RR"}; // As the enum.
     const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
 
     const std::span tiers(kTiers);
@@ -158,18 +157,18 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     }
 
     if (tier != tiers.end()) {
-        giRate_ = renderer::qualityGiRate(tier->second);
+        giBlock_ = renderer::qualityGiBlock(tier->second);
         subsurface_ = subsurface(tier->second);
         ultraTransmission_ = tier->second == QualityTier::Ultra;
         targets_.renderer->setFogGrid(renderer::qualityFogGrid(tier->second));
     }
     float shown = 0.0F; // Dynamic.
-    auto upscaler = Upscaler::Taau;
+    auto upscaler = Upscaler::Oidn;
     if (std::holds_alternative<renderer::NoUpscale>(upscaling_)) {
         shown = 1.0F;
-    } else if (const auto* taau = std::get_if<renderer::Taau>(&upscaling_)) {
-        shown = taau->frameBudgetMs ? 0.0F : taau->renderScale;
-        upscaler = taau->upscaler;
+    } else if (const auto* upscale = std::get_if<renderer::Upscale>(&upscaling_)) {
+        shown = upscale->frameBudgetMs ? 0.0F : upscale->renderScale;
+        upscaler = upscale->upscaler;
     } else {
         upscaler = std::get<renderer::FitMemory>(upscaling_).upscaler;
     }
@@ -182,7 +181,7 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
 
     // The host may have set its own mix.
     const auto now = std::ranges::find_if(tiers, [&](const auto& entry) {
-        return renderer::qualityGiRate(entry.second) == giRate_ &&
+        return renderer::qualityGiBlock(entry.second) == giBlock_ &&
                subsurface(entry.second) == subsurface_ &&
                (entry.second == QualityTier::Ultra) == ultraTransmission_;
     });

@@ -80,16 +80,14 @@ inline constexpr std::uint32_t kFrameLightShafts = 1U << 6U;
 inline constexpr std::uint32_t kFrameDynamicLighting = 1U << 7U;
 /// The finite emitters shine more or less than in the previous frame, all together.
 inline constexpr std::uint32_t kFrameLampsChanged = 1U << 8U;
-/// They do so all at once: a lamp went on or off.
-inline constexpr std::uint32_t kFrameLampsSwitched = 1U << 9U;
-/// These are the constants of a lighting grid coarser than the frame (docs/rendering.md §6.4): each of its pixels shows another point of its block every frame.
-inline constexpr std::uint32_t kFrameLightingGrid = 1U << 10U;
 /// Directional lights with a shaft map; the froxels hold the light of others.
 inline constexpr std::uint32_t kMaxShaftSuns = 2U;
 /// Edge of the shaft map of a directional light.
 inline constexpr std::uint32_t kShaftSunTexels = 1024U;
 /// Edge of the shaft map of a mirror light.
 inline constexpr std::uint32_t kShaftMirrorTexels = 256U;
+/// The subsurface pass brings the diffuse light of kMaterialSubsurface pixels; else the lighting passes do.
+inline constexpr std::uint32_t kFrameSubsurface = 1U << 9U;
 /// Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through rough transmission and 3 dispersed ones, one per channel.
 inline constexpr std::uint32_t kFrameUltraTransmission = 1U << 5U;
 /// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
@@ -165,16 +163,14 @@ inline constexpr std::uint32_t kFroxelHeight = 90U;
 inline constexpr std::uint32_t kFroxelDepth = 64U;
 /// A fog volume slot that is absent (CacheUpdateParams.fogSource).
 inline constexpr std::uint32_t kNoFogVolume = 4294967295U;
-/// SignalSlots of a frame whose light the lighting grid holds (docs/rendering.md §6.4).
+/// An absent storage slot.
 inline constexpr std::uint32_t kNoSignal = 4294967295U;
-/// DiCandidatesParams.directHistory after a reset, or where a vendor denoises.
-inline constexpr std::uint32_t kNoDirectHistory = 4294967295U;
-/// DiCandidatesParams.dynamic without a dn_dynamic age, or with one that is 0 everywhere.
-inline constexpr std::uint32_t kNoDynamicAge = 4294967295U;
 /// World-space radiance cache slots (docs/rendering.md §5.1): 2^21.
 inline constexpr std::uint32_t kCacheSlots = 2097152U;
 /// World cells that learn which emitter groups light them (docs/rendering.md §4.1): 2^20.
 inline constexpr std::uint32_t kLightMixCells = 1048576U;
+/// FrameConstants::rayLightBins: 64 bins, the bound found from them, the frames counted, and three sums and the light to give back for each of 4096 regions (docs/rendering.md §5.2).
+inline constexpr std::uint32_t kRayLightWords = 16450U;
 /// FogRequest::stamp while the position is written.
 inline constexpr std::uint32_t kFogRequestBusy = 4294967295U;
 /// Fog cells that one frame's lookups can request (docs/rendering.md §4.5).
@@ -347,11 +343,10 @@ struct InstanceRecord {
     std::uint32_t flags; ///< kInstance* bits.
     std::uint32_t emitter; ///< Number of the instance's first emissive triangle (a light id is lightCount + emitter + primitive), or kInvalidInstance.
     std::uint32_t blasLod; ///< BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod].
-    std::uint32_t historyId; ///< Stable slot across frames keyed by entity and occurrence (translucent history and gain).
 };
 
 static_assert(kIsGpuPod<InstanceRecord>);
-static_assert(sizeof(InstanceRecord) == 160 && alignof(InstanceRecord) == 4);
+static_assert(sizeof(InstanceRecord) == 156 && alignof(InstanceRecord) == 4);
 static_assert(offsetof(InstanceRecord, objectToWorld) == 0);
 static_assert(offsetof(InstanceRecord, prevObjectToWorld) == 48);
 static_assert(offsetof(InstanceRecord, normalToWorld) == 96);
@@ -361,7 +356,6 @@ static_assert(offsetof(InstanceRecord, entity) == 140);
 static_assert(offsetof(InstanceRecord, flags) == 144);
 static_assert(offsetof(InstanceRecord, emitter) == 148);
 static_assert(offsetof(InstanceRecord, blasLod) == 152);
-static_assert(offsetof(InstanceRecord, historyId) == 156);
 
 /// glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to
 /// Rec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are
@@ -818,10 +812,10 @@ struct FrameConstants {
     DeviceAddress tlasTransmissive; ///< Transmissive TLAS device address: only the kTlasMaskTransmissive instances, for shadow-ray transmittance walks (docs/rendering.md §8.3; issue #231).
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits; with an environmentMap, the nits of the image's unit.
     float exposure; ///< 1 / (1.2 * 2^EV100).
-    float exposureRatio; ///< exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (denoiser, translucent, fog) to this frame's exposure.
+    float exposureRatio; ///< exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (fog) to this frame's exposure.
     UInt2 extent; ///< Internal (render) extent: every internal target and dispatch (docs/rendering.md §7).
     std::uint32_t lightCount;
-    std::uint32_t toonKey; ///< lights[] index of the light that shades kMaterialToon surfaces through their toon model instead of ReSTIR DI, or kNoToonKey.
+    std::uint32_t toonKey; ///< lights[] index of the light that shades kMaterialToon surfaces through their toon model instead of as direct light, or kNoToonKey.
     std::uint32_t decalCount; ///< At most kMaxDecals.
     std::uint32_t fogVolumeCount; ///< At most kMaxFogVolumes.
     std::uint32_t frameIndex;
@@ -835,13 +829,13 @@ struct FrameConstants {
     Float3 prevOriginDelta; ///< Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions.
     DeviceAddress radianceCache; ///< CacheSlot[kCacheSlots].
     DeviceAddress lightMix; ///< uint[kLightMixCells] (common/light_mix.slang), after the slots in the radiance cache's buffer.
-    DeviceAddress fogRequests; ///< FogRequest[kFogRequests] (common/fog.slang), at the end of the radiance cache's buffer.
+    DeviceAddress rayLightBins; ///< uint[kRayLightWords] (common/light_bound.slang), after fogRequests.
+    DeviceAddress fogRequests; ///< FogRequest[kFogRequests] (common/fog.slang), after lightMix.
     std::int32_t cacheCellX; ///< Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double, modulo 2^32 (bit pattern).
     std::int32_t cacheCellY;
     std::int32_t cacheCellZ;
     Float3 cacheRemainder; ///< Camera position minus its level-0 cell corner, meters, in [0, 0.025).
     Float2 jitter; ///< Sub-pixel jitter, internal pixels (docs/rendering.md §7.1): pixel p samples p + 0.5 + jitter. viewProjection and inverseViewProjection include it; prevViewProjection and motion do not.
-    Float2 prevJitter; ///< The previous frame's jitter, internal pixels of prevInternalExtent.
     UInt2 nativeExtent; ///< Output extent after the upscaler; equals extent without one.
     UInt2 prevInternalExtent; ///< The previous frame's extent, for internal histories across a scale change (docs/rendering.md §7.1).
     Float3 fogAlbedo; ///< Fog single-scattering albedo (docs/rendering.md §3.3).
@@ -851,7 +845,7 @@ struct FrameConstants {
     float cameraHeight; ///< World y of the camera-relative origin, meters (fog height).
     std::uint32_t fogScattering; ///< With kFrameFroxelFog: gSampledTextures3D slot, in-scattering (rgb, exposed) and transmittance (a) from the camera to each froxel slice's far end.
     std::uint32_t fogSource; ///< With kFrameFroxelFog: gSampledTextures3D slot, albedo times the in-scattered radiance towards the camera (rgb, exposed) per froxel.
-    std::uint32_t fogSampler; ///< With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes.
+    std::uint32_t clampSampler; ///< Linear, clamp to edge.
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
     std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5).
     Float2 fogRange; ///< With kFrameFroxelFog: the distances, in meters, between which the froxel volume spreads its slices (common/fog.slang froxelDistance). It has fog only there, and up to the camera when the first is 0.
@@ -866,17 +860,19 @@ struct FrameConstants {
     DeviceAddress mirrorLights; ///< MirrorLight[mirrorLightCount], then the formerMirrorLightCount of the previous frame.
     std::uint32_t mirrorCount; ///< At most kMaxMirrors.
     std::uint32_t mirrorLightCount; ///< At most kMaxMirrorLights.
-    std::uint32_t formerMirrorLightCount; ///< Mirror lights of the previous frame, for the marks of the denoiser; 0 while no mirror and no light changes.
+    std::uint32_t formerMirrorLightCount; ///< Mirror lights of the previous frame, for the fog; 0 while no mirror and no light changes.
     std::uint32_t environmentMap; ///< gSampledTextures slot of the equirectangular environment, linear Rec.709; 0 without one (docs/rendering.md §4.4).
     std::uint32_t environmentTable; ///< With an environmentMap: gSampledTextures slot of its sampling table, kEnvironmentTableWidth x kEnvironmentTableHeight texels.
     float environmentRotation; ///< With an environmentMap: its rotation about +Y, radians.
     Float2 waveOrigin; ///< World x and z of the camera-relative origin, modulo kWavePeriod.
     float waveTime; ///< Simulation time that moves the waves of materials, seconds modulo kWavePeriod.
     float waveStep; ///< How far waveTime has moved on since the previous frame, seconds.
+    std::uint32_t giBlock; ///< Edge of the blocks of pixels of which one traces a GI ray (BlockLight): 1, 2 or 4.
+    std::uint32_t padding2;
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 736 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 744 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -917,13 +913,13 @@ static_assert(offsetof(FrameConstants, finiteProbability) == 480);
 static_assert(offsetof(FrameConstants, prevOriginDelta) == 484);
 static_assert(offsetof(FrameConstants, radianceCache) == 496);
 static_assert(offsetof(FrameConstants, lightMix) == 504);
-static_assert(offsetof(FrameConstants, fogRequests) == 512);
-static_assert(offsetof(FrameConstants, cacheCellX) == 520);
-static_assert(offsetof(FrameConstants, cacheCellY) == 524);
-static_assert(offsetof(FrameConstants, cacheCellZ) == 528);
-static_assert(offsetof(FrameConstants, cacheRemainder) == 532);
-static_assert(offsetof(FrameConstants, jitter) == 544);
-static_assert(offsetof(FrameConstants, prevJitter) == 552);
+static_assert(offsetof(FrameConstants, rayLightBins) == 512);
+static_assert(offsetof(FrameConstants, fogRequests) == 520);
+static_assert(offsetof(FrameConstants, cacheCellX) == 528);
+static_assert(offsetof(FrameConstants, cacheCellY) == 532);
+static_assert(offsetof(FrameConstants, cacheCellZ) == 536);
+static_assert(offsetof(FrameConstants, cacheRemainder) == 540);
+static_assert(offsetof(FrameConstants, jitter) == 552);
 static_assert(offsetof(FrameConstants, nativeExtent) == 560);
 static_assert(offsetof(FrameConstants, prevInternalExtent) == 568);
 static_assert(offsetof(FrameConstants, fogAlbedo) == 576);
@@ -933,7 +929,7 @@ static_assert(offsetof(FrameConstants, fogG) == 596);
 static_assert(offsetof(FrameConstants, cameraHeight) == 600);
 static_assert(offsetof(FrameConstants, fogScattering) == 604);
 static_assert(offsetof(FrameConstants, fogSource) == 608);
-static_assert(offsetof(FrameConstants, fogSampler) == 612);
+static_assert(offsetof(FrameConstants, clampSampler) == 612);
 static_assert(offsetof(FrameConstants, fogSourceDirection) == 616);
 static_assert(offsetof(FrameConstants, fogSourceIndirect) == 620);
 static_assert(offsetof(FrameConstants, fogRange) == 624);
@@ -955,6 +951,8 @@ static_assert(offsetof(FrameConstants, environmentRotation) == 716);
 static_assert(offsetof(FrameConstants, waveOrigin) == 720);
 static_assert(offsetof(FrameConstants, waveTime) == 728);
 static_assert(offsetof(FrameConstants, waveStep) == 732);
+static_assert(offsetof(FrameConstants, giBlock) == 736);
+static_assert(offsetof(FrameConstants, padding2) == 740);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -1070,7 +1068,7 @@ inline constexpr std::array<reflect::FieldInfo, 19> kMeshRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 168, .alignment = 8, .fields = kMeshRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 10> kInstanceRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},
     {.name = "prevObjectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 48, .size = 48, .count = 0},
     {.name = "normalToWorld", .kind = reflect::FieldKind::Float3x3, .offset = 96, .size = 36, .count = 0},
@@ -1080,9 +1078,8 @@ inline constexpr std::array<reflect::FieldInfo, 10> kInstanceRecordFields{{
     {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
     {.name = "emitter", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
     {.name = "blasLod", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
-    {.name = "historyId", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 160, .alignment = 4, .fields = kInstanceRecordFields};
+inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 156, .alignment = 4, .fields = kInstanceRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},
@@ -1303,7 +1300,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kFogRequestFields{{
 }};
 inline constexpr reflect::TypeInfo kFogRequestInfo{.name = "FogRequest", .size = 16, .alignment = 4, .fields = kFogRequestFields};
 
-inline constexpr std::array<reflect::FieldInfo, 78> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 80> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -1344,13 +1341,13 @@ inline constexpr std::array<reflect::FieldInfo, 78> kFrameConstantsFields{{
     {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 484, .size = 12, .count = 0},
     {.name = "radianceCache", .kind = reflect::FieldKind::Address, .offset = 496, .size = 8, .count = 0},
     {.name = "lightMix", .kind = reflect::FieldKind::Address, .offset = 504, .size = 8, .count = 0},
-    {.name = "fogRequests", .kind = reflect::FieldKind::Address, .offset = 512, .size = 8, .count = 0},
-    {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 520, .size = 4, .count = 0},
-    {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 524, .size = 4, .count = 0},
-    {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 528, .size = 4, .count = 0},
-    {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 532, .size = 12, .count = 0},
-    {.name = "jitter", .kind = reflect::FieldKind::Float2, .offset = 544, .size = 8, .count = 0},
-    {.name = "prevJitter", .kind = reflect::FieldKind::Float2, .offset = 552, .size = 8, .count = 0},
+    {.name = "rayLightBins", .kind = reflect::FieldKind::Address, .offset = 512, .size = 8, .count = 0},
+    {.name = "fogRequests", .kind = reflect::FieldKind::Address, .offset = 520, .size = 8, .count = 0},
+    {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 528, .size = 4, .count = 0},
+    {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 532, .size = 4, .count = 0},
+    {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 536, .size = 4, .count = 0},
+    {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 540, .size = 12, .count = 0},
+    {.name = "jitter", .kind = reflect::FieldKind::Float2, .offset = 552, .size = 8, .count = 0},
     {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 560, .size = 8, .count = 0},
     {.name = "prevInternalExtent", .kind = reflect::FieldKind::UInt2, .offset = 568, .size = 8, .count = 0},
     {.name = "fogAlbedo", .kind = reflect::FieldKind::Float3, .offset = 576, .size = 12, .count = 0},
@@ -1360,7 +1357,7 @@ inline constexpr std::array<reflect::FieldInfo, 78> kFrameConstantsFields{{
     {.name = "cameraHeight", .kind = reflect::FieldKind::Float, .offset = 600, .size = 4, .count = 0},
     {.name = "fogScattering", .kind = reflect::FieldKind::UInt32, .offset = 604, .size = 4, .count = 0},
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 608, .size = 4, .count = 0},
-    {.name = "fogSampler", .kind = reflect::FieldKind::UInt32, .offset = 612, .size = 4, .count = 0},
+    {.name = "clampSampler", .kind = reflect::FieldKind::UInt32, .offset = 612, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 616, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 620, .size = 4, .count = 0},
     {.name = "fogRange", .kind = reflect::FieldKind::Float2, .offset = 624, .size = 8, .count = 0},
@@ -1382,8 +1379,10 @@ inline constexpr std::array<reflect::FieldInfo, 78> kFrameConstantsFields{{
     {.name = "waveOrigin", .kind = reflect::FieldKind::Float2, .offset = 720, .size = 8, .count = 0},
     {.name = "waveTime", .kind = reflect::FieldKind::Float, .offset = 728, .size = 4, .count = 0},
     {.name = "waveStep", .kind = reflect::FieldKind::Float, .offset = 732, .size = 4, .count = 0},
+    {.name = "giBlock", .kind = reflect::FieldKind::UInt32, .offset = 736, .size = 4, .count = 0},
+    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 740, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 736, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 744, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

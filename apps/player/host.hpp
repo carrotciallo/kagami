@@ -55,6 +55,7 @@ struct Host {
     std::filesystem::path settingsPath;
     std::optional<Arrival> arrival;
     std::optional<float> progress;
+    std::uint32_t warmFrames = 0; ///< Still to render behind the loading screen.
     float aloneMs = 0.0F; ///< Smoothed time of a frame whose CPU part does not overlap the GPU's.
     bool drainGpu = true; ///< For Device::waitForInput().
     bool playing = false;

@@ -71,7 +71,7 @@ void loadOutlineWindow(FrameConstants* frame, uint position, uint2 group, uint i
 
 // Share of the pixel that an outline `width` pixels wide covers. A sample whose nearest surface
 // behind lies k pixels away is between k - 1 and k pixels from the edge, so summing the part of the
-// line in that interval gives the line its width, also below one pixel. Jitter and TAAU turn the
+// line in that interval gives the line its width, also below one pixel. Jitter and the network turn the
 // samples into an antialiased line.
 float outlineCoverage(FrameConstants* frame, uint2 pixel, float width)
 {

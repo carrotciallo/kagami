@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Run-time loading of the vendors' Windows libraries (fsr4.cpp, xess.cpp).
+// Run-time loading of the vendors' Windows libraries (fsr.hpp).
 
 #include "vulkan.hpp"
 

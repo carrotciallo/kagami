@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The direct lighting of secondary path vertices (Charter §9.4, §10): one §4.1 selection sample
-// and one shadow ray (common/trace.slang) per vertex. Primary surfaces use ReSTIR DI instead (docs/rendering.md §4.2).
+// and one shadow ray (common/trace.slang) per vertex. Primary surfaces use direct_light.slang instead
+// (docs/rendering.md §4.2).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -29,6 +30,43 @@ static const float kMaxSampleSolidAngle = 16.0 * kPi;
 // `directional` of sampleDirect: draw an emitter from the mix instead.
 static const uint kDrawEmitter = 0xFFFFFFFFu;
 
+// Finite emitters drawn at a vertex that lights a rough surface, of which one gets the shadow ray. With a single draw
+// by power, one vertex in many caught the lamp beside it, and brought its light for all the lamps it might have drawn:
+// the few rays of a ceiling above a bar lit it in blots.
+static const uint kVertexLightDraws = 8;
+// The least cosine the choice between the draws counts a light with, so that none a transmitter shows is left out.
+static const float kDrawMinCosine = 0.05;
+
+// One of kVertexLightDraws samples of finite emitters at `p`, in proportion to its light on a surface of normal `n`.
+// The sample stands for all the draws (resampled importance sampling); its pdf remains that of one.
+LightSample drawFiniteEmitter(FrameConstants* frame, EmitterMix mix, float3 p, float3 n, inout Random random,
+                              inout uint kind)
+{
+    LightSample kept = noLightSample();
+    float keptWeight = 0.0;
+    float sum = 0.0;
+    [loop]
+    for (uint i = 0; i < kVertexLightDraws; ++i)
+    {
+        uint drawn;
+        float pick = mix.directional + mix.sky + mix.finite * random.next();
+        LightSample ls = sampleEmitters(frame, mix, p, float3(pick, random.next2()), drawn);
+        float weight = ls.valid ? luminance(ls.value) * max(dot(n, ls.direction), kDrawMinCosine) : 0.0;
+        sum += weight;
+        if (random.next() * sum < weight)
+        {
+            kept = ls;
+            kind = drawn;
+            keptWeight = weight;
+        }
+    }
+    if (keptWeight > 0.0)
+    {
+        kept.value *= sum / (float(kVertexLightDraws) * keptWeight);
+    }
+    return kept;
+}
+
 // One NEE sample (§4.1) of the light `lobes` reflect towards `v` at a secondary path vertex `p`:
 // one selection sample over every emitter, the full BSDF and one shadow ray. The sample has weight
 // 1, except on the sky and emissive triangles with `specularShare` > 0: a continuation ray that
@@ -36,6 +74,7 @@ static const uint kDrawEmitter = 0xFFFFFFFFu;
 // the power heuristic. `geometric` is the geometric normal on the viewer's side; with `vertexScale`
 // it offsets the shadow ray (offsetRayOrigin). Light from behind it reaches only a diffuse
 // transmitter (§3.1).
+// `lightAlpha` > 0: the vertex lights a rough surface, and reflects the lights with at least this GGX alpha.
 // The sample is drawn from `mix` and teaches its `cell` (common/light_mix.slang; kNoMixCell: none).
 // `mirrorSide`: the light a flat mirror reflects of the directional lights is left to the NEE of the
 // vertex before (common/mirror_lights.slang).
@@ -47,7 +86,12 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     uint kind = kEmitterLight;
     float pick = directional == kDrawEmitter ? random.next() : 0.0;
     LightSample ls;
-    if (directional == kDrawEmitter)
+    uint group = pick < mix.directional + mix.sky ? 0 : 1;
+    if (directional == kDrawEmitter && group == 1 && lightAlpha > 0.0)
+    {
+        ls = drawFiniteEmitter(frame, mix, p, n, random, kind);
+    }
+    else if (directional == kDrawEmitter)
     {
         ls = sampleEmitters(frame, mix, p, float3(pick, random.next2()), kind);
     }
@@ -59,7 +103,6 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     {
         ls = sampleMirrorLight(frame, directional - frame.directionalCount, p, random.next2());
     }
-    uint group = pick < mix.directional + mix.sky ? 0 : 1;
     float share = group == 0 ? mix.sky : mix.finite;
     bool behind = dot(ls.direction, geometric) <= 0.0;
     if (!ls.valid || (behind && !transmitsDiffuse(lobes)) || (mirrorSide && ls.directional))

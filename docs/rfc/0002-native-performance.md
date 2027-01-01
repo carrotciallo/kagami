@@ -10,6 +10,9 @@ sampling rates are ordinary ray-tracing trade-offs, set per quality tier. TAAU, 
 the measured baseline, the gap to the target, the candidate directions with their evidence, and
 the plan for a native-performance milestone. Nothing here changes a gate yet.
 
+> The measurements are of 2026-12. Since 2027-01-01 the default renders at most half of the native width and height and a
+> network reconstructs the image ([rendering.md §7](../rendering.md)); `NoUpscale` still renders every pixel.
+
 ## 1. Target
 
 | Target | Frame | Per internal megapixel |
@@ -239,8 +242,8 @@ not predicted savings. The scopes overlap. Re-measure each change against the sa
 | # | Direction | Evidence and decision | Risk / gates |
 | ---: | :--- | :--- | :--- |
 | 1 | Material-class split and lean opaque paths | Six tracing passes cost 46.02 ms. Start with the 7.46 ms GI trace regression, 3 subgroups/SIMD and cache spills. Test specialization against the current layered path, not a rollback. | Low if equivalent; furnace, BRDF, R-GI |
-| 8 | Decouple diffuse GI sampling from native output | GI trace + reuse cost 29.25 ms (51 %). Halving both at ideal linear scaling would save 14.63 ms before reconstruction, insufficient alone. Prototype as a tier: `GiRate` Checkerboard and Quarter ([rendering.md §5.2.1](../rendering.md#521-sparse-gi-rates-quality-tier)). Measured at native 4K: frame 38.64 → 32.79 ms (Checkerboard) and 29.19 ms (Quarter), every gate passing with the Full bounds. | Medium; R-GI, D-a to D-c, T |
-| 2 | Audit visibility and ray budgets | [8×4 GI groups](../rendering.md#522-visibility-and-dispatch-cost) vs `d0d21a0`, native TAAU 1.0: Full frame 10.059 → 9.932 ms at 1080p, 38.756 → 38.211 ms at 4K (trace 9.761 → 9.236, reuse 5.565 → 5.487). GI reuse still needs ~1.93 queries/pixel at 4K: MIS and final visibility differ. Keep first-hit termination, current-frame tests and 8×8 DI candidates/reuse. | Low; R-DI, R-GI |
+| 8 | Decouple diffuse GI sampling from native output | GI trace + reuse cost 29.25 ms (51 %). Halving both at ideal linear scaling would save 14.63 ms before reconstruction, insufficient alone. Prototype as a tier: `GiRate` Checkerboard and Quarter ([rendering.md §5.2.1](../rendering.md#52-diffuse-and-rough-indirect-light)). Measured at native 4K: frame 38.64 → 32.79 ms (Checkerboard) and 29.19 ms (Quarter), every gate passing with the Full bounds. | Medium; R-GI, D-a to D-c, T |
+| 2 | Audit visibility and ray budgets | [8×4 GI groups](../rendering.md#52-diffuse-and-rough-indirect-light) vs `d0d21a0`, native TAAU 1.0: Full frame 10.059 → 9.932 ms at 1080p, 38.756 → 38.211 ms at 4K (trace 9.761 → 9.236, reuse 5.565 → 5.487). GI reuse still needs ~1.93 queries/pixel at 4K: MIS and final visibility differ. Keep first-hit termination, current-frame tests and 8×8 DI candidates/reuse. | Low; R-DI, R-GI |
 | 3 | Reciprocal spatial reuse | **Rejected (2026-12-13).** Both reuses use the reconnection shift, so a shift costs no ray; pairing can only share visibility rays. Ablations at native 4K, `cbd04e3`, release, 3 runs each (2 for the bound): `gi_reuse` 5.42 ms; without its MIS visibility ray 3.57 ms, without the final ray 4.01 ms. In a pair A↔B, A's MIS ray (B → A's sample) is the final ray of B only when B selects A's sample. Skipping every such final ray (biased, as a bound) gives 5.30 ms: −0.12 ms, because a wave saves time only when all its lanes skip. `di_reuse` 5.08 ms, 4.19 ms without both MIS rays; its final ray is the shading shadow ray. Neither bound pays for a thread-per-pair restructure. | — |
 | 7 | Denoiser restructure | **Deferred (2026-12-13).** Bandwidth-bound (§3.5): copy-only à-trous costs 0.62 of 0.88 ms, temporal without reprojection 2.13 of 3.18 ms. Ceiling about 1–1.5 ms of 7.3 ms at native 4K; early outs cannot pass the copy floor. | Medium; D-a to D-c, T |
 | 6 | BVH quality and ray ordering | GI replay is traversal-sensitive, but repeats do not measure incoherence. Inspect SQTT and BVHs before building a proxy hierarchy; no inline SER. | High; R-GI, T |
@@ -273,7 +276,7 @@ table is [rendering.md §12.1](../rendering.md#121-quality-tiers).
    `kagami_mirror0 --memory 12gb`) is in: native 4K A4 charges 4930.6 of its 5632 MiB of
    transient targets (2026-12-13).
 
-Placement relative to [rendering.md §13](../rendering.md#13-milestones): steps 1 and 2 start now
+Placement relative to the milestones of Phase 7a: steps 1 and 2 start now
 and run alongside M7 (fog) and M8 (output and post-processing), which touch different passes.
 Step 3 (directions 4 and 8; 7 is deferred) lands before M9, because M9 freezes the §12 budgets and runs the
 external audit; budgets and an audit taken before the lighting passes are restructured would

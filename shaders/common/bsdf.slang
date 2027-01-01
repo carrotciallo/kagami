@@ -449,7 +449,7 @@ float3 diffuseAlbedo(BsdfLobes b)
     return (b.diffuse + b.diffuseTransmission) * (b.coatAttenuation * b.sheenView);
 }
 
-// The specular and diffuse directional albedos the denoiser demodulates by (Charter §10.4).
+// The specular and diffuse directional albedos the network's input is demodulated by (Charter §10.4).
 float3 specularAlbedo(BsdfLobes b, float nv)
 {
     return baseSpecularAlbedo(b, nv) + coatAlbedo(b) + sheenAlbedo(b, nv);

@@ -69,7 +69,7 @@ void dofPrepareMain(uint3 id : SV_DispatchThreadID)
     }
     // The far field eroded by one pixel: a pixel next to one nearer the focus takes that CoC. The
     // radiance and the position of an edge pixel may come from different sides of the edge
-    // (jittered samples against the position's pixel center, or an antialiased TAAU edge), and an
+    // (jittered samples against the position's pixel center, or an antialiased edge), and an
     // in-focus color with the background's CoC would spread a halo around the sharp object.
     float cocs[4];
     float coc = 0.0;

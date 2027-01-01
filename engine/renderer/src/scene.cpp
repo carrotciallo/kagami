@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,11 @@ namespace {
 
 constexpr std::uint64_t kSectionAlignment = 64;
 constexpr std::uint32_t kMinTlasInstances = 64;
+
+/// Meshlets that a VisBuffer bucket can draw in one phase: half of the mesh workgroups that Vulkan
+/// guarantees per draw. Lists for all that the task items could hold took 1 GiB in Stress-7b,
+/// where a frame draws less than one in a thousand.
+constexpr std::uint32_t kMostListed = 1U << 21U;
 
 // Task items covering `meshlets` meshlets, kTaskMeshlets each.
 [[nodiscard]] constexpr std::uint32_t taskItems(std::uint32_t meshlets) {
@@ -284,30 +290,20 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
             plane(m[2], -1.0F)};
 }
 
-[[nodiscard]] std::uint32_t
-assignTranslucentSlot(std::unordered_map<std::uint64_t, std::uint32_t>& slots, std::uint32_t& count,
-                      std::uint32_t entity, std::size_t index, std::uint32_t& prevEntity,
-                      std::uint32_t& occurrence) {
-    occurrence = (index != 0 && entity == prevEntity) ? occurrence + 1 : 0;
-    prevEntity = entity;
-    const auto [it, inserted] =
-        slots.try_emplace((std::uint64_t{entity} << 32U) | occurrence, count);
-    if (inserted) {
-        ++count;
+/// What tells the instances of a frame apart in the next one: the entity, and which of its
+/// instances in a row.
+class InstanceKeys {
+public:
+    [[nodiscard]] std::uint64_t next(std::uint32_t entity) {
+        occurrence_ = entity == entity_ ? occurrence_ + 1 : 0;
+        entity_ = entity;
+        return (std::uint64_t{entity} << 32U) | occurrence_;
     }
-    return it->second;
-}
 
-void compactTranslucentSlots(std::unordered_map<std::uint64_t, std::uint32_t>& slots,
-                             std::uint32_t& count, bool& valid, bool reset,
-                             std::size_t instanceCount) {
-    if (reset ||
-        count > 2U * std::max<std::uint32_t>(static_cast<std::uint32_t>(instanceCount), 64U)) {
-        slots.clear();
-        count = 0;
-        valid = false;
-    }
-}
+private:
+    std::optional<std::uint32_t> entity_;
+    std::uint32_t occurrence_ = 0;
+};
 
 } // namespace
 
@@ -470,6 +466,8 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
         constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
     constants.fogRequests =
         constants.lightMix + (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
+    constants.rayLightBins =
+        constants.fogRequests + (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
     if (auto r = writeEmitters(slot, constants); !r) {
         return r;
     }
@@ -482,14 +480,15 @@ Result<void> Renderer::Impl::finalizeLitConstants(const FrameDesc& frame, FrameS
     constants.tlas = device->accelerationStructureAddress(slot.tlas);
     constants.tlasTransmissive = device->accelerationStructureAddress(slot.tlasTransmissive);
     trackLighting(frame.environment);
+    ultraTransmission = frame.ultraTransmission;
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
                       (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
-                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
+                      (ultraTransmission ? gpu::kFrameUltraTransmission : 0U) |
                       (dynamicLighting ? gpu::kFrameDynamicLighting : 0U) |
-                      (emitterTable.powerChanged ? gpu::kFrameLampsChanged : 0U) |
-                      (lampsSwitch ? gpu::kFrameLampsSwitched : 0U);
+                      (subsurfacePass ? gpu::kFrameSubsurface : 0U) |
+                      (emitterTable.powerChanged ? gpu::kFrameLampsChanged : 0U);
     return prepareFog(frame, constants);
 }
 
@@ -550,16 +549,11 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     // The reference traces translucents itself; keeping them in its VisBuffer keeps readbacks
     // (visibility, depth) the same for every material.
     const bool forward = frame.accumulation != Accumulation::Converge && !solid;
-    compactTranslucentSlots(translucentSlots, translucentSlotCount, translucentValid,
-                            frame.resetHistory, frame.instances.size());
     RtView rt = solid ? RtView{} : rtView(frame);
-    std::uint32_t prevEntity = 0;
-    std::uint32_t occurrence = 0;
+    InstanceKeys keys;
     beginBatches();
     for (std::size_t i = 0; i < frame.instances.size(); ++i) {
         const InstanceDesc& desc = frame.instances[i];
-        const std::uint32_t historyId = assignTranslucentSlot(
-            translucentSlots, translucentSlotCount, desc.entity, i, prevEntity, occurrence);
         MeshResource* mesh = meshes.get(desc.mesh);
         const MaterialGpu* material = materials.get(desc.material);
         if (auto usable = checkInstance(mesh, material); !usable) {
@@ -577,7 +571,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         dynamicLighting |= moving;
         const InstanceRouting routing = routeInstance(material->record.flags, moving);
         const bool pinned = mesh->skin || rtPinned(desc, material->record, routing);
-        const std::uint64_t batchKey = (std::uint64_t{desc.entity} << 32U) | occurrence;
+        const std::uint64_t batchKey = keys.next(desc.entity);
         const bool batched =
             !solid && desc.stationary && !pinned && !desc.cameraHidden &&
             !restless(batchKey, moving) &&
@@ -595,8 +589,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                 .material = desc.material.index(),
                                                 .entity = desc.entity,
                                                 .flags = instanceFlags(desc, moving),
-                                                .blasLod = blasLod.value_or(0),
-                                                .historyId = historyId});
+                                                .blasLod = blasLod.value_or(0)});
         emitInstanceDraw(*this, index, desc, *mesh, geometry->boundsCenter, routing, forward,
                          origin);
         if (blasLod) {
@@ -616,8 +609,6 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     subsurfacePass = frame.subsurface && (materialFlags & gpu::kMaterialSubsurface) != 0U;
     if (transmissiveInstances != 0) {
         lighting.cacheUpdate = pipelines.cacheUpdateGlass;
-        lighting.giTraceGlass = pipelines.giTraceGlass;
-        lighting.giTraceSparseGlass = pipelines.giTraceSparseGlass;
     }
     layoutCullItems();
     return prepareCulling(frame);
@@ -627,13 +618,23 @@ void Renderer::Impl::layoutCullItems() {
     auto& items = scratchCullItems;
     // docs/geometry.md §4.1: instance_cull appends each chunk's visible instances from its base.
     std::uint32_t taskEnd = 0;
+    visMeshlets = 0;
     visDraws.clear();
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
         const auto firstSlot = static_cast<std::uint32_t>(visDraws.size());
+        const std::uint32_t bucketTasks = taskEnd;
         for (const std::uint32_t tasks : scratchBucketChunks[b]) {
-            visDraws.push_back(VisDraw{.bucket = b, .taskBase = taskEnd});
+            visDraws.push_back(VisDraw{.bucket = b, .taskBase = taskEnd, .list = {}});
             taskEnd += tasks;
         }
+        const MeshletList list{
+            .slot = firstSlot,
+            .first = visMeshlets,
+            .capacity = std::min((taskEnd - bucketTasks) * gpu::kTaskMeshlets, kMostListed)};
+        for (VisDraw& draw : std::span(visDraws).subspan(firstSlot)) {
+            draw.list = list;
+        }
+        visMeshlets += list.capacity;
         for (gpu::CullItem item : scratchBucketItems[b]) {
             item.slot += firstSlot;
             item.taskBase = visDraws[item.slot].taskBase;
@@ -644,12 +645,16 @@ void Renderer::Impl::layoutCullItems() {
     // §9.1: back to front by bounds center; ties keep submission order. Each draw has its own
     // slot, so culling keeps the order.
     std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
+    std::uint32_t listEnd = 2 * visMeshlets; // Of both phases.
     for (std::size_t i = 0; i < translucentDraws.size(); ++i) {
         TranslucentDraw& draw = translucentDraws[i];
         draw.taskBase = taskEnd;
-        draw.slot = static_cast<std::uint32_t>(visDraws.size() + i);
+        draw.list = {.slot = static_cast<std::uint32_t>(visDraws.size() + i),
+                     .first = listEnd,
+                     .capacity = taskItems(draw.meshletCount) * gpu::kTaskMeshlets};
+        listEnd += draw.list.capacity;
         items.push_back(gpu::CullItem{.instance = draw.instance,
-                                      .slot = draw.slot,
+                                      .slot = draw.list.slot,
                                       .taskBase = draw.taskBase,
                                       .visibility = gpu::kNoVisibility});
         taskEnd += taskItems(draw.meshletCount);
@@ -657,6 +662,8 @@ void Renderer::Impl::layoutCullItems() {
     cullItemCount = static_cast<std::uint32_t>(items.size());
     drawSlotCount = static_cast<std::uint32_t>(visDraws.size() + translucentDraws.size());
     taskCapacity = taskEnd;
+    // The graph makes new allocations when the size changes.
+    meshletEntries = std::max(meshletEntries, std::bit_ceil(listEnd));
 }
 
 std::array<gpu::Float4, 3> boxRows(const Placement& box, const Vec3& center) {
@@ -775,7 +782,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         section(scratchMirrorLights.size() * sizeof(gpu::MirrorLight));
     const std::uint64_t traceInstancesAt =
         section(scratchTraceInstances.size() * sizeof(std::uint32_t));
-    const std::uint64_t lightingAt = section(sizeof(gpu::FrameConstants));
     layout.size = offset;
 
     if (auto r = reserveBuffer(
@@ -858,7 +864,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.fogVolumes = base + fogVolumesAt;
     constants.extent = {extent.width, extent.height};
     constants.jitter = jitter;
-    constants.prevJitter = prevJitter;
     constants.nativeExtent = {nativeExtent.width, nativeExtent.height};
     constants.prevInternalExtent = {prevInternalExtent.width, prevInternalExtent.height};
     constants.cameraHeight = static_cast<float>(origin.y);
@@ -867,6 +872,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.toonKey = toonKey;
     toonPass = !solid && toonInView(constants);
     constants.frameIndex = frame.frameIndex;
+    constants.giBlock = giBlock;
     if (solid) {
         constants.exposure = 1.0F;
         constants.exposureRatio = 1.0F;
@@ -874,18 +880,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(r.error());
     }
     constants.linearSampler = device->samplerIndex(sampler);
+    constants.clampSampler = device->samplerIndex(clampSampler);
 
     const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
     std::memcpy(bytes.data(), &constants, sizeof(constants));
-    beginLightingGrid(frame, constants);
-    otherGrid.address = base + lightingAt;
-    if (lightingDivisor > 1) {
-        const gpu::FrameConstants grid =
-            lightingConstants(constants, viewProjection(frame.camera, origin, aspect),
-                              inverseViewProjection(frame.camera, aspect),
-                              viewProjection(frame.previousCamera, origin, aspect));
-        writeSection(bytes, lightingAt, std::span<const gpu::FrameConstants>(&grid, 1));
-    }
     writeSection(bytes, layout.instances, std::span<const gpu::InstanceRecord>(instances));
     writeSection(bytes, layout.meshes, std::span<const gpu::MeshRecord>(meshRecords));
     writeSection(bytes, layout.materials, std::span<const gpu::MaterialRecord>(materialRecords));

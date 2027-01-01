@@ -143,7 +143,7 @@ void meshletCullMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             else
             {
                 InterlockedAdd(*gParams.length, gVisibleCount, gFirst);
-                end = gFirst + gVisibleCount;
+                end = min(gFirst + gVisibleCount, gParams.capacity);
             }
             InterlockedMax(gParams.slot->groupCountX, kMeshGroupRow);
             InterlockedMax(gParams.slot->groupCountY, (end + kMeshGroupRow - 1) / kMeshGroupRow);
@@ -159,7 +159,7 @@ void meshletCullMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     {
         gParams.meshlets[group.x * kTaskMeshlets + lane] = draw ? entry : kNoMeshlet;
     }
-    else if (draw)
+    else if (draw && gFirst + place < gParams.capacity)
     {
         gParams.meshlets[gFirst + place] = entry;
     }

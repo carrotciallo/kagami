@@ -48,7 +48,7 @@ Read the relevant LLD before non-trivial edits. **Context tip**: `docs/rendering
 
 | Area / Directory | Read First |
 | :--- | :--- |
-| Lighting, ReSTIR, GI, denoiser, TAAU, upscalers, HDR, toon (`engine/renderer`, `shaders/`) | `docs/rendering.md`, `docs/rfc/0003-stylized-lighting.md` |
+| Lighting, GI, neural reconstruction, HDR, toon (`engine/renderer`, `shaders/`) | `docs/rendering.md`, `docs/rfc/0003-stylized-lighting.md` |
 | Orthographic camera & depth (`CameraDesc`, `common/geometry.slang`) | `docs/orthographic.md` |
 | Culling, Hi-Z, cluster LOD, TLAS residency, streaming (`engine/renderer`, `tools/cooker`) | `docs/geometry.md` |
 | Render Graph & barriers (`engine/render_graph`) | `docs/render_graph.md` |

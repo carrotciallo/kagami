@@ -56,7 +56,8 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
     constexpr std::uint64_t kCache =
         (std::uint64_t{gpu::kCacheSlots} * (sizeof(gpu::CacheSlot) + sizeof(gpu::CacheStaging))) +
         (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t)) +
-        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
+        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest)) +
+        (std::uint64_t{gpu::kRayLightWords} * sizeof(std::uint32_t));
     constexpr std::uint64_t kMargin = 4U << 20U;
     const auto before = used(*f.device, kCategory);
     const auto pressure = value(f.device->createBuffer({.size = budget - before - kCache - kMargin,
@@ -85,7 +86,8 @@ TEST_CASE("A13: radiance cache creation retries after the staging allocation fai
     constexpr std::uint64_t kCacheTable =
         (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot)) +
         (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t)) +
-        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest));
+        (std::uint64_t{gpu::kFogRequests} * sizeof(gpu::FogRequest)) +
+        (std::uint64_t{gpu::kRayLightWords} * sizeof(std::uint32_t));
     constexpr std::uint64_t kCacheStaging =
         std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
     constexpr std::uint64_t kMargin = 16U << 20U; // The targets of a 64x64 frame fit in it.
@@ -121,13 +123,11 @@ TEST_CASE("A13: radiance cache creation retries after the staging allocation fai
 
 TEST_CASE("A13: accumulation retries after the second history texture fails" *
           doctest::test_suite("gpu-smoke")) {
-    // A Mean resize retires the old targets, drains, allocates the new reservoirs and then the
-    // history pair. The budget leaves room for one history texture.
-    // (A mode switch cannot trigger this any more: since #119 a Mean frame first releases the
-    // denoiser set, which frees more than the pair needs.)
+    // A Mean resize retires the old targets, drains and allocates the history pair. The budget
+    // leaves room for one history texture.
     constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
-    constexpr std::uint64_t kBudget = 192U << 20U;
-    constexpr platform::Extent kResized{.width = 512, .height = 512};
+    constexpr std::uint64_t kBudget = 512U << 20U;
+    constexpr platform::Extent kResized{.width = 1024, .height = 1024};
     auto budgets = rhi::kDefaultMemoryBudgets;
     budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
     const RendererFixture f({.memoryBudgets = budgets});
@@ -140,44 +140,22 @@ TEST_CASE("A13: accumulation retries after the second history texture fails" *
     unwrap(f.device->waitIdle(), "finish the mean frames");
 
     // Measured on this device, so the allocator's sizes and alignment are the renderer's.
-    const auto bytesOf = [&](platform::Extent extent, bool reservoirs) {
+    const auto textureBytes = [&] {
         const auto before = used(*f.device, kCategory);
-        const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
-        std::vector<rhi::BufferHandle> buffers;
-        std::vector<rhi::TextureHandle> textures;
-        for (std::uint32_t i = 0; i < 2; ++i) {
-            if (reservoirs) {
-                buffers.push_back(
-                    value(f.device->createBuffer(
-                              {.size = pixels * (sizeof(gpu::DiHistory) + sizeof(gpu::DiBlockers)),
-                               .usage = rhi::BufferUsage::Storage,
-                               .category = kCategory}),
-                          "probe a reservoir buffer"));
-            } else {
-                textures.push_back(
-                    value(f.device->createTexture({.width = extent.width,
-                                                   .height = extent.height,
-                                                   .format = rhi::Format::Rgba32Float,
-                                                   .usage = rhi::TextureUsage::Storage,
-                                                   .category = kCategory}),
-                          "probe an accumulation texture"));
-            }
-        }
+        const auto probe = value(f.device->createTexture({.width = kResized.width,
+                                                          .height = kResized.height,
+                                                          .format = rhi::Format::Rgba32Float,
+                                                          .usage = rhi::TextureUsage::Storage,
+                                                          .category = kCategory}),
+                                 "probe an accumulation texture");
         const auto bytes = used(*f.device, kCategory) - before;
-        for (const auto b : buffers) {
-            f.device->destroyBuffer(b);
-        }
-        for (const auto t : textures) {
-            f.device->destroyTexture(t);
-        }
-        unwrap(f.device->waitIdle(), "retire the probes");
+        f.device->destroyTexture(probe);
+        unwrap(f.device->waitIdle(), "retire the probe");
         return bytes;
-    };
-    const auto reservoirs = bytesOf(kResized, true);
-    const auto textureBytes = bytesOf(kResized, false) / 2;
-    // Free after the drain and the new reservoirs: one and a half history textures.
+    }();
+    // Free after the drain: one and a half history textures.
     const auto baseline = used(*f.device, kCategory);
-    const auto free = reservoirs + textureBytes + (textureBytes / 2);
+    const auto free = textureBytes + (textureBytes / 2);
     REQUIRE(persistent + free > baseline);
     REQUIRE(kBudget > persistent + free);
     const auto pressure = value(f.device->createBuffer({.size = kBudget - persistent - free,
@@ -188,8 +166,8 @@ TEST_CASE("A13: accumulation retries after the second history texture fails" *
 
     const renderer::FrameTarget resized{.extent = kResized, .readbacks = Readback::Display};
     const auto failed = failFrame(*f.device, *f.renderer, frame, resized, kCategory);
-    // The old targets are gone and the new reservoirs stay; the partial pair does not.
-    CHECK(failed == persistent + pressureBytes + reservoirs);
+    // The old targets are gone, and the partial pair is.
+    CHECK(failed == persistent + pressureBytes);
     CHECK(failFrame(*f.device, *f.renderer, frame, resized, kCategory) == failed);
 
     f.device->destroyBuffer(pressure);
@@ -199,7 +177,7 @@ TEST_CASE("A13: accumulation retries after the second history texture fails" *
 
 TEST_CASE("A13: history sets roll back a partial allocation and retry" *
           doctest::test_suite("gpu-smoke")) {
-    enum class Group : std::uint8_t { Taau, Fog, Reservoirs, Denoiser, Refraction };
+    enum class Group : std::uint8_t { Taau, Fog };
     auto group = Group::Taau;
     SUBCASE("TAAU resize") {
         group = Group::Taau;
@@ -207,18 +185,9 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     SUBCASE("first fog frame") {
         group = Group::Fog;
     }
-    SUBCASE("reservoir resize") {
-        group = Group::Reservoirs;
-    }
-    SUBCASE("first denoised frame") {
-        group = Group::Denoiser;
-    }
-    SUBCASE("first refracted frame") {
-        group = Group::Refraction;
-    }
 
     const bool fog = group == Group::Fog;
-    const bool resize = group == Group::Taau || group == Group::Reservoirs;
+    const bool resize = group == Group::Taau;
     constexpr std::uint64_t kBudget = 768U << 20U;
     const auto category =
         fog ? rhi::MemoryCategory::Textures : rhi::MemoryCategory::TransientTargets;
@@ -228,26 +197,8 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
                                                          .fogGrid = renderer::FogGrid::Medium});
     const auto camera = cameraAt({0.0, 0.0, 2.0});
     renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
-    renderer::InstanceDesc instance;
-    renderer::MaterialId glass;
-    switch (group) {
-    case Group::Taau:
-        frame.upscaling = renderer::Taau{.renderScale = 0.5F};
-        break;
-    case Group::Denoiser:
-        frame.accumulation = renderer::Accumulation::Mean;
-        break;
-    case Group::Refraction:
-        instance = {.mesh = f.addMesh(makeQuad()),
-                    .material = f.addMaterial({}),
-                    .current = placeAt({}),
-                    .previous = placeAt({})};
-        glass = f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F});
-        frame.instances = std::span(&instance, 1);
-        break;
-    case Group::Fog:
-    case Group::Reservoirs:
-        break;
+    if (group == Group::Taau) {
+        frame.upscaling = renderer::Upscale{.renderScale = 0.5F};
     }
     constexpr renderer::FrameTarget kInitial{.extent = kExtent, .readbacks = Readback::Display};
     const auto initialFrame = frame;
@@ -258,37 +209,18 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     unwrap(f.device->waitIdle(), "finish warmup");
 
     const auto baseline = used(*f.device, category);
-    std::uint64_t firstBytes = 0;
-    if (group == Group::Reservoirs) {
-        const auto probe = value(
-            f.device->createBuffer({.size = std::uint64_t{kLarge.width} * kLarge.height *
-                                            (sizeof(gpu::DiHistory) + sizeof(gpu::DiBlockers)),
-                                    .usage = rhi::BufferUsage::Storage,
-                                    .category = category}),
-            "measure a DI replacement");
-        firstBytes = used(*f.device, category) - baseline;
-        f.device->destroyBuffer(probe);
-    } else {
-        auto extent = group == Group::Taau ? kLarge : kExtent;
-        if (fog) {
-            extent = {gpu::kFroxelWidth / 2, gpu::kFroxelHeight / 2};
-        }
-        auto usage = rhi::TextureUsage::Storage;
-        if (fog || group == Group::Taau) {
-            usage |= rhi::TextureUsage::Sampled;
-        }
-        const auto probe = value(f.device->createTexture({.width = extent.width,
-                                                          .height = extent.height,
-                                                          .depth = fog ? gpu::kFroxelDepth : 1U,
-                                                          .format = group == Group::Refraction
-                                                                        ? rhi::Format::Rgba32Float
-                                                                        : rhi::Format::Rgba16Float,
-                                                          .usage = usage,
-                                                          .category = category}),
-                                 "measure the first replacement texture");
-        firstBytes = used(*f.device, category) - baseline;
-        f.device->destroyTexture(probe);
-    }
+    const auto extent =
+        fog ? platform::Extent{gpu::kFroxelWidth / 2, gpu::kFroxelHeight / 2} : kLarge;
+    const auto probe = value(
+        f.device->createTexture({.width = extent.width,
+                                 .height = extent.height,
+                                 .depth = fog ? gpu::kFroxelDepth : 1U,
+                                 .format = rhi::Format::Rgba16Float,
+                                 .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
+                                 .category = category}),
+        "measure the first replacement texture");
+    const auto firstBytes = used(*f.device, category) - baseline;
+    f.device->destroyTexture(probe);
     unwrap(f.device->waitIdle(), "retire the probe");
     const std::uint64_t fit = fog ? 2U : 1U;
     const auto headroom = (fit * firstBytes) + (firstBytes / 2);
@@ -308,17 +240,10 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     auto target = kInitial;
     switch (group) {
     case Group::Taau:
-    case Group::Reservoirs:
         target.extent = kLarge;
         break;
     case Group::Fog:
         frame.fog.density = 0.06F;
-        break;
-    case Group::Denoiser:
-        frame.accumulation = renderer::Accumulation::Temporal;
-        break;
-    case Group::Refraction:
-        instance.material = glass;
         break;
     }
     // A resize retires the old set before it allocates (no two full sets in the budget), so a

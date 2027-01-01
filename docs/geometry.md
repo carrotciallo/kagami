@@ -57,7 +57,7 @@ measured against it, never hidden from it.
   when the cooked scene is missing.
 - **Frame budget** (RFC 0001 ratification, restated in B6 so that it binds no single GPU): 1440p
   output, High tier, Stress-7b `walk` with streaming, under the 8 GB budget tier
-  (`kDefaultMemoryBudgets`). TAAU's dynamic resolution (rendering.md §7.3), at most 1080p internal,
+  (`kDefaultMemoryBudgets`). Dynamic resolution (rendering.md §7.3), at most 1080p internal,
   holds the GPU frame time (prototype.md §4) at p95 ≤ 16.6 ms **on every GPU**; what differs between GPUs is the
   internal scale it takes. The peaks of the memory categories and of the device-local usage reported
   by `VK_EXT_memory_budget` stay ≤ 7.5 GiB.
@@ -102,8 +102,8 @@ measured against it, never hidden from it.
   - Fixed 1080p misses 16.6 ms on this GPU by 24 % at p95. What remains is the cost of tracing:
     `gi_trace` 5.3 ms, `di_candidates` 2.5, `di_reuse` 2.45. Dynamic resolution closes the gap.
   - The shader cost fell through radiance cache reuse of cells the camera has just reached, Russian
-    roulette on dark NEE samples, and ReSTIR DI samples that carry their emitter's double-sidedness
-    (rendering.md §4.2, §5.1).
+    roulette on dark NEE samples (rendering.md §5.1).
+  - These numbers are of 2026-12, before the network (rendering.md §7.4).
   - Memory peaks: 4.55 GiB in categories, 5.44 GiB device-local. Acceleration structures 1279 of
     1280 MiB, geometry 941 of 1280, textures 1052 of 3072, transient targets 1298, staging 91.
 
@@ -274,7 +274,8 @@ meshlets, and `FrameDesc::occlusionCulling` (default on) selects the two phases.
 - **`meshlet_cull`** (`shaders/meshlet_cull.slang`) runs the frustum, cone, LOD and Hi-Z tests of the
   clusters in a compute pass, dispatched indirectly with one group per task item. It appends the
   meshlets of a draw to a list and counts mesh workgroups in rows of `kMeshGroupRow`; the mesh stage
-  only reads its entry. Until 2026-12-31 a task shader did this. AMD hardware runs those on a second
+  only reads its entry. The instances of a bucket share one list of at most 2²¹ meshlets per phase.
+  (A list for every meshlet that the task items could hold took 1 GiB per frame slot in Stress-7b.) Until 2026-12-31 a task shader did this. AMD hardware runs those on a second
   queue that the driver synchronizes with the graphics queue, and dense scenes lost the device there
   now and then. The cause is inferred, not proven: no run has lost it since. Blended draws keep the
   order of their meshlets, with `kNoMeshlet` for culled ones.
@@ -328,7 +329,7 @@ double the lost contact distance. Shadow and reconnection rays shorten `tMax` by
 their far end when that end is also a LOD surface.
 
 §5 picks BLAS LODs so that `e` projects to at most `τ_rt` pixels (2 px at High) at the instance's
-nearest distance. The offset therefore stays below the scale the denoiser already blurs. Contact
+nearest distance. The offset therefore stays below what a pixel shows. Contact
 shadows within `e` are lost at LOD > 0, which is the accepted cost. Gate G-selfhit (§9) bounds
 it.
 
@@ -715,8 +716,9 @@ It now tests what the engine promises everywhere, and `apps/mirror0/perf.hpp` ho
   at the minimum scale of 0.5. The gate says so and does not fail.
 - The A4 gate works the same way, at frame p50 ≤ 8 ms and 2 GiB. B6 measured p50 7.8 ms at a mean
   scale of 0.60 on the RX 7900 XT, and 10.1 ms at the minimum scale on an NVIDIA L4, out of its
-  reach, with ReSTIR DI reusing reservoirs over time in every scene (rendering.md §4.2); at a fixed
-  1080p, A4 takes 11.6 ms.
+  reach, before the network (rendering.md §7.4). On 2027-01-01,
+  with the network, the RX 7900 XT has p50 7.3 ms at 0.54 (floor 0.51), and G-budget p95 13.3 ms at 0.75 (floor 0.67), with
+  4.7 GiB of engine memory.
 
 ### Optional kernel cache reclaim after local GPU tests
 

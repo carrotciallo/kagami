@@ -4,9 +4,9 @@
 // the VisBuffer, ray hits and the reference all see it. Gate: the decal seen directly at FLIP <=
 // 0.05 against the reference, and its effect in a mirror within 5 % of the reference's.
 
-#include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
 

@@ -108,7 +108,9 @@ public:
     /// Steps one tick using the input track (if attached) or sampling the ActionMapper.
     [[nodiscard]] Result<void> stepOne();
     /// Real-time fixed-step advance. Returns true once when a physics error halts the simulation.
-    [[nodiscard]] bool advance(std::uint64_t nowNs, std::uint64_t elapsedNs);
+    /// `hidden`, behind a loading screen, a level runs one tick, in which its scripts place the
+    /// camera, however long that takes.
+    [[nodiscard]] bool advance(std::uint64_t nowNs, std::uint64_t elapsedNs, bool hidden = false);
 
     /// Routes window/gamepad events through menu (when open), HUD and ActionMapper.
     void pushEvent(const platform::WindowEvent& event, bool loading = false);
@@ -183,14 +185,11 @@ private:
     app::LevelLoader levels_;
     app::PhysicsStop physicsStop_;
     bool paused_ = false;
+    bool wasHidden_ = false; ///< The last frame's elapsed time belongs to the loading screen.
+    bool placing_ = true;    ///< The level has not run its hidden tick.
     double playSeconds_ = 0.0;
     std::uint64_t errorsSince_ = 0; ///< The tick up to which they were taken.
     std::string lastBindingError_;
 };
-
-/// Lights about `lightingRows` rows of the frame (GameDescription), twice as many at Ultra,
-/// whatever the output's `height`: `frame` has its upscaling and the GI rate of `quality`.
-void lightOnGrid(renderer::FrameDesc& frame, renderer::QualityTier quality,
-                 std::uint32_t lightingRows, std::uint32_t height);
 
 } // namespace kagami::player

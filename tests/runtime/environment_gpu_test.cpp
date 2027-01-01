@@ -57,7 +57,8 @@ TEST_CASE("a cooked environment map lights the frame and follows its re-cook") {
     auto builder = value(runtime::FrameBuilder::create(renderer), "FrameBuilder");
     const auto background = [&] {
         unwrap(fixture.device->beginFrame(), "beginFrame");
-        const renderer::FrameDesc desc = value(builder.build(world, assets, renderer), "build");
+        renderer::FrameDesc desc = value(builder.build(world, assets, renderer), "build");
+        desc.resetHistory = true; // Of a sky that changes at once.
         CHECK((desc.environment.mode == renderer::EnvironmentMode::Map));
         CHECK(desc.environment.rotation == 0.5F);
         unwrap(renderer.renderFrame(desc, {.extent = {.width = 16, .height = 16},

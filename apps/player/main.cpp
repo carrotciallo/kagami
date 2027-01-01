@@ -5,7 +5,7 @@
 //   kagami_player [--game FILE.game.json] [--assets DIR] [--shaders DIR] [--hrtf FILE]
 //                 [--windowed] [--locale CODE] [--input FILE] [--user-dir DIR]
 //                 [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                 [--scale SCALE] [--upscaler taau|fsr3|dlss|dlss-rr|fsr4|xess]
+//                 [--scale SCALE] [--upscaler oidn|dlss-rr]
 #include "arguments.hpp"
 #include "package.hpp"
 #include "runner.hpp"

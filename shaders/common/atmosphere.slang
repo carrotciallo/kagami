@@ -311,8 +311,9 @@ float3 sampleSkyDirection(SkyRecord* sky, float2 u)
 // Aerial perspective (§4.4) between the camera and a surface `distance` meters away at screen
 // position `uv`: the surface radiance times the transmittance, plus the in-scattered light.
 // Froxel slice s ends at aerialDistance * ((s + 0.5) / N)^2, so sqrt(distance / aerialDistance)
-// is the slice texture coordinate; nearer than the first slice end, the froxel fades out.
-float3 applyAerialPerspective(SkyRecord* sky, float2 uv, float distance, float3 radiance)
+// is the slice texture coordinate; nearer than the first slice end, the froxel fades out. The mean
+// transmittance in w.
+float4 applyAerialPerspective(SkyRecord* sky, float2 uv, float distance, float3 radiance)
 {
     float w = sqrt(distance * 1e-3 / sky.aerialDistance);
     float first = 0.5 / float(kAerialPerspectiveSize);
@@ -326,5 +327,5 @@ float3 applyAerialPerspective(SkyRecord* sky, float2 uv, float distance, float3 
     scattering = rec709ToRec2020(scattering * sky.sunIlluminance) * fade;
     // Transmittance acts per Rec.709 channel, like the coefficients it comes from.
     float3 attenuated = rec709ToRec2020(transmittance * rec2020ToRec709(radiance));
-    return attenuated + scattering;
+    return float4(attenuated + scattering, dot(transmittance, float3(1.0 / 3.0)));
 }

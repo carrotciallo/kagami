@@ -92,15 +92,13 @@ TEST_CASE("Opaque lighting kernels carry none of the glass kernels' ray queries"
         std::string_view entry;
         std::size_t maximum;
     };
-    // GI: the GI ray, NEE at its hit, the secondary ray and NEE at its hit; extended materials add
-    // a transmissive shadow query to each NEE. Training: one ray and one NEE.
+    // GI: the GI ray, NEE at its hit, the secondary ray and NEE at its hit, and the path through
+    // glass (§5.2). Training: one ray and one NEE; extended materials add a transmissive shadow
+    // query. Direct light: one shadow ray in a loop over the samples.
     constexpr std::array kBounds{
-        Bound{.shader = "gi_trace_base", .entry = "giTraceMain", .maximum = 4},
-        Bound{.shader = "gi_trace", .entry = "giTraceMain", .maximum = 6},
-        Bound{.shader = "gi_trace_base", .entry = "giTraceSparseMain", .maximum = 4},
-        Bound{.shader = "gi_trace", .entry = "giTraceSparseMain", .maximum = 6},
-        // Sparse GI (§5.2.1): upsampling traces nothing.
-        Bound{.shader = "gi_upsample", .entry = "giUpsampleMain", .maximum = 0},
+        Bound{.shader = "gi_trace_base", .entry = "giTraceMain", .maximum = 7},
+        Bound{.shader = "gi_trace", .entry = "giTraceMain", .maximum = 7},
+        Bound{.shader = "direct_light", .entry = "directLightMain", .maximum = 1},
         Bound{.shader = "cache_base", .entry = "cacheUpdateMain", .maximum = 2},
         Bound{.shader = "cache", .entry = "cacheUpdateMain", .maximum = 3},
     };
@@ -111,9 +109,6 @@ TEST_CASE("Opaque lighting kernels carry none of the glass kernels' ray queries"
         MESSAGE(bound.shader << ":" << bound.entry << " ray queries " << count);
         CHECK(count <= bound.maximum);
     }
-    // The glass kernels need the interface loop, so they keep more.
-    CHECK(rayQueries("gi_trace", "giTraceGlassMain") > rayQueries("gi_trace", "giTraceMain"));
-    CHECK(rayQueries("gi_trace", "giTraceSparseGlassMain") >
-          rayQueries("gi_trace", "giTraceSparseMain"));
+    // The glass kernel needs the interface loop, so it keeps more.
     CHECK(rayQueries("cache", "cacheUpdateGlassMain") > rayQueries("cache", "cacheUpdateMain"));
 }

@@ -49,27 +49,27 @@ Device::Impl::NgxState* Device::Impl::NgxState::open(Device::Impl& device) {
     return device.ngx->initialized ? device.ngx.get() : nullptr;
 }
 
-bool Device::Impl::NgxState::prepare(Feature& feature, const char* availableKey) {
-    if (feature.params == nullptr && !feature.unsupported) {
+bool Device::Impl::NgxState::prepare(const char* availableKey) {
+    if (params == nullptr && !unsupported) {
         int available = 0;
-        feature.unsupported =
-            NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_GetCapabilityParameters(&feature.params)) ||
-            NVSDK_NGX_FAILED(feature.params->Get(availableKey, &available)) || available == 0;
-        if (feature.unsupported) {
+        unsupported = NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_GetCapabilityParameters(&params)) ||
+                      NVSDK_NGX_FAILED(params->Get(availableKey, &available)) || available == 0;
+        if (unsupported) {
             logInfo("rhi: NGX reports no {}", availableKey);
         }
     }
-    return !feature.unsupported;
+    return !unsupported;
 }
 
-void Device::Impl::NgxState::release(Feature& feature) {
-    if (feature.handle != nullptr) {
-        NVSDK_NGX_VULKAN_ReleaseFeature(feature.handle);
+void Device::Impl::NgxState::release() {
+    if (handle != nullptr) {
+        NVSDK_NGX_VULKAN_ReleaseFeature(handle);
     }
-    if (feature.params != nullptr) {
-        NVSDK_NGX_VULKAN_DestroyParameters(feature.params);
+    if (params != nullptr) {
+        NVSDK_NGX_VULKAN_DestroyParameters(params);
     }
-    feature = {.unsupported = feature.unsupported};
+    handle = nullptr;
+    params = nullptr;
 }
 
 NVSDK_NGX_Resource_VK ngxResource(const TextureRecord& texture, bool write) {
@@ -84,9 +84,7 @@ void Device::Impl::releaseNgx() {
     if (ngx == nullptr) {
         return;
     }
-    for (auto& feature : ngx->features) {
-        NgxState::release(feature);
-    }
+    ngx->release();
     if (ngx->initialized) {
         NVSDK_NGX_VULKAN_Shutdown1(device);
     }

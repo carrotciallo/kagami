@@ -237,7 +237,7 @@ Result<void> Renderer::Impl::gatherMirrors(const FrameDesc& frame, const Vec3d& 
     constants.mirrorCount = static_cast<std::uint32_t>(scratchMirrors.size());
     constants.mirrorLightCount = static_cast<std::uint32_t>(scratchMirrorLights.size());
 
-    // Where the light was, for the denoiser: behind the arrays of this frame while it moves.
+    // Where the light was, for the fog: behind the arrays of this frame while it moves.
     std::vector<gpu::MirrorRecord>& former = mirrorHistory.mirrors;
     std::vector<gpu::MirrorLight>& formerLights = mirrorHistory.lights;
     const auto changed = [](const auto& entry) { return entry.changed != 0; };

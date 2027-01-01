@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Glossy and mirror indirect specular (docs/rendering.md §5.3) on pixels with a lobe below the
 // roughness cutoff, base or clearcoat (§3.1): one VNDF-sampled reflection ray of one of them, whose
-// hit sends back one NEE sample (kMirrorNeeSamples on mirror lobes) plus vertexIndirect. Where it
-// meets a mirror, kMirroredRays - 1 more follow. The first
-// hit adds no emission, which ReSTIR DI owns, except on mirror lobes (§4.3): DI leaves them out, so
+// hit sends back one NEE sample (kMirrorNeeSamples on mirror lobes) plus vertexIndirect. The first
+// hit adds no emission, which direct_light owns, except on mirror lobes (§4.3): DI leaves them out, so
 // the exact reflection collects emitters, sun disks and sky itself, with no MIS. A miss adds the
 // sky below kSkyGlossyRoughness, where DI leaves the sky out too (it shares an environment map by MIS),
 // and nothing above it. Rougher lobes take their light from the GI sample instead.
@@ -24,17 +23,16 @@ import "common/lights.slang";
 import "common/path.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
-import "common/restir_di.slang";
+import "common/light_samples.slang";
 import "common/indirect.slang";
 import "common/sampling.slang";
-import "common/seen_light.slang";
+import "common/toon_history.slang"; // HistorySurface
 
 [[vk::push_constant]] ConstantBuffer<SpecTraceParams> gParams;
 
 static const float kSpecTextureLod = 0.0;
 static const float kFootprintCells = 6.0;
 static const float kGlossyFootprintCells = 12.0;
-static const uint kMirroredRays = 4; // Glossy rays where the first one meets a mirror
 static const uint kMirrorFogTaps = 8; // A single one reads a froxel's own noise
 static const uint kMirrorNeeSamples = 8; // 16 gains 0.1 SDR RMSE on gallery_sunset's mirror
 
@@ -66,9 +64,37 @@ float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex 
     return 0.5 * max(cells - width, 0.0);
 }
 
-bool showsMirror(BsdfLobes lobes)
+static const float kFarImage = 6e4; // Meters: that of the sky, in the range of f16.
+
+// What a mirror at `pixel` shows, for the network: where the image of its hit is and how it moves. The image is as far
+// behind a flat mirror as the hit is in front, and nearer behind a convex one, by the curvature of the normals around
+// the pixel (the mirror equation). `mirror` and `hit`: what the camera ray and its reflection meet, `t` metres apart.
+float4 reflectedImage(FrameConstants* frame, uint2 pixel, DiReceiver r, HistorySurface mirror, HistorySurface hit,
+                      float t)
 {
-    return baseRoughness(lobes) < kMirrorRoughness || (lobes.coat > 0.0 && lobes.coatRoughness < kMirrorRoughness);
+    float curvature = 0.0;
+    for (uint axis = 0; axis < 2; ++axis)
+    {
+        int2 step = axis == 0 ? int2(1, 0) : int2(0, 1);
+        int2 next = int2(pixel) + step;
+        next = all(next < int2(frame.extent)) ? next : max(int2(pixel) - step, int2(0));
+        float4 position = gStorageTextures[gParams.gbuffer.position][next];
+        if (position.w > 0.0)
+        {
+            float3 apart = position.xyz - r.position;
+            float3 turn = gStorageTextures[gParams.gbuffer.normal][next].xyz - r.material.normal;
+            curvature += 0.5 * dot(turn, apart) / max(dot(apart, apart), 1e-12);
+        }
+    }
+    float behind = t / max(1.0 + 2.0 * curvature * t, 0.2);
+    float3 image = r.position - r.v * behind;
+    HistorySurface mirrorBefore = beforeMotion(frame, mirror);
+    float3 hitBefore = hit.instance != kInvalidInstance ? beforeMotion(frame, hit).position : hit.position;
+    float3 now = hit.position - 2.0 * dot(hit.position - mirror.position, mirror.normal) * mirror.normal;
+    float3 then = hitBefore - 2.0 * dot(hitBefore - mirrorBefore.position, mirrorBefore.normal) * mirrorBefore.normal;
+    float3 before = image + (then - now) * (behind / t);
+    float distance = length(image - cameraRayOrigin(frame, float2(pixel) + 0.5));
+    return float4(reprojectedMotion(frame, pixel, image, before), min(distance, kFarImage));
 }
 
 [shader("compute")]
@@ -80,14 +106,12 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float3 imageMotion = float3(0.0);
-    gStorageTextures[gParams.imageMotion][id.xy] = float4(0.0);
     if ((frame.flags & kFrameIndirectLighting) == 0)
     {
         return;
     }
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
-    if (!r.valid || roughSpecular(frame, r))
+    if (!r.valid || roughSpecular(r))
     {
         return;
     }
@@ -96,9 +120,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     BsdfLobes lobes = r.lobes;
     float3 n = r.material.normal;
     float nv = dot(n, r.v);
-    float limit = specTraceLimit(frame, lobes);
-    bool baseSmooth = baseRoughness(lobes) < limit && nv > kBsdfMinCos;
-    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < limit &&
+    bool baseSmooth = baseRoughness(lobes) < kSpecTraceMaxRoughness && nv > kBsdfMinCos;
+    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness &&
                       dot(lobes.coatNormal, r.v) > kBsdfMinCos;
     float baseWeight = baseSmooth ? luminance(baseSpecularAlbedo(lobes, nv)) : 0.0;
     float coatWeight = coatSmooth ? coatAlbedo(lobes) : 0.0;
@@ -117,116 +140,102 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     lobes.coatOn = coat ? 1.0 : 0.0;
     lobes.sheenOn = 0.0;
     float3 origin = offsetRayOrigin(r.position, r.geometric);
-    // Where the first glossy ray meets a mirror, kMirroredRays - 1 more follow. Those that meet one
-    // too share its place, which leaves the mean as it is: the image a mirror shows of small lamps
-    // is found by chance alone.
-    float3 sum = float3(0.0);
-    float count = 0.0;
-    float hitDistance = kMaxHitDistance;
-    uint rays = 1;
-    [loop]
-    for (uint i = 0; i < rays; ++i)
+    float3 direction;
+    float3 weight;
+    float pdf = 0.0;        // Of a sampled glossy lobe.
+    float lobeSpread = 0.0; // Radians: its cone.
+    if (mirror)
     {
-        float3 direction;
-        float3 weight;
-        float pdf = 0.0;        // Of a sampled glossy lobe.
-        float lobeSpread = 0.0; // Radians: its cone.
-        if (mirror)
-        {
-            direction = reflect(-r.v, lobeNormal);
-            weight = (coat ? float3(coatAlbedo(lobes)) : baseSpecularAlbedo(lobes, nv)) / chance;
-        }
-        else
-        {
-            direction = coat ? sampleCoatDirection(lobes, r.v, random.next2())
-                             : reflect(-r.v, sampleBaseNormal(lobes, n, r.v, random.next2()));
-            pdf = coat ? coatReflectionPdf(lobes, r.v, direction) : baseReflectionPdf(lobes, n, r.v, direction);
-            weight = pdf > 0.0 ? evaluateLobes(lobes, n, r.v, direction).specular / (pdf * chance) : float3(0.0);
-            lobeSpread = rsqrt(max(pdf, 1e-6));
-        }
-        if (dot(direction, r.geometric) <= 0.0 || dot(direction, lobeNormal) <= kBsdfMinCos || all(weight <= 0.0))
-        {
-            continue;
-        }
-        PathVertex x;
-        bool found = traceVertex(frame, origin, direction, kSpecTextureLod, kRayMaskAll, x);
-        x.mirrorSide = x.mirrorSide && !mirror; // DI left the mirror lobe out.
-        bool mirrored = found && !mirror && showsMirror(x.lobes);
-        if (i > 0 && !mirrored)
-        {
-            continue;
-        }
-        if (mirrored && i == 0)
-        {
-            rays = extraRays(frame, kMirroredRays);
-            markSignal(gParams.frame, gParams.signals.marks, id.xy, kSignalMirrored);
-        }
-        float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
-        // What a reflection shows behind glass, a window or a bottle; the glass itself sends back next to nothing.
-        float3 through = float3(1.0);
-        bool shade = found;
-        if (found && x.lobes.dielectric > 0.0)
-        {
-            float3 light;
-            shade = followInterfaces(frame, kSpecTextureLod, random, x, light, through, mirror);
-            radiance += light;
-        }
-        float3 known;
-        if (shade && seenLight(frame, gParams.seen, x, known))
-        {
-            radiance += through * known;
-        }
-        else if (shade)
-        {
-            // Mirrors skip spatial filtering (§6.1), so the light selection of a single NEE sample
-            // (sun, sky or emitter) shows as grain in the reflection; average kMirrorNeeSamples.
-            uint samples = mirror ? kMirrorNeeSamples : 1;
-            float3 direct = float3(0.0);
-            for (uint k = 0; k < samples; ++k)
-            {
-                direct += vertexDirect(frame, x, random, continuationSpecularShare(x));
-            }
-            float jitter = lookupJitter(frame, id.xy, r, x, lobeSpread);
-            radiance += through * (direct / float(samples) +
-                                   vertexIndirect(frame, x, kSpecTextureLod, jitter, random, true));
-        }
-        else if (!found && !mirror)
-        {
-            // Lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out, but for its
-            // share of an environment map (§4.3).
-            radiance += lobeRoughness < kSkyGlossyRoughness
-                            ? environmentRadiance(frame, direction) * powerHeuristic(pdf, glossySkyPdf(frame, direction))
-                            : missRadiance(frame, direction);
-        }
-        if (i == 0 && found)
-        {
-            hitDistance = length(x.position - r.position);
-            // The mirror shows the hit's displacement reflected (§6.2).
-            imageMotion = mirror && !coat ? reflect(x.displacement, lobeNormal) : float3(0.0);
-        }
-        float distance = found ? length(x.position - origin) : kSkyDistance;
-        if (mirror && (frame.flags & kFrameLightShafts) != 0)
-        {
-            // Mirrors skip spatial filtering, so the shafts come from their maps, as in dn_compose: read from the
-            // froxels, they were blobs that crawled over the glass.
-            float transmittance = fogTransmittance(frame, origin, direction, distance);
-            radiance = radiance * transmittance +
-                       softFogAlong(frame, gParams.fogSourceSoft, origin, direction, distance, transmittance, 0.5,
-                                    kMirrorFogTaps) +
-                       lightShafts(frame, gParams.shafts, origin, direction, distance, kShaftStep, shaftOffset(frame, id.xy));
-        }
-        else
-        {
-            radiance = fogAlong(frame, origin, direction, distance, radiance, mirror ? 0.5 : random.next(),
-                                mirror ? kMirrorFogTaps : 1);
-        }
-        float3 value = weight * radiance;
-        sum += all(isfinite(value)) ? value : float3(0.0);
-        count += 1.0;
+        direction = reflect(-r.v, lobeNormal);
+        weight = (coat ? float3(coatAlbedo(lobes)) : baseSpecularAlbedo(lobes, nv)) / chance;
     }
-    if (count > 0.0)
+    else
     {
-        addSpecular(gParams.signals, id.xy, sum / count, hitDistance, frame.exposure);
-        gStorageTextures[gParams.imageMotion][id.xy] = float4(imageMotion, 0.0);
+        direction = coat ? sampleCoatDirection(lobes, r.v, random.next2())
+                         : reflect(-r.v, sampleBaseNormal(lobes, n, r.v, random.next2()));
+        pdf = coat ? coatReflectionPdf(lobes, r.v, direction) : baseReflectionPdf(lobes, n, r.v, direction);
+        weight = pdf > 0.0 ? evaluateLobes(lobes, n, r.v, direction).specular / (pdf * chance) : float3(0.0);
+        lobeSpread = rsqrt(max(pdf, 1e-6));
+    }
+    if (dot(direction, r.geometric) <= 0.0 || dot(direction, lobeNormal) <= kBsdfMinCos || all(weight <= 0.0))
+    {
+        return;
+    }
+    PathVertex x;
+    bool found = traceVertex(frame, origin, direction, kSpecTextureLod, kRayMaskAll, x);
+    x.mirrorSide = x.mirrorSide && !mirror; // DI left the mirror lobe out.
+    float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
+    // Where every ray goes to the mirror, what shines in it has no noise and counts as the surface's own.
+    float3 shine = chance >= 1.0 ? radiance : float3(0.0);
+    radiance -= shine;
+    bool shows = mirror && chance >= 1.0 && gParams.image != kNoSignal;
+    if (shows)
+    {
+        HistorySurface hit = {origin + direction * kFarImage, float3(0.0), kInvalidInstance};
+        if (found)
+        {
+            hit = HistorySurface(x.position, x.geometric, x.instance);
+        }
+        uint instance = gStorageTexturesUint[gParams.gbuffer.visibility][id.xy].x;
+        gStorageTextures[gParams.image][id.xy] =
+            reflectedImage(frame, id.xy, r, HistorySurface(r.position, lobeNormal, instance), hit,
+                           max(length(hit.position - r.position), 1e-3));
+    }
+    // What a reflection shows behind glass, a window or a bottle; the glass itself sends back next to nothing.
+    float3 through = float3(1.0);
+    bool shade = found;
+    if (found && x.lobes.dielectric > 0.0)
+    {
+        float3 light;
+        shade = followInterfaces(frame, kSpecTextureLod, random, x, light, through, mirror);
+        radiance += light;
+    }
+    if (shade)
+    {
+        // The light selection of a single NEE sample (sun, sky or emitter) shows as grain in a mirror, whose
+        // image the network keeps sharp: average kMirrorNeeSamples.
+        uint samples = mirror ? kMirrorNeeSamples : 1;
+        float3 direct = float3(0.0);
+        for (uint k = 0; k < samples; ++k)
+        {
+            direct += vertexDirect(frame, x, random, continuationSpecularShare(x));
+        }
+        float jitter = lookupJitter(frame, id.xy, r, x, lobeSpread);
+        radiance += through * (direct / float(samples) +
+                               vertexIndirect(frame, x, kSpecTextureLod, jitter, random, true));
+    }
+    else if (!found && !mirror)
+    {
+        // Lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out, but for its
+        // share of an environment map (§4.3).
+        radiance += lobeRoughness < kSkyGlossyRoughness
+                        ? environmentRadiance(frame, direction) * powerHeuristic(pdf, glossySkyPdf(frame, direction))
+                        : missRadiance(frame, direction);
+    }
+    float distance = found ? length(x.position - origin) : kSkyDistance;
+    shine *= fogTransmittance(frame, origin, direction, distance);
+    if (mirror && (frame.flags & kFrameLightShafts) != 0)
+    {
+        // The shafts in a mirror come from their maps, as in light_compose: read from the froxels, they were
+        // blobs that crawled over the glass.
+        float transmittance = fogTransmittance(frame, origin, direction, distance);
+        radiance = radiance * transmittance +
+                   softFogAlong(frame, gParams.fogSourceSoft, origin, direction, distance, transmittance, 0.5,
+                                kMirrorFogTaps) +
+                   lightShafts(frame, gParams.shafts, origin, direction, distance, kShaftStep, shaftOffset(frame, id.xy));
+    }
+    else
+    {
+        radiance = fogAlong(frame, origin, direction, distance, radiance, mirror ? 0.5 : random.next(),
+                            mirror ? kMirrorFogTaps : 1);
+    }
+    float3 value = weight * radiance;
+    if (all(isfinite(value)))
+    {
+        addSpecular(gParams.signals, id.xy, value, frame.exposure, shows ? 1.0 : 0.0);
+        if (any(shine > 0.0))
+        {
+            addEmission(gParams.signals, id.xy, weight * shine, frame.exposure);
+        }
     }
 }

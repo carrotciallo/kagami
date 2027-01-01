@@ -459,8 +459,7 @@ Result<FrameReadback> Renderer::readback() {
 }
 
 bool Renderer::upscalerAvailable(Upscaler upscaler) const {
-    const auto vendor = vendorOf(upscaler);
-    return !vendor || impl_->device->upscalerAvailable(*vendor);
+    return impl_->device->upscalerAvailable(networkOf(upscaler));
 }
 
 GpuStats Renderer::stats() const {
