@@ -81,10 +81,15 @@ TEST_CASE("render_settings reads and changes how the session renders" *
         return std::string(yyjson_get_str(room.call("render_settings", arguments).get("upscaler")));
     };
     CHECK(upscaler("{}") == "OIDN");
-    CHECK(upscaler(R"({"upscaler":"DLSS-RR"})") == "DLSS-RR");
-    room.frame();
-    CHECK(upscaler(R"({"render_scale":0.5})") == "DLSS-RR"); // Kept.
-    room.frame();
+    if (room.renderer->upscalerAvailable(renderer::Upscaler::DlssRr)) {
+        CHECK(upscaler(R"({"upscaler":"DLSS-RR"})") == "DLSS-RR");
+        room.frame();
+        CHECK(upscaler(R"({"render_scale":0.5})") == "DLSS-RR"); // Kept.
+        room.frame();
+    } else {
+        room.reject("render_settings", R"({"upscaler":"DLSS-RR"})");
+        CHECK(upscaler(R"({"render_scale":0.5})") == "OIDN");
+    }
     CHECK(settings(R"({"render_scale":0})") == std::tuple("Ultra", 0.0, 120.0));
     room.reject("render_settings", R"({"upscaler":"oidn"})");
     // A call that fails changes nothing.

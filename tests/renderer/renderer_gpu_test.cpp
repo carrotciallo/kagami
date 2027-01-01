@@ -296,8 +296,9 @@ TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
         return bytes;
     };
     const auto pickCharge = chargedBytes(kPickBytes);
-    // Display is four bytes per pixel. The following RG32 motion plane needs four bytes of padding.
-    const auto combinedCharge = chargedBytes((kPixels * 12) + 4 + kPickBytes);
+    // Display is four bytes per pixel. The RGBA32 motion plane after it starts at a multiple of 16.
+    static_assert(kPixels % 4 == 3);
+    const auto combinedCharge = chargedBytes((kPixels * 20) + 4 + kPickBytes);
 
     renderer::FrameTarget target{
         .extent = kReadbackExtent, .readbacks = Readback::Pick, .pickPixel = {44, 31}};
