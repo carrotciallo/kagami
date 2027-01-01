@@ -28,7 +28,7 @@ static const float kSwitchRatio = 2.0;
 static const float kSwitchShare = 0.1;
 static const float kSwitchSigmas = 4.0;
 static const float kSwitchSeen = 0.125;
-static const float kSwitchMost = 0.5;
+static const float kSwitchRestart = 0.25;
 
 // This frame's direct and diffuse samples, and the histories of their pixels, summed over some of the pixels around.
 struct SwitchSums
@@ -75,7 +75,7 @@ SwitchSums switchSums(DenoiseDynamicParams p, uint2 pixel, uint2 group)
 }
 
 // The least ages of the direct (x) and the diffuse light (y) of the group. Light that is gone goes at once; light that
-// has come fades in over some frames, without the grain of new histories, unless it is most of the light.
+// has come fades in over some frames, without the grain of new histories, unless it supplies over a quarter of the light.
 uint2 switchedAges()
 {
     SwitchSums all = {};
@@ -91,8 +91,15 @@ uint2 switchedAges()
     bool2 far = all.held > kSwitchRatio * all.light || all.light > kSwitchRatio * all.held ||
                 (difference > kSwitchSigmas * noise && difference > kSwitchShare * all.held);
     float2 share = difference / max(all.light.x + all.light.y, 1e-9);
-    bool2 restart = all.held > all.light || share > kSwitchMost;
-    return select(far && share > kSwitchSeen, select(restart, uint2(kUncoveredAge), uint2(kDynamicFrames)), uint2(0));
+    bool2 restart = all.held > all.light || share > kSwitchRestart;
+    uint2 ages = select(far && share > kSwitchSeen,
+                        select(restart, uint2(kUncoveredAge), uint2(kDynamicFrames)), uint2(0));
+    // When the lost direct light exceeds all remaining light, its reflections are stale too.
+    if (far.x && all.held.x > all.light.x && share.x > 1.0)
+    {
+        ages.y = kUncoveredAge;
+    }
+    return ages;
 }
 
 // dn_dynamic (§6.2): the ages of dynamic light (common/signals.slang), kDynamicFrames where a ray of this frame
