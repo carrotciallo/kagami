@@ -23,8 +23,7 @@ namespace {
 
 constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
 /// Frames that a new level renders before it is shown: the caches and histories of its light start
-/// empty, and its first frames would show that as noise. The level runs: its first ticks place the
-/// camera.
+/// empty, and its first frames would show that as noise.
 constexpr std::uint32_t kWarmFrames = 16;
 
 [[nodiscard]] bool behindLoadingScreen(const Host& host) {
@@ -394,7 +393,7 @@ void chooseWait(Host& host, std::uint64_t cpuNs) {
     if (auto loaded = loadProgress(host); !loaded) {
         return std::unexpected(loaded.error());
     }
-    if (host.session->advance(now, sinceLastFrame)) {
+    if (host.session->advance(now, sinceLastFrame, behindLoadingScreen(host))) {
         host.playing = false;
         if (Menu* menu = host.session->menu()) {
             menu->show(MenuPage::Title);

@@ -108,7 +108,9 @@ public:
     /// Steps one tick using the input track (if attached) or sampling the ActionMapper.
     [[nodiscard]] Result<void> stepOne();
     /// Real-time fixed-step advance. Returns true once when a physics error halts the simulation.
-    [[nodiscard]] bool advance(std::uint64_t nowNs, std::uint64_t elapsedNs);
+    /// `hidden`, behind a loading screen, a level runs one tick, in which its scripts place the
+    /// camera, however long that takes.
+    [[nodiscard]] bool advance(std::uint64_t nowNs, std::uint64_t elapsedNs, bool hidden = false);
 
     /// Routes window/gamepad events through menu (when open), HUD and ActionMapper.
     void pushEvent(const platform::WindowEvent& event, bool loading = false);
@@ -183,6 +185,7 @@ private:
     app::LevelLoader levels_;
     app::PhysicsStop physicsStop_;
     bool paused_ = false;
+    bool placing_ = true; ///< The level has not run its hidden tick.
     double playSeconds_ = 0.0;
     std::uint64_t errorsSince_ = 0; ///< The tick up to which they were taken.
     std::string lastBindingError_;

@@ -131,7 +131,8 @@ MCP work.
   2. calls `AssetLibrary::preload()` every frame, which loads models, textures and IES profiles for a time
      budget and reports how many are left, and
   3. applies `LoadLevel` and resumes. The player shows the level after 16 frames behind the loading screen, without input:
-     the light caches and histories of the renderer start empty, which would show as noise.
+     the light caches and histories of the renderer start empty, which would show as noise. The level runs one tick
+     there, in which its scripts place the camera, and neither its time nor its play time goes on.
   Kept entities that died in the meantime are not in the request. The journal holds the command at its
   tick, so a replay needs neither the request nor the loading time.
 - **Unloading**: before the new level loads its assets, the ones that neither it nor a kept entity reaches are released

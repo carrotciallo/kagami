@@ -510,6 +510,52 @@ TEST_CASE("PlaySession plays the diorama from diorama.game.json alone, as its ow
     }
     CHECK(first == expected);
 }
+
+TEST_CASE("PlaySession starts in the same state however long the loading screen hides it") {
+    const std::filesystem::path assetDir(KAGAMI_DIORAMA_ASSET_DIR);
+    const exporter::GameDescription game =
+        must(exporter::parseGame(readText(dioramaSourceDir() / "diorama.game.json")));
+    const runtime::AssetLibrary assets = must(runtime::AssetLibrary::open(assetDir));
+    auto library = must(runtime::SimulationLibrary::open(assetDir));
+    const auto session = [&] {
+        return must(PlaySession::fromAssets(
+            {.game = game, .assets = &assets, .library = &library, .loadStartImmediately = true}));
+    };
+    const auto earlier = session();
+    for (int i = 0; i < 30; ++i) {
+        REQUIRE(earlier->stepOne().has_value());
+    }
+    const runtime::SavedState saved = must(earlier->world().saveState());
+
+    for (const bool restores : {false, true}) {
+        CAPTURE(restores);
+        struct Start {
+            std::uint64_t ticks = 0;
+            std::uint64_t hash = 0; // Of every component, the transforms included.
+            double playSeconds = 0.0;
+            Vec3d camera;
+            bool operator==(const Start&) const = default;
+        };
+        // The first visible frame, after 16 hidden ones of `frameNs`.
+        const auto start = [&](std::uint64_t frameNs) {
+            const auto play = session();
+            if (restores) {
+                REQUIRE(play->world().apply(runtime::RestoreState{saved}).has_value());
+                play->setPlaySeconds(42.0);
+            }
+            const std::uint64_t before = play->world().tickIndex();
+            for (std::uint64_t i = 1; i <= 16; ++i) {
+                CHECK_FALSE(play->advance(i * frameNs, frameNs, true));
+            }
+            return Start{play->world().tickIndex() - before, play->world().stateHash(),
+                         play->playSeconds(), play->world().camera().position};
+        };
+        const Start fast = start(2'000'000);
+        CHECK(fast.ticks == 1);
+        CHECK(fast.playSeconds == doctest::Approx((restores ? 42.0 : 0.0) + (1.0 / 60.0)));
+        CHECK((fast == start(250'000'000)));
+    }
+}
 #endif
 
 } // namespace kagami::player

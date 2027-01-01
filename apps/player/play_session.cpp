@@ -201,9 +201,16 @@ Result<void> PlaySession::stepOne() {
     return stepTick(mapper_.sample(platform::monotonicNanoseconds()));
 }
 
-bool PlaySession::advance(std::uint64_t nowNs, std::uint64_t elapsedNs) {
+bool PlaySession::advance(std::uint64_t nowNs, std::uint64_t elapsedNs, bool hidden) {
     if (levels_.progress()) {
         return false;
+    }
+    if (hidden) {
+        if (!std::exchange(placing_, false)) {
+            return false;
+        }
+        constexpr std::uint64_t kSecond = 1'000'000'000;
+        elapsedNs = (kSecond / runtime::World::kTicksPerSecond) + 1; // Rounded up to one tick.
     }
     const bool menuOpen = menu_ && menu_->open();
     const bool effectivePause = paused_ || menuOpen;
@@ -240,12 +247,14 @@ void PlaySession::route(const Event& event, bool loading) {
 
 bool PlaySession::updateLevel(runtime::AssetLibrary& assets, renderer::Renderer& renderer,
                               runtime::FrameBuilder& builder, double budgetSeconds) {
-    return levels_.update({.world = world_,
-                           .assets = assets,
-                           .renderer = renderer,
-                           .builder = builder,
-                           .player = audio_},
-                          budgetSeconds);
+    const bool changed = levels_.update({.world = world_,
+                                         .assets = assets,
+                                         .renderer = renderer,
+                                         .builder = builder,
+                                         .player = audio_},
+                                        budgetSeconds);
+    placing_ = placing_ || changed;
+    return changed;
 }
 
 Result<renderer::FrameDesc> PlaySession::buildFrame(runtime::FrameBuilder& builder,
