@@ -29,12 +29,11 @@ constexpr auto kReportedTypes =
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT} |
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT};
 
-bool serialGpuAssistedPipelinesRequested() {
-    constexpr auto kName = "KAGAMI_GPUAV_SERIAL_PIPELINES";
+bool environmentFlag(const char* name) {
 #ifdef _WIN32
     char* value = nullptr;
     std::size_t size = 0;
-    if (_dupenv_s(&value, &size, kName) != 0 || value == nullptr) {
+    if (_dupenv_s(&value, &size, name) != 0 || value == nullptr) {
         return false;
     }
     const bool requested = std::string_view(value) == "1";
@@ -42,7 +41,7 @@ bool serialGpuAssistedPipelinesRequested() {
     return requested;
 #else
     // NOLINTNEXTLINE(concurrency-mt-unsafe): read the startup environment once at device creation.
-    const char* value = std::getenv(kName);
+    const char* value = std::getenv(name);
     return value != nullptr && std::string_view(value) == "1";
 #endif
 }
@@ -64,8 +63,8 @@ Device::Impl::~Impl() {
 
 Result<void> Device::Impl::initialize(const DeviceDesc& deviceDesc) {
     desc = deviceDesc;
-    serializePipelineBuilds =
-        desc.validation == ValidationMode::GpuAssisted && serialGpuAssistedPipelinesRequested();
+    serializePipelineBuilds = desc.validation == ValidationMode::GpuAssisted &&
+                              environmentFlag("KAGAMI_GPUAV_SERIAL_PIPELINES");
     pipelineCachePath = std::string(deviceDesc.pipelineCachePath);
     desc.pipelineCachePath = pipelineCachePath;
     applicationName = std::string(deviceDesc.applicationName);
@@ -87,6 +86,12 @@ Result<void> Device::Impl::initialize(const DeviceDesc& deviceDesc) {
     }
     if (auto result = loadPipelineCache(); !result) {
         return result;
+    }
+    // Diagnostic-only A/B: suppress native breadcrumb commands without replacing them
+    // with fill commands. Debug Utils labels and device fault reporting stay intact.
+    if (optional.bufferMarkers && environmentFlag("KAGAMI_DISABLE_NATIVE_BREADCRUMBS")) {
+        logInfo("native GPU breadcrumbs disabled for diagnostics");
+        return {};
     }
     return createBreadcrumbs();
 }

@@ -303,6 +303,33 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     CHECK((created.error().code == kagami::ErrorCode::DeviceLost));
 }
 
+TEST_CASE("native breadcrumb diagnostic switch preserves submission and device-loss reporting") {
+    auto device = test::createDevice();
+    const bool suppressed = device->optionalFeatures().bufferMarkers &&
+                            test::environmentValue("KAGAMI_DISABLE_NATIVE_BREADCRUMBS") == "1";
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto list = test::value(device->beginCommandList(QueueType::Graphics), "list");
+    list.beginPass("diagnostic");
+    list.endPass();
+    const auto point = test::value(
+        device->submit({.queue = QueueType::Graphics, .commandLists = std::span{&list, 1}}),
+        "submit");
+    test::unwrap(device->wait(point), "wait");
+    test::requireCleanValidation(*device);
+    device->injectDeviceLost(rhi::InjectedFault{.description = "diagnostic test"});
+    const auto* report = device->deviceLostReport();
+    REQUIRE(report != nullptr);
+    CHECK(report->cause == rhi::DeviceLostCause::Injected);
+    CHECK(report->faultDescription == "diagnostic test");
+    CHECK(report->inFlight.empty());
+    if (suppressed) {
+        CHECK(report->lastCompleted.empty());
+    } else {
+        REQUIRE(report->lastCompleted.size() == 1);
+        CHECK(report->lastCompleted[0].name == "diagnostic");
+    }
+}
+
 TEST_CASE("a wait that outlives the hang timeout enters device lost") {
     // A timeline value nothing will signal stands in for a hung submission that the driver never
     // reports as VK_ERROR_DEVICE_LOST (#155).
