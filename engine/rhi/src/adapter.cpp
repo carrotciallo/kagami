@@ -420,6 +420,8 @@ Result<void> Device::Impl::selectAdapter() {
             .apiVersion = props.apiVersion,
             .driverInfo = std::format("{} {}", static_cast<const char*>(limits.v12.driverName),
                                       static_cast<const char*>(limits.v12.driverInfo))};
+        static_assert(sizeof(props.pipelineCacheUUID) == sizeof(adapter.pipelineCacheUuid));
+        std::ranges::copy(props.pipelineCacheUUID, adapter.pipelineCacheUuid.begin());
         optional.deviceFault = khrDeviceFault || extDeviceFault;
         optional.memoryBudget = vk::hasExtension(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 #ifdef KAGAMI_HAS_NGX

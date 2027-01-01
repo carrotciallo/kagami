@@ -58,6 +58,8 @@ struct AdapterInfo {
     std::uint32_t deviceId = 0;
     std::uint32_t apiVersion = 0;
     std::string driverInfo;
+    /// Pipeline compatibility identifier. Driver builds can share the same version string.
+    std::array<std::uint8_t, 16> pipelineCacheUuid{};
 };
 
 /// Pipelines of a device, and how many of them came from its pipeline cache.

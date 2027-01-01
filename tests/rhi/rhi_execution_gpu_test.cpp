@@ -253,6 +253,13 @@ TEST_CASE("abandoned command lists neither block frame recycling nor leak into l
     test::requireCleanValidation(*device);
 }
 
+namespace {
+bool nativeBreadcrumbsSuppressed(const rhi::Device& device) {
+    return device.optionalFeatures().bufferMarkers &&
+           test::environmentValue("KAGAMI_DISABLE_NATIVE_BREADCRUMBS") == "1";
+}
+} // namespace
+
 TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/buffer_checksum");
@@ -297,14 +304,19 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     const rhi::DeviceLostReport* report = device->deviceLostReport();
     REQUIRE(report != nullptr);
     CHECK((report->cause == rhi::DeviceLostCause::Injected));
-    REQUIRE(report->lastCompleted.size() == 1);
-    CHECK((report->lastCompleted[0].queue == QueueType::Graphics));
-    CHECK(report->lastCompleted[0].name == "shade");
-    CHECK(report->lastCompleted[0].frame == device->frameIndex());
     CHECK(report->inFlight.empty());
     CHECK(report->faultDescription == "mock page fault");
     const std::string text = report->format();
-    CHECK(text.find("pass 'shade'") != std::string::npos);
+    if (nativeBreadcrumbsSuppressed(*device)) {
+        CHECK(report->lastCompleted.empty());
+        CHECK(text.find("pass 'shade'") == std::string::npos);
+    } else {
+        REQUIRE(report->lastCompleted.size() == 1);
+        CHECK((report->lastCompleted[0].queue == QueueType::Graphics));
+        CHECK(report->lastCompleted[0].name == "shade");
+        CHECK(report->lastCompleted[0].frame == device->frameIndex());
+        CHECK(text.find("pass 'shade'") != std::string::npos);
+    }
     CHECK(text.find("read-invalid address 0xdead0000") != std::string::npos);
 
     const auto frame = device->beginFrame();
@@ -313,6 +325,31 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     const auto created = device->createBuffer(rhi::BufferDesc{.size = 16});
     REQUIRE_FALSE(created.has_value());
     CHECK((created.error().code == kagami::ErrorCode::DeviceLost));
+}
+
+TEST_CASE("native breadcrumb diagnostic switch preserves submission and device-loss reporting") {
+    auto device = test::createDevice();
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto list = test::value(device->beginCommandList(QueueType::Graphics), "list");
+    list.beginPass("diagnostic");
+    list.endPass();
+    const auto point = test::value(
+        device->submit({.queue = QueueType::Graphics, .commandLists = std::span{&list, 1}}),
+        "submit");
+    test::unwrap(device->wait(point), "wait");
+    test::requireCleanValidation(*device);
+    device->injectDeviceLost(rhi::InjectedFault{.description = "diagnostic test"});
+    const auto* report = device->deviceLostReport();
+    REQUIRE(report != nullptr);
+    CHECK(report->cause == rhi::DeviceLostCause::Injected);
+    CHECK(report->faultDescription == "diagnostic test");
+    CHECK(report->inFlight.empty());
+    if (nativeBreadcrumbsSuppressed(*device)) {
+        CHECK(report->lastCompleted.empty());
+    } else {
+        REQUIRE(report->lastCompleted.size() == 1);
+        CHECK(report->lastCompleted[0].name == "diagnostic");
+    }
 }
 
 TEST_CASE("a wait that outlives the hang timeout enters device lost") {

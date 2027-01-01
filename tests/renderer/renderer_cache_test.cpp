@@ -149,6 +149,16 @@ TEST_CASE("R-GI: a sun that does not reach the room costs it no light and little
     CHECK(room.early <= 0.15);
 }
 
+TEST_CASE("Converge disk cache separates driver builds with identical version strings") {
+    rhi::AdapterInfo adapter{};
+    reference_cache::Key original;
+    original.add(adapter);
+    adapter.pipelineCacheUuid.back() = 1;
+    reference_cache::Key patched;
+    patched.add(adapter);
+    CHECK(original.hex() != patched.hex());
+}
+
 TEST_CASE("Converge disk cache keys fixture sources and frame settings") {
     const ScratchDir scratch("reference-cache");
     const auto fixture = scratch.path() / "fixture.hpp";
