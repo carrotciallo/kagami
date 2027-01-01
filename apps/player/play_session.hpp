@@ -185,6 +185,7 @@ private:
     app::LevelLoader levels_;
     app::PhysicsStop physicsStop_;
     bool paused_ = false;
+    bool wasHidden_ = false; ///< The last frame's elapsed time belongs to the loading screen.
     bool placing_ = true; ///< The level has not run its hidden tick.
     double playSeconds_ = 0.0;
     std::uint64_t errorsSince_ = 0; ///< The tick up to which they were taken.

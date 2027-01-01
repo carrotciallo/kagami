@@ -205,12 +205,15 @@ bool PlaySession::advance(std::uint64_t nowNs, std::uint64_t elapsedNs, bool hid
     if (levels_.progress()) {
         return false;
     }
+    const bool wasHidden = std::exchange(wasHidden_, hidden);
     if (hidden) {
         if (!std::exchange(placing_, false)) {
             return false;
         }
         constexpr std::uint64_t kSecond = 1'000'000'000;
         elapsedNs = (kSecond / runtime::World::kTicksPerSecond) + 1; // Rounded up to one tick.
+    } else if (wasHidden) {
+        elapsedNs = 0;
     }
     const bool menuOpen = menu_ && menu_->open();
     const bool effectivePause = paused_ || menuOpen;
