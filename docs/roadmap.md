@@ -237,7 +237,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - Engine-owned TAAU; dynamic resolution.
 - HDR completion: scRGB, platform display peak-luminance query (`wp-color-management-v1` preferred image description on Linux/Wayland, `IDXGIOutput6::GetDesc1` on Windows via `platform`; `VK_EXT_hdr_metadata` outbound only per Charter §11.3), full ACES 2.0 HDR preset set, AgX and AgX-HDR looks.
 
-**Progress (as of 2026-12-13; superseded by the outcome below)**: milestones follow [rendering.md §13](./rendering.md#13-milestones).
+**Progress (as of 2026-12-13; superseded by the outcome below)**: milestones follow the design document of that time.
 - **Done and merged**: M0 (`reference_pt`, BSDF compensation LUTs, in-house LDR-FLIP), M1 (lights, IES, gobos, physical sky and aerial perspective), M2 (ReSTIR DI), M3 (radiance cache, ReSTIR GI, specular trace), M4 (split-signal denoiser), M4b (lighting performance audit and fixes), and M5 (TAAU and dynamic resolution, with the A4 frame back under 8 ms).
 - **M6, done**: extended BRDFs (clearcoat, sheen, anisotropy, iridescence, thin-walled transmission), double-sided and alpha-cutout geometry, the forward translucent pass with RT refraction, TIR and volume absorption, and particles. Rough glass got interface NEE with MIS, exact delta dielectrics, Russian roulette with a terminal ray, a compute resolve, and its own temporal/spatial denoiser with refraction-anchor reprojection (#50, #60). Ray-visible decals (schema v9, §14) and ray-traced subsurface scattering (§14, set per material by the model meta's `"subsurface"` override, cooked schema v5) are done. Ultra-tier rough transmission (4 paths) and dispersion (one path per channel) are built behind `FrameDesc::ultraTransmission` (§9.2). **Open**: in the glass view, opaque surfaces still read 4–9 % under Converge, and the glass shadows miss part of their transmitted indirect light (#58).
 - **M7, done**: the `Fog` resource (density, height falloff, albedo, `g`; schema v7) and the reference path tracer's analytic exponential-height fog are done, gated on Beer–Lambert transmittance and single scattering (taken over from #46). The froxel path (in-scattering with multiple scattering by feedback, temporal blend, front-to-back integration, fog-lit GI and specular segments) passes the fog FLIP gate at 0.057 for 0.82 ms. The Medium-tier grid (80×45×64, `RendererDesc::fogGrid`, `--fog-grid`) landed in #82 at FLIP 0.059 against the 0.06 limit, cutting froxel injection by about 73% on the B390. Froxels behind the farthest surface of their column update at a quarter rate instead of being skipped, because GI and specular lookups still read them (`fog_inject` 0.82 → 0.69 ms on the Mirror-0 perf view). The gallery fog room (#168 view 10) was brought to Temporal256 RMSE 4.71 against Converge by #202, #208, #209, #214 and #215 (froxel rest lobes, column filter, history leak, shaft edge, warm-up); #217 added the Ultra grid (320×180×64). The room's remaining bright bias was removed on 2026-12-22 (docs/rendering.md §4.5), and the fog gate tightened to 0.03 (measured 0.023–0.024).
@@ -367,7 +367,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - Cooker: glTF skins and animation clips. ozz-animation pose evaluation; once-per-frame GPU skinning on async compute feeding VisBuffer, motion vectors, and BLAS refit, with a periodic BLAS rebuild policy to prevent long-term refit BVH quality degradation.
 
 **Exit criteria**
-- Skinned characters show no motion-vector ghosting under TAAU/denoiser (FLIP test).
+- Skinned characters show no motion-vector ghosting after reconstruction (FLIP test).
 - Animated BLAS refit test: RT shadows and reflections track the animated pose (not bind pose), and periodic BLAS rebuild is verified.
 - Render Graph dump asserts each skinned instance runs GPU skinning exactly once per frame.
 - Rollback/replay gates pass with animation poses.
@@ -527,6 +527,23 @@ A prototype samples every directional light and the sky once per frame, adds the
 
 ---
 
+## Neural Reconstruction (After 10c)
+
+Decided by the owner on 2026-12-31 and 2027-01-01, after the denoiser written by hand still left blotches and grain in
+dense scenes in motion. One published network, Open Image Denoise 3, denoises and upscales every frame on every GPU
+([rendering.md §6–§7](./rendering.md#6-from-noisy-light-to-the-network-charter-104)).
+
+- **Removed**: the denoiser with its passes, sample reuse (ReSTIR DI), TAAU as an upscaler, FSR 3.1, FSR 4, DLSS and
+  XeSS super-resolution, the lighting grid (`lighting_rows`) and the training tools of [RFC 0005](./rfc/0005-neural-denoising.md).
+  Phases 7a, 10a and 10c above describe them as they were. DLSS Ray Reconstruction and FSR frame generation stay.
+- **Changed in the engine**: noise that is independent between pixels, light without its materials as the input,
+  materials at native resolution, one image behind glass, and indirect rays per block of pixels.
+- **Measured**: on the RX 7900 XT, the A4 room takes 7.3 ms at 1440p (p50, scale 0.54), G-budget 13.3 ms (p95, scale 0.75), and
+  the Bistro played live at 4K 15.1 ms (p50) and 17.8 ms (p95), 66 frames a second on average. 13 % of those frames miss 16.7 ms.
+- **Not verified**: the network on GPUs other than the RX 7900 XT, and on Windows; DLSS Ray Reconstruction with the new inputs.
+
+---
+
 ## Phase 11 — Showcase Game
 
 **Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10c), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), takes its art direction from the look and feel of *Monument Valley* (RFC 0004 §11), and starts with the G0 beam prototype as soon as Phase 8b lands.
@@ -602,7 +619,7 @@ Deferred on 2026-12-15 by the owner: engine v1 concentrates on 3D, and the text 
 
 Moved out of Phase 10a on 2026-12-25 by the owner. Neither is implemented. Both work on a swapchain, and the only NVIDIA GPU used so far, a cloud L4, cannot present. The work starts when an NVIDIA GPU with a display is in the development machine, and blocks no phase.
 
-- `VK_NV_low_latency2` on Linux and Windows, next to `VK_AMD_anti_lag` ([rendering.md](./rendering.md) §7.9).
+- `VK_NV_low_latency2` on Linux and Windows, next to `VK_AMD_anti_lag` ([rendering.md](./rendering.md) §7.6).
 - DLSS-FG through Streamline on Windows. The owner approved Streamline on 2026-12-24; its redistribution terms are checked before it is integrated.
 
 **Exit criteria**: zero validation messages; input-to-image time measured with and without `VK_NV_low_latency2`; for DLSS-FG, the FLIP test of the UI regions and the VLM review that FSR-FG passed. Windows-only parts that Proton cannot run are listed as unverified with the exact reason.

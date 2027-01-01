@@ -13,7 +13,7 @@ This file defines mandatory architectural, directory, build, verification, and G
     ↓
    L4: engine/runtime        (Data-oriented scene/ECS, deterministic 3D/2D simulation, action input, asset streaming)
     ↓
-   L3: engine/renderer       (VisBuffer, RT lighting, denoise/upscale/FG, HDR DRT, stylized toon, HD-2D in v2)
+   L3: engine/renderer       (VisBuffer, RT lighting, neural reconstruction, FG, HDR DRT, stylized toon, HD-2D in v2)
        engine/render_2d      (Quad Batcher, bindless 2D atlases, MSDF text, retained UI)
     ↓
    L2: engine/render_graph   (Declarative multi-queue graph, barrier/layout derivation, transient aliasing)
@@ -32,7 +32,7 @@ This file defines mandatory architectural, directory, build, verification, and G
    - **Same layer**: Forbidden except `platform -> core` and `shader_lib -> core`. `renderer` and `render_2d` never include each other; L1 siblings never include each other (Charter §5).
    - **Direct dependencies only**: `engine/CMakeLists.txt` (`DEPS`) is the single source of truth; include access is non-transitive and enforced by `repo.layering`.
 3. **Hard RHI Header Isolation**:
-   - `<vulkan/vulkan.h>`, `volk`, `VMA`, and vendor SDK headers (NGX/Streamline/DLSS, FidelityFX/FSR, XeSS) are **strictly forbidden** in public headers and in any translation unit outside `engine/rhi/src/`. Vendor upscaler/FG/low-latency adapters are private `.cpp` files inside `engine/rhi/src/`.
+   - `<vulkan/vulkan.h>`, `volk`, `VMA`, and vendor SDK headers (NGX/Streamline/DLSS, FidelityFX/FSR) are **strictly forbidden** in public headers and in any translation unit outside `engine/rhi/src/`. Reconstruction, FG and low-latency adapters are private `.cpp` files inside `engine/rhi/src/`.
    - Cross-module APIs expose only strongly typed generational `Handle<T>` values and POD descriptors.
 4. **Spatial, Color & Temporal Guardrails**:
    - **3D Space**: Right-handed, `+Y` up, `-Z` forward, `+X` right (`1.0 = 1 m`, glTF 2.0 native), Reverse-Z (`D32_SFLOAT`): infinite (`1.0 -> 0.0`) for perspective views, finite (`1.0` at `nearPlane` to `0.0` at `1 km`) for orthographic views (`docs/orthographic.md`, Charter §4).
@@ -119,7 +119,7 @@ Each module under `engine/<module>/` MUST separate public headers from private i
    - Introducing any new third-party dependency requires explicit user approval and license verification (permissive licenses only: `MIT`, `MIT-0`, `Apache-2.0` (incl. `WITH LLVM-exception`), `BSD`, `Zlib`, `BSL-1.0`; content assets: `CC0-1.0` or `CC-BY-4.0` only, plus `OFL-1.1` for fonts (approved 2026-12-15); **no `GPL` / `AGPL` / `LGPL` code vendored or statically linked**).
    - Every added or updated FetchContent dependency must also be reflected in `cmake/KagamiNotices.json` (verified bidirectionally by `repo.notices`).
    - Dynamically linked OS system libraries (e.g., `glibc`, `libwayland`, `libudev`, Win32) are exempt.
-   - Proprietary vendor runtimes (e.g., DLSS/Streamline, FSR 4/FG, XeSS) are allowed only as optional, runtime-loaded, capability-gated adapters whose redistribution terms were checked and approved; the engine must build and pass all tests without them.
+   - Proprietary vendor runtimes (e.g., DLSS/Streamline, FSR FG) are allowed only as optional, runtime-loaded, capability-gated adapters whose redistribution terms were checked and approved; the engine must build and pass all tests without them.
 5. **`README.md` Maintenance**:
    - Keep [README.md](./README.md) concise, factual, and strictly aligned with the current repository state; defer deep design rationale to `ARCHITECTURE_CHARTER.md` and `docs/`.
    - Update `README.md` in the same change (or milestone-closing commit) whenever any of the following changes:

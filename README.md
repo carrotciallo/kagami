@@ -5,21 +5,62 @@
 ![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Vulkan 1.4](https://img.shields.io/badge/Vulkan-1.4-AC162C.svg)
 
-A cross-platform 3D game engine written in **C++23** and **Slang**, built from the ground up with hardware ray tracing as the sole lighting truth on **Vulkan 1.4**, native wide-gamut HDR, deterministic simulation and replay, standalone game packaging, and an agent-native **MCP** control plane.
+A 3D game engine for Linux and Windows in **C++23** and **Slang**. All light is ray traced on **Vulkan 1.4**, and one neural
+network, [Open Image Denoise 3](https://www.openimagedenoise.org/), turns the noisy frame into a clean image at native resolution
+on every supported GPU. Around it: HDR from end to end, deterministic simulation with replay, an editor, packaging of
+standalone games, and a control plane for agents over **MCP**.
 
-> **Status**: Engine v1 core milestones (**Phases 0–10c**), orthographic views, stylized toon shading core, importance-sampled environment maps, local fog volumes, and flat-mirror directional light reflection are complete and verified against automated gates ([docs/roadmap.md](./docs/roadmap.md)). Active/planned work centers on the Phase 11 showcase game *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md), separate repository) and the acceptance of the Phase 12 Kagami Editor ([user guide](./docs/editor.md), [RFC 0006](./docs/rfc/0006-editor.md)); Pure 2D, HD-2D, and Box2D are deferred to engine v2.
+> **Status**: the engine core (Phases 0–10c) is complete. The showcase game *Prism Atelier*
+> ([RFC 0004](./docs/rfc/0004-showcase-game.md), a repository of its own) is in progress, and the editor
+> ([guide](./docs/editor.md)) waits for its acceptance. Pure 2D, HD-2D and Box2D are planned for v2.
+> Details and measurements: [docs/roadmap.md](./docs/roadmap.md).
+
+---
+
+## What a Frame Is Made Of
+
+| Step | What happens | Resolution |
+| :--- | :--- | :--- |
+| 1. Visibility | Mesh shaders with Hi-Z and cluster culling write a Visibility Buffer | internal |
+| 2. Light | Shadow rays to resampled lamps, emissive meshes, sun and sky; indirect rays into a world-space radiance cache; reflections; refraction through glass; fog | internal |
+| 3. Reconstruction | Materials are divided out, the network removes the noise over time and enlarges the light, and the materials return | internal → native |
+| 4. Finish | Exposure, bloom, depth of field, motion blur, ACES 2.0 or AgX, UI in linear light, SDR, HDR10 or scRGB | native |
+
+- **No denoiser of our own, no fallback**: the network runs as standard Vulkan compute. Integer dot products suffice; where the
+  driver has `VK_KHR_cooperative_matrix`, the same image takes less time. On NVIDIA GPUs, DLSS Ray Reconstruction can take its place.
+- **Internal resolution** is at most half of the native width and height by default. A controller holds the frame rate: it
+  first sends an indirect ray for a larger block of pixels, then lowers the internal resolution. A 4K image is thus reconstructed from
+  1920×1080 pixels or fewer; the textures are sampled for the native image.
+- **Reference**: the same scene can be path traced without cache or network (`--capture`), and the image tests compare against that.
+
+| Scene (RX 7900 XT, release, 2027-01-01) | Output | Internal scale | GPU frame |
+| :--- | :--- | ---: | ---: |
+| A4 room (`--perf`) | 1440p | 0.54 | p50 7.3 ms, p95 7.6 ms; 4.1 ms of it the network |
+| Stress-7b camera path (G-budget, 8 GB tier) | 1440p | 0.75 | p50 12.3 ms, p95 13.3 ms |
+
+Played live, *Bistro* (a dense outside scene with many lamps) runs at 4K with 66 frames a second on average (p50 15.1 ms, p95 17.8 ms);
+13 % of its frames take longer than 16.7 ms.
 
 ---
 
 ## Capabilities
 
-- **Ray-Traced Rendering & Wide-Gamut HDR**: Mesh-shaded Visibility Buffer, ReSTIR DI with separate sun/sky sampling, importance-sampled environment maps, path-traced GI with a world-space radiance cache, specular GI and RT reflections, split-signal spatiotemporal denoising, extended PBR (clearcoat, sheen, anisotropy, iridescence, SSS, ray-visible decals, RT refraction/TIR/dispersion, directional light over flat mirrors), physical sky, froxel volumetric fog & local fog volumes (boxes/ellipsoids), perspective and orthographic projections, stylized toon shading (Generic, Face SDF, Hair, specular response, outlines, depth rim, brows through hair), linear post-processing (auto-exposure, bloom, lens glare/flare, DoF/tilt-shift, motion blur, vignette), and linear `Rec.2020` output (ACES 2.0, AgX, SDR, HDR10, scRGB).
-- **Geometry Scaling, Streaming & Upscaling**: GPU instance culling, two-phase Hi-Z occlusion culling, cluster LOD, BLAS compaction and LODs, distance-only TLAS residency, async texture-mip and geometry-page streaming budgeted to an 8 GB VRAM tier, portable Vulkan 1.4 TSNC neural texture set compression (`.ktsnc` codec + runtime GPU decoding and mip generation); built-in TAAU with dynamic resolution, FSR 3.1, optional FSR 4 / DLSS SR & Ray Reconstruction / XeSS SR, FSR frame generation (with post-FG UI composition), and `VK_AMD_anti_lag`.
-- **Deterministic Simulation, Physics & Animation**: Schema-driven archetype ECS (`kagami_schemac`), cross-platform deterministic double-precision Jolt 3D physics with structural rollback, 100 km world coordinates, cooked mesh/hull/compound colliders, joints, sensors, and `.krpl` replay; deterministic ozz-animation pose evaluation, GPU skinning with per-instance BLAS refits, animation state graphs, root motion, and IK.
-- **Gameplay Systems & RT Acoustics**: Sandboxed Luau scripting, prefabs, timers, level transitions, versioned save/load, Recast/Detour deterministic navigation meshes, camera rigs, sequences (with Blender camera track export and linear EXR capture), action-mapped input with gamepad hot-plug; lock-free real-time audio mixer (PipeWire/ALSA/WASAPI), Steam Audio HRTF & convolution reverb, Opus decoding, gameplay buses/cues/music, and ray-traced acoustic occlusion and reflections against the engine TLAS.
-- **Text, Linear-Light UI & Standalone Shipping**: HarfBuzz + SheenBidi + libunibreak shaping, on-demand MSDF glyph atlas (Latin, CJK, Arabic, Hebrew), Wayland (`text-input-v3`) and Windows (TSF + IMM32) IME, retained UI tree composited in linear light before output encoding; incremental offline asset cooker (`kagami_cook`) with hot reload, and standalone Linux/Windows package export (`kagami_export`) with release stripping and generated license notices/credits.
-- **Editor**: `kagami_editor` on the engine's own UI: scenes with undo and byte-stable saving, gizmos, prefabs with overrides, asset import and background cooking, material assets, sequence, animation-graph and UI document editors, play in the viewport, agents that join over MCP, and packages for games without C++ (`kagami_player`).
-- **Agent-Native MCP Control Plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio or the editor's local socket, deterministic frame-boundary scene transactions with rollback, physics-validated semantic layout primitives, false-color luminance and nit-percentile perception, and VisBuffer picking.
+- **Light and materials**: rectangular, disk, sphere, spot and point lights with IES profiles and gobos, emissive meshes, physical sky,
+  environment maps, froxel fog and local fog volumes, lamps and sun over flat mirrors. Metallic-roughness materials with clearcoat, sheen, anisotropy, iridescence,
+  subsurface scattering, transmission with dispersion, ray-visible decals and waves on water. Toon shading on the same rays
+  ([RFC 0003](./docs/rfc/0003-stylized-lighting.md)). Perspective and orthographic cameras.
+- **Large scenes**: cluster LOD, distance-based residency of acceleration structures, streaming of textures and geometry inside an 8 GB
+  budget, and a neural texture codec (TSNC).
+- **Simulation**: a schema-driven ECS, deterministic double-precision physics (Jolt) with rollback and `.krpl` replays, skinned
+  animation with state graphs and IK, navigation meshes, Luau scripts in a sandbox.
+- **Sound**: a lock-free mixer, Steam Audio HRTF and reverb, and occlusion and reflections traced against the scene of the renderer.
+- **Text and UI**: shaping for Latin, CJK, Arabic and Hebrew, MSDF glyphs on demand, IME on Wayland and Windows, a retained UI tree.
+- **Editor**: scenes with undo and byte-stable files, gizmos, prefabs, asset import, materials, sequences, animation graphs, UI documents, play in the
+  viewport, agents in the same project, and packages for games without C++ (`kagami_player`).
+- **MCP**: tools generated from the schema with scoped capabilities, scene transactions at frame boundaries with rollback, layout
+  helpers checked by physics, luminance in nits, and picking.
+- **Shipping**: packages for Linux and Windows with stripped binaries, cooked content, license notices and credits.
+- **Frame generation and latency**: FSR frame generation on Windows with the UI composed afterwards, and `VK_AMD_anti_lag`.
 
 ---
 
@@ -102,7 +143,7 @@ build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
 <summary><strong>Benchmarks, Gallery Captures, Acoustics, GPU Validation & Formatting</strong></summary>
 
 ```bash
-# A4 timing & memory gate (1440p output, internal <= 1080p) and quality/memory tiers
+# A4 timing and memory gate (1440p output), and the quality and memory tiers
 build/release/apps/kagami_mirror0 --perf --frames 400
 build/release/apps/kagami_mirror0 --quality medium --memory 12gb
 
@@ -151,7 +192,7 @@ L5  engine/agent_mcp      Schema-generated MCP tools, capability scoping, semant
  ↓
 L4  engine/runtime        Archetype ECS, cooked assets, hot reload, physics/anim/audio/nav sync, replay, Luau, actions
  ↓
-L3  engine/renderer       VisBuffer, RT lighting, denoise/upscale/FG, HDR, culling, cluster LOD, streaming, toon
+L3  engine/renderer       VisBuffer, RT lighting, neural reconstruction, HDR, culling, cluster LOD, streaming, toon
     engine/render_2d      Text shaping, on-demand MSDF glyph atlas, retained UI tree, linear UI quad batcher
  ↓
 L2  engine/render_graph   Declarative multi-queue pass graph, automatic synchronization2 barriers, transient aliasing
@@ -185,23 +226,24 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 
 | Track | Scope | State |
 | :--- | :--- | :--- |
-| **Engine v1 Core (Phases 0–10c)** | Foundation, Core/Platform, Vulkan 1.4 RHI, Render Graph, Mirror-0, Schema/ECS/Cooker, Jolt Physics & Replay, MCP v1 & Luau, Full RT Lighting/Denoise/TAAU/HDR, Culling/Cluster LOD/Streaming, Text & UI, Physics Completion, Animation & GPU Skinning, Audio & RT Acoustics, Gameplay Foundations & `kagami_diorama`, Vendor Adapters & Windows Parity, Standalone Shipping Export, Lighting & Denoising in Motion | **Complete** |
+| **Engine v1 Core (Phases 0–10c)** | Foundation, Core/Platform, Vulkan 1.4 RHI, Render Graph, Mirror-0, Schema/ECS/Cooker, Jolt Physics & Replay, MCP v1 & Luau, Ray-Traced Lighting & HDR, Culling/Cluster LOD/Streaming, Text & UI, Physics Completion, Animation & GPU Skinning, Audio & RT Acoustics, Gameplay Foundations & `kagami_diorama`, Vendor Adapters & Windows Parity, Standalone Shipping Export, Lighting in Motion | **Complete** |
 | **Post-10c Engine Extensions** | Orthographic camera ([docs/orthographic.md](./docs/orthographic.md)), stylized toon shading core (S1/S2/S2b/S5/S7 of [RFC 0003](./docs/rfc/0003-stylized-lighting.md)), importance-sampled environment maps, local fog volumes, directional light over flat mirrors ([docs/rendering.md §4.7](./docs/rendering.md#47-directional-light-over-flat-mirrors)), Blender camera track export & linear EXR sequence output | **Complete** |
+| **Neural Reconstruction** | Open Image Denoise 3 on every GPU in place of the engine's denoiser, ReSTIR and the super-resolution adapters ([docs/rendering.md §7.4](./docs/rendering.md#74-open-image-denoise-3-upscaleroidn-rhisrcoidncpp)) | **Built** |
 | **Phase 11 — Showcase Game** | *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes (separate repository) | **In progress** |
 | **Phase 12 — Kagami Editor** | Component library on Kagami’s retained UI, `kagami_editor` from scene layout to packages, and the generic host `kagami_player` ([RFC 0006](./docs/rfc/0006-editor.md)) | **Built, owner acceptance open** |
-| **Deferred / Optional** | Engine v2 (Pure 2D, HD-2D sprites, Box2D v3), NVIDIA `VK_NV_low_latency2` & DLSS-FG (awaiting display-attached NVIDIA GPU), Tier 2 GPU simulation, Research Tracks ([RFC 0005](./docs/rfc/0005-neural-denoising.md)) | **Deferred** |
+| **Deferred / Optional** | Engine v2 (Pure 2D, HD-2D sprites, Box2D v3), NVIDIA `VK_NV_low_latency2` & DLSS-FG (awaiting display-attached NVIDIA GPU), Tier 2 GPU simulation | **Deferred** |
 
 ### Hardware & Platform Verification Matrix
 
 | GPU / Platform | Driver | Sync Validation | GPU-AV | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **AMD RX 7900 XT** (Linux) | Mesa RADV 26.2 / 26.3.3 | Pass (0 messages) | Pass (0 messages) | Primary reference GPU; full GPU, performance, acoustics, and VLM quality gates run here |
-| **AMD RX 7900 XT** (Windows build via Proton / gamescope) | Mesa RADV (Vulkan 1.4) | Pass | Pass (RHI, render graph, smoke) | Accepted for 10a/10b; runs `kagami_diorama` packaged Windows build, FSR 4, XeSS, FSR-FG, `IDXGIOutput6`, WASAPI, XInput (FSR 4 vendor shaders emit layer notices) |
-| **Intel Arc B390** (Linux) | Mesa ANV 26.2.8 (loader/layer 1.4.363) | Pass through 7a M7 (Dev + ASan/UBSan) | Pass through M4 + M7 Wayland | M8+ and later phases not yet rerun on ANV; performance informative only |
-| **NVIDIA L4** (Linux, headless container) | 580.82.07 | Pass (`release`, DLSS SR/RR, FSR 3.1) | Blocked ([#154](https://github.com/carrotciallo/kagami/issues/154)) | GPU-AV hangs on visbuffer task/mesh pipeline; no Wayland/display attached |
+| **AMD RX 7900 XT** (Linux) | Mesa RADV 26.2 / 26.3.3 | Pass (0 messages) | Pass (0 messages) | Primary reference GPU; the performance and image gates run here |
+| **AMD RX 7900 XT** (Windows build via Proton / gamescope) | Mesa RADV (Vulkan 1.4) | Pass | Pass (RHI, render graph, smoke) | Accepted for 10a/10b; ran the packaged `kagami_diorama`, FSR-FG, `IDXGIOutput6`, WASAPI and XInput. Before the network |
+| **Intel Arc B390** (Linux) | Mesa ANV 26.2.8 (loader/layer 1.4.363) | Pass through 7a M7 (Dev + ASan/UBSan) | Pass through M4 + M7 Wayland | M8+ and later phases, and the network, not yet run on ANV; performance informative only |
+| **NVIDIA L4** (Linux, headless container) | 580.82.07 | Pass (`release`, DLSS RR) before the network | Blocked ([#154](https://github.com/carrotciallo/kagami/issues/154)) | GPU-AV hangs on visbuffer task/mesh pipeline; no Wayland/display attached |
 
 - **TSan scope**: Instrumented ANV and RADV TSan sweeps found only documented Mesa-internal reports; prebuilt-driver runs retain whole-library suppressions ([docs/tsan-anv.md](./docs/tsan-anv.md)).
-- **Unverified scope**: Physical HDR10 display presentation, native Windows GPU runtime / WASAPI / installed Windows IME (a tester's Intel Arc B580 crashes on Windows in first real GPU work, [#231](https://github.com/carrotciallo/kagami/issues/231)), NVIDIA window presentation / `VK_NV_low_latency2` / DLSS-FG, and vendor upscalers on Intel GPUs.
+- **Unverified scope**: Physical HDR10 display presentation, native Windows GPU runtime / WASAPI / installed Windows IME (a tester's Intel Arc B580 crashes on Windows in first real GPU work, [#231](https://github.com/carrotciallo/kagami/issues/231)), NVIDIA window presentation / `VK_NV_low_latency2` / DLSS-FG, and the network on any GPU but the RX 7900 XT.
 
 ---
 
@@ -218,14 +260,14 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 <details>
 <summary><strong>Pinned third-party dependencies & optional vendor SDKs</strong> (fetched by CMake with SHA-256 verification)</summary>
 
-- **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, AMD FidelityFX SDK `v1.1.4` (FSR 3.1 shader headers), wayland-protocols `1.47` (fallback)
+- **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, Open Image Denoise 3 (weights and the Vulkan kernels of `ZDisket/oidn3-vulkan`), wayland-protocols `1.47` (fallback)
 - **Geometry, Assets & I/O**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (`6b5799b`), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only), liburing `2.15` (Linux async I/O)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, ozz-animation `0.17.0`, Recast/Detour `1.6.0`, Luau `0.748`, SDL_GameControllerDB (`f95fbc0`)
 - **Audio**: Steam Audio `4.8.1` (DSP sources only), PFFFT (`e0bf595`), libopus `1.6.1`, dr_wav `0.14.6` (cooker only)
 - **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core)
 - **Testing & Profiling**: doctest `v2.5.3`, Tracy `v0.15.0` (`profile` preset only)
 - **Adapted Algorithms**: ACES 2.0 Output Transform (`aces-core`), AgX sigmoid (Godot 4.4)
-- **Optional External Vendor SDKs** (never required to build or pass tests): pass `-DKAGAMI_NGX_ROOT=<path>` (Linux DLSS SR/RR), `-DKAGAMI_FSR_SDK_ROOT=<path>` (Windows FSR 4 / FSR-FG), or `-DKAGAMI_XESS_ROOT=<path>` (Windows XeSS SR) at configure time.
+- **Optional External Vendor SDKs** (never required to build or pass tests): pass `-DKAGAMI_NGX_ROOT=<path>` (Linux, DLSS Ray Reconstruction) or `-DKAGAMI_FSR_SDK_ROOT=<path>` (Windows, FSR frame generation) at configure time.
 
 </details>
 
@@ -239,7 +281,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 │                #        render_graph, renderer, render_2d, runtime, agent_mcp
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
 ├── apps/        # kagami_diorama gameplay sample, kagami_mirror0 viewer/MCP host, kagami_editor, kagami_player host for games without C++, common/widgets/ components, kagami_render_demo diagnostics
-├── tools/       # kagami_schemac (schema generator), kagami_cook (asset cooker), kagami_export (packager), kagami_tsnc (neural texture codec), blender, denoiser_train
+├── tools/       # kagami_schemac (schema generator), kagami_cook (asset cooker), kagami_export (packager), kagami_tsnc (neural texture codec), blender
 ├── assets/      # Uncooked sample content (mirror0, acoustics, diorama, HRTF, Noto fonts) & license manifests
 ├── tests/       # Unit, determinism, Slang ABI, policy/layering, Wayland, and headless Vulkan validation suites
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, policy/notices/strip checks
@@ -261,7 +303,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 - [docs/data_model.md](./docs/data_model.md) — Schema generator, ECS, cooker, manifests, physics/replay, and Luau scripting
 - [docs/input.md](./docs/input.md) — Action-mapped input, gamepad backends, and replay input stream
 - [docs/mcp.md](./docs/mcp.md) — MCP control plane: generated tools, capabilities, semantic layout, perception
-- [docs/rendering.md](./docs/rendering.md) — Lighting, ReSTIR, radiance cache, denoiser, TAAU, vendor upscalers/FG, HDR, toon, and gates
+- [docs/rendering.md](./docs/rendering.md) — Lighting, radiance cache, neural reconstruction, frame generation, HDR, toon, and gates
 - [docs/orthographic.md](./docs/orthographic.md) — Orthographic projection, finite Reverse-Z depth, and pass behavior
 - [docs/geometry.md](./docs/geometry.md) — Two-phase Hi-Z culling, cluster LOD, TLAS residency, streaming, and 8 GB memory budgets
 - [docs/ui.md](./docs/ui.md) — Linear-light UI composition, MSDF text shaping, IME, retained UI, debug overlay
@@ -278,7 +320,7 @@ Full phase exit criteria, measurements, and audit records live in [docs/roadmap.
 - [docs/rfc/0002-native-performance.md](./docs/rfc/0002-native-performance.md) — Native-resolution 4K performance baseline and plan (draft)
 - [docs/rfc/0003-stylized-lighting.md](./docs/rfc/0003-stylized-lighting.md) — Stylized lighting on the ray-traced path (accepted)
 - [docs/rfc/0004-showcase-game.md](./docs/rfc/0004-showcase-game.md) — Showcase game *Prism Atelier* & Phase 9c gameplay foundations (accepted)
-- [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Learned denoiser research track (draft)
+- [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Study of a denoiser trained for the engine (superseded)
 - [docs/rfc/0006-editor.md](./docs/rfc/0006-editor.md) — Kagami Editor on the engine's own UI (Phase 12)
 - [docs/render_demo.md](./docs/render_demo.md) — Offscreen diagnostic demo formats and validation usage
 - [docs/tsan-anv.md](./docs/tsan-anv.md) — TSan validation scope and driver-suppression notes

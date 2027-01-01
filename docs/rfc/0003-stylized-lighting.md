@@ -3,6 +3,9 @@
 Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1, S2, S2b, S5 and S7
 implemented 2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
 
+> Since 2027-01-01 a network denoises and upscales in one step (rendering.md §7.4). Where this RFC says ReSTIR, denoiser
+> or TAAU, read direct light (§4.2 there) and the network. Toon shading still runs before it.
+
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
 looks in particular, and how Kagami would do it. This RFC answers that question and sets a staged
 plan. A read-only review (GPT-6.3 Astra,
