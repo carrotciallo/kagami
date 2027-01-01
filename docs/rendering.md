@@ -1658,9 +1658,13 @@ What else happens depends on how far the lights changed (2026-12-27):
   40×40 around them with their histories. One sample says little among thousands of lamps: with 24 per pixel, 40 %
   of the pixels started over by mistake. Where one of the two is twice the other, or they differ by a tenth and
   by 4 standard errors, and that is an eighth of all the light there, the change counts. Light that is gone goes
-  at once: the histories start over. They do so too for light that has come if it is over half of all the light;
-  less than that fades in over 8 frames, since the grain of new histories showed more than the fade. The cache
-  keeps a tenth of its samples then, and fades for 10 frames.
+  at once as the histories start over. A gain above a quarter of the current total light restarts the
+  affected signal too. Smaller detected gains fade in over 8 frames to limit grain. When lost direct
+  light exceeds the total remaining light, indirect histories in the same tile restart too. The cache
+  normally keeps a tenth of its samples then and fades for 10 frames. If the switch removes more than
+  half of total finite emitter power, even that tenth can dominate the remaining light. Drop pending
+  deposits and give old cell samples zero weight on that frame. Resolve before sparse GI reads the
+  cache, keeping the slots, training density and requested GI rate. Sky and sun are outside this power sum.
   Before, nothing noticed. A room of a realistic scene whose lamps went out stood in 5 times its light
   and took 50 frames to darken; when they came back, a quarter of the light was still missing after 50. The dark is
   there in the first frame now, and of the light 86 % is.
@@ -2125,12 +2129,18 @@ reuse or the residual warm-up lag in indirect light.
 - **D-a**: FLIP 0.053. The Laplacian-energy ratio (1.13) is taken on 4×4 block means over interior
   pixels, since the anti-aliased reference has less per-pixel energy at any denoiser quality.
   Until M6 a black glossy dielectric stands in for clearcoat on black paint.
-- **D-b**: the error is the lag against the same sequence 56 frames later (converged), so the
+- **D-b**: frames 1, 3 and 8 are compared with frame 64 of the same sequence, so the
   real-time estimator's own bias is not counted, measured separately on the brightening and
   darkening sides. M4: off 0.04, on 0.10, moved 0.19 of the step. Since M4b's denoiser restart
   on a discrete lighting change (§6.1): off 0.002, on 0.03, moved 0.07; FLIP at frame 30 ≤ 0.036.
   The bound is the LLD's 0.10 in all three cases. The moved case's residual sits on the glossy
   metal sphere's specular and the contact shadow, where ReSTIR confidence rebuilds.
+  For a glowing surface turning on, frame 3 must reach ≤ 5 % regional error and mean FLIP ≤ 0.08
+  against the after-reference. On B390 at native resolution, reducing the restart threshold from
+  half to a quarter lowered frame 3 error from 5.49 % to 3.26 % and FLIP from 0.086 to 0.058.
+  When the dominant glowing surface turns off, frame 3 must reach ≤ 0.5 % regional error and
+  mean FLIP ≤ 0.05. On B390, dropping stale cache contributions reduced frame 3 FLIP from 0.139
+  to 0.026 at native resolution and from 0.160 to 0.037 at quarter GI.
   Emitters that keep moving at 1.5 m/s (2026-12-22): the error projected on the change over 16
   frames is 0.11 for a light, 0.14 for a lamp and 0.17 for 144 lamps. Before the renderer marked
   the pixels they light it was 1.41, 0.82 and 0.67: the light pool and the shadows trailed.

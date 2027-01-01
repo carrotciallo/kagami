@@ -288,7 +288,12 @@ Renderer::Impl::CacheFrame Renderer::Impl::beginRadianceCache() {
     const bool fogFirst = fog.active && (!fog.historyValid || !fog.sourceWritten[fog.parity]);
     // What the last frame deposited goes with them, or when fog comes up: gi_trace's deposits lack
     // it, and fog_inject adds its own at this frame's exposure.
-    const bool clearStaging = clearTable || fogFirst;
+    // A sudden loss of more than half the finite power leaves even a tenth of the cache too
+    // bright. Drop pending deposits and old weights, then resolve before sparse rays read it.
+    // Keep the slots and normal training rate. An increase cannot exceed the new total.
+    const bool lostPower =
+        emitterTable.powerSwitched && emitterTable.powerChange > emitterTable.power;
+    const bool clearStaging = clearTable || fogFirst || lostPower;
     if (clearStaging) {
         declareCacheClear(clearTable);
     }
@@ -309,9 +314,9 @@ Renderer::Impl::CacheFrame Renderer::Impl::beginRadianceCache() {
         declareFog();
     }
     return {.fogFirst = fogFirst,
-            .settled = warm && !clearTable && !fogFirst,
+            .settled = warm && !clearStaging,
             .tile = tile,
-            .kept = kept,
+            .kept = lostPower ? 0.0F : kept,
             .stagingExposure = stagingExposure};
 }
 
