@@ -296,8 +296,7 @@ resource is allocated and no toon pass is dispatched.
 - **D4** (accepted): a Charter note under §10.1 stating that stylized shading of ray-traced
   lighting is allowed, provided it does not replace RT visibility, does not enter the physical
   reference path, and keeps the unbiased verification exit of §10.4. No relaxation of §10.1.
-- **Priority**: S0 follows #80; S1 onward after M8, behind RFC 0002 where they compete for the
-  denoiser.
+- **Priority**: S0 follows #80; S1 onward after M8.
 
 ## 7. Review record
 

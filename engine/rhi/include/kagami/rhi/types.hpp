@@ -114,7 +114,7 @@ inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> kDefaultMemoryB
     std::uint64_t{512} << 20U,  // Staging
 };
 
-/// The 12 GB memory tier (RFC 0002 §3.3): the baseline with 5.5 GiB of transient targets, enough
+/// The 12 GB memory tier: the baseline with 5.5 GiB of transient targets, enough
 /// for native 4K internal resolution. Like the baseline it leaves 0.5 GiB of the card unbudgeted.
 /// Applications opt in explicitly; the 8 GB baseline stays the default so that overruns show.
 inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> k12GbMemoryBudgets{

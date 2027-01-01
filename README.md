@@ -237,7 +237,7 @@ L0  engine/core           Arenas, generational handles, work-stealing job system
 | Phase 12, editor | Built, acceptance open |
 | Engine v2: pure 2D, HD-2D, Box2D | Planned |
 
-[docs/roadmap.md](./docs/roadmap.md) has the exit criteria and measurements of every phase.
+[docs/roadmap.md](./docs/roadmap.md) has what each phase delivered, what is open, and the exit criteria of the phases to come.
 
 ## Documentation
 
@@ -249,7 +249,7 @@ L0  engine/core           Arenas, generational handles, work-stealing job system
 | Data, ECS, cooker, replay, scripts | [data model](./docs/data_model.md) |
 | Gameplay | [gameplay](./docs/gameplay.md), [physics](./docs/physics.md), [animation](./docs/animation.md), [audio](./docs/audio.md), [input](./docs/input.md), [text and UI](./docs/ui.md) |
 | Tools | [editor guide](./docs/editor.md), [MCP](./docs/mcp.md), [shipping](./docs/shipping.md), [diagnostic renderer](./docs/render_demo.md) |
-| RFCs | [0001 Mirror-0 review](./docs/rfc/0001-mirror-0-review.md), [0002 native performance](./docs/rfc/0002-native-performance.md), [0003 stylized lighting](./docs/rfc/0003-stylized-lighting.md), [0004 showcase game](./docs/rfc/0004-showcase-game.md), [0005 neural denoising](./docs/rfc/0005-neural-denoising.md) (superseded), [0006 editor](./docs/rfc/0006-editor.md) |
+| RFCs | [0001 Mirror-0 review](./docs/rfc/0001-mirror-0-review.md), [0003 stylized lighting](./docs/rfc/0003-stylized-lighting.md), [0004 showcase game](./docs/rfc/0004-showcase-game.md), [0006 editor](./docs/rfc/0006-editor.md) |
 | History | [prototype](./docs/prototype.md), [roadmap](./docs/roadmap.md) |
 
 ## License

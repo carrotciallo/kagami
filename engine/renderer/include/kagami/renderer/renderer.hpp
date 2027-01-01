@@ -506,7 +506,7 @@ enum class DebugView : std::uint8_t {
 /// Whether this build includes the editor solid view (RFC 0006 §3.8); false in shipping builds.
 [[nodiscard]] bool solidViewSupported() noexcept;
 
-/// Quality tiers (docs/rendering.md §12.1, RFC 0002 §5.1). Output resolution is native in every
+/// Quality tiers (docs/rendering.md §12.1). Output resolution is native in every
 /// tier; the tiers differ in per-signal sampling rates and budgets. FrameDesc keeps each setting
 /// independent from renderer creation settings. Applications can apply the tier defaults below.
 enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
