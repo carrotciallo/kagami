@@ -9,16 +9,15 @@
 //      direction), then a 5-tap Catmull-Rom history fetch.
 //   3. Rectification: YCoCg variance clip, gamma 1.0, 1.25 once the history exceeds 8 frames, within the
 //      range of the samples.
-//   4. Blend: alpha = max(1 / historyLength, 0.8 * reactive) with the anti-flicker weight 1 / (1 + Y) on
-//      each side.
-// The history holds rgb and the history length; a pixel whose history falls off-screen restarts.
+//   4. Blend: alpha = max(1 / historyLength, 0.8 * reactive).
+// All of it works on the fourth root of 1 + the image (historyFromTint). The history holds that and its length; a pixel
+// whose history falls off-screen restarts.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
-import "common/color.slang";
 import "common/geometry.slang";
-import "common/signals.slang"; // kNoSignal
+import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<TaauParams> gParams;
 
@@ -106,7 +105,7 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         for (int dx = -1; dx <= 1; ++dx)
         {
             int2 p = clamp(nearest + int2(dx, dy), int2(0), last);
-            float3 c = gStorageTextures[gParams.radiance][p].rgb;
+            float3 c = historyFromTint(gStorageTextures[gParams.radiance][p].rgb);
             float weight = w[dx + 1].x * w[dy + 1].y;
             sum += c * weight;
             weights += weight;
@@ -159,18 +158,16 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     historyLength = min(historyLength + 1.0, gParams.maxHistory);
     float reactive = gStorageTextures[gParams.reactive][clamp(nearest, int2(0), last)].r;
     float alpha = max(1.0 / historyLength, 0.8 * reactive);
-    float currentWeight = alpha / (1.0 + luminance(current));
-    float historyWeight = (1.0 - alpha) / (1.0 + luminance(history));
-    float3 result = (current * currentWeight + history * historyWeight) / (currentWeight + historyWeight);
+    float3 result = lerp(history, current, alpha);
     if (!all(isfinite(result)))
     {
         // It would stay in the history, and spread through its filter.
         result = float3(0.0);
         historyLength = 0.0;
     }
-    gStorageTextures[gParams.historyOut][id.xy] = float4(min(result, float3(6e4)), historyLength);
+    gStorageTextures[gParams.historyOut][id.xy] = float4(result, historyLength);
     if (gParams.output != kNoSignal)
     {
-        gStorageTextures[gParams.output][id.xy] = float4(result, 1.0);
+        gStorageTextures[gParams.output][id.xy] = float4(tintFromHistory(result), 1.0);
     }
 }

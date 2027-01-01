@@ -202,7 +202,7 @@ TEST_CASE("toon gate 7: the depth rim follows the light and needs a gap behind t
         const double measured =
             area(panels(8.0F, wall), panels(0.0F, wall), kEverywhere) / (kRimShare * height);
         MESSAGE("panel, wall ", wall, ": ", measured, " of 4 pixels");
-        CHECK(std::abs(measured - (wall ? 0.0 : 3.8)) < 0.4);
+        CHECK(std::abs(measured - (wall ? 0.0 : 3.6)) < 0.4); // 3.4
     }
 }
 

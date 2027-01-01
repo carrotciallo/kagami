@@ -198,6 +198,7 @@ void networkOutputMain(uint3 id : SV_DispatchThreadID)
         int2 nearest = clamp(int2(floor(q - frame.jitter)), int2(0), int2(frame.extent) - 1);
         color = gStorageTextures[gParams.color][nearest].rgb;
     }
-    float3 tint = gParams.tint != kNoSignal ? gStorageTextures[gParams.tint][id.xy].rgb : float3(1.0);
+    float3 tint = gParams.tint != kNoSignal ? tintFromHistory(gStorageTextures[gParams.tint][id.xy].rgb)
+                                                 : float3(1.0);
     gStorageTextures[gParams.output][id.xy] = float4(max(color, float3(0.0)) * tint / gParams.exposure, 1.0);
 }

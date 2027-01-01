@@ -66,4 +66,18 @@ float3 shineTint(float4 shine)
     return shine.rgb / (shine.a > 0.0 ? kToonLight : light);
 }
 
+// How taau keeps its history. Mixed as light, an edge of a lamp is either the lamp or the wall, and breaks into dots as
+// it moves; mixed as the fourth root it is smooth, and the lamp keeps 99 % of its light. Below 1 this is nearly linear:
+// the root alone made what is white before black narrower.
+float3 historyFromTint(float3 tint)
+{
+    return sqrt(sqrt(1.0 + max(tint, float3(0.0)))) - 1.0;
+}
+
+float3 tintFromHistory(float3 history)
+{
+    float3 root = (1.0 + history) * (1.0 + history);
+    return root * root - 1.0;
+}
+
 static const float kToonLight = 0.1; // Little, as the surface may get no other light.
