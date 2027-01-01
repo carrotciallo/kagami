@@ -4,6 +4,7 @@
 // Private state of kagami::renderer::Renderer, shared by its translation units.
 
 #include "acoustics.hpp"
+#include "dynamic_resolution.hpp"
 #include "exposure.hpp"
 #include "frame_ids.hpp"
 #include "pipelines.hpp"
@@ -261,36 +262,7 @@ struct Renderer::Impl {
     float taauMaxHistory = 16.0F;                ///< max(16, phaseCount).
     gpu::Float2 jitter{};                        ///< Internal pixels (gpu::FrameConstants::jitter).
     platform::Extent prevInternalExtent;         ///< Of the previous frame (commitHistories).
-    /// Dynamic resolution (taau.cpp, §7.3): the controller's scale and the operating point it
-    /// serves (nominal scale, budget, native extent), its integral term (log-scale units) and the
-    /// frame timings of its open window. nominal == 0 when the previous frame did not run it.
-    static constexpr std::uint32_t kMostGiBlock = 4;
-    struct DynamicResolution {
-        static constexpr std::uint32_t kSamples = 8;
-        float scale = 1.0F;
-        float nominal = 0.0F;
-        float network = 0.0F; ///< The widest input that the network is built for, at most nominal.
-        std::uint32_t networkWindows = 0; ///< Windows in a row that asked for another.
-        float budget = 0.0F;
-        std::uint32_t samples = 0;
-        platform::Extent native;
-        std::uint32_t giBlock = kMostGiBlock;
-        std::uint32_t finestGiBlock = kMostGiBlock;
-        double integral = 0.0;
-        double sumMs = 0.0;
-        double giMs = 0.0; ///< Of gi_trace, likewise.
-        /// Device frames whose timings are in the window (#96 A28).
-        std::array<std::uint64_t, kSamples> sampleFrames{};
-        /// Internal extent and GI block of each recent frame rendered at this operating point, by
-        /// device frame; `frame` is the device frame + 1 (0: none). Timings arrive kFramesInFlight
-        /// + 1 frames late and count only when their frame's tag matches the current extent.
-        struct Tag {
-            std::uint64_t frame = 0;
-            platform::Extent extent;
-            std::uint32_t giBlock = 0;
-        };
-        std::array<Tag, rhi::kFramesInFlight + 2> rendered{};
-    } dynamicResolution;
+    DynamicResolution dynamicResolution; ///< nominal == 0 when the previous frame did not run it.
 
     FrameIds ids;
     SceneLayout scene;

@@ -209,8 +209,9 @@ target_link_libraries(kagami_render_graph_unit_tests PRIVATE
 kagami_configure_target(kagami_render_graph_unit_tests)
 add_test(NAME render_graph.unit COMMAND kagami_render_graph_unit_tests)
 
-# White-box tests of the GPU-free auto-exposure math and solid-view surface in engine/renderer.
-add_executable(kagami_renderer_unit_tests renderer/renderer_exposure_unit_test.cpp
+# White-box tests of the GPU-free auto-exposure, dynamic resolution and solid-view surface in engine/renderer.
+add_executable(kagami_renderer_unit_tests renderer/dynamic_resolution_unit_test.cpp
+    renderer/renderer_exposure_unit_test.cpp
     renderer/solid_view_cpu_test.cpp)
 target_link_libraries(kagami_renderer_unit_tests PRIVATE kagami::renderer doctest::doctest_with_main)
 target_include_directories(kagami_renderer_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/renderer/src")
