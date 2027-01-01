@@ -7,6 +7,7 @@
 
 #include <OpenImageDenoise/oidn.h>
 
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -46,6 +47,18 @@ constexpr int kNetworkPercent = 50;
     return false;
 }
 
+/// Charges what the library allocates, as the engine's own targets: it uses Vulkan directly.
+/// Signature fixed by OIDNMemoryFunction.
+[[nodiscard]] bool chargeMemory(void* impl, std::int64_t bytes) {
+    auto& d = *static_cast<Impl*>(impl);
+    if (bytes < 0) {
+        d.refund(MemoryCategory::TransientTargets, static_cast<std::uint64_t>(-bytes));
+        return true;
+    }
+    return d.charge(MemoryCategory::TransientTargets, static_cast<std::uint64_t>(bytes))
+        .has_value();
+}
+
 // NOLINTNEXTLINE(misc-const-correctness): signature fixed by UpscalerBackend.
 [[nodiscard]] bool available(Impl& /*d*/, Upscaler /*upscaler*/) {
     return true;
@@ -72,6 +85,7 @@ void release(const Impl& d, Upscaler /*upscaler*/) {
         logWarn("rhi: creating OIDN failed");
         return false;
     }
+    oidnSetDeviceMemoryFunction(state.device, chargeMemory, &d);
     oidnSetDeviceBool(state.device, "vulkanIntegerDotProduct", true);
     // Cooperative matrices only make it faster: the result is the same to the bit. Instrumented by
     // GPU-assisted validation (layer 1.4.363, RADV 26.3.3) their kernels compute something else.
@@ -164,6 +178,10 @@ void release(const Impl& d, Upscaler /*upscaler*/) {
     oidnSetFilterBool(state.filter, "resetHistory", frame.reset || first);
     oidnCommitFilter(state.filter);
     if (!succeeded(state, feature, "committing")) {
+        if (first) { // No frame has used what it allocated before it failed.
+            release(d, upscaler);
+            feature.created = false;
+        }
         return false;
     }
     oidnExecuteVulkanFilterAsync(state.filter, commandBuffer);

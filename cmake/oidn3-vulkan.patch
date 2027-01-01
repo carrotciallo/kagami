@@ -471,3 +471,116 @@ index bf9c73f..aa23dd4 100644
      params.pitch                    = dilatedMotionDisoccSlope->getDesc().getPaddedW();
  
      // Non-inverted hardware depth is 1 - reverse-Z hardware depth (see ReverseZProjection)
+diff --git a/api/api.cpp b/api/api.cpp
+index 5a24b0b..0132d00 100644
+--- a/api/api.cpp
++++ b/api/api.cpp
+@@ -612,6 +612,17 @@ OIDN_API_NAMESPACE_BEGIN
+     OIDN_CATCH_DEVICE(device)
+   }
+ 
++  OIDN_API void oidnSetDeviceMemoryFunction(OIDNDevice deviceC, OIDNMemoryFunction func, void* userPtr)
++  {
++    Device* device = reinterpret_cast<Device*>(deviceC);
++    OIDN_TRY
++      checkHandle(deviceC);
++      OIDN_LOCK_DEVICE(device);
++      device->memoryFunc = func;
++      device->memoryUserPtr = userPtr;
++    OIDN_CATCH_DEVICE(device)
++  }
++
+   OIDN_API OIDNError oidnGetDeviceError(OIDNDevice deviceC, const char** outMessage)
+   {
+     Device* device = reinterpret_cast<Device*>(deviceC);
+diff --git a/core/device.h b/core/device.h
+index b8f96fa..f1f9d5c 100644
+--- a/core/device.h
++++ b/core/device.h
+@@ -78,6 +78,9 @@ OIDN_NAMESPACE_BEGIN
+     void setAsyncError(Error code, const std::string& message);
+     void setErrorFunction(ErrorFunction func, void* userPtr);
+ 
++    bool (*memoryFunc)(void*, int64_t) = nullptr; // see oidnSetDeviceMemoryFunction
++    void* memoryUserPtr = nullptr;
++
+     // Some devices (e.g. CUDA, HIP) need to change some per-thread state, which must be later restored
+     // Most device calls must be between enter() and leave() calls
+     virtual void enter() {}
+diff --git a/devices/vulkan/vulkan_engine.cpp b/devices/vulkan/vulkan_engine.cpp
+index 7ee7af4..1f29e4d 100644
+--- a/devices/vulkan/vulkan_engine.cpp
++++ b/devices/vulkan/vulkan_engine.cpp
+@@ -355,6 +355,7 @@ OIDN_NAMESPACE_BEGIN
+       if (type < 0)
+         throw Exception(Error::OutOfMemory, "no suitable Vulkan memory type");
+       allocInfo.memoryTypeIndex = uint32_t(type);
++      chargeMemory(result, reqs.size);
+       checkVkResult(vk.vkAllocateMemory(vkDevice, &allocInfo, nullptr, &result.memory),
+                     "failed to allocate Vulkan memory");
+       checkVkResult(vk.vkBindBufferMemory(vkDevice, result.buffer, result.memory, 0),
+@@ -422,8 +423,19 @@ OIDN_NAMESPACE_BEGIN
+     return result;
+   }
+ 
++  void VulkanEngine::chargeMemory(VulkanMemory& memory, size_t byteSize)
++  {
++    if (!device->memoryFunc)
++      return;
++    if (!device->memoryFunc(device->memoryUserPtr, int64_t(byteSize)))
++      throw Exception(Error::OutOfMemory, "the application has no memory left for the network");
++    memory.chargedByteSize = byteSize;
++  }
++
+   void VulkanEngine::destroyMemory(const VulkanMemory& memory)
+   {
++    if (memory.chargedByteSize)
++      device->memoryFunc(device->memoryUserPtr, -int64_t(memory.chargedByteSize));
+     if (memory.address)
+       unregisterBuffer(memory.address);
+     if (memory.buffer)
+@@ -493,6 +505,7 @@ OIDN_NAMESPACE_BEGIN
+       if (type < 0)
+         throw Exception(Error::OutOfMemory, "no suitable Vulkan memory type");
+       allocInfo.memoryTypeIndex = uint32_t(type);
++      chargeMemory(result, reqs.size);
+       checkVkResult(vk.vkAllocateMemory(vkDevice, &allocInfo, nullptr, &result.memory),
+                     "failed to allocate Vulkan staging memory");
+       checkVkResult(vk.vkBindBufferMemory(vkDevice, result.buffer, result.memory, 0),
+diff --git a/devices/vulkan/vulkan_engine.h b/devices/vulkan/vulkan_engine.h
+index 9bf440a..1b2c74f 100644
+--- a/devices/vulkan/vulkan_engine.h
++++ b/devices/vulkan/vulkan_engine.h
+@@ -36,6 +36,7 @@ OIDN_NAMESPACE_BEGIN
+     VkDeviceMemory memory = VK_NULL_HANDLE;
+     VkDeviceAddress address = 0;
+     size_t byteSize = 0;
++    size_t chargedByteSize = 0; // see oidnSetDeviceMemoryFunction
+     void* hostPtr = nullptr; // staging memory only
+     bool hostCoherent = true;
+   };
+@@ -202,6 +203,7 @@ OIDN_NAMESPACE_BEGIN
+     void printProfile() const;
+     void* allocStaging(size_t byteSize, VkBuffer& buffer, size_t& byteOffset);
+     VulkanMemory allocStagingBlock(size_t byteSize);
++    void chargeMemory(VulkanMemory& memory, size_t byteSize);
+     void destroyMemory(const VulkanMemory& memory);
+     VkPipeline createPipeline(const VulkanPipelineDesc& desc, const std::vector<uint32_t>& code,
+                               VkPipelineLayout layout) const; // may be called from another thread
+diff --git a/include/OpenImageDenoise/oidn.h b/include/OpenImageDenoise/oidn.h
+index 9862756..7b745eb 100644
+--- a/include/OpenImageDenoise/oidn.h
++++ b/include/OpenImageDenoise/oidn.h
+@@ -226,6 +226,12 @@ OIDN_API unsigned int oidnGetDeviceUInt(OIDNDevice device, const char* name);
+ // Sets the error callback function of the device.
+ OIDN_API void oidnSetDeviceErrorFunction(OIDNDevice device, OIDNErrorFunction func, void* userPtr);
+ 
++// Called with the size of each allocation of Vulkan memory before it is made, and with the negative
++// size once it is freed. An allocation for which it returns false fails as out of memory.
++// Must be set before the device is committed.
++typedef bool (*OIDNMemoryFunction)(void* userPtr, int64_t byteSize);
++OIDN_API void oidnSetDeviceMemoryFunction(OIDNDevice device, OIDNMemoryFunction func, void* userPtr);
++
+ // Returns the first unqueried error code stored in the device for the current thread, optionally
+ // also returning a string message (if not null), and clears the stored error. Can be called with
+ // a null device as well to check for per-thread global errors (e.g. why a device creation or

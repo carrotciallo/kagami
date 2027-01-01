@@ -125,7 +125,7 @@ TEST_CASE("#278: FitMemory renders at the highest scale that fits" *
     f.render(fit, kSmall);
     CHECK(f.internalExtent() == kSmallHalf);
 
-    // The glyphs of a frame whose first attempts run out of memory still reach their page.
+    // The glyphs of a frame that runs out of memory still reach their page.
     render_2d::QuadBatcher& batcher = *f.t.batcher;
     const auto layout = f.t.layout("Kagami", {.pixelSize = 64.0F}, 512.0F);
     batcher.text(layout, 32.0F, 32.0F);
@@ -136,14 +136,16 @@ TEST_CASE("#278: FitMemory renders at the highest scale that fits" *
         f.t.f.render(LimitedFixture::frameWith(fit),
                      {.extent = kWide,
                       .readbacks = Readback::Display,
-                      .overlay = renderer::OverlayRecorder{
-                          .record =
-                              [](void* context, rg::RenderGraph& graph, rg::TextureId target,
-                                 platform::Extent size) {
-                                  return static_cast<render_2d::QuadBatcher*>(context)->record(
-                                      graph, target, size);
-                              },
-                          .context = &batcher}});
+                      .overlay =
+                          renderer::OverlayRecorder{
+                              .record =
+                                  [](void* context, rg::RenderGraph& graph, rg::TextureId target,
+                                     platform::Extent size) {
+                                      return static_cast<render_2d::QuadBatcher*>(context)->record(
+                                          graph, target, size);
+                                  },
+                              .context = &batcher}},
+                     2); // The network does not fit beside the targets of the first frame.
     CHECK(f.internalExtent().width < kWideHalf.width);
     int brightest = 0;
     for (std::uint32_t y = 32; y < 112; ++y) {
@@ -179,6 +181,35 @@ TEST_CASE("#278: FitMemory renders at the highest scale that fits" *
     CHECK(f.internalExtent() == kFitted);
 }
 
+TEST_CASE("FitMemory finds a scale whose network fits beside the targets" *
+          doctest::test_suite("gpu-smoke")) {
+    LimitedFixture f;
+    const auto network = [&] { // What the release of the network returns.
+        const auto with = f.used();
+        unwrap(f.device().releaseUpscaler(rhi::Upscaler::Oidn), "release the network");
+        return with - f.used();
+    };
+    const auto half = f.steadyBytes(renderer::Upscale{.renderScale = 0.5F}, kWide);
+    const auto halfNetwork = network();
+    const auto fitted = f.steadyBytes(renderer::Upscale{.renderScale = kFittedScale}, kWide);
+    const auto fittedNetwork = network();
+    REQUIRE(halfNetwork > fittedNetwork);
+    REQUIRE(fittedNetwork > 0);
+    const auto budget = (half + fitted) / 2;
+    REQUIRE(budget > half - halfNetwork); // The targets of the highest scale alone fit.
+
+    const renderer::Upscaling fit = renderer::FitMemory{};
+    f.render(fit, kSmall);
+    f.limit(budget);
+    for (int i = 0; i < 2; ++i) { // Each resize releases what the last one allocated.
+        f.render(fit, kWide);
+        CHECK(f.internalExtent() == kFitted);
+        CHECK(network() == fittedNetwork);
+        f.render(fit, kSmall);
+        CHECK(f.internalExtent() == kSmallHalf);
+    }
+}
+
 TEST_CASE("FitMemory holds a frame budget" * doctest::test_suite("gpu-smoke")) {
     const LimitedFixture f;
     const renderer::Upscaling ample = renderer::FitMemory{.frameBudgetMs = 1000.0F};
@@ -196,10 +227,13 @@ TEST_CASE("FitMemory holds a frame budget" * doctest::test_suite("gpu-smoke")) {
 TEST_CASE("#299: FitMemory starts a resize at the highest scale that fits" *
           doctest::test_suite("gpu-smoke")) {
     LimitedFixture f;
+    // The second frame tells whether the network fitted beside the targets of the first.
     const auto fits = [&](const renderer::Upscaling& upscaling, platform::Extent extent) {
         const auto frame = LimitedFixture::frameWith(upscaling);
-        unwrap(f.device().beginFrame(), "begin a frame");
-        return f.t.f.renderer->renderFrame(frame, {.extent = extent}).has_value();
+        return std::ranges::all_of(std::array{1, 2}, [&](int) {
+            unwrap(f.device().beginFrame(), "begin a frame");
+            return f.t.f.renderer->renderFrame(frame, {.extent = extent}).has_value();
+        });
     };
     // The internal extent that trying every scale from the highest down finds.
     const auto search = [&](platform::Extent extent) {
