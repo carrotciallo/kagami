@@ -19,7 +19,8 @@ struct DynamicResolution {
     float scale = 1.0F;
     float nominal = 0.0F;
     float network = 0.0F; ///< The widest input that the network is built for, at most nominal.
-    std::uint32_t networkWindows = 0; ///< Windows in a row that asked for another.
+    std::uint32_t networkWindows = 0; ///< Consecutive windows asking for the same direction.
+    bool growing = false;
     float budget = 0.0F;
     std::uint32_t samples = 0;
     platform::Extent native;

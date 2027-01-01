@@ -37,4 +37,23 @@ TEST_CASE("Dynamic resolution recovers from a passing overload") {
     CHECK(state.giBlock == 1);
 }
 
+TEST_CASE("Dynamic resolution restarts the window count when the network changes direction") {
+    renderer::DynamicResolution state{.scale = 0.5F,
+                                      .nominal = 0.75F,
+                                      .network = 0.5F,
+                                      .budget = 16.0F,
+                                      .native = {.width = 3840, .height = 2160}};
+    decide(state, 30.0, 0.0); // Drop the scale below the network.
+    decide(state, 15.0, 0.0);
+    decide(state, 15.0, 0.0);
+    decide(state, 4.0, 0.0); // Third shrink request, but the scale recovers.
+    REQUIRE(state.scale == 0.5F);
+    for (int i = 0; i < 3; ++i) {
+        decide(state, 4.0, 0.0);
+        CHECK(state.network == 0.5F);
+    }
+    decide(state, 4.0, 0.0);
+    CHECK(state.network == 0.5625F);
+}
+
 } // namespace kagami::test

@@ -50,6 +50,10 @@ void decide(DynamicResolution& state, double ms, double giMs) {
     const double wider = static_cast<double>(more) / state.network;
     const bool grows = state.scale == state.network && ms * wider * wider <= kAim * budget;
     const float network = grows ? more : less;
+    if (grows != state.growing) {
+        state.networkWindows = 0;
+        state.growing = grows;
+    }
     state.networkWindows = network != state.network ? state.networkWindows + 1 : 0;
     if (state.networkWindows == kNetworkWindows) {
         state.network = network;
