@@ -26,6 +26,7 @@
     {"name": "kAcousticSamples", "type": "uint32", "value": 8704, "doc": "AcousticSample records per frame: kMaxAcousticSources * kAcousticPoints of the direct rays, then kAcousticPaths * kAcousticBounces."},
     {"name": "kAcousticBins", "type": "uint32", "value": 150, "doc": "Time bins of the reflected energy."},
     {"name": "kAcousticBinSeconds", "type": "float", "value": 0.01},
+    {"name": "kLightWayTile", "type": "uint32", "value": 8, "doc": "Side of a tile of LightWayParams, pixels."},
     {"name": "kNoBlockLight", "type": "uint32", "value": 4294967295, "doc": "BlockLight::pixel of a block without a ray."},
     {"name": "kTsncMaxLatents", "type": "uint32", "value": 5, "doc": "Maximum BC1 latent planes in one TSNC neural texture set."},
     {"name": "kTsncMaxMaps", "type": "uint32", "value": 4, "doc": "Maximum RGBA8 target images unpacked from one TSNC neural texture set."},
@@ -173,7 +174,7 @@
        {"name": "ToonVisibility"}, {"name": "TranslucentBlend"},
        {"name": "ToonTemporal"}, {"name": "FogCells"}, {"name": "GiPixel"},
        {"name": "GlassPixel"}, {"name": "GiShare"},
-       {"name": "GlassRefraction"}
+       {"name": "GlassRefraction"}, {"name": "LightWay"}
      ]}
   ],
   "structs": [
@@ -704,7 +705,8 @@
       "fields": [
         {"name": "light", "type": "float3", "doc": "As a white surface would reflect it (shaders/common/signals.slang indirectTint)."},
         {"name": "pixel", "type": "uint32", "doc": "x | y << 16 of that pixel; kNoBlockLight: none."},
-        {"name": "distance", "type": "float", "doc": "From there to what sent it, metres."}
+        {"name": "distance", "type": "float", "doc": "From there to what sent it, metres."},
+        {"name": "way", "type": "uint32", "doc": "The direction it came from (common/light_samples.slang packOctahedral)."}
       ]
     },
     {
@@ -1292,7 +1294,10 @@
         {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits."},
         {"name": "upscaled", "type": "uint32", "doc": "0: the upscaler did not run and result is undefined."},
         {"name": "tint", "type": "uint32", "doc": "Native Rgba16Float albedo that `result` lacks, or kNoSignal."},
-        {"name": "exposure", "type": "float", "doc": "That of `color` and `result`: the history of a network may not change scale with every frame."}
+        {"name": "exposure", "type": "float", "doc": "That of `color` and `result`: the history of a network may not change scale with every frame."},
+        {"name": "steadyIn", "type": "uint32", "doc": "Sampled slot of the previous frame's steadyOut."},
+        {"name": "steadyOut", "type": "uint32", "doc": "Rgba16Float `result`, held steady over frames (written): its extent, a: frames."},
+        {"name": "steadyValid", "type": "uint32", "doc": "1 when `steadyIn` holds the previous frame."}
       ]
     },
     {
@@ -1308,16 +1313,33 @@
       ]
     },
     {
+      "name": "LightWayParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Where the light comes from, per tile (shaders/light_way.slang, docs/rendering.md §7.5).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "GiTraceParams::blockLights (read)."},
+        {"name": "gbuffer", "type": "GBufferSlots"},
+        {"name": "direct", "type": "uint32", "doc": "SignalSlots::direct (read)."},
+        {"name": "motion", "type": "uint32", "doc": "ResolveParams::motion (read)."},
+        {"name": "wayIn", "type": "uint32", "doc": "Sampled slot of the previous frame's wayOut."},
+        {"name": "wayOut", "type": "uint32", "doc": "Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and the frames in it."},
+        {"name": "wayValid", "type": "uint32", "doc": "1 when `wayIn` holds the previous frame."}
+      ]
+    },
+    {
       "name": "NetworkGuidesParams",
       "gpu": true,
       "push_constant": true,
       "doc": "What a network that denoises reads of the surfaces of the frame, with those that glass shows in its place, and their light without their albedo (shaders/network.slang). All are storage slots.",
       "fields": [
         {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
-        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint of the refracting surfaces (read), or kNoSignal, and then the next four hold nothing."},
+        {"name": "visibility", "type": "uint32", "doc": "Rg32Uint of the refracting surfaces (read), or kNoSignal, and then the next five hold nothing."},
         {"name": "guide", "type": "uint32", "doc": "TranslucentResolveParams::guide (read)."},
         {"name": "through", "type": "uint32", "doc": "TranslucentResolveParams::through (read)."},
         {"name": "place", "type": "uint32", "doc": "TranslucentResolveParams::place (read)."},
+        {"name": "mirrored", "type": "uint32", "doc": "TranslucentResolveParams::mirrored (read)."},
         {"name": "glassMotion", "type": "uint32", "doc": "Motion of the refracting surfaces (read)."},
         {"name": "motion", "type": "uint32", "doc": "That of the opaque ones (read)."},
         {"name": "position", "type": "uint32", "doc": "GBufferSlots::position (read)."},
@@ -1335,7 +1357,8 @@
         {"name": "blended", "type": "uint32", "doc": "Premultiplied light and coverage of what blends over the surfaces (read), or kNoSignal."},
         {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular (read)."},
         {"name": "image", "type": "uint32", "doc": "SpecTraceParams::image (read), or kNoSignal."},
-        {"name": "exposure", "type": "float", "doc": "NetworkParams::exposure."}
+        {"name": "exposure", "type": "float", "doc": "NetworkParams::exposure."},
+        {"name": "way", "type": "uint32", "doc": "Sampled slot of LightWayParams::wayOut (read)."}
       ]
     },
     {
@@ -1574,7 +1597,8 @@
         {"name": "opaque", "type": "uint32", "doc": "Rg32Uint visibility of the opaque surfaces."},
         {"name": "through", "type": "uint32", "doc": "Rgba16Float (written): what the glass lets pass of the opaque image at `place`, or where that is none the albedo that the pixel shows; alpha is the share of the light that the glass reflects."},
         {"name": "place", "type": "uint32", "doc": "Rgba32Float (written): the pixel whose surface the glass shows, negative for none; z is the distance of the glass, and w is 1 where the glass is smooth."},
-        {"name": "block", "type": "uint32", "doc": "Edge of the blocks of which one pixel follows the reflections."}
+        {"name": "block", "type": "uint32", "doc": "Edge of the blocks of which one pixel follows the reflections."},
+        {"name": "mirrored", "type": "uint32", "doc": "Storage slot of the lamps that panes mirror, part of `translucent`, in exposed radiance; holds nothing where there is no such surface."}
       ]
     },
     {

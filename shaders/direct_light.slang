@@ -18,6 +18,7 @@ import "common/mirror_lights.slang";
 import "common/random.slang";
 import "common/light_samples.slang";
 import "common/light_candidates.slang";
+import "common/light_way.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DirectLightParams> gParams;
@@ -175,16 +176,18 @@ void directLight<let kSmooth : bool>(uint2 pixel)
     float3 left = float3(broughtBy(winners[0]), broughtBy(winners[1]), broughtBy(winners[2]));
     float arrived = 0.0;
     float3 direct = float3(0.0);
+    float most = 0.0;
+    float3 way = float3(0.0);
     for (uint i = 0; i < kLightGroups; ++i)
     {
-        float most = max(left.x, max(left.y, left.z));
-        if (!(most > 0.0))
+        float next = max(left.x, max(left.y, left.z));
+        if (!(next > 0.0))
         {
             break;
         }
-        uint k = left.x == most ? 0 : left.y == most ? 1 : 2;
+        uint k = left.x == next ? 0 : left.y == next ? 1 : 2;
         left[k] = 0.0;
-        float chance = rayChance(frame, most, arrived);
+        float chance = rayChance(frame, next, arrived);
         if (random.next() >= chance)
         {
             continue;
@@ -194,7 +197,13 @@ void directLight<let kSmooth : bool>(uint2 pixel)
         float blockerDistance;
         float3 arrives = (w.weight / chance) * receiverTransmittance(frame, r, w.light.direction, w.light.distance,
                                                                      w.mirrorLight, blocker, blockerDistance);
-        arrived += luminance(w.light.value * arrives);
+        float brought = luminance(w.light.value * arrives);
+        arrived += brought;
+        if (brought > most)
+        {
+            most = brought;
+            way = w.light.direction;
+        }
         direct += w.light.specular * arrives;
         if (!subsurfaceElsewhere(frame, r))
         {
@@ -203,7 +212,7 @@ void directLight<let kSmooth : bool>(uint2 pixel)
     }
     if (any(direct > 0.0))
     {
-        addDirect(gParams.signals, pixel, direct, frame.exposure);
+        addDirect(gParams.signals, pixel, direct, frame.exposure, most > 0.0 ? packWay(way) : 0.0);
     }
 }
 

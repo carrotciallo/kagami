@@ -13,6 +13,7 @@ static const uint kAcousticStart = 2147483648u;
 static const uint kAcousticSamples = 8704u;
 static const uint kAcousticBins = 150u;
 static const float kAcousticBinSeconds = 0.01;
+static const uint kLightWayTile = 8u;
 static const uint kNoBlockLight = 4294967295u;
 static const uint kTsncMaxLatents = 5u;
 static const uint kTsncMaxMaps = 4u;
@@ -64,6 +65,7 @@ static const uint kRandomGiPixel = 16u;
 static const uint kRandomGlassPixel = 17u;
 static const uint kRandomGiShare = 18u;
 static const uint kRandomGlassRefraction = 19u;
+static const uint kRandomLightWay = 20u;
 
 struct OcclusionParams
 {
@@ -220,6 +222,7 @@ struct BlockLight
     float3 light;
     uint pixel;
     float distance;
+    uint way;
 };
 
 struct GiTraceParams
@@ -421,7 +424,9 @@ struct NetworkParams
     uint upscaled;
     uint tint;
     float exposure;
-    uint padding;
+    uint steadyIn;
+    uint steadyOut;
+    uint steadyValid;
 };
 
 struct DirectLightParams
@@ -433,6 +438,19 @@ struct DirectLightParams
     uint padding;
 };
 
+struct LightWayParams
+{
+    FrameConstants* frame;
+    BlockLight* blockLights;
+    GBufferSlots gbuffer;
+    uint direct;
+    uint motion;
+    uint wayIn;
+    uint wayOut;
+    uint wayValid;
+    uint padding;
+};
+
 struct NetworkGuidesParams
 {
     FrameConstants* frame;
@@ -440,6 +458,7 @@ struct NetworkGuidesParams
     uint guide;
     uint through;
     uint place;
+    uint mirrored;
     uint glassMotion;
     uint motion;
     uint position;
@@ -458,6 +477,7 @@ struct NetworkGuidesParams
     uint specular;
     uint image;
     float exposure;
+    uint way;
 };
 
 struct FogParams
@@ -556,6 +576,8 @@ struct TranslucentResolveParams
     uint through;
     uint place;
     uint block;
+    uint mirrored;
+    uint padding;
 };
 
 struct PickParams

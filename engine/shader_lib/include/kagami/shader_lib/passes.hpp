@@ -33,6 +33,8 @@ inline constexpr std::uint32_t kAcousticSamples = 8704U;
 /// Time bins of the reflected energy.
 inline constexpr std::uint32_t kAcousticBins = 150U;
 inline constexpr float kAcousticBinSeconds = 0.01F;
+/// Side of a tile of LightWayParams, pixels.
+inline constexpr std::uint32_t kLightWayTile = 8U;
 /// BlockLight::pixel of a block without a ray.
 inline constexpr std::uint32_t kNoBlockLight = 4294967295U;
 /// Maximum BC1 latent planes in one TSNC neural texture set.
@@ -112,6 +114,7 @@ enum class RandomStream : std::uint32_t {
     GlassPixel = 17,
     GiShare = 18,
     GlassRefraction = 19,
+    LightWay = 20,
 };
 
 /// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and meshlet_cull.
@@ -404,13 +407,15 @@ struct BlockLight {
     Float3 light; ///< As a white surface would reflect it (shaders/common/signals.slang indirectTint).
     std::uint32_t pixel; ///< x | y << 16 of that pixel; kNoBlockLight: none.
     float distance; ///< From there to what sent it, metres.
+    std::uint32_t way; ///< The direction it came from (common/light_samples.slang packOctahedral).
 };
 
 static_assert(kIsGpuPod<BlockLight>);
-static_assert(sizeof(BlockLight) == 20 && alignof(BlockLight) == 4);
+static_assert(sizeof(BlockLight) == 24 && alignof(BlockLight) == 4);
 static_assert(offsetof(BlockLight, light) == 0);
 static_assert(offsetof(BlockLight, pixel) == 12);
 static_assert(offsetof(BlockLight, distance) == 16);
+static_assert(offsetof(BlockLight, way) == 20);
 
 struct GiTraceParams {
     DeviceAddress frame; ///< FrameConstants
@@ -789,11 +794,13 @@ struct NetworkParams {
     std::uint32_t upscaled; ///< 0: the upscaler did not run and result is undefined.
     std::uint32_t tint; ///< Native Rgba16Float albedo that `result` lacks, or kNoSignal.
     float exposure; ///< That of `color` and `result`: the history of a network may not change scale with every frame.
-    std::uint32_t padding;
+    std::uint32_t steadyIn; ///< Sampled slot of the previous frame's steadyOut.
+    std::uint32_t steadyOut; ///< Rgba16Float `result`, held steady over frames (written): its extent, a: frames.
+    std::uint32_t steadyValid; ///< 1 when `steadyIn` holds the previous frame.
 };
 
 static_assert(kIsGpuPod<NetworkParams>);
-static_assert(sizeof(NetworkParams) == 56 && alignof(NetworkParams) == 8);
+static_assert(sizeof(NetworkParams) == 64 && alignof(NetworkParams) == 8);
 static_assert(offsetof(NetworkParams, frame) == 0);
 static_assert(offsetof(NetworkParams, radiance) == 8);
 static_assert(offsetof(NetworkParams, motion) == 12);
@@ -806,7 +813,9 @@ static_assert(offsetof(NetworkParams, output) == 36);
 static_assert(offsetof(NetworkParams, upscaled) == 40);
 static_assert(offsetof(NetworkParams, tint) == 44);
 static_assert(offsetof(NetworkParams, exposure) == 48);
-static_assert(offsetof(NetworkParams, padding) == 52);
+static_assert(offsetof(NetworkParams, steadyIn) == 52);
+static_assert(offsetof(NetworkParams, steadyOut) == 56);
+static_assert(offsetof(NetworkParams, steadyValid) == 60);
 static_assert(sizeof(NetworkParams) <= kPushConstantSize);
 
 /// Direct light of every pixel (shaders/direct_light.slang, docs/rendering.md §4.2).
@@ -827,13 +836,40 @@ static_assert(offsetof(DirectLightParams, signals) == 40);
 static_assert(offsetof(DirectLightParams, padding) == 60);
 static_assert(sizeof(DirectLightParams) <= kPushConstantSize);
 
+/// Where the light comes from, per tile (shaders/light_way.slang, docs/rendering.md §7.5).
+struct LightWayParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress blockLights; ///< GiTraceParams::blockLights (read).
+    GBufferSlots gbuffer;
+    std::uint32_t direct; ///< SignalSlots::direct (read).
+    std::uint32_t motion; ///< ResolveParams::motion (read).
+    std::uint32_t wayIn; ///< Sampled slot of the previous frame's wayOut.
+    std::uint32_t wayOut; ///< Rgba16Float (written): on the left, per tile, the luminance of the light (w) and that times its direction; on the right the distance of the tile and the frames in it.
+    std::uint32_t wayValid; ///< 1 when `wayIn` holds the previous frame.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<LightWayParams>);
+static_assert(sizeof(LightWayParams) == 64 && alignof(LightWayParams) == 8);
+static_assert(offsetof(LightWayParams, frame) == 0);
+static_assert(offsetof(LightWayParams, blockLights) == 8);
+static_assert(offsetof(LightWayParams, gbuffer) == 16);
+static_assert(offsetof(LightWayParams, direct) == 40);
+static_assert(offsetof(LightWayParams, motion) == 44);
+static_assert(offsetof(LightWayParams, wayIn) == 48);
+static_assert(offsetof(LightWayParams, wayOut) == 52);
+static_assert(offsetof(LightWayParams, wayValid) == 56);
+static_assert(offsetof(LightWayParams, padding) == 60);
+static_assert(sizeof(LightWayParams) <= kPushConstantSize);
+
 /// What a network that denoises reads of the surfaces of the frame, with those that glass shows in its place, and their light without their albedo (shaders/network.slang). All are storage slots.
 struct NetworkGuidesParams {
     DeviceAddress frame; ///< FrameConstants
-    std::uint32_t visibility; ///< Rg32Uint of the refracting surfaces (read), or kNoSignal, and then the next four hold nothing.
+    std::uint32_t visibility; ///< Rg32Uint of the refracting surfaces (read), or kNoSignal, and then the next five hold nothing.
     std::uint32_t guide; ///< TranslucentResolveParams::guide (read).
     std::uint32_t through; ///< TranslucentResolveParams::through (read).
     std::uint32_t place; ///< TranslucentResolveParams::place (read).
+    std::uint32_t mirrored; ///< TranslucentResolveParams::mirrored (read).
     std::uint32_t glassMotion; ///< Motion of the refracting surfaces (read).
     std::uint32_t motion; ///< That of the opaque ones (read).
     std::uint32_t position; ///< GBufferSlots::position (read).
@@ -852,33 +888,36 @@ struct NetworkGuidesParams {
     std::uint32_t specular; ///< SignalSlots::specular (read).
     std::uint32_t image; ///< SpecTraceParams::image (read), or kNoSignal.
     float exposure; ///< NetworkParams::exposure.
+    std::uint32_t way; ///< Sampled slot of LightWayParams::wayOut (read).
 };
 
 static_assert(kIsGpuPod<NetworkGuidesParams>);
-static_assert(sizeof(NetworkGuidesParams) == 96 && alignof(NetworkGuidesParams) == 8);
+static_assert(sizeof(NetworkGuidesParams) == 104 && alignof(NetworkGuidesParams) == 8);
 static_assert(offsetof(NetworkGuidesParams, frame) == 0);
 static_assert(offsetof(NetworkGuidesParams, visibility) == 8);
 static_assert(offsetof(NetworkGuidesParams, guide) == 12);
 static_assert(offsetof(NetworkGuidesParams, through) == 16);
 static_assert(offsetof(NetworkGuidesParams, place) == 20);
-static_assert(offsetof(NetworkGuidesParams, glassMotion) == 24);
-static_assert(offsetof(NetworkGuidesParams, motion) == 28);
-static_assert(offsetof(NetworkGuidesParams, position) == 32);
-static_assert(offsetof(NetworkGuidesParams, normal) == 36);
-static_assert(offsetof(NetworkGuidesParams, diffuseAlbedo) == 40);
-static_assert(offsetof(NetworkGuidesParams, specularAlbedo) == 44);
-static_assert(offsetof(NetworkGuidesParams, emission) == 48);
-static_assert(offsetof(NetworkGuidesParams, outNormal) == 52);
-static_assert(offsetof(NetworkGuidesParams, outDiffuseAlbedo) == 56);
-static_assert(offsetof(NetworkGuidesParams, outSpecularAlbedo) == 60);
-static_assert(offsetof(NetworkGuidesParams, color) == 64);
-static_assert(offsetof(NetworkGuidesParams, tint) == 68);
-static_assert(offsetof(NetworkGuidesParams, depth) == 72);
-static_assert(offsetof(NetworkGuidesParams, networkMotion) == 76);
-static_assert(offsetof(NetworkGuidesParams, blended) == 80);
-static_assert(offsetof(NetworkGuidesParams, specular) == 84);
-static_assert(offsetof(NetworkGuidesParams, image) == 88);
-static_assert(offsetof(NetworkGuidesParams, exposure) == 92);
+static_assert(offsetof(NetworkGuidesParams, mirrored) == 24);
+static_assert(offsetof(NetworkGuidesParams, glassMotion) == 28);
+static_assert(offsetof(NetworkGuidesParams, motion) == 32);
+static_assert(offsetof(NetworkGuidesParams, position) == 36);
+static_assert(offsetof(NetworkGuidesParams, normal) == 40);
+static_assert(offsetof(NetworkGuidesParams, diffuseAlbedo) == 44);
+static_assert(offsetof(NetworkGuidesParams, specularAlbedo) == 48);
+static_assert(offsetof(NetworkGuidesParams, emission) == 52);
+static_assert(offsetof(NetworkGuidesParams, outNormal) == 56);
+static_assert(offsetof(NetworkGuidesParams, outDiffuseAlbedo) == 60);
+static_assert(offsetof(NetworkGuidesParams, outSpecularAlbedo) == 64);
+static_assert(offsetof(NetworkGuidesParams, color) == 68);
+static_assert(offsetof(NetworkGuidesParams, tint) == 72);
+static_assert(offsetof(NetworkGuidesParams, depth) == 76);
+static_assert(offsetof(NetworkGuidesParams, networkMotion) == 80);
+static_assert(offsetof(NetworkGuidesParams, blended) == 84);
+static_assert(offsetof(NetworkGuidesParams, specular) == 88);
+static_assert(offsetof(NetworkGuidesParams, image) == 92);
+static_assert(offsetof(NetworkGuidesParams, exposure) == 96);
+static_assert(offsetof(NetworkGuidesParams, way) == 100);
 static_assert(sizeof(NetworkGuidesParams) <= kPushConstantSize);
 
 /// Froxel fog passes (shaders/froxel_fog.slang, docs/rendering.md §4.5).
@@ -1058,10 +1097,12 @@ struct TranslucentResolveParams {
     std::uint32_t through; ///< Rgba16Float (written): what the glass lets pass of the opaque image at `place`, or where that is none the albedo that the pixel shows; alpha is the share of the light that the glass reflects.
     std::uint32_t place; ///< Rgba32Float (written): the pixel whose surface the glass shows, negative for none; z is the distance of the glass, and w is 1 where the glass is smooth.
     std::uint32_t block; ///< Edge of the blocks of which one pixel follows the reflections.
+    std::uint32_t mirrored; ///< Storage slot of the lamps that panes mirror, part of `translucent`, in exposed radiance; holds nothing where there is no such surface.
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<TranslucentResolveParams>);
-static_assert(sizeof(TranslucentResolveParams) == 56 && alignof(TranslucentResolveParams) == 8);
+static_assert(sizeof(TranslucentResolveParams) == 64 && alignof(TranslucentResolveParams) == 8);
 static_assert(offsetof(TranslucentResolveParams, frame) == 0);
 static_assert(offsetof(TranslucentResolveParams, visibility) == 8);
 static_assert(offsetof(TranslucentResolveParams, translucent) == 12);
@@ -1073,6 +1114,8 @@ static_assert(offsetof(TranslucentResolveParams, opaque) == 40);
 static_assert(offsetof(TranslucentResolveParams, through) == 44);
 static_assert(offsetof(TranslucentResolveParams, place) == 48);
 static_assert(offsetof(TranslucentResolveParams, block) == 52);
+static_assert(offsetof(TranslucentResolveParams, mirrored) == 56);
+static_assert(offsetof(TranslucentResolveParams, padding) == 60);
 static_assert(sizeof(TranslucentResolveParams) <= kPushConstantSize);
 
 struct PickParams {
@@ -1252,7 +1295,7 @@ static_assert(sizeof(TsncMipParams) <= kPushConstantSize);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 20> kRandomStreamValues{{
+inline constexpr std::array<reflect::EnumValue, 21> kRandomStreamValues{{
     {.name = "Acoustics", .value = 0},
     {.name = "DirectLight", .value = 1},
     {.name = "Reference", .value = 2},
@@ -1273,6 +1316,7 @@ inline constexpr std::array<reflect::EnumValue, 20> kRandomStreamValues{{
     {.name = "GlassPixel", .value = 17},
     {.name = "GiShare", .value = 18},
     {.name = "GlassRefraction", .value = 19},
+    {.name = "LightWay", .value = 20},
 }};
 inline constexpr reflect::EnumInfo kRandomStreamEnum{.name = "RandomStream", .values = kRandomStreamValues};
 
@@ -1426,12 +1470,13 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheResolveParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 24, .alignment = 8, .fields = kCacheResolveParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 3> kBlockLightFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kBlockLightFields{{
     {.name = "light", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "pixel", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "distance", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
+    {.name = "way", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kBlockLightInfo{.name = "BlockLight", .size = 20, .alignment = 4, .fields = kBlockLightFields};
+inline constexpr reflect::TypeInfo kBlockLightInfo{.name = "BlockLight", .size = 24, .alignment = 4, .fields = kBlockLightFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kGiTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1618,7 +1663,7 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 48, .alignment = 8, .fields = kTaauParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 13> kNetworkParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 15> kNetworkParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
@@ -1631,9 +1676,11 @@ inline constexpr std::array<reflect::FieldInfo, 13> kNetworkParamsFields{{
     {.name = "upscaled", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
     {.name = "tint", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
+    {.name = "steadyIn", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "steadyOut", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "steadyValid", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kNetworkParamsInfo{.name = "NetworkParams", .size = 56, .alignment = 8, .fields = kNetworkParamsFields};
+inline constexpr reflect::TypeInfo kNetworkParamsInfo{.name = "NetworkParams", .size = 64, .alignment = 8, .fields = kNetworkParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kDirectLightParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1644,32 +1691,47 @@ inline constexpr std::array<reflect::FieldInfo, 5> kDirectLightParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDirectLightParamsInfo{.name = "DirectLightParams", .size = 64, .alignment = 8, .fields = kDirectLightParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 23> kNetworkGuidesParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kLightWayParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "blockLights", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 16, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "direct", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "wayIn", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "wayOut", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "wayValid", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kLightWayParamsInfo{.name = "LightWayParams", .size = 64, .alignment = 8, .fields = kLightWayParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 25> kNetworkGuidesParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "guide", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "through", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
     {.name = "place", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
-    {.name = "glassMotion", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
-    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "diffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "specularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
-    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "outNormal", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
-    {.name = "outDiffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
-    {.name = "outSpecularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
-    {.name = "color", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
-    {.name = "tint", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
-    {.name = "depth", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
-    {.name = "networkMotion", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
-    {.name = "blended", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
-    {.name = "specular", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
-    {.name = "image", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
+    {.name = "mirrored", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "glassMotion", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "diffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "specularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "outNormal", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "outDiffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "outSpecularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "color", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "tint", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "depth", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
+    {.name = "networkMotion", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "blended", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
+    {.name = "specular", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
+    {.name = "image", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 96, .size = 4, .count = 0},
+    {.name = "way", .kind = reflect::FieldKind::UInt32, .offset = 100, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kNetworkGuidesParamsInfo{.name = "NetworkGuidesParams", .size = 96, .alignment = 8, .fields = kNetworkGuidesParamsFields};
+inline constexpr reflect::TypeInfo kNetworkGuidesParamsInfo{.name = "NetworkGuidesParams", .size = 104, .alignment = 8, .fields = kNetworkGuidesParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 14> kFogParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1754,7 +1816,7 @@ inline constexpr std::array<reflect::FieldInfo, 7> kGlassImageParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kGlassImageParamsInfo{.name = "GlassImageParams", .size = 32, .alignment = 8, .fields = kGlassImageParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 11> kTranslucentResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 13> kTranslucentResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "translucent", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
@@ -1766,8 +1828,10 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTranslucentResolveParamsFie
     {.name = "through", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "place", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
     {.name = "block", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "mirrored", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 56, .alignment = 8, .fields = kTranslucentResolveParamsFields};
+inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 64, .alignment = 8, .fields = kTranslucentResolveParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kPickParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1861,7 +1925,7 @@ inline constexpr std::array<reflect::FieldInfo, 8> kTsncMipParamsFields{{
 inline constexpr reflect::TypeInfo kTsncMipParamsInfo{.name = "TsncMipParams", .size = 40, .alignment = 8, .fields = kTsncMipParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 54> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 55> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kMeshletCullParamsInfo,
@@ -1896,6 +1960,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 54> kPassesTypes{{
     &kTaauParamsInfo,
     &kNetworkParamsInfo,
     &kDirectLightParamsInfo,
+    &kLightWayParamsInfo,
     &kNetworkGuidesParamsInfo,
     &kFogParamsInfo,
     &kShaftMapParamsInfo,

@@ -49,6 +49,8 @@ struct Pipelines {
     rhi::PipelineHandle taau;
     rhi::PipelineHandle networkInputs;
     rhi::PipelineHandle networkOutput;
+    rhi::PipelineHandle networkSteady;
+    rhi::PipelineHandle lightWay;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle compose; ///< The UI over a presented frame (frame_generation.cpp).
@@ -91,9 +93,9 @@ struct Pipelines {
     rhi::PipelineHandle tsncMipDownsample;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 77;
+    static constexpr std::size_t kPipelineCount = 79;
 #else
-    static constexpr std::size_t kPipelineCount = 75;
+    static constexpr std::size_t kPipelineCount = 77;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
@@ -171,6 +173,8 @@ struct Pipelines {
                 taau,
                 networkInputs,
                 networkOutput,
+                networkSteady,
+                lightWay,
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
                 solid,
                 pickVisBuffer,

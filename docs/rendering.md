@@ -59,9 +59,10 @@ follow Charter §13.
 | 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `spec_trace` and `light_compose` |
 | 5a | `light_compose` | internal | Noisy linear Rec.2020 radiance (§6.1) |
 | 5a | `translucent_prepass`, `translucent_resolve`, `glass_image`, `translucent`, `translucent_composite` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Write `reactive` |
+| 5b | `light_ways` | one entry per 8×8 pixels | Where the light comes from, over 24 frames (§6.2) |
 | 5b | `network_inputs`, `network_guides` | internal | What the network reads: light by the tint, surfaces, depth and motion (§6.2) |
 | 5b | `tint_upscale` | internal → native | The tint (§7.2) |
-| 5b | `network`, `network_output` | internal → 2/3 native → native | Native linear Rec.2020 radiance (§7.4) |
+| 5b | `network`, `network_steady`, `network_output` | internal → 2/3 native → native | Native linear Rec.2020 radiance (§7.4) |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
 | 8 | `encode` | native | Swapchain image (sRGB, PQ or scRGB) |
 
@@ -1355,6 +1356,10 @@ is the reference path tracer (§3.3).
   Undivided, a lamp a thousand times as bright as the wall behind it spread over its edge, and the sky over the
   horizon. The tint has no noise, is accumulated at the native extent (§7.2), and is multiplied back. Fine texture is
   therefore native.
+  - **Relief** is in the tint too: how much more or less of the light a normal gets than usual (`relief`, 0.25 to 2), for
+    the network smooths what normal maps add to lit surfaces. `light_ways` keeps the mean direction of the arriving light per
+    8×8 pixels, from the strongest lamp of each pixel and the GI rays. The full light level instead of the relief alone
+    doubled the flicker and showed the tiles.
   - **Fog and what blends** over a surface, particles among them, have no albedo that a guide could tell. The tint
     counts them as 0.5 by the share that they cover, and the surface by the rest.
   - **Toon surfaces** have no noise either. All of them send the network the same light (0.1), and the tint holds the bands:
@@ -1387,6 +1392,7 @@ pixels.
 | Roughness ladder, flicker for blocks of 1, 2 and 4 (D-c) | 0.83, 0.98, 1.83 |
 | Flat mirror (D-c) | FLIP 0.046, of which 0.028 are there without the network |
 | Trail behind a moving object | 5 to 11 pixels |
+| Shadows that move over a still floor, native scale (D-d) | 8 % of the shadow of 16 frames earlier is left; 5 % by the network alone |
 | Noise on a board that approaches, against one at rest | 0.0175 and 0.0162 |
 | Smooth glass sphere, native scale | 1.11 × the energy of the reference; other glass 0.95 to 1.00 |
 | Sun through glass | 1.01 × at native scale, 1.16 × at half |
@@ -1437,12 +1443,26 @@ and the frames of the editor's solid view.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history sampling. Depth and motion are
    those of the guides (§6.2): the image in a mirror lies behind the mirror's frame, which keeps its own motion.
 3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when the history length exceeds 8, intersected
-   with the range of the 3×3 samples.
-4. **Blend**: `α = max(1 / historyLength, 0.8 · reactive)`, the history length up to `max(16, phaseCount)`.
+   with the range of the 3×3 samples. It applies only where the image has changed or something moves or moved. At a
+   scale of 0.375 the samples of one frame lie 2.7 pixels apart and do not show the detail between them, which the clip
+   took out of the history. `changed()` compares five samples with the history at the same places: where detail alone makes
+   them differ, they do not all differ to the same side.
+4. **Blend**: each sample counts by its Gaussian weight, `α = max(w / Σw, 0.8 · reactive)`, with `Σw` up to what
+   `max(16, phaseCount)` frames add on average. Until the first sample falls near a pixel, a wider Gaussian of little weight
+   fills it.
 
-All of it works on `(1 + c)^(1/4) − 1` of the image, which the history holds: nearly linear below 1, a fourth root above. Mixed as light with the weight `1 / (1 + Y)`, a
-pixel at the edge of a lamp was either the lamp or the wall, and the outlines of lamps broke into dots in motion. The
-lamps of the Bistro's bar keep 99.4 % of their light while the camera pans; the logarithm kept 97.6 %.
+Contrast of the Bistro's interior that the image keeps, of a reference with 256 paths per pixel, at 4K and a scale of
+0.375 (2027-01-01):
+
+| Size of the detail | 1–2 px | 2–4 px | 4–16 px |
+| :--- | ---: | ---: | ---: |
+| Every frame with the same weight, always clipped | 0.08 | 0.36 | 0.67 |
+| By the weight of the samples | 0.14 | 0.39 | 0.67 |
+| And clipped only where something changed | 0.20 | 0.45 | 0.69 |
+
+All of it works on `c / (1 + c / 4)` of the image, continued above 60 by a logarithm of the same slope
+(`historyFromTint`), about as a display shows it. Mixed as light or as its fourth root, a pixel with a tenth of a lamp
+on it was as white as the lamp, and the outlines of lamp shades were staircases.
 
 ### 7.3 Scale, dynamic resolution and memory
 
@@ -1460,6 +1480,9 @@ lamps of the Bistro's bar keep 99.4 % of their light while the camera pans; the 
   - **GI rays go first**: above the budget it coarsens the GI blocks up to 4 before it lowers the scale. At the nominal
     scale it refines them again when the frame plus three times the time of `gi_trace` stays within 0.95 of the
     budget. A pixel gathers the light of many blocks, but its detail comes from the internal extent alone.
+  - **The extent of the network** is that of the widest input it is built for, which follows the scale in steps of 1/16: down
+    when 4 decisions in a row stay below the next step, up when the whole frame would fit at it as well. A change waits for
+    the GPU and starts the network without a history. At 4K and a scale of 0.375 the network takes 2.5 ms instead of 4.3 ms.
   - Holds the time inside [0.9, 1.0] × budget and aims at 0.95 × budget: PI in log-scale units, error
     `½ ln(0.95 · budget / measured)`, gains 0.8 and 0.2.
 - **Fit to memory** (`FitMemory`; #278), which the Mirror-0 window uses: the highest scale whose targets fit the `TransientTargets`
@@ -1516,7 +1539,13 @@ pruned network with the full one, and fails.
 | Output of the network, light alone | 2/3, or the input if larger | 2560×1440 |
 | Tint and the product of both | 1 | 3840×2160 |
 
-At the native extent the network took four times as long for the same image of the light alone.
+The network itself runs at the extent of the input (§7.3). At the native extent it took four times as long for the same
+image of the light alone.
+
+**Steady light** (`network_steady`): the network's result wavers by some percent from frame to frame. A history of 16
+frames takes that out. It is limited to what the 3×3 pixels around show, ±15 %, and gives way where the light of 5×5
+pixels has changed by 6 to 18 %, as a shadow or a lamp does. The median pixel of the Bistro's interior varies by 0.7 %
+instead of 1.9 %. The price is a faint trail of moving shadows (§6.3).
 
 **Inputs** (`network_inputs`, `network_guides`): the frame's light, normal and roughness, both albedos by the tint, reversed
 depth, and motion with its change of depth. The network keeps its own history.
@@ -1525,16 +1554,18 @@ depth, and motion with its change of depth. The network keeps its own history.
 
 | RX 7900 XT, release, 2027-01-01 | 1440p, A4 room, scale 0.54 | 4K, scale 0.5 |
 | :--- | ---: | ---: |
-| `network` | 4.1 ms | 4.3 ms |
+| `network` | 4.1 ms | 4.3 ms; at scale 0.375 2.5 ms |
 | `network_inputs`, `network_guides`, `network_output` | 0.33 ms | 0.8 ms |
-| `tint_upscale` | 0.14 ms | 0.3 ms |
+| `tint_upscale` | 0.2 ms | 0.5 ms |
+| `light_ways`, `network_steady` | 0.2 ms | 0.6 ms |
 
 The image gates of §6.3 tell the quality.
 
 **Limits.**
 - An output of 4K is reconstructed from an input of 1080p or less. Texture is native; the edges of shadows and
   what reflections show are not.
-- Curved glass near lamps flickers.
+- Curved glass near lamps flickers, and so do narrow bright mouldings, less.
+- In dense scenes at 4K the scale is at its floor of 0.375 on the RX 7900 XT: Bistro Nights runs at 60 fps there.
 - The edges of fast objects are jagged where they uncover something.
 - The outline between two surfaces far brighter than white, a lamp before a bright sky, comes out too bright.
 - While the camera turns, a few faint spots still come and go on dark glossy wood near lamps.
@@ -1895,6 +1926,8 @@ grow with the sample count.
     `glassRefractionMain` follows the refraction of every pixel; `glassReflectionMain` traces the reflections and glints of
     one pixel per block (§5.2), whose light the pixels of the same glass gather. `translucentUltraMain` traces
     every path of every pixel for the Ultra tier.
+    Panes mirror lamps as sharply as they show what is behind them, so every pixel traces its own ray for these
+    (`mirroredLamps`). A lamp that a second pane behind the first mirrors comes from the block and is softer.
   - `glass_image` adds the finished opaque image where the glass shows it, and the reflections.
   - `translucent` draws blended instances and particles back to front over it with its own
     fragment stage (`ColorBlend::PremultipliedOver`, `reactive` by `ColorBlend::Max`), testing

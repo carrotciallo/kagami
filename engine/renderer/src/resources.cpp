@@ -86,6 +86,8 @@ Renderer::Impl::~Impl() {
     }
     retireHistoryTextures(*device, history);
     retireHistoryTextures(*device, taauHistory);
+    retireHistoryTextures(*device, steadyLight);
+    retireHistoryTextures(*device, lightWays);
     retireToonHistory();
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
@@ -279,6 +281,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
         ComputeEntry{"network", "networkInputsMain", &pipelines.networkInputs},
         ComputeEntry{"network", "networkOutputMain", &pipelines.networkOutput},
+        ComputeEntry{"network", "networkSteadyMain", &pipelines.networkSteady},
+        ComputeEntry{"light_way", "lightWayMain", &pipelines.lightWay},
         ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
         ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
         ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
@@ -475,6 +479,8 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
     graph.releaseTransients();
     retireHistoryTextures(*device, history);
     retireHistoryTextures(*device, taauHistory);
+    retireHistoryTextures(*device, steadyLight);
+    retireHistoryTextures(*device, lightWays);
     retireToonHistory();
     device->destroyTexture(held.texture);
     held = {};

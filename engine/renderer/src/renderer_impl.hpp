@@ -239,6 +239,10 @@ struct Renderer::Impl {
     /// and `upscaler` its own history.
     std::array<HistoryTexture, 2> taauHistory{};
     bool taauValid = false;
+    /// Of a neural() frame, with taauHistory and as valid as that (network.cpp): the light that the
+    /// network made, held steady, and where the light comes from (gpu::LightWayParams).
+    std::array<HistoryTexture, 2> steadyLight{};
+    std::array<HistoryTexture, 2> lightWays{};
     bool upscaled = false;     ///< This frame has a native image of its own.
     bool reconstructs = false; ///< `upscaler` makes it: a Temporal frame that is lit.
     Upscaler upscaler = Upscaler::Oidn;
@@ -265,6 +269,8 @@ struct Renderer::Impl {
         static constexpr std::uint32_t kSamples = 8;
         float scale = 1.0F;
         float nominal = 0.0F;
+        float network = 0.0F; ///< The widest input that the network is built for, at most nominal.
+        std::uint32_t networkWindows = 0; ///< Windows in a row that asked for another.
         float budget = 0.0F;
         std::uint32_t samples = 0;
         platform::Extent native;
@@ -754,6 +760,10 @@ private:
     rg::TextureId declareNetworkInputs(rg::TextureId color);
     /// Takes the albedo out of `color`, after declareNetworkInputs(). Sets ids.guides and ids.tint.
     rg::TextureId declareNetworkGuides(rg::TextureId color);
+    /// Sets ids.lightWays, for declareNetworkGuides().
+    void declareLightWays(bool valid);
+    /// The network's light `result`, held steady over frames.
+    [[nodiscard]] rg::TextureId declareSteadyLight(rg::TextureId result, bool valid);
     // frame_generation.cpp
     [[nodiscard]] bool generatesFrames(const FrameTarget& target) const;
     void declareFrameGeneration(const FrameDesc& frame, const FrameTarget& target);

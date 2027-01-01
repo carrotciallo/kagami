@@ -9,6 +9,8 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 import "common/geometry.slang";
+import "common/history.slang";
+import "common/light_way.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<NetworkParams> gParams;
@@ -85,6 +87,28 @@ static const float kLeastPlaceStep = 0.2; // Below it the image is so large that
 static const float kLeastTint = 0.04;
 static const float kBlendedTint = 0.5; // That of fog and of what blends over a surface, whose albedo nothing tells.
 
+// Of the light around tile coordinates `at`, the share that the lobes of a surface get (facing()), within what the
+// network can make up for where the light is known badly.
+static const float kLeastFacing = 0.25;
+static const float kMostFacing = 2.0;
+static const float kUsualFacing = 2.0; // Surfaces that are lit face the light.
+static const float kLeastWayFrames = 4.0;
+
+// How the normal at `pixel` changes its light: x for the diffuse lobe, y for rough reflections.
+float2 relief(FrameConstants* frame, uint slot, uint2 pixel, float4 position, float3 normal)
+{
+    int2 tiles = int2((frame.extent + kLightWayTile - 1) / kLightWayTile);
+    float frames;
+    float4 way = lightWayAt(slot, tiles, (float2(pixel) + 0.5) / float(kLightWayTile), position.w, 1, frames);
+    if (position.w <= 0.0 || way.w <= 0.0)
+    {
+        return float2(1.0);
+    }
+    float2 f = float2(facing(way, normal), facing(way, reflect(-directionToViewer(frame, position.xyz), normal)));
+    f = clamp(f / kUsualFacing, kLeastFacing, kMostFacing);
+    return lerp(float2(1.0), f, saturate(frames / kLeastWayFrames));
+}
+
 // The network gets the light alone, as on white surfaces, and networkOutputMain gives it the albedo of the native
 // pixels (tint_upscale): a network takes a faint texture under noise for noise. Where glass shows a pixel of the
 // opaque image, the network gets the surface there: its albedo by the share that the glass lets through, its normal
@@ -106,7 +130,9 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
     float exposed = p.exposure / frame.exposure; // The signals have the exposure of the frame.
     float3 own = shineTint(gStorageTextures[p.emission][pixel] * float4(float3(exposed), 1.0));
     float3 diffuse = gStorageTextures[p.diffuseAlbedo][pixel].rgb;
-    float3 specular = gStorageTextures[p.specularAlbedo][pixel].rgb;
+    float4 specularRough = gStorageTextures[p.specularAlbedo][pixel];
+    float2 facingLight = relief(frame, p.way, pixel, gStorageTextures[p.position][pixel], normal.xyz);
+    float3 mirrored = float3(0.0); // Share of the light that glass reflects.
     if (p.visibility != kNoSignal && gStorageTexturesUint[p.visibility][pixel].x != kInvalidInstance)
     {
         float4 through = gStorageTextures[p.through][pixel];
@@ -118,8 +144,11 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
             uint2 at = uint2(place.xy);
             normal = gStorageTextures[p.normal][at];
             own = through.rgb * shineTint(gStorageTextures[p.emission][at] * float4(float3(exposed), 1.0));
+            facingLight = relief(frame, p.way, at, gStorageTextures[p.position][at], normal.xyz);
             diffuse = through.rgb * gStorageTextures[p.diffuseAlbedo][at].rgb;
-            specular = through.rgb * gStorageTextures[p.specularAlbedo][at].rgb + through.a;
+            specularRough = gStorageTextures[p.specularAlbedo][at];
+            specularRough.rgb *= through.rgb;
+            mirrored = float3(through.a);
             v = networkPixel(frame, at, gStorageTextures[p.position][at], gStorageTextures[p.motion][at].xyz);
             // The glass takes its image along, and what it shows moves within that by as much as the motions differ.
             float2 dx = placeStep(frame, pixel, place.xy, int2(1, 0));
@@ -136,12 +165,15 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
             normal = gStorageTextures[p.guide][pixel];
             own = float3(0.0);
             diffuse = through.rgb;
-            specular = float3(through.a);
+            facingLight = float2(1.0);
+            specularRough = float4(0.0);
+            mirrored = float3(through.a);
             float2 raster = float2(pixel) + 0.5;
             float3 position = cameraRayOrigin(frame, raster) + cameraRay(frame, raster) * place.z;
             float depthChange = reprojectedMotion(frame, pixel, position, position).z; // Of glass at rest.
             v = networkPixel(frame, pixel, float4(position, place.z), float3(glassMotion, depthChange));
         }
+        own += shineTint(gStorageTextures[p.mirrored][pixel] * float4(float3(exposed), 0.0));
         gStorageTextures[p.depth][pixel] = float4(v.depth);
         gStorageTextures[p.networkMotion][pixel] = float4(v.motion, 0.0);
     }
@@ -155,6 +187,8 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[p.depth][pixel] = float4(v.depth);
         gStorageTextures[p.networkMotion][pixel] = float4(v.motion, 0.0);
     }
+    diffuse *= facingLight.x;
+    float3 specular = specularRough.rgb * lerp(1.0, facingLight.y, specularRough.a) + mirrored;
     float4 color = gStorageTextures[p.color][pixel];
     // Fog, and what blends over the surface.
     float kept = color.a * (1.0 - (p.blended != kNoSignal ? gStorageTextures[p.blended][pixel].a : 0.0));
@@ -169,6 +203,77 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.outNormal][pixel] = normal;
     gStorageTextures[p.outDiffuseAlbedo][pixel] = float4(diffuse, 1.0);
     gStorageTextures[p.outSpecularAlbedo][pixel] = float4(specular, 1.0);
+}
+
+static const float kSteadyFrames = 16.0;
+// Of the light: as much as the steady one may lag behind what its neighbourhood shows now.
+static const float kSteadySlack = 0.15;
+// Of the light around: what the blotches of the network change by, and what only a shadow or a lamp does.
+static const float kLeastChange = 0.06;
+static const float kMostChange = 0.18;
+
+// The network's own result wavers by some percent from frame to frame, in blotches on smooth walls and along edges.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void networkSteadyMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    Texture2D<float4> result = gSampledTextures[gParams.result];
+    uint2 size;
+    result.GetDimensions(size.x, size.y);
+    if (any(id.xy >= size))
+    {
+        return;
+    }
+    float3 now = result.Load(int3(id.xy, 0)).rgb;
+    float3 lowest = now;
+    float3 highest = now;
+    for (int i = 0; i < 9; ++i)
+    {
+        int2 p = clamp(int2(id.xy) + int2(i % 3, i / 3) - 1, int2(0), int2(size) - 1);
+        float3 c = result.Load(int3(p, 0)).rgb;
+        lowest = min(lowest, c);
+        highest = max(highest, c);
+    }
+    // The nearest surface around moves the edge.
+    float2 q = (float2(id.xy) + 0.5) * float2(frame.extent) / float2(size);
+    int2 nearest = int2(floor(q - frame.jitter));
+    float closest = -1.0;
+    float2 motion = float2(0.0);
+    for (int i = 0; i < 9; ++i)
+    {
+        int2 p = clamp(nearest + int2(i % 3, i / 3) - 1, int2(0), int2(frame.extent) - 1);
+        float depth = gStorageTextures[gParams.depth][p].x;
+        if (depth > closest)
+        {
+            closest = depth;
+            motion = gStorageTextures[gParams.networkMotion][p].xy;
+        }
+    }
+    float2 previous = (q + motion) / float2(frame.extent) * float2(size);
+    float frames = 0.0;
+    float3 steady = now;
+    if (gParams.steadyValid != 0 && gParams.upscaled != 0 && all(previous >= 0.0) && all(previous < float2(size)))
+    {
+        frames = gSampledTextures[gParams.steadyIn].Load(int3(int2(previous), 0)).a;
+        float3 before = catmullRom(gParams.steadyIn, frame.clampSampler, previous, float2(size));
+        steady = clamp(before, lowest * (1.0 - kSteadySlack), highest * (1.0 + kSteadySlack));
+        // Over 5x5 pixels, as edges waver too.
+        float3 around = float3(0.0);
+        float3 aroundBefore = float3(0.0);
+        for (int i = 0; i < 4; ++i)
+        {
+            float2 corner = 3.0 * float2(i & 1, i >> 1) - 1.5;
+            around += historyTap(gParams.result, frame.clampSampler, (float2(id.xy) + 0.5 + corner) / float2(size));
+            aroundBefore += historyTap(gParams.steadyIn, frame.clampSampler, (previous + corner) / float2(size));
+        }
+        float change = abs(luminance(around) - luminance(aroundBefore)) /
+                       max(max(luminance(around), luminance(aroundBefore)), 1e-6);
+        frames *= 1.0 - smoothstep(kLeastChange, kMostChange, change);
+    }
+    frames = gParams.upscaled != 0 ? min(frames + 1.0, kSteadyFrames) : 0.0;
+    steady = lerp(steady, now, 1.0 / max(frames, 1.0));
+    gStorageTextures[gParams.steadyOut][id.xy] = all(isfinite(steady)) ? float4(steady, frames) : float4(0.0);
 }
 
 // The light at a native pixel. Without the albedo it is so smooth that the network need not work at the native extent.

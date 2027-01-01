@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+// Where the light comes from (docs/rendering.md §7.5): per tile of kLightWayTile squared pixels, over many frames, the
+// luminance of the light that arrives, and the same times its direction. Against them the normal of a pixel tells how
+// much of the light it gets, without noise: the relief of a surface, which a network takes for noise.
+
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
+
+// Directions in the alpha of SignalSlots::direct, which has 11 bits: a square of them, folded to an octahedron.
+static const float kWaySide = 44.0;
+
+float packWay(float3 d)
+{
+    float2 p = d.xy / (abs(d.x) + abs(d.y) + abs(d.z));
+    if (d.z < 0.0)
+    {
+        p = (1.0 - abs(p.yx)) * select(p >= 0.0, float2(1.0), float2(-1.0));
+    }
+    float2 q = min(floor((p * 0.5 + 0.5) * kWaySide), kWaySide - 1.0);
+    return 1.0 + q.x + kWaySide * q.y; // 0: none.
+}
+
+float3 unpackWay(float packed)
+{
+    float y = floor((packed - 1.0) / kWaySide);
+    float2 q = float2(packed - 1.0 - kWaySide * y, y);
+    float2 p = (q + 0.5) / kWaySide * 2.0 - 1.0;
+    float3 d = float3(p, 1.0 - abs(p.x) - abs(p.y));
+    float t = saturate(-d.z);
+    d.xy += select(d.xy >= 0.0, float2(-t), float2(t));
+    return normalize(d);
+}
+
+// The share of the light that a surface facing `n` gets, 1 on the average over all directions: linear bands, as
+// Geomerics shape them ("Reconstructing Diffuse Lighting from Spherical Harmonic Data"), so that it never falls below 0.
+float facing(float4 way, float3 n)
+{
+    float strength = length(way.xyz);
+    if (!(strength > 0.0))
+    {
+        return 1.0;
+    }
+    float r = min(strength / way.w, 0.999);
+    float q = 0.5 + 0.5 * dot(way.xyz / strength, n);
+    float p = 1.0 + 2.0 * r;
+    float a = (1.0 - r) / (1.0 + r);
+    return a + (1.0 - a) * (p + 1.0) * pow(q, p);
+}
+
+static const float kSameDistance = 0.1; // Of tiles, by their distance to the camera.
+
+// The light ways around tile coordinates `at` in a texture that holds them on the left and distance and frames on the
+// right (shaders/light_way.slang). w: 0 if no tile there is as far from the camera.
+float4 lightWayAt(uint slot, int2 tiles, float2 at, float distance, int reach, out float frames)
+{
+    float2 base = floor(at - 0.5 * float(reach));
+    float4 sum = float4(0.0);
+    float weights = 0.0;
+    frames = 0.0;
+    for (int i = 0; i < (reach + 1) * (reach + 1); ++i)
+    {
+        int2 p = int2(base) + int2(i % (reach + 1), i / (reach + 1));
+        float2 apart = 1.0 - abs(float2(p) + 0.5 - at) / (0.5 * float(reach + 1));
+        if (any(p < 0) || any(p >= tiles) || any(apart <= 0.0))
+        {
+            continue;
+        }
+        float2 tile = gSampledTextures[slot].Load(int3(p + int2(tiles.x, 0), 0)).xy;
+        float off = (tile.x - distance) / (kSameDistance * distance);
+        float w = tile.y > 0.0 ? apart.x * apart.y * exp(-off * off) : 0.0;
+        sum += w * gSampledTextures[slot].Load(int3(p, 0));
+        frames += w * tile.y;
+        weights += w;
+    }
+    frames = weights > 1e-3 ? frames / weights : 0.0;
+    return weights > 1e-3 ? sum / weights : float4(0.0);
+}

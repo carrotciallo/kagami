@@ -345,6 +345,8 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     history[out].written = history[out].written || !temporal;
     if (upscaled) {
         taauHistory[out].written = taauHistory[out].texture.isValid();
+        steadyLight[out].written = steadyLight[out].texture.isValid();
+        lightWays[out].written = lightWays[out].texture.isValid();
     }
     taauValid = upscaled;
     if (toonPass) {

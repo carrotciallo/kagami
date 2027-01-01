@@ -70,6 +70,7 @@ struct FrameIds {
     /// What Open Image Denoise reads: normal and roughness, diffuse and specular albedo.
     std::array<rg::TextureId, 3> guides;
     rg::TextureId mirrorImage; ///< gpu::SpecTraceParams::image; invalid without.
+    rg::TextureId lightWays;   ///< gpu::LightWayParams::wayOut.
     rg::TextureId tint;        ///< The albedo that its input lacks.
     rg::TextureId blended;     ///< What blends over the surfaces; invalid without.
     /// Depth of field (post.cpp): half-resolution source, tiles, far and near fields, native CoC.
@@ -83,8 +84,9 @@ struct FrameIds {
         rg::TextureId guide; ///< Normal and roughness.
         rg::TextureId layer; ///< Its own light.
         rg::TextureId reflection;
-        rg::TextureId through; ///< What it lets pass of the opaque image.
-        rg::TextureId place;   ///< Where in that image.
+        rg::TextureId through;  ///< What it lets pass of the opaque image.
+        rg::TextureId place;    ///< Where in that image.
+        rg::TextureId mirrored; ///< The lamps that panes mirror, part of `layer`.
     } refraction;
     struct {
         rg::TextureId sum;

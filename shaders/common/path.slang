@@ -50,21 +50,10 @@ struct PathVertex
     bool mirrorSide;
 };
 
-// Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
-// a miss. `lod` is the texture mip level at the hit.
-bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float lod, uint mask, out PathVertex x)
+// The vertex at `hit` of a ray along `direction`; `lod` is the texture mip level there.
+PathVertex vertexAt(FrameConstants* frame, TraceHit hit, float3 direction, float lod)
 {
-    x = (PathVertex)0;
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = direction;
-    ray.TMin = 0.0;
-    ray.TMax = 1e30;
-    TraceHit hit;
-    if (!traceClosest(frame, ray, mask, lod, hit))
-    {
-        return false;
-    }
+    PathVertex x = {};
     float2 b = hit.barycentrics;
     InstanceRecord record = frame.instances[hit.instance];
     MeshRecord mesh = frame.meshes[record.mesh];
@@ -88,6 +77,29 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.instance = hit.instance;
     x.primitive = hit.primitive;
     x.mirrorSide = isMirrorSide(frame, hit.instance, s.geometricNormal);
+    return x;
+}
+
+RayDesc rayFrom(float3 origin, float3 direction)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.0;
+    ray.TMax = 1e30;
+    return ray;
+}
+
+// Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on a miss.
+bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float lod, uint mask, out PathVertex x)
+{
+    x = (PathVertex)0;
+    TraceHit hit;
+    if (!traceClosest(frame, rayFrom(origin, direction), mask, lod, hit))
+    {
+        return false;
+    }
+    x = vertexAt(frame, hit, direction, lod);
     return true;
 }
 
@@ -137,6 +149,20 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
     }
     // Light proxies are the visible surfaces of the analytic lights intersected above.
     return x.cacheable && !x.lightProxy ? radiance + x.material.emission : radiance;
+}
+
+// What a smooth surface mirrors of the lamps and the sky alone: a ray that evaluates no other material.
+float3 mirroredLamps(FrameConstants* frame, float3 origin, float3 direction)
+{
+    TraceHit hit;
+    bool found = traceClosest(frame, rayFrom(origin, direction), kRayMaskAll, 0.0, hit);
+    PathVertex x = {};
+    x.distance = hit.distance;
+    if (found && any(frame.materials[frame.instances[hit.instance].material].emissive > 0.0))
+    {
+        x = vertexAt(frame, hit, direction, 0.0);
+    }
+    return mirrorEmission(frame, origin, direction, found, x, 0.0);
 }
 
 // The least GGX alpha (`lightAlpha` of vertexDirect) with which surfaces that light a rough one reflect the lights.

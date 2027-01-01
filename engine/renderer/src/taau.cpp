@@ -55,6 +55,11 @@ constexpr double kIntegral = 0.2;
 constexpr double kIntegralLimit = 1.0;
 /// What gi_trace takes longer with blocks of half the side: four times the rays, at most.
 constexpr double kFinerGiCost = 3.0;
+/// The network runs at the same extent whatever its input, which is this many steps of scale wide.
+/// Another takes a new network without a history: only where the frames of kNetworkWindows windows
+/// agree.
+constexpr float kNetworkStep = 1.0F / 16.0F;
+constexpr std::uint32_t kNetworkWindows = 4;
 constexpr float kMinScale = static_cast<float>(kLeastFitSteps) / kFitStepsPerUnit;
 /// Of the native extent, what a network writes: the light alone is smooth, and at the native extent
 /// it took four times as long for the same image.
@@ -74,13 +79,18 @@ constexpr Readback kInternalReadbacks =
     return static_cast<float>(steps) / static_cast<float>(kFitStepsPerUnit);
 }
 
-[[nodiscard]] rhi::TextureDesc taauHistoryDesc(platform::Extent extent) {
+[[nodiscard]] rhi::TextureDesc historyDesc(platform::Extent extent, std::string_view name) {
     return {.width = extent.width,
             .height = extent.height,
             .format = rhi::Format::Rgba16Float,
             .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
             .category = rhi::MemoryCategory::TransientTargets,
-            .debugName = "taau_history"};
+            .debugName = name};
+}
+
+/// The widest input of the network for frames of `scale`.
+[[nodiscard]] float networkStepOf(float scale, float nominal) {
+    return std::min(std::ceil(scale / kNetworkStep) * kNetworkStep, nominal);
 }
 
 /// Device ticks the graphics queue spent on a frame's passes. Not the span from the first pass to
@@ -106,6 +116,7 @@ constexpr Readback kInternalReadbacks =
 } // namespace
 
 float Renderer::Impl::controlScale(const Upscale& upscale) {
+
     DynamicResolution& state = dynamicResolution;
     if (!upscale.frameBudgetMs) {
         state = {};
@@ -116,6 +127,7 @@ float Renderer::Impl::controlScale(const Upscale& upscale) {
         state.native != nativeExtent || state.finestGiBlock != finestGiBlock) {
         state = {.scale = upscale.renderScale,
                  .nominal = upscale.renderScale,
+                 .network = upscale.renderScale,
                  .budget = *upscale.frameBudgetMs,
                  .native = nativeExtent,
                  .finestGiBlock = finestGiBlock};
@@ -147,6 +159,17 @@ float Renderer::Impl::controlScale(const Upscale& upscale) {
     state.giMs = 0.0;
     state.samples = 0;
     const double budget = state.budget;
+    const float less = networkStepOf(state.scale, state.nominal);
+    const float more = std::min(state.network + kNetworkStep, state.nominal);
+    const double wider = static_cast<double>(more) / state.network;
+    const bool grows = state.scale == state.network && ms * wider * wider <= kAim * budget;
+    const float same = grows ? more : state.network;
+    const float network = std::min(less, same);
+    state.networkWindows = network != state.network ? state.networkWindows + 1 : 0;
+    if (state.networkWindows == kNetworkWindows) {
+        state.network = network;
+        state.networkWindows = 0;
+    }
     // The GI rays go first when time is short and come last when there is time: a pixel gathers the
     // light of many blocks, but its detail comes from the internal extent alone.
     if (ms > budget && state.giBlock < kMostGiBlock) {
@@ -170,7 +193,7 @@ float Renderer::Impl::controlScale(const Upscale& upscale) {
     state.integral = std::clamp(state.integral + error, -kIntegralLimit, kIntegralLimit);
     const double step = (kProportional * error) + (kIntegral * state.integral);
     const float scale =
-        std::clamp(static_cast<float>(state.scale * std::exp(step)), kMinScale, state.nominal);
+        std::clamp(static_cast<float>(state.scale * std::exp(step)), kMinScale, state.network);
     const platform::Extent n = nativeExtent;
     if (internalSize(n.width, scale) != internalSize(n.width, state.scale) ||
         internalSize(n.height, scale) != internalSize(n.height, state.scale)) {
@@ -228,17 +251,40 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
         historyUpscaler = upscaler;
     }
     if (reconstructs && !neural()) { // Its history is its own.
-        retireHistoryTextures(*device, taauHistory);
+        for (auto* const histories : {&taauHistory, &steadyLight, &lightWays}) {
+            retireHistoryTextures(*device, *histories);
+        }
         return {};
     }
     if (!taauHistory[0].texture.isValid()) {
         taauValid = false;
         auto next = allocateHistoryTextures<2>(
-            *device, [&](std::size_t) { return taauHistoryDesc(nativeExtent); });
+            *device, [&](std::size_t) { return historyDesc(nativeExtent, "taau_history"); });
         if (!next) {
             return std::unexpected(next.error());
         }
         taauHistory = *next;
+    }
+    if (neural() && !steadyLight[0].texture.isValid()) {
+        taauValid = false;
+        auto light = allocateHistoryTextures<2>(
+            *device, [&](std::size_t) { return historyDesc(networkExtent, "steady_light"); });
+        if (!light) {
+            return std::unexpected(light.error());
+        }
+        steadyLight = *light;
+        const auto tiles = [](std::uint32_t side) {
+            return (side + gpu::kLightWayTile - 1) / gpu::kLightWayTile;
+        };
+        auto ways = allocateHistoryTextures<2>(*device, [&](std::size_t) {
+            return historyDesc({2 * tiles(allocExtent.width), tiles(allocExtent.height)},
+                               "light_ways");
+        });
+        if (!ways) {
+            retireHistoryTextures(*device, steadyLight);
+            return std::unexpected(ways.error());
+        }
+        lightWays = *ways;
     }
     return {};
 }
@@ -260,7 +306,12 @@ Result<void> Renderer::Impl::prepareUpscaler(const CameraDesc& camera) {
     networkExtent = {
         std::max(internalSize(nativeExtent.width, kNetworkScale), allocExtent.width),
         std::max(internalSize(nativeExtent.height, kNetworkScale), allocExtent.height)};
-    const auto prepared = device->prepareUpscaler(networkOf(upscaler), allocExtent, networkExtent);
+    const float widest = dynamicResolution.network;
+    const platform::Extent input =
+        widest == 0.0F ? allocExtent
+                       : platform::Extent{internalSize(nativeExtent.width, widest),
+                                          internalSize(nativeExtent.height, widest)};
+    const auto prepared = device->prepareUpscaler(networkOf(upscaler), input, networkExtent);
     if (!prepared) {
         return std::unexpected(prepared.error());
     }

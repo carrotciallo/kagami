@@ -37,11 +37,13 @@ float3 indirectTint(SignalSlots s, uint2 pixel)
     return gStorageTextures[s.diffuseAlbedo][pixel].rgb + specular.rgb * specular.a;
 }
 
-// Direct and subsurface light: the lobes share one signal over the sum of their albedos.
-void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure)
+// Direct and subsurface light: the lobes share one signal over the sum of their albedos. Its alpha is packWay()
+// (common/light_way.slang) of the direction that most of the direct light comes from, 0 for none.
+void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure, float way = 0.0)
 {
-    float3 light = gStorageTextures[s.direct][pixel].rgb + value * exposure / pixelTint(s, pixel);
-    gStorageTextures[s.direct][pixel] = float4(min(light, float3(kMaxSignal)), 0.0);
+    float4 before = gStorageTextures[s.direct][pixel];
+    float3 light = before.rgb + value * exposure / pixelTint(s, pixel);
+    gStorageTextures[s.direct][pixel] = float4(min(light, float3(kMaxSignal)), max(before.a, way));
 }
 
 // The radiance of a pixel (not exposed back) that `indirect` lights besides its signals: light as on a
@@ -66,18 +68,25 @@ float3 shineTint(float4 shine)
     return shine.rgb / (shine.a > 0.0 ? kToonLight : light);
 }
 
-// How taau keeps its history. Mixed as light, an edge of a lamp is either the lamp or the wall, and breaks into dots as
-// it moves; mixed as the fourth root it is smooth, and the lamp keeps 99 % of its light. Below 1 this is nearly linear:
-// the root alone made what is white before black narrower.
+// How taau keeps its history: about as a display shows it. Mixed as light, or as its root, a pixel with a tenth of a lamp
+// is as white as the lamp, and the lamp's edge a staircase. Above kTintKnee it is a logarithm of the same slope, as the
+// light of a lamp has to come back.
+static const float kTintWhite = 4.0;
+static const float kTintKnee = 60.0;
+static const float kTintTop = kTintKnee / (1.0 + kTintKnee / kTintWhite);
+static const float kTintSlope = kTintKnee / ((1.0 + kTintKnee / kTintWhite) * (1.0 + kTintKnee / kTintWhite));
+
 float3 historyFromTint(float3 tint)
 {
-    return sqrt(sqrt(1.0 + max(tint, float3(0.0)))) - 1.0;
+    tint = max(tint, float3(0.0));
+    return select(tint < kTintKnee, tint / (1.0 + tint / kTintWhite),
+                  kTintTop + kTintSlope * log(max(tint, float3(kTintKnee)) / kTintKnee));
 }
 
 float3 tintFromHistory(float3 history)
 {
-    float3 root = (1.0 + history) * (1.0 + history);
-    return root * root - 1.0;
+    return select(history < kTintTop, history / (1.0 - min(history, float3(kTintTop)) / kTintWhite),
+                  kTintKnee * exp((max(history, float3(kTintTop)) - kTintTop) / kTintSlope));
 }
 
 static const float kToonLight = 0.1; // Little, as the surface may get no other light.

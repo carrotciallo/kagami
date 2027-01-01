@@ -45,6 +45,7 @@ kagami_add_slang_spirv(kagami_shaders
         motion_blur.slang
         tsnc_decode.slang
         network.slang
+        light_way.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Single-entry stage modules for the mesh-shading pipelines (#148, #231).

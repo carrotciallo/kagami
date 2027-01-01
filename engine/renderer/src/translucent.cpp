@@ -128,7 +128,8 @@ void Renderer::Impl::recordRefractionTrace(rg::PassContext& c) const {
                                                .opaque = storageSlot(c, ids.visibility),
                                                .through = storageSlot(c, t.through),
                                                .place = storageSlot(c, t.place),
-                                               .block = kReflectionBlock};
+                                               .block = kReflectionBlock,
+                                               .mirrored = storageSlot(c, t.mirrored)};
     const auto trace = [&](rhi::PipelineHandle pipeline, std::uint32_t x, std::uint32_t y,
                            std::uint32_t layers) {
         c.commands().bindPipeline(pipeline);
@@ -159,6 +160,7 @@ void Renderer::Impl::declareRefractionTrace() {
     r.guide = target(rhi::Format::Rgba16Float, "translucent_guide");
     r.reflection = target(rhi::Format::Rgba16Float, "translucent_reflection");
     r.through = target(rhi::Format::Rgba16Float, "translucent_through");
+    r.mirrored = target(rhi::Format::Rgba16Float, "translucent_mirrored");
     r.place = target(rhi::Format::Rgba32Float, "translucent_place");
     auto pass = graph.addPass("translucent_resolve", rhi::QueueType::Graphics,
                               [this](rg::PassContext& c) { recordRefractionTrace(c); });
@@ -175,7 +177,8 @@ void Renderer::Impl::declareRefractionTrace() {
     }
     pass.read(r.visibility, rg::Access::StorageRead, kCompute);
     pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
-    for (rg::TextureId* t : {&r.layer, &r.guide, &r.reflection, &r.through, &r.place}) {
+    for (rg::TextureId* t :
+         {&r.layer, &r.guide, &r.reflection, &r.through, &r.place, &r.mirrored}) {
         *t = pass.write(*t, rg::Access::StorageWrite, kCompute);
     }
     writeTextureFeedback(pass);

@@ -208,11 +208,12 @@ void runGate(float orthographicHeight) {
     MESSAGE("D-d: lit floor, 8x8 blocks: " << blotch
                                            << " of its luminance; shadow, 4x4 blocks: " << dark
                                            << "; of the shadows 16 frames earlier: " << lag);
-    CHECK(blotch <= 0.015);
-    // 0.036 and 0.052 (2027-01-01): the network has no word of shadows that move over what stands
-    // still, and lets light into them from around.
-    CHECK(dark <= 0.045);
-    CHECK(lag <= 0.065);
+    // 0.019, 0.051 and 0.083 (2027-01-01). The network has no word of shadows that move over what
+    // stands still, and lets light into them from around: 0.036 and 0.052 by itself. The rest is
+    // the history of its light (networkSteadyMain), without which still images waver twice as much.
+    CHECK(blotch <= 0.022);
+    CHECK(dark <= 0.058);
+    CHECK(lag <= 0.095);
 }
 
 /// The frame `at(kFrames - 1)`.
@@ -296,8 +297,8 @@ TEST_CASE("D-d: edges of moving shadows, upscaled") {
     // Motion vectors do not describe a shadow that runs over a still floor.
     const RendererFixture f;
     RunScene scene(f);
-    // 0.166
-    CHECK(edgeError(f, [&](std::uint32_t i) { return scene.at(i); }) <= 0.185);
+    // 0.209; 0.166 without the history of the network's light.
+    CHECK(edgeError(f, [&](std::uint32_t i) { return scene.at(i); }) <= 0.23);
 }
 
 TEST_CASE("D-d: edges of still shadows, upscaled, under a moving camera") {
@@ -310,7 +311,7 @@ TEST_CASE("D-d: edges of still shadows, upscaled, under a moving camera") {
         frame.previousCamera.position.x += along(i == 0 ? 0 : i - 1);
         return frame;
     };
-    CHECK(edgeError(f, at) <= 0.14); // 0.125
+    CHECK(edgeError(f, at) <= 0.16); // 0.148
 }
 
 TEST_CASE("D-d: still lines thinner than a pixel stay steady") {

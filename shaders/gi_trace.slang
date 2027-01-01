@@ -190,6 +190,7 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
                 }
                 light.light = boundedRayLight(frame, ofRay, light.light, tint);
             }
+            light.way = packOctahedral(ray.pdf > 0.0 ? ray.direction : r.geometric);
             light.pixel = pixel.x | (pixel.y << 16);
             light.distance = ray.pdf > 0.0 && ray.hit ? length(ray.position - r.position) : kSkyDistance;
         }

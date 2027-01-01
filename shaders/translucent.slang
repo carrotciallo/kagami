@@ -219,22 +219,24 @@ static const uint kMaxBlendPasses = 4;
 // `pathRoughness`: the roughest interface the refracted path crossed, x's included: smooth glass showing rough
 // glass behind it is as noisy as the rough glass.
 // `share`: which of the chains to follow; the result holds only theirs.
-// `image`: the opaque image of the frame, for the glass that the network filters; without its frame (blended
-// surfaces) each chain ends on what it shades. With it the refracted path follows the more probable branch of every
+// `image`: the opaque image of the frame, with x at `pixel`, for the glass that the network filters; without its frame
+// (blended surfaces) each chain ends on what it shades. With it the refracted path follows the more probable branch of every
 // smooth interface alone, so that the glass shows an image without noise, and where the opaque image has the surface
 // it ends on (seenInFrame), it leaves that surface's light out: `through` of what is at pixel `place` is to be added.
 // A negative place: none; `shown` then has the albedo of what is there. The pixel of a block that follows the
 // reflections follows that path once more, for those on its way (Glint): next to pixels without any, whole groups of
 // threads waited for them.
-float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, DiTileSample* tiles, PathVertex x,
+float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, uint2 pixel, DiTileSample* tiles, PathVertex x,
                            float highlightAlpha, uint share, bool ultra, inout Random random,
-                           out float pathRoughness, out float3 through, out float2 place, out float3 shown)
+                           out float pathRoughness, out float3 through, out float2 place, out float3 shown,
+                           out float3 mirrored)
 {
     bool filtered = image.frame != nullptr;
     bool sparse = share == kShareReflection; // One pixel of a block, for all reflections.
     through = float3(0.0);
     place = float2(-1.0);
     shown = float3(1.0);
+    mirrored = float3(0.0);
     pathRoughness = baseRoughness(x.lobes);
     bool indirect = (frame.flags & kFrameIndirectLighting) != 0;
     float nv = dot(x.material.normal, x.v);
@@ -251,6 +253,19 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, DiTileSampl
     bool highlights =
         filtered && highlightAlpha >= kHighlightAlpha && x.lobes.deltaDielectric && directLightingOn(frame);
     Glint glint = {};
+    // The lamps that a pane mirrors are an image as sharp as what is behind it. One pixel of each block would leave
+    // the network to guess it from dots, so every pixel has its own, and the reflections leave it out.
+    bool sharp = steady && !highlights && indirect && baseRoughness(x.lobes) < kMirrorRoughness && nv > kBsdfMinCos;
+    if (sharp && !sparse)
+    {
+        float3 direction = reflect(-x.v, x.material.normal);
+        if (dot(direction, x.geometric) > 0.0)
+        {
+            mirrored = baseSpecularAlbedo(x.lobes, nv) *
+                       mirroredLamps(frame, offsetRayOrigin(x.position, x.geometric, x.vertexScale), direction);
+            radiance += mirrored;
+        }
+    }
     uint most = !filtered                    ? kMaxRefractionInterfaces
                 : share == kShareRefraction ? kFilteredInterfaces
                                             : kFilteredReflectedInterfaces;
@@ -382,6 +397,12 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, DiTileSampl
         // Until the path is reflected again, the highlight has the lamps it meets.
         bool lit = highlights && (chain == kChainMirror || (steady && chain == kChainGlint));
         uint passes = 0;     // Alpha-blended surfaces passed through, which add segments.
+        if (main && x.material.thickness <= 0.0 && nothingBehind(image, origin, direction, pixel))
+        {
+            through = scale * throughput;
+            place = float2(pixel) + 0.5;
+            continue;
+        }
         for (uint i = 0; i < segments; ++i)
         {
             PathVertex y;
@@ -407,7 +428,7 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, DiTileSampl
                 through = scale * throughput;
                 break;
             }
-            if (!lit)
+            if (!lit && !(sharp && chain == kChainMirror && i == 0))
             {
                 sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
             }
@@ -551,10 +572,12 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     float3 through;
     float2 place;
     float3 shown;
+    float3 mirrored;
     OpaqueImage none = {};
     float3 radiance =
-        translucentRadiance(frame, none, nullptr, x, 0.0, kShareAll, (frame.flags & kFrameUltraTransmission) != 0,
-                            random, pathRoughness, through, place, shown);
+        translucentRadiance(frame, none, pixel, nullptr, x, 0.0, kShareAll,
+                            (frame.flags & kFrameUltraTransmission) != 0, random, pathRoughness, through, place, shown,
+                            mirrored);
     bool refracts = x.lobes.dielectric > 0.0 && (frame.flags & kFrameIndirectLighting) != 0;
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
@@ -634,13 +657,15 @@ void resolveTranslucent(uint2 pixel, uint share, bool ultra)
     float3 through;
     float2 place;
     float3 shown;
-    float3 radiance = translucentRadiance(frame, image, gResolve.tiles, x, highlightAlpha, share, ultra, random,
-                                          pathRoughness, through, place, shown);
+    float3 mirrored;
+    float3 radiance = translucentRadiance(frame, image, pixel, gResolve.tiles, x, highlightAlpha, share, ultra, random,
+                                          pathRoughness, through, place, shown, mirrored);
     if (refracts)
     {
         bool shows = any(through > 0.0);
         float reflected = luminance(baseSpecularAlbedo(x.lobes, saturate(dot(x.material.normal, x.v))));
         gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, pathRoughness);
+        gStorageTextures[gResolve.mirrored][pixel] = float4(min(mirrored * frame.exposure, float3(6e4)), 1.0);
         gStorageTextures[gResolve.through][pixel] =
             float4(min(shows ? through : x.lobes.deltaDielectric ? shown : x.material.baseColor, float3(6e4)), reflected);
         gStorageTextures[gResolve.place][pixel] = float4(shows ? place : float2(-1.0), x.distance,

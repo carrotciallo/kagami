@@ -72,6 +72,24 @@ bool skyInFrame(OpaqueImage image, float3 direction, out float2 place)
     return seen;
 }
 
+// Whether a path straight on from the glass at `pixel` ends on what the opaque image shows there: no more glass is
+// between them, and nothing that blends.
+bool nothingBehind(OpaqueImage image, float3 origin, float3 direction, uint2 pixel)
+{
+    FrameConstants* whole = image.frame;
+    uint2 vis = gStorageTexturesUint[image.visibility][pixel].xy;
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.0;
+    ray.TMax = vis.x == kInvalidInstance ? 1e30 : length(visBufferSurface(whole, vis, pixel).position - origin);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(RaytracingAccelerationStructure(whole.tlas), RAY_FLAG_NONE,
+                         kTlasMaskTransmissive | kTlasMaskAlphaBlend, ray);
+    query.Proceed();
+    return query.CommittedStatus() == COMMITTED_NOTHING;
+}
+
 // Where a path that goes through all interfaces could have been reflected: one of them, picked in proportion to the
 // light it sends on, which therefore always counts the same, `sum`. A lamp inside a room is a hundred times brighter
 // than what it lights, and glasses get as much light from its images in their walls as from what is behind them.
