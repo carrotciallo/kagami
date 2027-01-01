@@ -130,7 +130,8 @@ MCP work.
   1. pauses the ticks and shows its loading screen,
   2. calls `AssetLibrary::preload()` every frame, which loads models, textures and IES profiles for a time
      budget and reports how many are left, and
-  3. applies `LoadLevel` and resumes.
+  3. applies `LoadLevel` and resumes. The player shows the level after 16 frames behind the loading screen, without input:
+     the light caches and histories of the renderer start empty, which would show as noise.
   Kept entities that died in the meantime are not in the request. The journal holds the command at its
   tick, so a replay needs neither the request nor the loading time.
 - **Unloading**: before the new level loads its assets, the ones that neither it nor a kept entity reaches are released
@@ -522,7 +523,7 @@ game: it turns devices into actions, loads levels, and draws the UI. Everything 
   With `--capture DIR --at 3.3,22`, the application renders these seconds of it offscreen. A change to a level,
   a clip or a speed needs a new recording when the test says that it no longer reaches the end.
 - **Frame rate.** The target is 60 frames per second on an RX 7900 XT, at 1440p at least and at 4K
-  if possible. A window holds it with `FitMemory::frameBudgetMs` ([rendering.md §7.3](./rendering.md#73-dynamic-resolution)).
+  if possible. A window holds it with `FitMemory::frameBudgetMs` ([rendering.md §7.3](./rendering.md#73-scale-dynamic-resolution-and-memory)).
   `--perf WIDTHxHEIGHT` plays the recording offscreen and logs the times. Release, High, 2026-12-24, in ms:
 
   | Output | Internal height | GPU median | GPU p99 | CPU median | CPU p99 |

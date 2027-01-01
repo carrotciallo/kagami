@@ -22,6 +22,14 @@ namespace kagami::player {
 namespace {
 
 constexpr auto kMinimizedWait = std::chrono::milliseconds(16);
+/// Frames that a new level renders before it is shown: the caches and histories of its light start
+/// empty, and its first frames would show that as noise. The level runs: its first ticks place the
+/// camera.
+constexpr std::uint32_t kWarmFrames = 16;
+
+[[nodiscard]] bool behindLoadingScreen(const Host& host) {
+    return host.progress.has_value() || host.warmFrames > 0;
+}
 
 [[nodiscard]] Result<runtime::SaveFile> currentSave(const Host& host) {
     const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
@@ -75,6 +83,7 @@ void saveOnLeaving(Host& host) {
 }
 
 void arrive(Host& host) {
+    host.warmFrames = kWarmFrames;
     const std::optional<Arrival> arrival = std::exchange(host.arrival, std::nullopt);
     if (!arrival) {
         saveSlot(host, kAutoSlot);
@@ -174,7 +183,7 @@ void lockPointer(Host& host, bool loading) {
 }
 
 [[nodiscard]] Result<bool> pollInput(Host& host) {
-    const bool loading = host.progress.has_value();
+    const bool loading = behindLoadingScreen(host);
     std::vector<platform::WindowEvent> events;
     if (auto polled = host.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -346,7 +355,12 @@ void chooseWait(Host& host, std::uint64_t cpuNs) {
             frame->giBlock = renderer::qualityGiBlock(quality);
             frame->subsurface = quality >= renderer::QualityTier::High;
             frame->ultraTransmission = quality == renderer::QualityTier::Ultra;
-            target.overlay = host.session->buildUi(target.extent, host.window->contentScale());
+            if (host.warmFrames > 0) {
+                --host.warmFrames;
+                target.overlay = host.loading->build(1.0F, info.extent);
+            } else {
+                target.overlay = host.session->buildUi(target.extent, host.window->contentScale());
+            }
             rendered = host.renderer->renderFrame(*frame, target);
         }
     }

@@ -80,6 +80,7 @@ renderer::OverlayRecorder LoadingScreen::build(float progress, platform::Extent 
     const float thickness = std::max(2.0F, height / 180.0F);
     const render_2d::UiRect track{(width - bar) / 2.0F, 0.85F * height, bar, thickness};
     quads_->clear();
+    quads_->rounded({0.0F, 0.0F, width, height}, 0.0F, 0x000000FFU); // A level warms up behind it.
     quads_->rounded(track, thickness / 2.0F, 0xFFFFFF30U);
     quads_->rounded({track.x, track.y, std::max(thickness, bar * progress), thickness},
                     thickness / 2.0F, 0xFFFFFFE0U);
