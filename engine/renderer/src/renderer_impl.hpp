@@ -244,8 +244,13 @@ struct Renderer::Impl {
     /// network made, held steady, and where the light comes from (gpu::LightWayParams).
     std::array<HistoryTexture, 2> steadyLight{};
     std::array<HistoryTexture, 2> lightWays{};
-    bool upscaled = false;     ///< This frame has a native image of its own.
-    bool reconstructs = false; ///< `upscaler` makes it: a Temporal frame that is lit.
+    /// Of NativeSurfaces frames, as valid as taauHistory (native.cpp): the image, and the distances
+    /// of its surfaces.
+    std::array<HistoryTexture, 2> colorHistory{};
+    std::array<HistoryTexture, 2> nativeDepths{};
+    bool nativeSurfaces = false; ///< This frame has NativeSurfaces, and neural() light.
+    bool upscaled = false;       ///< This frame has a native image of its own.
+    bool reconstructs = false;   ///< `upscaler` makes it: a Temporal frame that is lit.
     Upscaler upscaler = Upscaler::Oidn;
     Upscaler historyUpscaler = Upscaler::Oidn; ///< The one that wrote its history.
     /// This frame's network takes the light without the albedo.
@@ -261,6 +266,7 @@ struct Renderer::Impl {
     std::array<HistoryBuffer, 2> toonSurfaces{}; ///< gpu::ToonSurface per pixel, with them.
     float taauMaxHistory = 16.0F;                ///< max(16, phaseCount).
     gpu::Float2 jitter{};                        ///< Internal pixels (gpu::FrameConstants::jitter).
+    gpu::Float2 nativeJitter{};                  ///< Native pixels, of NativeSurfaces.
     platform::Extent prevInternalExtent;         ///< Of the previous frame (commitHistories).
     DynamicResolution dynamicResolution; ///< nominal == 0 when the previous frame did not run it.
 
@@ -307,7 +313,16 @@ struct Renderer::Impl {
     std::uint32_t lastTriangles = 0;
     /// Frames left in which cache cells fade, as instances move. Here it fills a padding hole.
     std::uint32_t cacheFadeFrames = 0;
+    std::uint32_t cacheSwitchFrames = 0; ///< After a lamp went on or off: no cell holds on to its samples.
     std::uint64_t frameAddress = 0;
+    std::uint64_t nativeAddress = 0; ///< FrameConstants of the native extent, for NativeSurfaces.
+    /// What the culls and the first VisBuffer are of: the native pixels, if they have surfaces.
+    [[nodiscard]] std::uint64_t geometryAddress() const {
+        return nativeSurfaces ? nativeAddress : frameAddress;
+    }
+    [[nodiscard]] platform::Extent geometryExtent() const {
+        return nativeSurfaces ? nativeExtent : frameExtent;
+    }
     platform::Extent frameExtent; ///< Internal extent.
     /// Allocated extent of the internal targets and histories: the nominal scale's, so a dynamic
     /// scale change never reallocates (§2.1). Equals frameExtent without dynamic resolution.
@@ -638,12 +653,24 @@ private:
     void declareMeshletCull(std::string_view name, std::uint32_t phase);
     /// The list that the chunks of a bucket fill in phase 2, `late`, or before.
     [[nodiscard]] MeshletList visList(const VisDraw& draw, bool late) const;
-    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, const MeshletList& list) const;
-    /// The indirect mesh draw of `list` with its push constants; the pass declares readCull.
-    void drawMeshlets(rg::PassContext& c, const MeshletList& list) const;
+    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, const MeshletList& list,
+                                                std::uint64_t frame) const;
+    /// The indirect mesh draw of `list` with its push constants, on the frame constants at `frame`;
+    /// the pass declares readCull.
+    void drawMeshlets(rg::PassContext& c, const MeshletList& list, std::uint64_t frame) const;
     void readCull(rg::PassBuilder& pass) const;
-    /// The VisBuffer pass of one cull phase (frame.cpp); `phase` is a gpu::kCull* value.
-    void declareVisBuffer(std::string_view name, std::uint32_t phase);
+    /// A VisBuffer with its depth.
+    struct VisTarget {
+        rg::TextureId* visibility = nullptr; ///< Of FrameIds, which a pass moves on.
+        rg::TextureId* depth = nullptr;
+        std::uint64_t frame = 0;
+        platform::Extent extent;
+    };
+    /// Of the geometry passes: geometryExtent().
+    [[nodiscard]] VisTarget geometryTarget();
+    /// Draws the lists of the first cull phase, of phase 2, `late`, or of both into `target`
+    /// (frame.cpp). Clears it unless it draws the late ones alone.
+    void declareVisBuffer(std::string_view name, const VisTarget& target, bool early, bool late);
     [[nodiscard]] gpu::OcclusionParams occlusionParams(rg::PassContext& c,
                                                        std::uint32_t phase) const;
     // Two-phase occlusion culling (occlusion.cpp, docs/geometry.md §4.2).
@@ -663,7 +690,10 @@ private:
     /// Generates the BSDF compensation LUTs on the first frame.
     void declareBsdfLuts();
     /// Compute material resolve over the Visibility Buffer.
+    [[nodiscard]] gpu::ResolveParams resolveParams(const rg::PassContext& c) const;
     void declareResolve();
+    /// What flat mirrors show, in place of their surfaces; after declareResolve().
+    void declareMirrors();
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
     /// Ray-free headlight shading of the resolved G-buffer (RFC 0006 §3.8).
     void declareSolid(bool entityColor);
@@ -683,9 +713,15 @@ private:
     void declareCacheUpdate(const CacheFrame& cache);
     void declareCacheResolve(const CacheFrame& cache);
     void declareDirectAndIndirect();
-    void declareSpecTrace();
+    /// The rays that a tracing pass follows (Tier of shaders/common/ray_queue.slang).
+    enum class Rays : std::uint8_t { Quick, Shade, Full };
+    [[nodiscard]] RayQueue createRayQueue(std::uint64_t rays, std::string_view name);
+    static void useQueue(rg::PassBuilder& pass, RayQueue& queue, Rays rays);
+    /// The queued rays of `rays`, with the pipeline bound.
+    static void dispatchQueue(rg::PassContext& c, const RayQueue& queue, Rays rays);
+    void declareSpecTrace(Rays rays);
     void declareSubsurface();
-    void declareGiTrace(); ///< One ray for each block of pixels.
+    void declareGiTrace(Rays rays); ///< One ray for each block of pixels.
     /// Puts the light of each surface together as `ids.radiance`.
     void declareLightCompose();
     /// Mean and Converge: the 1/N mean, in place of `ids.radiance`.
@@ -712,6 +748,9 @@ private:
     /// After an OutOfMemory frame: whether FitMemory has a lower scale to retry at, now selected.
     [[nodiscard]] bool lowerFitScale(const FrameDesc& frame, const FrameTarget& target);
     void updateJitter(std::uint32_t phases);
+    /// Sets nativeJitter, and moves `jitter` so that the internal samples are native ones where the
+    /// native extent is a multiple: their light is that of a native pixel.
+    void alignJitter();
     /// Prepares the network of a frame that `reconstructs`: Upscaler::Oidn where `upscaler` cannot
     /// run.
     [[nodiscard]] Result<void> prepareUpscaler(const CameraDesc& camera);
@@ -736,6 +775,12 @@ private:
     void declareLightWays(bool valid);
     /// The network's light `result`, held steady over frames.
     [[nodiscard]] rg::TextureId declareSteadyLight(rg::TextureId result, bool valid);
+    // NativeSurfaces (native.cpp, docs/rendering.md §7.6).
+    [[nodiscard]] Result<void> ensureNativeHistory();
+    /// Sets ids.native but for its VisBuffer; after declareLightWays().
+    void declareNativeSurfaces();
+    /// `light`, of the network, on them: `ids.output`.
+    void declareNativeImage(rg::TextureId light, rg::TextureId color, bool valid);
     // frame_generation.cpp
     [[nodiscard]] bool generatesFrames(const FrameTarget& target) const;
     void declareFrameGeneration(const FrameDesc& frame, const FrameTarget& target);
@@ -756,10 +801,15 @@ private:
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent();
     void declareTranslucentComposite(rg::TextureId translucent);
+    /// Gives the glass that followed no path what the pixels beside it show.
+    void declareGlassFill();
     void declareGlassImage();
     void declareRefractionPrepass();
-    void declareRefractionTrace();
-    void recordRefractionTrace(rg::PassContext& c) const;
+    /// The pass of the same name: the nearest refracting surfaces over `target`.
+    void declareGlassDraws(const VisTarget& target, rg::TextureId& motion);
+    void declareRefractionTrace(Rays rays);
+    [[nodiscard]] gpu::TranslucentResolveParams refractionParams(rg::PassContext& c) const;
+    void recordRefractionTrace(rg::PassContext& c, Rays rays) const;
     [[nodiscard]] rg::TextureId declareBlending();
     /// Chooses the frame's EV100 (Manual, or the adapted auto-exposure) before writeScene().
     void updateExposure(const FrameDesc& frame, std::uint32_t slotIndex);

@@ -81,6 +81,11 @@ Mapping mapAccess(Access access, ShaderStages stages, ResourceKind kind) {
                 layout(TextureLayout::TransferDst)};
     case Access::IndirectRead:
         KAGAMI_ASSERT(kind == ResourceKind::Buffer, "indirect arguments live in buffers");
+        if (stages != ShaderStages::None) {
+            return {{PipelineStage::DrawIndirect | shaderStages(stages),
+                     A::IndirectRead | A::ShaderStorageRead},
+                    std::nullopt};
+        }
         return {{PipelineStage::DrawIndirect, A::IndirectRead}, std::nullopt};
     case Access::AccelerationStructureBuildInput:
         KAGAMI_ASSERT(kind == ResourceKind::Buffer, "build inputs are buffers");

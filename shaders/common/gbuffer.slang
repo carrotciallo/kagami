@@ -4,7 +4,9 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/geometry.slang";
+import "common/color.slang";
 import "common/material.slang";
+import "common/octahedral.slang";
 import "common/toon.slang";
 import "kagami/shader_lib/passes.slang";
 
@@ -24,8 +26,49 @@ struct GBufferPixel
     // normal that resolve kept facing the camera, and the BSDF would then return zero (#253).
     float3 v;
     bool toon; // The toon passes shade the key light here (docs/rendering.md §4.6).
+    float3 mirror; // Unit normal of the flat mirror that shows the surface, or 0: reflect(x, mirror) is x in the image.
     MaterialSample material;
 };
+
+// What a pixel shows in a flat mirror (docs/rendering.md §5.3) is in the G-buffer where its image is, behind the
+// mirror: position and both normals. So depth, motion and the likeness of neighbours are those of any surface, and only
+// what sends out rays has to turn it back.
+struct MirrorPlane
+{
+    float3 normal;
+    float offset; // Of its points along the normal.
+    float3 share; // Of the light that the mirror and the panes before the surface let pass.
+};
+
+uint4 packMirror(MirrorPlane m)
+{
+    return uint4(packOctahedral(m.normal), asuint(m.offset), packHalfPair(m.share.rg), packHalfPair(float2(m.share.b, 1.0)));
+}
+
+// False for a pixel that shows its surface itself.
+bool mirrorPlaneAt(uint slot, uint2 pixel, out MirrorPlane m)
+{
+    uint4 packed = gStorageTexturesUint[slot][pixel];
+    m.normal = unpackOctahedral(packed.x);
+    m.offset = asfloat(packed.y);
+    m.share = float3(unpackHalfPair(packed.z), unpackHalfPair(packed.w).x);
+    return packed.w != 0;
+}
+
+float3 mirroredPoint(MirrorPlane m, float3 p)
+{
+    return p - 2.0 * (dot(p, m.normal) - m.offset) * m.normal;
+}
+
+// The share of the light of a pixel that reaches the camera from its surface.
+float3 mirrorShare(uint slot, uint2 pixel)
+{
+    MirrorPlane m;
+    return mirrorPlaneAt(slot, pixel, m) ? m.share : float3(1.0);
+}
+
+static const float kFarImage = 6e4; // Meters: that of the sky in a mirror, in the range of f16.
+static const float kSkyInMirror = 0.99 * kFarImage; // From here on.
 
 // Position from which rays leave the back of a G-buffer pixel: the pull towards the camera undone
 // and the LOD offset moved to the back side.
@@ -68,6 +111,20 @@ GBufferPixel loadCoreGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pi
     g.material.emission = float3(0.0);
     uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
     g.toon = toonShaded(frame, vis.x);
+    g.mirror = float3(0.0);
+    if (g.lodOffset < 0.0)
+    {
+        MirrorPlane m;
+        mirrorPlaneAt(slots.mirror, pixel, m);
+        g.mirror = m.normal;
+        g.position = mirroredPoint(m, g.position - g.lodOffset * geometric.xyz);
+        g.v = reflect(g.v, m.normal);
+        g.geometricNormal = reflect(g.geometricNormal, m.normal);
+        g.material.normal = reflect(g.material.normal, m.normal);
+        g.lodOffset = 0.0;
+        g.toon = false;
+        return g; // Without the M6 lobes.
+    }
     extended = kExtendedMaterials &&
                (frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0;
     return g;

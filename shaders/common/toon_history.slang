@@ -6,7 +6,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/geometry.slang";
-import "common/light_samples.slang"; // packOctahedral
+import "common/octahedral.slang";
 
 static const float kPlaneThreshold = 0.01;   // |n_prev · (p − p_prev)| < 0.01 · depth
 static const float kCosNormal = 0.906307787; // cos 25°

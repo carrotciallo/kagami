@@ -29,3 +29,30 @@ float3 catmullRom(uint slot, uint sampler, float2 p, float2 size)
     float weight = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
     return max(sum / weight, float3(0.0));
 }
+
+// Whether the history at position `previous` shows another surface than the one at `pixel`, which something has
+// uncovered: none of the pixels around it was as far away. The sampled slots hold distances along the view, 0 for the
+// sky and negative for images in glass and mirrors. `motion`: of the pixel, z: change of its distance.
+static const float kSameDistance = 0.05;
+
+bool uncovered(uint distances, uint distancesBefore, int2 pixel, int2 previous, int2 extent, float3 motion)
+{
+    float distance = gSampledTextures[distances].Load(int3(pixel, 0)).x;
+    if (distance <= 0.0)
+    {
+        return false;
+    }
+    float before = distance + motion.z;
+    float least = 1e30;
+    bool nearer = true;
+    for (int i = 0; i < 9; ++i)
+    {
+        int2 p = clamp(previous + int2(i % 3, i / 3) - 1, int2(0), extent - 1);
+        float there = abs(gSampledTextures[distancesBefore].Load(int3(p, 0)).x);
+        least = min(least, abs(there - before));
+        nearer = nearer && there > 0.0 && there < before;
+    }
+    // What does not move may be thin and missed by the samples of some frames, but hides nothing behind it.
+    bool still = dot(motion.xy, motion.xy) < 0.25;
+    return least > kSameDistance * before && (!still || nearer);
+}

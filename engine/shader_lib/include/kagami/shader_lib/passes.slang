@@ -14,6 +14,7 @@ static const uint kAcousticSamples = 8704u;
 static const uint kAcousticBins = 150u;
 static const float kAcousticBinSeconds = 0.01;
 static const uint kLightWayTile = 8u;
+static const uint kRayQueueHeader = 9u;
 static const uint kNoBlockLight = 4294967295u;
 static const uint kTsncMaxLatents = 5u;
 static const uint kTsncMaxMaps = 4u;
@@ -139,6 +140,7 @@ struct GBufferSlots
     uint albedo;
     uint lodOffset;
     uint visibility;
+    uint mirror;
 };
 
 struct SignalSlots
@@ -158,9 +160,10 @@ struct ResolveParams
     SignalSlots signals;
     uint motion;
     uint reactive;
+    uint padding0;
     uint* feedback;
     float textureLod;
-    uint padding;
+    uint padding1;
 };
 
 struct BsdfLutParams
@@ -204,9 +207,10 @@ struct CacheUpdateParams
     uint fogSourceDirection;
     uint fogSourceIndirect;
     uint tile;
+    uint padding0;
     CacheStaging* staging;
     float stagingExposure;
-    uint padding;
+    uint padding1;
 };
 
 struct CacheResolveParams
@@ -215,6 +219,8 @@ struct CacheResolveParams
     CacheStaging* staging;
     float stagingExposure;
     float kept;
+    uint least;
+    uint padding;
 };
 
 struct BlockLight
@@ -230,9 +236,9 @@ struct GiTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
     CacheStaging* cacheStaging;
     BlockLight* blockLights;
+    uint* queue;
 };
 
 struct SpecTraceParams
@@ -242,8 +248,8 @@ struct SpecTraceParams
     SignalSlots signals;
     uint fogSourceSoft;
     uint image;
-    uint padding;
     ShaftTexel* shafts;
+    uint* queue;
 };
 
 struct SubsurfaceParams
@@ -251,7 +257,6 @@ struct SubsurfaceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
 };
 
 struct ReferenceParams
@@ -283,6 +288,7 @@ struct ToonParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
+    uint padding;
     ToonSurface* surfaces;
     ToonSurface* surfacesOut;
     uint motion;
@@ -302,10 +308,9 @@ struct LightComposeParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding0;
     ShaftTexel* shafts;
     uint radiance;
-    uint padding1;
+    uint padding;
     BlockLight* blockLights;
 };
 
@@ -407,7 +412,9 @@ struct TaauParams
     uint output;
     uint historyValid;
     float maxHistory;
-    uint padding;
+    uint distance;
+    uint distanceBefore;
+    float exposure;
 };
 
 struct NetworkParams
@@ -429,6 +436,35 @@ struct NetworkParams
     uint steadyValid;
     uint shiny;
     uint reactive;
+    uint distance;
+    uint distanceBefore;
+    uint nativeMotion;
+    uint padding;
+};
+
+struct NativeParams
+{
+    FrameConstants* frame;
+    uint2 lightExtent;
+    float2 lightJitter;
+    uint visibility;
+    uint glass;
+    uint raster;
+    uint way;
+    float texel;
+    uint normal;
+    uint tint;
+    uint motion;
+    uint depth;
+    float exposure;
+    uint upscaled;
+    uint light;
+    uint color;
+    uint networkMotion;
+    uint reactive;
+    uint blended;
+    uint tintHistory;
+    uint output;
 };
 
 struct DirectLightParams
@@ -437,7 +473,6 @@ struct DirectLightParams
     DiTileSample* tiles;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
 };
 
 struct LightWayParams
@@ -450,7 +485,6 @@ struct LightWayParams
     uint wayIn;
     uint wayOut;
     uint wayValid;
-    uint padding;
 };
 
 struct NetworkGuidesParams
@@ -480,6 +514,8 @@ struct NetworkGuidesParams
     uint image;
     float exposure;
     uint way;
+    uint mirror;
+    uint padding;
 };
 
 struct FogParams
@@ -579,7 +615,8 @@ struct TranslucentResolveParams
     uint place;
     uint block;
     uint mirrored;
-    uint padding;
+    uint stride;
+    uint* queue;
 };
 
 struct PickParams

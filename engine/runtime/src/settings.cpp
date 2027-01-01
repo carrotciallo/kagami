@@ -172,6 +172,9 @@ renderer::Upscaling upscalingOf(float renderScale, float frameRate,
     // Of the time of a frame: the budget of the graphics queue leaves room for the spread of the
     // frames (docs/rendering.md §7.3).
     constexpr float kFrameShare = 0.855F;
+    if (renderScale == 1.0F && upscaler == renderer::Upscaler::Oidn) {
+        return renderer::NativeSurfaces{};
+    }
     if (renderScale != 0.0F) {
         return renderer::Upscale{.renderScale = renderScale, .upscaler = upscaler};
     }

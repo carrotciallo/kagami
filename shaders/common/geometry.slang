@@ -292,6 +292,15 @@ float4 previousSkyClip(FrameConstants* frame, float2 pixel)
     return mul(frame.prevViewProjection, float4(cameraRay(frame, pixel), 0.0));
 }
 
+// reprojectedMotion() of the sky at `pixel`.
+float3 skyMotion(FrameConstants* frame, uint2 pixel)
+{
+    float2 raster = float2(pixel) + 0.5;
+    float4 clip = previousSkyClip(frame, raster);
+    return clip.w > 0.0 ? float3((clip.xy / clip.w * 0.5 + 0.5) * float2(frame.extent) - (raster + frame.jitter), 0.0)
+                        : float3(-1e4, -1e4, 0.0);
+}
+
 // Where internal pixel `pixel` was in the previous frame's unjittered pixel grid (§7.1):
 // motion alone, with no jitter delta, so a still camera reads texel-exact without nearest-texel
 // Halton drift.
@@ -300,23 +309,38 @@ float2 previousUnjitteredPixel(FrameConstants* frame, uint2 pixel, float2 motion
     return (float2(pixel) + 0.5 + motion) / float2(frame.extent) * float2(frame.prevInternalExtent);
 }
 
-// VisBuffer surface at pixel `pixel` with texture-coordinate derivatives from ray differentials.
-Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
+// A ray and those of the pixels to its right and below.
+struct RayBundle
 {
-    InstanceRecord instance = frame.instances[vis.x];
+    float3 origin[3];
+    float3 direction[3];
+};
+
+RayBundle cameraRays(FrameConstants* frame, uint2 pixel)
+{
+    static const float2 kOffsets[] = {float2(0.0), float2(1.0, 0.0), float2(0.0, 1.0)};
+    RayBundle rays;
+    for (int i = 0; i < 3; ++i)
+    {
+        float2 raster = float2(pixel) + 0.5 + kOffsets[i];
+        rays.origin[i] = cameraRayOrigin(frame, raster);
+        rays.direction[i] = cameraRay(frame, raster);
+    }
+    return rays;
+}
+
+// The surface that the first ray meets on triangle `indices`, with the derivatives that the others give it.
+Surface surfaceOfRays(FrameConstants* frame, uint instanceIndex, uint3 indices, RayBundle rays)
+{
+    InstanceRecord instance = frame.instances[instanceIndex];
     MeshRecord mesh = frame.meshes[instance.mesh];
-    uint3 indices = meshletTriangleIndices(mesh, vis.y >> kTriangleBits, vis.y & ((1u << kTriangleBits) - 1u));
     float3 p0 = transformPoint(instance.objectToWorld, mesh.vertices[indices.x].position);
     float3 p1 = transformPoint(instance.objectToWorld, mesh.vertices[indices.y].position);
     float3 p2 = transformPoint(instance.objectToWorld, mesh.vertices[indices.z].position);
-    float2 center = float2(pixel) + 0.5;
-    float2 right = center + float2(1.0, 0.0);
-    float2 down = center + float2(0.0, 1.0);
-    float3 direction = cameraRay(frame, center);
-    float3 w = rayBarycentrics(cameraRayOrigin(frame, center), direction, p0, p1, p2);
-    float3 wx = rayBarycentrics(cameraRayOrigin(frame, right), cameraRay(frame, right), p0, p1, p2, w);
-    float3 wy = rayBarycentrics(cameraRayOrigin(frame, down), cameraRay(frame, down), p0, p1, p2, w);
-    Surface s = interpolateSurface(frame, vis.x, indices, w, direction);
+    float3 w = rayBarycentrics(rays.origin[0], rays.direction[0], p0, p1, p2);
+    float3 wx = rayBarycentrics(rays.origin[1], rays.direction[1], p0, p1, p2, w);
+    float3 wy = rayBarycentrics(rays.origin[2], rays.direction[2], p0, p1, p2, w);
+    Surface s = interpolateSurface(frame, instanceIndex, indices, w, rays.direction[0]);
     float2 uv0 = mesh.vertices[indices.x].uv;
     float2 uv1 = mesh.vertices[indices.y].uv;
     float2 uv2 = mesh.vertices[indices.z].uv;
@@ -329,6 +353,14 @@ Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
     float3 ny = normalize(mul(wy, normals)) - n;
     s.normalTurn = dot(nx, nx) + dot(ny, ny);
     return s;
+}
+
+// VisBuffer surface at pixel `pixel` with texture-coordinate derivatives from ray differentials.
+Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
+{
+    MeshRecord mesh = frame.meshes[frame.instances[vis.x].mesh];
+    uint3 indices = meshletTriangleIndices(mesh, vis.y >> kTriangleBits, vis.y & ((1u << kTriangleBits) - 1u));
+    return surfaceOfRays(frame, vis.x, indices, cameraRays(frame, pixel));
 }
 
 // The instances[] index of a ray query's hit or candidate, from its custom instance index and its

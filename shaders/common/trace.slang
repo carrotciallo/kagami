@@ -150,7 +150,7 @@ float3 segmentTransmittance(FrameConstants* frame, float3 origin, float3 directi
     blockerDistance = -1.0;
     float3 transmittance = float3(1.0);
     float remaining = distance;
-    bool walk = kExtendedMaterials && (frame.flags & kFrameTransmissive) != 0;
+    bool walk = (frame.flags & kFrameTransmissive) != 0;
     // Step 0 is the opaque any-hit ray on the full TLAS; later steps walk tlasTransmissive. One
     // TraceRayInline serves both: RADV inlines a whole traversal loop at every call site, and two
     // of them at each of this function's inlined uses cost occupancy (docs/rendering.md §9.5).

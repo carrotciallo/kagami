@@ -2,6 +2,7 @@
 // Temporal anti-aliasing and upscaling, internal to native, of images without light or noise: the
 // albedo that the network's light is multiplied by, and the solid view (docs/rendering.md §7.2). Per
 // native pixel:
+// Of an image that is native already (docs/rendering.md §7.6) it is temporal anti-aliasing alone.
 //   1. Current sample: Gaussian reconstruction from the 3x3 jittered internal samples around the
 //      pixel's position, sigma 0.4 native pixels (calibrated on gate T: a sigma fixed in internal
 //      pixels blurs low scales and aliases at 1.0). It counts by how near the samples are: at a scale
@@ -122,9 +123,11 @@ void taauMain(uint3 id : SV_DispatchThreadID)
         for (int dx = -1; dx <= 1; ++dx)
         {
             int2 p = clamp(nearest + int2(dx, dy), int2(0), last);
-            float3 c = historyFromTint(gStorageTextures[gParams.radiance][p].rgb);
+            float4 tint = gStorageTextures[gParams.radiance][p];
+            float3 c = historyFromTint(tint.rgb);
             // Where no sample is near, those around it smoothly, until one is.
             float weight = w[dx + 1].x * w[dy + 1].y + kWideShare * wide[dx + 1].x * wide[dy + 1].y;
+            weight *= gParams.output == kNoSignal ? tint.a : 1.0; // NetworkGuidesParams::tint.
             sum += c * weight;
             weights += weight;
             float3 y = toYCoCg(c);
@@ -165,6 +168,12 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     {
         float length = gSampledTextures[gParams.historyIn].Load(int3(int2(previous), 0)).a;
         historyLength = abs(length);
+        if (gParams.distance != kNoSignal && closestPixel.x >= 0 &&
+            uncovered(gParams.distance, gParams.distanceBefore, clamp(nearest, int2(0), last), int2(previous),
+                      int2(frame.nativeExtent), gStorageTextures[gParams.motion][clamp(nearest, int2(0), last)].xyz))
+        {
+            historyLength = 0.0;
+        }
         moved = length < 0.0;
         history = catmullRom(gParams.historyIn, frame.clampSampler, previous, nativeSize);
         // Beside a hard edge the filter overshoots, which would stay as a dark line around a lamp.
@@ -202,7 +211,9 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     // At rest no fetch blurs the history, and a longer one steadies thin bright lines, the rims of glasses above all.
     bool rests = dot(motion, motion) < 1e-4;
     historyLength = min(historyLength + weights, gParams.maxHistory * usual * (rests ? kAtRest : 1.0));
-    float reactive = gStorageTextures[gParams.reactive][clamp(nearest, int2(0), last)].r;
+    int2 sample = clamp(nearest, int2(0), last);
+    float reactive = gParams.reactive != kNoSignal ? gStorageTextures[gParams.reactive][sample].r
+                                                   : gStorageTextures[gParams.motion][sample].w;
     float alpha = max(weights / historyLength, 0.8 * reactive);
     float3 result = lerp(history, current, alpha);
     if (!all(isfinite(result)))
@@ -214,6 +225,6 @@ void taauMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[gParams.historyOut][id.xy] = float4(result, moving ? -historyLength : historyLength);
     if (gParams.output != kNoSignal)
     {
-        gStorageTextures[gParams.output][id.xy] = float4(tintFromHistory(result), 1.0);
+        gStorageTextures[gParams.output][id.xy] = float4(tintFromHistory(result) / gParams.exposure, 1.0);
     }
 }

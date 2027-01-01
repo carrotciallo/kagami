@@ -9,6 +9,7 @@ import "common/color.slang";
 import "common/geometry.slang";
 import "common/light_samples.slang";
 import "common/light_way.slang";
+import "common/octahedral.slang";
 import "common/pixel_pick.slang";
 import "common/sampling.slang";
 

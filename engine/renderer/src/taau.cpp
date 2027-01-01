@@ -61,6 +61,25 @@ constexpr Readback kInternalReadbacks =
             .debugName = name};
 }
 
+[[nodiscard]] Result<void> checkUpscale(const Upscale& upscale, bool temporal, Readback readbacks) {
+    if (std::isnan(upscale.renderScale) || upscale.renderScale < kMinScale ||
+        upscale.renderScale > 1.0F) {
+        return makeError(ErrorCode::InvalidArgument, "render scale must be in [0.375, 1]");
+    }
+    if (upscale.frameBudgetMs &&
+        (!std::isfinite(*upscale.frameBudgetMs) || *upscale.frameBudgetMs <= 0.0F)) {
+        return makeError(ErrorCode::InvalidArgument, "frame budget must be positive");
+    }
+    if (!temporal) {
+        return makeError(ErrorCode::InvalidArgument, "upscaling needs Temporal accumulation");
+    }
+    if (has(readbacks, kInternalReadbacks)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "internal-resolution readbacks need NoUpscale");
+    }
+    return {};
+}
+
 /// Device ticks the graphics queue spent on a frame's passes. Not the span from the first pass to
 /// the last: async work may start while the queue still runs the previous frame.
 [[nodiscard]] std::uint64_t graphicsTicks(std::span<const rg::PassTiming> passes) {
@@ -136,6 +155,18 @@ void Renderer::Impl::updateJitter(std::uint32_t phases) {
     jitter = {halton(jitterIndex + 1, 2) - 0.5F, halton(jitterIndex + 1, 3) - 0.5F};
 }
 
+void Renderer::Impl::alignJitter() {
+    constexpr std::uint32_t kNativePhases = 8;
+    const std::uint32_t index = jitterIndex % kNativePhases;
+    nativeJitter = {halton(index + 1, 2) - 0.5F, halton(index + 1, 3) - 0.5F};
+    const auto align = [](float& by, float within, std::uint32_t native, std::uint32_t internal) {
+        const float perPixel = static_cast<float>(native) / static_cast<float>(internal);
+        by = ((std::floor((0.5F + by) * perPixel) + 0.5F + within) / perPixel) - 0.5F;
+    };
+    align(jitter.x, nativeJitter.x, nativeExtent.width, frameExtent.width);
+    align(jitter.y, nativeJitter.y, nativeExtent.height, frameExtent.height);
+}
+
 void Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTarget& target) {
     // Other frames, such as a capture between two window frames, keep the scale found so far.
     if (fitsMemory(frame, target) && sceneRect(target).extent != fitExtent) {
@@ -148,6 +179,9 @@ std::optional<Upscale> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
                                                         const FrameTarget& target) const {
     if (const auto* upscale = std::get_if<Upscale>(&frame.upscaling)) {
         return *upscale;
+    }
+    if (const auto* native = std::get_if<NativeSurfaces>(&frame.upscaling)) {
+        return Upscale{.renderScale = native->lightScale};
     }
     if (!fitsMemory(frame, target)) {
         return std::nullopt;
@@ -214,7 +248,7 @@ Result<void> Renderer::Impl::ensureUpscalerHistory() {
         }
         lightWays = *ways;
     }
-    return {};
+    return ensureNativeHistory();
 }
 
 Result<void> Renderer::Impl::prepareUpscaler(const CameraDesc& camera) {
@@ -264,21 +298,10 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     const std::optional<Upscale> upscale = resolveUpscaling(frame, frameTarget);
     reconstructs = temporal && !isSolidView(frame.view);
     upscaled = reconstructs || upscale.has_value();
+    nativeSurfaces = reconstructs && std::holds_alternative<NativeSurfaces>(frame.upscaling);
     if (upscale) {
-        if (std::isnan(upscale->renderScale) || upscale->renderScale < kMinScale ||
-            upscale->renderScale > 1.0F) {
-            return makeError(ErrorCode::InvalidArgument, "render scale must be in [0.375, 1]");
-        }
-        if (upscale->frameBudgetMs &&
-            (!std::isfinite(*upscale->frameBudgetMs) || *upscale->frameBudgetMs <= 0.0F)) {
-            return makeError(ErrorCode::InvalidArgument, "frame budget must be positive");
-        }
-        if (!temporal) {
-            return makeError(ErrorCode::InvalidArgument, "upscaling needs Temporal accumulation");
-        }
-        if (has(frameTarget.readbacks, kInternalReadbacks)) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "internal-resolution readbacks need NoUpscale");
+        if (auto r = checkUpscale(*upscale, temporal, frameTarget.readbacks); !r) {
+            return r;
         }
         const auto internal = [this](float scale) {
             return platform::Extent{internalSize(nativeExtent.width, scale),
@@ -298,6 +321,9 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
             std::clamp(static_cast<std::uint32_t>(std::lround(8.0 * ratio)), 8U, 32U);
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
         updateJitter(phases);
+        if (nativeSurfaces) {
+            alignJitter();
+        }
     } else {
         dynamicResolution = {};
     }
@@ -375,7 +401,10 @@ void Renderer::Impl::declareTaau(bool valid) {
                               .historyOut = storageSlot(c, ids.taauHistoryOut),
                               .output = reconstructs ? gpu::kNoSignal : storageSlot(c, ids.output),
                               .historyValid = valid ? 1U : 0U,
-                              .maxHistory = taauMaxHistory});
+                              .maxHistory = taauMaxHistory,
+                              .distance = gpu::kNoSignal,
+                              .distanceBefore = gpu::kNoSignal,
+                              .exposure = 1.0F});
                           c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
                       });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);

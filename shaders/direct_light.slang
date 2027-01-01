@@ -212,7 +212,7 @@ void directLight<let kSmooth : bool>(uint2 pixel)
     }
     if (any(direct > 0.0))
     {
-        addDirect(gParams.signals, pixel, direct, frame.exposure, most > 0.0 ? packWay(way) : 0.0);
+        addDirect(gParams.signals, pixel, direct, frame.exposure, most > 0.0 ? packWay(reflect(way, r.mirror)) : 0.0);
     }
 }
 

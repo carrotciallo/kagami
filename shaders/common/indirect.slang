@@ -17,14 +17,7 @@ static const float kGiMaxRadiance = 1e6;
 bool roughSpecular(DiReceiver r)
 {
     bool smoothCoat = r.lobes.coat > 0.0 && r.lobes.coatRoughness < kSpecTraceMaxRoughness;
-    return baseRoughness(r.lobes) >= kSpecTraceMaxRoughness && !smoothCoat;
-}
-
-// The lobes GI shades at `r`: the diffuse, the sheen and every specular lobe too rough for
-// spec_trace (§5.3).
-BsdfLobes indirectLobes(DiReceiver r)
-{
-    return routeSpecular(r.lobes, kSpecTraceMaxRoughness, 2.0, true);
+    return !tracesBase(r.lobes) && !smoothCoat;
 }
 
 // The share of gi_trace's initial samples drawn from the base GGX lobe of `gi`: its albedo against

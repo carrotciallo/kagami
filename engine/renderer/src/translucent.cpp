@@ -82,19 +82,29 @@ void Renderer::Impl::declareRefractionPrepass() {
     // both.
     r.motion =
         createTarget(rhi::Format::Rg32Float, U::ColorAttachment | U::Storage, "translucent_motion");
-    auto pass =
-        graph.addPass("translucent_prepass", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+    declareGlassDraws({.visibility = &r.visibility,
+                       .depth = &ids.depth,
+                       .frame = frameAddress,
+                       .extent = frameExtent},
+                      r.motion);
+}
+
+void Renderer::Impl::declareGlassDraws(const VisTarget& target, rg::TextureId& motion) {
+    auto pass = graph.addPass(
+        "translucent_prepass", rhi::QueueType::Graphics,
+        [this, visibility = *target.visibility, depth = *target.depth, motion, frame = target.frame,
+         extent = target.extent](rg::PassContext& c) {
             const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
             const std::array colors{
-                rhi::ColorAttachment{.texture = c.texture(ids.refraction.visibility),
+                rhi::ColorAttachment{.texture = c.texture(visibility),
                                      .clearColor = {invalid, invalid, 0.0F, 0.0F}},
-                rhi::ColorAttachment{.texture = c.texture(ids.refraction.motion)}};
-            const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth),
+                rhi::ColorAttachment{.texture = c.texture(motion)}};
+            const rhi::DepthAttachment depthAttachment{.texture = c.texture(depth),
                                                        .load = rhi::LoadOp::Load};
             c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
                                                            .depth = &depthAttachment,
-                                                           .width = frameExtent.width,
-                                                           .height = frameExtent.height});
+                                                           .width = extent.width,
+                                                           .height = extent.height});
             c.commands().bindPipeline(pipelines.translucentPrepass);
             // Front to back: the draws are sorted back to front.
             for (const TranslucentDraw& draw : translucentDraws | std::views::reverse) {
@@ -103,67 +113,84 @@ void Renderer::Impl::declareRefractionPrepass() {
                 }
                 c.commands().setCullMode(draw.doubleSided ? rhi::CullMode::None
                                                           : rhi::CullMode::Back);
-                drawMeshlets(c, draw.list);
+                drawMeshlets(c, draw.list, frame);
             }
             c.commands().endRendering();
         });
     pass.read(ids.scene, rg::Access::StorageRead,
               rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
     readCull(pass);
-    r.visibility = pass.write(r.visibility, rg::Access::ColorAttachmentWrite);
-    r.motion = pass.write(r.motion, rg::Access::ColorAttachmentWrite);
-    ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
+    *target.visibility = pass.write(*target.visibility, rg::Access::ColorAttachmentWrite);
+    motion = pass.write(motion, rg::Access::ColorAttachmentWrite);
+    *target.depth = pass.write(*target.depth, rg::Access::DepthAttachmentWrite);
 }
 
-void Renderer::Impl::recordRefractionTrace(rg::PassContext& c) const {
+gpu::TranslucentResolveParams Renderer::Impl::refractionParams(rg::PassContext& c) const {
     const auto& t = ids.refraction;
-    const gpu::TranslucentResolveParams params{.frame = frameAddress,
-                                               .visibility = storageSlot(c, t.visibility),
-                                               .translucent = storageSlot(c, t.layer),
-                                               .guide = storageSlot(c, t.guide),
-                                               .reflection = storageSlot(c, t.reflection),
-                                               .feedback = textureFeedbackAddress(c),
-                                               .tiles =
-                                                   device->bufferAddress(c.buffer(ids.diTiles)),
-                                               .opaque = storageSlot(c, ids.visibility),
-                                               .through = storageSlot(c, t.through),
-                                               .place = storageSlot(c, t.place),
-                                               .block = kReflectionBlock,
-                                               .mirrored = storageSlot(c, t.mirrored)};
-    const auto trace = [&](rhi::PipelineHandle pipeline, std::uint32_t x, std::uint32_t y,
-                           std::uint32_t layers) {
+    return {.frame = frameAddress,
+            .visibility = storageSlot(c, t.visibility),
+            .translucent = storageSlot(c, t.layer),
+            .guide = storageSlot(c, t.guide),
+            .reflection = storageSlot(c, t.reflection),
+            .feedback = textureFeedbackAddress(c),
+            .tiles = device->bufferAddress(c.buffer(ids.diTiles)),
+            .opaque = storageSlot(c, ids.visibility),
+            .through = storageSlot(c, t.through),
+            .place = storageSlot(c, t.place),
+            .block = kReflectionBlock,
+            .mirrored = storageSlot(c, t.mirrored),
+            .stride = nativeSurfaces ? 2U : 1U,
+            .queue = device->bufferAddress(c.buffer(ids.rayQueues.glass.buffer))};
+}
+
+void Renderer::Impl::recordRefractionTrace(rg::PassContext& c, Rays rays) const {
+    const gpu::TranslucentResolveParams params = refractionParams(c);
+    const auto bind = [&](rhi::PipelineHandle pipeline) {
         c.commands().bindPipeline(pipeline);
         c.commands().pushConstants(params);
-        c.commands().dispatch(x, y, layers);
     };
+    if (rays != Rays::Quick) {
+        bind(rays == Rays::Shade ? pipelines.glassShade : pipelines.glassRefraction);
+        dispatchQueue(c, ids.rayQueues.glass, rays);
+        return;
+    }
     if (ultraTransmission) {
-        trace(pipelines.translucentUltra, groups[0], groups[1], 2);
+        bind(pipelines.translucentUltra);
+        c.commands().dispatch(groups[0], groups[1], 2);
         return;
     }
     // First, as its threads take longest: the others keep the GPU busy meanwhile.
-    trace(pipelines.glassReflection, (groups[0] + kReflectionBlock - 1) / kReflectionBlock,
-          (groups[1] + kReflectionBlock - 1) / kReflectionBlock, 1);
-    trace(pipelines.glassRefraction, groups[0], groups[1], 1);
+    bind(pipelines.glassReflection);
+    c.commands().dispatch((groups[0] + kReflectionBlock - 1) / kReflectionBlock,
+                          (groups[1] + kReflectionBlock - 1) / kReflectionBlock, 1);
+    bind(pipelines.glassQuick); // glass_fill gives the pixels that `stride` leaves out theirs.
+    c.commands().dispatch((groups[0] + params.stride - 1) / params.stride, groups[1], 1);
 }
 
 // Shades that surface, clearing the pixels without one: its own light and reflections, and where in
 // the opaque image of the frame lies what it lets through, which glass_image adds.
-void Renderer::Impl::declareRefractionTrace() {
-    if (!refracting) {
+void Renderer::Impl::declareRefractionTrace(Rays rays) {
+    if (!refracting || (rays != Rays::Quick && ultraTransmission)) { // Ultra queues nothing.
         return;
     }
     auto& r = ids.refraction;
     const auto target = [this](rhi::Format format, std::string_view name) {
         return createTarget(format, rhi::TextureUsage::Storage, name);
     };
-    r.layer = target(rhi::Format::Rgba16Float, "translucent_glass");
-    r.guide = target(rhi::Format::Rgba16Float, "translucent_guide");
-    r.reflection = target(rhi::Format::Rgba16Float, "translucent_reflection");
-    r.through = target(rhi::Format::Rgba16Float, "translucent_through");
-    r.mirrored = target(rhi::Format::Rgba16Float, "translucent_mirrored");
-    r.place = target(rhi::Format::Rgba32Float, "translucent_place");
-    auto pass = graph.addPass("translucent_resolve", rhi::QueueType::Graphics,
-                              [this](rg::PassContext& c) { recordRefractionTrace(c); });
+    if (rays == Rays::Quick) {
+        r.layer = target(rhi::Format::Rgba16Float, "translucent_glass");
+        r.guide = target(rhi::Format::Rgba16Float, "translucent_guide");
+        r.reflection = target(rhi::Format::Rgba16Float, "translucent_reflection");
+        r.through = target(rhi::Format::Rgba16Float, "translucent_through");
+        r.mirrored = target(rhi::Format::Rgba16Float, "translucent_mirrored");
+        r.place = target(rhi::Format::Rgba32Float, "translucent_place");
+    }
+    constexpr std::array<std::string_view, 3> kNames{"translucent_quick", "translucent_shade",
+                                                     "translucent_resolve"};
+    auto pass =
+        graph.addPass(kNames[std::to_underlying(rays)], rhi::QueueType::Graphics,
+                      [this, rays](rg::PassContext& c) { recordRefractionTrace(c, rays); });
+    useQueue(pass, ids.rayQueues.glass, rays);
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
     pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
@@ -210,7 +237,7 @@ rg::TextureId Renderer::Impl::declareBlending() {
                     }
                     c.commands().setCullMode(draw.doubleSided ? rhi::CullMode::None
                                                               : rhi::CullMode::Back);
-                    drawMeshlets(c, draw.list);
+                    drawMeshlets(c, draw.list, frameAddress);
                 }
             };
             drawInstances(0, particleOrder);
@@ -249,6 +276,9 @@ rg::TextureId Renderer::Impl::declareBlending() {
 
 void Renderer::Impl::declareTranslucent() {
     if (refracting) { // declareDirectAndIndirect() traced it.
+        if (nativeSurfaces && !ultraTransmission) {
+            declareGlassFill();
+        }
         declareGlassImage();
         declareTranslucentComposite(ids.refraction.layer);
     }
@@ -256,6 +286,24 @@ void Renderer::Impl::declareTranslucent() {
         std::ranges::any_of(translucentDraws, &TranslucentDraw::blend)) {
         ids.blended = declareBlending();
         declareTranslucentComposite(ids.blended);
+    }
+}
+
+void Renderer::Impl::declareGlassFill() {
+    auto pass = graph.addPass("glass_fill", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        c.commands().bindPipeline(pipelines.glassFill);
+        c.commands().pushConstants(refractionParams(c));
+        c.commands().dispatch(groups[0], groups[1], 1);
+    });
+    auto& r = ids.refraction;
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(ids.diTiles, rg::Access::StorageRead, kCompute);
+    pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+    for (const rg::TextureId t : {r.visibility, r.reflection}) {
+        pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+    for (rg::TextureId* t : {&r.layer, &r.guide, &r.through, &r.place, &r.mirrored}) {
+        *t = pass.write(*t, rg::Access::StorageWrite, kCompute);
     }
 }
 

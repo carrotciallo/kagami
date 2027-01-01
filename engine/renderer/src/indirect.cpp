@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 namespace kagami::renderer {
 
@@ -34,8 +35,13 @@ constexpr std::uint32_t kColdCacheFrames = 8;
 // While instances move, and for kCacheFadeFrames frames after, a cache cell keeps kCacheFadeKept of
 // its samples per frame, so that its light follows theirs.
 constexpr float kCacheFadeKept = 0.75F;
+// But not fewer than these, which new ones replace: a cell with a handful of samples flickers on all
+// that it lights, and one without any costs each ray that ends there its own light samples.
+constexpr std::uint32_t kCacheLeastKept = 32;
 // In the frame in which a lamp goes on or off: what a cell holds may be all wrong.
 constexpr float kCacheSwitchKept = 0.1F;
+// In the kCacheFadeFrames frames after: none of it is left then.
+constexpr float kCacheSwitchedKept = 0.5F;
 constexpr std::uint32_t kCacheFadeFrames = 10;
 
 constexpr std::uint32_t blocksOf(std::uint32_t pixels, std::uint32_t side) {
@@ -71,19 +77,53 @@ Result<void> Renderer::Impl::ensureRadianceCache() {
     return {};
 }
 
-void Renderer::Impl::declareGiTrace() {
-    auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-        c.commands().bindPipeline(lighting.giTrace);
-        c.commands().pushConstants(
-            gpu::GiTraceParams{.frame = frameAddress,
-                               .gbuffer = gbufferSlots(c),
-                               .signals = signalSlots(c),
-                               .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging)),
-                               .blockLights = device->bufferAddress(c.buffer(ids.blockLights))});
-        // 8x4 threads, one per block.
-        c.commands().dispatch((blocksOf(frameExtent.width, giBlock) + 7) / 8,
-                              (blocksOf(frameExtent.height, giBlock) + 3) / 4, 1);
-    });
+// Room for the pixels that a quick kernel leaves to the others (shaders/common/ray_queue.slang).
+RayQueue Renderer::Impl::createRayQueue(std::uint64_t rays, std::string_view name) {
+    return {.buffer = graph.createBuffer(
+                rhi::BufferDesc{.size = (gpu::kRayQueueHeader + rays) * sizeof(std::uint32_t),
+                                .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::Indirect |
+                                         rhi::BufferUsage::TransferDst,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = name}),
+            .rays = static_cast<std::uint32_t>(rays)};
+}
+
+void Renderer::Impl::useQueue(rg::PassBuilder& pass, RayQueue& queue, Rays rays) {
+    if (rays == Rays::Quick) {
+        queue.buffer = pass.write(queue.buffer, rg::Access::StorageWrite, kCompute);
+        return;
+    }
+    pass.read(queue.buffer, rg::Access::IndirectRead, kCompute);
+}
+
+void Renderer::Impl::dispatchQueue(rg::PassContext& c, const RayQueue& queue, Rays rays) {
+    c.commands().dispatchIndirect(c.buffer(queue.buffer),
+                                  (rays == Rays::Shade ? 0 : 4) * sizeof(std::uint32_t));
+}
+
+void Renderer::Impl::declareGiTrace(Rays rays) {
+    constexpr std::array<std::string_view, 3> kNames{"gi_quick", "gi_shade", "gi_trace"};
+    const rhi::PipelineHandle pipeline =
+        std::array{pipelines.giQuick, pipelines.giShade, lighting.giTrace}[std::to_underlying(rays)];
+    auto pass = graph.addPass(
+        kNames[std::to_underlying(rays)], rhi::QueueType::Graphics, [this, rays, pipeline](rg::PassContext& c) {
+            c.commands().bindPipeline(pipeline);
+            c.commands().pushConstants(gpu::GiTraceParams{
+                .frame = frameAddress,
+                .gbuffer = gbufferSlots(c),
+                .signals = signalSlots(c),
+                .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                .blockLights = device->bufferAddress(c.buffer(ids.blockLights)),
+                .queue = device->bufferAddress(c.buffer(ids.rayQueues.gi.buffer))});
+            if (rays != Rays::Quick) {
+                dispatchQueue(c, ids.rayQueues.gi, rays);
+                return;
+            }
+            // 8x8 threads, one per block.
+            c.commands().dispatch((blocksOf(frameExtent.width, giBlock) + 7) / 8,
+                                  (blocksOf(frameExtent.height, giBlock) + 7) / 8, 1);
+        });
+    useQueue(pass, ids.rayQueues.gi, rays);
     readShading(pass);
     readFog(pass);
     readAlbedos(pass);
@@ -111,16 +151,21 @@ void Renderer::Impl::declareCacheClear(bool table) {
 float Renderer::Impl::fadeCache(bool cleared) {
     if (cleared) {
         cacheFadeFrames = 0; // Nothing old to fade, whether a light changed or instances move.
+        cacheSwitchFrames = 0;
         return 1.0F;
     }
     if (dynamicLighting) {
         cacheFadeFrames = kCacheFadeFrames;
     }
+    cacheSwitchFrames = lampsSwitch ? kCacheFadeFrames : std::max(cacheSwitchFrames, 1U) - 1;
     if (cacheFadeFrames == 0) {
         return 1.0F;
     }
     --cacheFadeFrames;
-    return lampsSwitch ? kCacheSwitchKept : kCacheFadeKept;
+    if (lampsSwitch) {
+        return kCacheSwitchKept;
+    }
+    return cacheSwitchFrames > 0 ? kCacheSwitchedKept : kCacheFadeKept;
 }
 
 // Imports the cache and clears it where it starts over; and the fog, which goes first then.
@@ -222,7 +267,8 @@ void Renderer::Impl::declareCacheResolve(const CacheFrame& cache) {
                 .frame = frameAddress,
                 .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
                 .stagingExposure = stagingExposure,
-                .kept = kept});
+                .kept = kept,
+                .least = cacheSwitchFrames > 0 ? 0U : kCacheLeastKept});
             c.commands().dispatch(gpu::kCacheSlots / 64, 1, 1);
         });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -230,13 +276,17 @@ void Renderer::Impl::declareCacheResolve(const CacheFrame& cache) {
     ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
 }
 
-void Renderer::Impl::declareSpecTrace() {
+void Renderer::Impl::declareSpecTrace(Rays rays) {
+    constexpr std::array<std::string_view, 3> kNames{"spec_quick", "spec_shade", "spec_trace"};
+    const rhi::PipelineHandle pipeline = std::array{
+        pipelines.specQuick, pipelines.specShade, lighting.specTrace}[std::to_underlying(rays)];
     const bool shafts = fog.shaftSuns + fog.shaftMirrors > 0;
     const std::uint32_t soft =
         shafts ? device->sampledIndex(fog.soft[1 - fog.parity]) : gpu::kNoFogVolume;
     auto pass = graph.addPass(
-        "spec_trace", rhi::QueueType::Graphics, [this, shafts, soft](rg::PassContext& c) {
-            c.commands().bindPipeline(lighting.specTrace);
+        kNames[std::to_underlying(rays)], rhi::QueueType::Graphics,
+        [this, rays, pipeline, shafts, soft](rg::PassContext& c) {
+            c.commands().bindPipeline(pipeline);
             c.commands().pushConstants(gpu::SpecTraceParams{
                 .frame = frameAddress,
                 .gbuffer = gbufferSlots(c),
@@ -244,9 +294,15 @@ void Renderer::Impl::declareSpecTrace() {
                 .fogSourceSoft = soft,
                 .image =
                     ids.mirrorImage.isValid() ? storageSlot(c, ids.mirrorImage) : gpu::kNoSignal,
-                .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0});
-            c.commands().dispatch(groups[0], groups[1], 1);
+                .shafts = shafts ? device->bufferAddress(c.buffer(ids.shafts)) : 0,
+                .queue = device->bufferAddress(c.buffer(ids.rayQueues.spec.buffer))});
+            if (rays == Rays::Quick) {
+                c.commands().dispatch(groups[0], groups[1], 1);
+            } else {
+                dispatchQueue(c, ids.rayQueues.spec, rays);
+            }
         });
+    useQueue(pass, ids.rayQueues.spec, rays);
     if (ids.mirrorImage.isValid()) {
         ids.mirrorImage = pass.write(ids.mirrorImage, rg::Access::StorageWrite, kCompute);
     }
@@ -321,8 +377,36 @@ void Renderer::Impl::declareDirectAndIndirect() {
     {
         // The first use of a transient is ordered after all earlier work: here, so that gi_trace
         // and spec_trace are free to overlap their neighbours.
-        auto pass = graph.addPass("lighting_begin", rhi::QueueType::Graphics,
-                                  [](rg::PassContext& /*c*/) {});
+        auto& q = ids.rayQueues;
+        const std::uint64_t pixels = std::uint64_t{allocExtent.width} * allocExtent.height;
+        q.gi = createRayQueue(std::uint64_t{blocksOf(allocExtent.width, finestGiBlock)} *
+                                  blocksOf(allocExtent.height, finestGiBlock),
+                              "gi_rays");
+        q.spec = createRayQueue(pixels, "spec_rays");
+        if (refracting) {
+            q.glass = createRayQueue(pixels, "glass_rays");
+        }
+        auto pass = graph.addPass(
+            "lighting_begin", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                constexpr std::uint64_t kWord = sizeof(std::uint32_t);
+                for (const RayQueue& q : {ids.rayQueues.gi, ids.rayQueues.spec, ids.rayQueues.glass}) {
+                    if (!q.buffer.isValid()) {
+                        continue;
+                    }
+                    const rhi::BufferHandle queue = c.buffer(q.buffer);
+                    for (const std::uint64_t list : {0U, 4U}) { // No group of 1 x 1, no ray.
+                        c.commands().fillBuffer(queue, list * kWord, kWord, 0);
+                        c.commands().fillBuffer(queue, (list + 1) * kWord, 2 * kWord, 1);
+                        c.commands().fillBuffer(queue, (list + 3) * kWord, kWord, 0);
+                    }
+                    c.commands().fillBuffer(queue, 8 * kWord, kWord, q.rays);
+                }
+            });
+        for (RayQueue* queue : {&q.gi, &q.spec, &q.glass}) {
+            if (queue->buffer.isValid()) {
+                queue->buffer = pass.write(queue->buffer, rg::Access::TransferDst);
+            }
+        }
         ids.blockLights = pass.write(ids.blockLights, rg::Access::TransferDst);
         if (neural()) {
             ids.mirrorImage =
@@ -343,11 +427,16 @@ void Renderer::Impl::declareDirectAndIndirect() {
         // them. The rays find the cache as the frame before left it.
         declareFog();
         declareShaftMaps();
-        declareRefractionTrace();
+        declareRefractionTrace(Rays::Quick);
         declareCacheUpdate(cache);
-        declareSpecTrace();
+        declareSpecTrace(Rays::Quick);
         declareDirectLight();
-        declareGiTrace();
+        declareGiTrace(Rays::Quick);
+        for (const Rays rays : {Rays::Shade, Rays::Full}) {
+            declareRefractionTrace(rays);
+            declareSpecTrace(rays);
+            declareGiTrace(rays);
+        }
         lateCache = cache;
     } else {
         declareDirectLight();
@@ -356,10 +445,12 @@ void Renderer::Impl::declareDirectAndIndirect() {
         if (!cache.fogFirst) {
             declareFog();
         }
-        declareGiTrace();
         declareShaftMaps();
-        declareSpecTrace();
-        declareRefractionTrace();
+        for (const Rays rays : {Rays::Quick, Rays::Shade, Rays::Full}) {
+            declareGiTrace(rays);
+            declareSpecTrace(rays);
+            declareRefractionTrace(rays);
+        }
     }
     declareSubsurface();
 }

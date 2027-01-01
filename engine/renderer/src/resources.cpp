@@ -88,6 +88,8 @@ Renderer::Impl::~Impl() {
     retireHistoryTextures(*device, taauHistory);
     retireHistoryTextures(*device, steadyLight);
     retireHistoryTextures(*device, lightWays);
+    retireHistoryTextures(*device, colorHistory);
+    retireHistoryTextures(*device, nativeDepths);
     retireToonHistory();
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
@@ -251,6 +253,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     const std::array entries{
         ComputeEntry{"skin", "skinMain", &pipelines.skin},
         ComputeEntry{"resolve", "resolveMain", &pipelines.resolve},
+        ComputeEntry{"resolve", "resolveMirrorsMain", &pipelines.resolveMirrors},
         ComputeEntry{"di_presample", "diPresampleMain", &pipelines.diPresample},
         ComputeEntry{"direct_light_base", "directLightMain", &pipelines.base.directLight},
         ComputeEntry{"direct_light", "directLightMain", &pipelines.extended.directLight},
@@ -275,6 +278,13 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"translucent", "translucentUltraMain", &pipelines.translucentUltra},
         ComputeEntry{"translucent", "glassRefractionMain", &pipelines.glassRefraction},
         ComputeEntry{"translucent", "glassReflectionMain", &pipelines.glassReflection},
+        ComputeEntry{"glass_quick_base", "glassQuickMain", &pipelines.glassQuick},
+        ComputeEntry{"gi_trace_base", "giQuickMain", &pipelines.giQuick},
+        ComputeEntry{"spec_trace_base", "specQuickMain", &pipelines.specQuick},
+        ComputeEntry{"glass_quick_base", "glassShadeMain", &pipelines.glassShade},
+        ComputeEntry{"gi_trace_base", "giShadeMain", &pipelines.giShade},
+        ComputeEntry{"spec_trace_base", "specShadeMain", &pipelines.specShade},
+        ComputeEntry{"glass_fill", "glassFillMain", &pipelines.glassFill},
         ComputeEntry{"network", "networkGuidesMain", &pipelines.networkGuides},
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"translucent_composite", "glassImageMain", &pipelines.glassImage},
@@ -283,6 +293,10 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"network", "networkOutputMain", &pipelines.networkOutput},
         ComputeEntry{"network", "networkSteadyMain", &pipelines.networkSteady},
         ComputeEntry{"light_way", "lightWayMain", &pipelines.lightWay},
+        ComputeEntry{"native", "nativeSurfaceMain", &pipelines.nativeSurface},
+        ComputeEntry{"native", "nativeMirrorsMain", &pipelines.nativeMirrors},
+        ComputeEntry{"native", "nativeEdgesMain", &pipelines.nativeEdges},
+        ComputeEntry{"native", "nativeComposeMain", &pipelines.nativeCompose},
         ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
         ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
         ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
