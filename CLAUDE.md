@@ -44,7 +44,7 @@ cmake --preset ship && cmake --build --preset ship
 
 ## Subsystem Doc Routing
 
-Read the relevant LLD before non-trivial edits. **Context tip**: `docs/rendering.md` (~245 KB) and `docs/roadmap.md` (~90 KB) are large—grep headings first and read only the needed section. Check `tests/cmake/{policy,cpu,gpu}.cmake` to locate exact CTest names and binaries.
+Read the relevant LLD before non-trivial edits. **Context tip**: `docs/rendering.md` (~185 KB) is large—grep headings first and read only the needed section. Check `tests/cmake/{policy,cpu,gpu}.cmake` to locate exact CTest names and binaries.
 
 | Area / Directory | Read First |
 | :--- | :--- |

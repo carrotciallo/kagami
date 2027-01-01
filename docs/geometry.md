@@ -9,7 +9,7 @@ frozen in this file, as in docs/rendering.md.
 
 ## 1. Scope and Starting Point
 
-**In scope**: everything listed under roadmap Phase 7b.
+**In scope**: what the sections below describe.
 
 **Out of scope**:
 - Skinned or deforming geometry and BLAS refit (Phase 9a). The RHI already has
@@ -133,7 +133,7 @@ ClusterRecord (64 B)
 Clusters are sorted by level. `MeshRecord` gains `levelBegin[kMaxLevels + 1]`
 (`cooked::kMaxClusterLevels` = 24; the cooker fails a mesh whose DAG is deeper) so a level's
 clusters are one contiguous range. The limit was 16 until B1: a 1.27 M-triangle foliage mesh of
-the Gensokyo W22 pilot built 17 levels, because clusters that stop simplifying add levels beyond
+a scene of 7.4 million triangles built 17 levels, because clusters that stop simplifying add levels beyond
 the ideal log2 halving.
 
 The DAG's error is monotonic (`clodBuild` accumulates group error), which §4.3 relies on. For
@@ -668,7 +668,7 @@ uploaded), plus the culled instance and cluster counts per phase.
 | TLAS drop Ω_min (rad) | 1/1024 | 1/1536 | 1/2048 | 1/4096 |
 | Texture mip bias | +1 | 0 | 0 | 0 |
 
-The budget tier (8 GB, 12 GB) is chosen separately from the quality tier (RFC 0002 §3.3).
+The budget tier (8 GB, 12 GB) is chosen separately from the quality tier ([rendering.md](./rendering.md) §3).
 
 ## 9. Gates
 

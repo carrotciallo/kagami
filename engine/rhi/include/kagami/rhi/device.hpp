@@ -85,7 +85,7 @@ struct OptionalFeatures {
     bool swapchainColorspace = false;
     /// VK_KHR_cooperative_matrix with a 16×16×16 fp16 shape (fp16 accumulator, subgroup scope)
     /// in compute shaders, a required subgroup size of 32, shaderFloat16, 16-bit storage and the
-    /// Vulkan memory model at device scope; all are enabled together (RFC 0005 §4.4).
+    /// Vulkan memory model at device scope; all are enabled together.
     bool cooperativeMatrix = false;
     bool antiLag = false; ///< VK_AMD_anti_lag, used by Device::waitForInput().
 };

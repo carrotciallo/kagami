@@ -8,7 +8,7 @@ are set from the first measurement of the milestone that builds them and then fr
 
 ## 1. Scope and Starting Point
 
-**In scope**: everything listed under roadmap Phase 8.
+**In scope**: what the sections below describe.
 
 **Out of scope**:
 - Pure 2D, HD-2D sprites and Box2D (engine v2). §14.1–§14.2 guardrails still bind: §2.3 keeps

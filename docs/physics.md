@@ -9,7 +9,7 @@ builds them and then frozen here.
 
 ## 1. Scope and Starting Point
 
-**In scope**: everything listed under roadmap Phase 8b, on the pinned Jolt v5.7.0, with no new
+**In scope**: what the sections below describe, on the pinned Jolt v5.7.0, with no new
 dependency.
 
 **Out of scope**: vehicles, fracture, soft bodies, automatic convex decomposition, breakable joints,

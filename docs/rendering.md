@@ -12,7 +12,7 @@ own; both are gone, and the history of this file in Git describes them.
 
 ## 1. Scope and Starting Point
 
-**In scope**: everything listed under roadmap Phase 7a.
+**In scope**: what the sections below describe.
 
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
@@ -96,7 +96,7 @@ At 1440p in the A4 room (RX 7900 XT, 2027-01-01), the transient targets take 749
 driver reports 1410 MiB.
 
 The targets belong to the `TransientTargets` category (1536 MiB). The 12 GB memory tier
-(`rhi::k12GbMemoryBudgets`, `kagami_mirror0 --memory 12gb`; RFC 0002 §3.3) raises
+(`rhi::k12GbMemoryBudgets`, `kagami_mirror0 --memory 12gb`) raises
 `TransientTargets` to 5632 MiB and leaves the other categories at the baseline.
 Phase 7b enforces the 8 GB total under VMA caps. The Mirror-0 Rgba32F `direct`, `incident` and
 `history` targets are removed.
@@ -128,7 +128,7 @@ One evaluation module, `shaders/common/bsdf.slang`, serves:
 The G-buffer holds only guides; the shading inputs come from `bsdf.slang`. One code path is what
 lets the furnace tests cover production shading.
 
-**Lighting variants** (RFC 0002 §5, direction 1). At instance gather, OR the material flags
+**Lighting variants**. At instance gather, OR the material flags
 across the whole frame, including off-screen ray hits. If no instance sets `kMaterialExtension`,
 DI candidates and reuse, GI trace and reuse, cache update and specular trace use the same Slang
 sources linked with `common/base.slang`. Its link-time constant removes extension loads, layered
@@ -2242,7 +2242,7 @@ What was measured and kept out (A4, RX 7900 XT, 2026-12):
 
 ### 12.1 Quality tiers
 
-Output resolution is native in every tier (RFC 0002 §5.1); the tiers trade per-signal sampling
+Output resolution is native in every tier; the tiers trade per-signal sampling
 rates, ray budgets and features. `FrameDesc` keeps each setting as its own field, so tests and
 tools can set one alone; `renderer::QualityTier` names the tiers, and an application applies a
 tier's choices (`qualityGiBlock`, `kagami_mirror0 --quality`). The §12 budgets and the A4 gate are
