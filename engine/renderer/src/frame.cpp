@@ -198,19 +198,17 @@ void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase
                                                        .height = frameExtent.height});
         // Draws by bucket (docs/rendering.md §8.1, §8.2): opaque then alpha cutout, each
         // back-face culled for single-sided and unculled for double-sided instances.
-        // meshlet_cull fills each draw slot (cull.cpp); empty buckets have no draws. Phase 2
-        // draws its own copy of the slots and task items.
-        const bool late = phase == gpu::kCullPhase2;
-        const std::uint32_t slotOffset = late ? drawSlotCount : 0;
-        const std::uint32_t taskOffset = late ? taskCapacity : 0;
-        for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
-            const VisDraw draw = visDraws[slot];
+        // meshlet_cull fills the list of each bucket (cull.cpp); empty buckets have no draws.
+        for (std::size_t i = 0; i < visDraws.size(); ++i) {
+            const VisDraw& draw = visDraws[i];
+            if (draw.list.slot != i) {
+                continue; // Listed with the first chunk of its bucket.
+            }
             const bool masked = draw.bucket >= visBucket(true, false);
             const bool doubleSided = (draw.bucket % 2U) != 0U;
             c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
             c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
-            drawCullSlot(c, slotOffset + static_cast<std::uint32_t>(slot),
-                         taskOffset + draw.taskBase);
+            drawMeshlets(c, visList(draw, phase == gpu::kCullPhase2));
         }
         c.commands().endRendering();
     });

@@ -551,11 +551,20 @@ inline constexpr std::size_t kVisBuckets = 4;
     return (masked ? 2U : 0U) + (doubleSided ? 1U : 0U);
 }
 
-/// One indirect VisBuffer draw: a chunk of a bucket's instances whose task items stay within
-/// rhi::kMaxMeshTaskGroupsX (#216: VK_EXT_mesh_shader guarantees no more groups per draw).
+/// The meshlets of one indirect mesh draw, which meshlet_cull lists (cull.cpp).
+struct MeshletList {
+    std::uint32_t slot = 0;  ///< DrawSlot of the draw.
+    std::uint32_t first = 0; ///< In FrameIds::meshlets, after the lengths.
+    std::uint32_t capacity = 0;
+};
+
+/// A chunk of a VisBuffer bucket's instances, whose task items one indirect dispatch culls: no
+/// more than rhi::kMaxMeshTaskGroupsX. The chunks of a bucket fill one list, the draw of the
+/// bucket.
 struct VisDraw {
     std::size_t bucket = 0;
     std::uint32_t taskBase = 0;
+    MeshletList list;
 };
 
 /// One instance of the translucent pass (docs/rendering.md §9): an indirect mesh draw through its
@@ -564,7 +573,7 @@ struct TranslucentDraw {
     std::uint32_t instance = 0;
     std::uint32_t meshletCount = 0;
     std::uint32_t taskBase = 0;
-    std::uint32_t slot = 0; ///< DrawSlot index: visDraws + position in back-to-front order.
+    MeshletList list; ///< `slot`: visDraws + position in back-to-front order.
     bool doubleSided = false;
     bool blend = false;     ///< Alpha-blended: drawn forward; otherwise it refracts (prepass).
     float distance2 = 0.0F; ///< Squared camera distance of the bounds center.

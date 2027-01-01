@@ -103,7 +103,7 @@ void Renderer::Impl::declareRefractionPrepass() {
                 }
                 c.commands().setCullMode(draw.doubleSided ? rhi::CullMode::None
                                                           : rhi::CullMode::Back);
-                drawCullSlot(c, draw.slot, draw.taskBase);
+                drawMeshlets(c, draw.list);
             }
             c.commands().endRendering();
         });
@@ -207,7 +207,7 @@ rg::TextureId Renderer::Impl::declareBlending() {
                     }
                     c.commands().setCullMode(draw.doubleSided ? rhi::CullMode::None
                                                               : rhi::CullMode::Back);
-                    drawCullSlot(c, draw.slot, draw.taskBase);
+                    drawMeshlets(c, draw.list);
                 }
             };
             drawInstances(0, particleOrder);

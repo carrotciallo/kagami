@@ -91,7 +91,7 @@ struct MeshletCullParams
     uint taskBase;
     uint ordered;
     float lodScale;
-    uint padding;
+    uint capacity;
     OcclusionParams occlusion;
 };
 

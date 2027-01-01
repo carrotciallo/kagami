@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,11 @@ namespace {
 
 constexpr std::uint64_t kSectionAlignment = 64;
 constexpr std::uint32_t kMinTlasInstances = 64;
+
+/// Meshlets that a VisBuffer bucket can draw in one phase: half of the mesh workgroups that Vulkan
+/// guarantees per draw. Lists for all that the task items could hold took 1 GiB in Stress-7b,
+/// where a frame draws less than one in a thousand.
+constexpr std::uint32_t kMostListed = 1U << 21U;
 
 // Task items covering `meshlets` meshlets, kTaskMeshlets each.
 [[nodiscard]] constexpr std::uint32_t taskItems(std::uint32_t meshlets) {
@@ -610,13 +616,23 @@ void Renderer::Impl::layoutCullItems() {
     auto& items = scratchCullItems;
     // docs/geometry.md §4.1: instance_cull appends each chunk's visible instances from its base.
     std::uint32_t taskEnd = 0;
+    visMeshlets = 0;
     visDraws.clear();
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
         const auto firstSlot = static_cast<std::uint32_t>(visDraws.size());
+        const std::uint32_t bucketTasks = taskEnd;
         for (const std::uint32_t tasks : scratchBucketChunks[b]) {
-            visDraws.push_back(VisDraw{.bucket = b, .taskBase = taskEnd});
+            visDraws.push_back(VisDraw{.bucket = b, .taskBase = taskEnd, .list = {}});
             taskEnd += tasks;
         }
+        const MeshletList list{
+            .slot = firstSlot,
+            .first = visMeshlets,
+            .capacity = std::min((taskEnd - bucketTasks) * gpu::kTaskMeshlets, kMostListed)};
+        for (VisDraw& draw : std::span(visDraws).subspan(firstSlot)) {
+            draw.list = list;
+        }
+        visMeshlets += list.capacity;
         for (gpu::CullItem item : scratchBucketItems[b]) {
             item.slot += firstSlot;
             item.taskBase = visDraws[item.slot].taskBase;
@@ -627,12 +643,16 @@ void Renderer::Impl::layoutCullItems() {
     // §9.1: back to front by bounds center; ties keep submission order. Each draw has its own
     // slot, so culling keeps the order.
     std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
+    std::uint32_t listEnd = 2 * visMeshlets; // Of both phases.
     for (std::size_t i = 0; i < translucentDraws.size(); ++i) {
         TranslucentDraw& draw = translucentDraws[i];
         draw.taskBase = taskEnd;
-        draw.slot = static_cast<std::uint32_t>(visDraws.size() + i);
+        draw.list = {.slot = static_cast<std::uint32_t>(visDraws.size() + i),
+                     .first = listEnd,
+                     .capacity = taskItems(draw.meshletCount) * gpu::kTaskMeshlets};
+        listEnd += draw.list.capacity;
         items.push_back(gpu::CullItem{.instance = draw.instance,
-                                      .slot = draw.slot,
+                                      .slot = draw.list.slot,
                                       .taskBase = draw.taskBase,
                                       .visibility = gpu::kNoVisibility});
         taskEnd += taskItems(draw.meshletCount);
@@ -640,6 +660,8 @@ void Renderer::Impl::layoutCullItems() {
     cullItemCount = static_cast<std::uint32_t>(items.size());
     drawSlotCount = static_cast<std::uint32_t>(visDraws.size() + translucentDraws.size());
     taskCapacity = taskEnd;
+    // The graph makes new allocations when the size changes.
+    meshletEntries = std::max(meshletEntries, std::bit_ceil(listEnd));
 }
 
 std::array<gpu::Float4, 3> boxRows(const Placement& box, const Vec3& center) {

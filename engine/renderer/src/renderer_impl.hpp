@@ -297,10 +297,12 @@ struct Renderer::Impl {
     std::uint32_t drawSlotCount = 0;    ///< visDraws plus one per translucent draw.
     std::uint32_t taskCapacity = 0;     ///< TaskItems the frame's cull items can append.
     std::uint64_t meshletLists = 0;     ///< Offset of the lists in FrameIds::meshlets.
+    std::uint32_t visMeshlets = 0;      ///< Entries of the lists of visDraws in one phase.
+    std::uint32_t meshletEntries = 0;   ///< Of the lists of all draws. Only grows.
     float lodScale = 0.0F;              ///< MeshletCullParams::lodScale of the VisBuffer draws.
     std::uint32_t view = gpu::kViewLit; ///< DrtParams::view. Here it fills a padding hole.
     /// Phase 2's draw slots follow the drawSlotCount phase-1 ones, its task items the
-    /// taskCapacity phase-1 ones.
+    /// taskCapacity phase-1 ones, its meshlet lists the visMeshlets entries of phase 1.
     OcclusionState occlusion;
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
@@ -651,16 +653,16 @@ private:
     void declareTlas(const FrameSlot& slot);
     /// instance_cull (cull.cpp): resets the draw slots and appends the visible task items.
     void declareInstanceCull(const FrameSlot& slot);
-    /// One slot of declareMeshletCull.
+    /// The task items of one DrawSlot for declareMeshletCull.
     void cullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase,
-                  std::uint32_t phase, bool translucent) const;
+                  const MeshletList& list, std::uint32_t phase, bool translucent) const;
     /// Lists the meshlets to draw for every slot of `phase` (cull.cpp).
     void declareMeshletCull(std::string_view name, std::uint32_t phase);
-    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, std::uint32_t slot,
-                                                std::uint32_t taskBase) const;
-    /// The indirect mesh draw of DrawSlot `slot`, whose task items start at `taskBase` (cull.cpp),
-    /// with its push constants; the pass declares readCull.
-    void drawCullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase) const;
+    /// The list that the chunks of a bucket fill in phase 2, `late`, or before.
+    [[nodiscard]] MeshletList visList(const VisDraw& draw, bool late) const;
+    [[nodiscard]] gpu::VisBufferParams meshDraw(rg::PassContext& c, const MeshletList& list) const;
+    /// The indirect mesh draw of `list` with its push constants; the pass declares readCull.
+    void drawMeshlets(rg::PassContext& c, const MeshletList& list) const;
     void readCull(rg::PassBuilder& pass) const;
     /// The VisBuffer pass of one cull phase (frame.cpp); `phase` is a gpu::kCull* value.
     void declareVisBuffer(std::string_view name, std::uint32_t phase);

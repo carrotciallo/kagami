@@ -154,7 +154,7 @@ struct MeshletCullParams {
     std::uint32_t taskBase; ///< First FrameConstants::tasks entry of this draw; workgroup i reads tasks[taskBase + i].
     std::uint32_t ordered; ///< 1: the list keeps the order of the meshlets, with kNoMeshlet for culled ones, as blending needs.
     float lodScale; ///< Cluster LOD selection (docs/geometry.md §4.3): pixels per meter at 1 m divided by the threshold in pixels, so an error e at distance d passes when e * lodScale <= d. 0 draws level 0 only.
-    std::uint32_t padding;
+    std::uint32_t capacity; ///< Entries that `meshlets` has room for; unless `ordered`, what comes later is not drawn.
     OcclusionParams occlusion;
 };
 
@@ -168,7 +168,7 @@ static_assert(offsetof(MeshletCullParams, drawnMeshlets) == 32);
 static_assert(offsetof(MeshletCullParams, taskBase) == 40);
 static_assert(offsetof(MeshletCullParams, ordered) == 44);
 static_assert(offsetof(MeshletCullParams, lodScale) == 48);
-static_assert(offsetof(MeshletCullParams, padding) == 52);
+static_assert(offsetof(MeshletCullParams, capacity) == 52);
 static_assert(offsetof(MeshletCullParams, occlusion) == 56);
 static_assert(sizeof(MeshletCullParams) <= kPushConstantSize);
 
@@ -1301,7 +1301,7 @@ inline constexpr std::array<reflect::FieldInfo, 10> kMeshletCullParamsFields{{
     {.name = "taskBase", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
     {.name = "ordered", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "lodScale", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "capacity", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
     {.name = "occlusion", .kind = reflect::FieldKind::Struct, .offset = 56, .size = 32, .count = 0, .type = &kOcclusionParamsInfo},
 }};
 inline constexpr reflect::TypeInfo kMeshletCullParamsInfo{.name = "MeshletCullParams", .size = 88, .alignment = 8, .fields = kMeshletCullParamsFields};

@@ -286,10 +286,8 @@
           "type": "float",
           "doc": "Cluster LOD selection (docs/geometry.md §4.3): pixels per meter at 1 m divided by the threshold in pixels, so an error e at distance d passes when e * lodScale <= d. 0 draws level 0 only."
         },
-        {
-          "name": "padding",
-          "type": "uint32"
-        },
+        {"name": "capacity", "type": "uint32",
+       "doc": "Entries that `meshlets` has room for; unless `ordered`, what comes later is not drawn."},
         {
           "name": "occlusion",
           "type": "OcclusionParams"
