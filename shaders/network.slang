@@ -429,8 +429,8 @@ void networkSteadyMain(uint3 id : SV_DispatchThreadID)
             around += historyTap(gParams.result, frame.clampSampler, (float2(id.xy) + 0.5 + corner) / float2(size));
             aroundBefore += historyTap(gParams.steadyIn, frame.clampSampler, (previous + corner) / float2(size));
         }
-        // The four corner footprints miss the centre row and column. Give a narrow matte shadow a
-        // vote without shrinking the support of the surrounding estimate on noisy reflections.
+        // Weight the centre sample as well on matte surfaces so narrow shadow edges respond promptly
+        // without shrinking the wider ±1.5 support on noisy reflections.
         float3 raw = catmullRom(gParams.steadyIn, frame.clampSampler, previous, float2(size));
         around += now * (1.0 - shiny);
         aroundBefore += raw * (1.0 - shiny);
