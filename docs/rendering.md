@@ -521,7 +521,9 @@ aerial perspective, and no shadow of its own beyond what the sky's rays bring; t
 needs a sharp shadow is a light.
 
 Aerial perspective is applied in `light_compose`, `translucent` and, in Converge, `accumulate` to surfaces;
-sky pixels already include it.
+sky pixels already include it. Its 32 depth slices follow a cubic distribution (`t = maxDist · s³`) with a
+first-slice fade-in, and each slice queries the TLAS for sun and sky visibility so indoor cameras do not
+receive unoccluded outdoor aerial in-scattering (`atmosphere.cpp`, `sky.slang`).
 
 ### 4.5 Froxel volumetric fog (quality-gated)
 
@@ -1259,7 +1261,8 @@ One path-traced ray per block of pixels (`FrameDesc::giBlock`), which ends in th
     - The *usual light* is that of the coarsest cache cell at the place, but no more than the brighter of two around it.
       A cell jumps when a rare ray reaches it: alone, it let the next rays pass.
     - *What is lost comes back* without the noise, as a share of the usual light. 4096 hashed regions, cells of 0.4 m and steps
-      of one stop, each sum what their rays lose over some 32 frames. `gi_trace` only adds to the sums, and reads the share
+      of one stop, each sum what their rays lose over some 32 frames, decaying their integer sums with unbiased stochastic
+      rounding (shared threshold per region in `resolveRayLightRegion`). `gi_trace` only adds to the sums, and reads the share
       that `cache_resolve` found from those of the frames before. One share for the whole image took light from the
       lit side of a wall and gave it to the shade (+36 %).
     - Two frames of the histogram count, so that the bound follows a light that comes on. The first 8 frames of an empty cache
@@ -1378,9 +1381,14 @@ is the reference path tracer (§3.3).
     whose mean direction is noise at first.
   - **Fog and what blends** over a surface, particles among them, have no albedo that a guide could tell. The tint
     counts them as 0.5 by the share that they cover, and the surface by the rest.
-  - **Toon surfaces** have no noise either. All of them send the network the same light (0.1), and the tint holds the bands:
-    the network would let them lag behind a light that moves. `network_steady` clamps toon pixels to the 3×3 range of their
-    own toon inputs so the network cannot darken bright toon edges against black.
+  - **Toon surfaces** have no noise either. On opaque toon pixels `network_inputs` normalizes the toon key light by
+    the key light's exposed irradiance (`keyExposed · 0.08`, exposure-invariant and below `kTintWhite`), moves the band
+    into the tint, scales diffuse and specular inputs by `0.01` to remove the band step from the network input, and
+    keeps the unscaled diffuse albedo in the albedo guide so the network sees no false shadow edge. Premultiplied
+    translucent veils attenuate the toon tint in proportion to `1 − opacity` before compositing. At native unjittered
+    resolution `taau` bypasses tint history on toon pixels (`historyLength = 0`), removing moving-light band lag and
+    exposure drift. `network_steady` clamps toon pixels to the 3×3 range of their own toon inputs so the network cannot
+    darken bright toon edges against black.
 - **What glass shows, not the glass.** Where smooth glass shows a pixel of the opaque image (§9.2), the guides are those
   of the surface there, its albedo by the share that the glass lets through, and the motion is that of its image:
   the motion of the glass plus the difference of both, carried back through the refraction by least squares over the
@@ -1570,10 +1578,13 @@ is limited to what the 3×3 pixels around show, ±15 %, and gives way where the 
 18 %, as a shadow or a lamp does; both limits grow with the wavering.
 - *Wavering or change*: each pixel keeps the mean of the differences from its history, with their sign, and that of their
   sizes. Wavering goes both ways; light that moves stays on one side, and the history shrinks to 2 frames. Size alone
-  cannot tell them apart: wider limits without this made shadows trail by twice as many frames.
+  cannot tell them apart: wider limits without this made shadows trail by twice as many frames. When a directional light
+  turns (`glidingLights`), the steady target interpolates from still to glide by the one-sidedness so unlit shade stays
+  quiet. Blocker-departure overrides run only on dynamic frames (`!staticScene`), keeping dark-room fog quiet at rest.
 - Where the `reactive` mask says that a pixel shows something else, as in waves, the history is 2 frames long.
 - Glass, metal and lamps waver for longer on one side, and hardly show shadows. There the sign counts only while the image
-  moves.
+  moves, and curved glass protects its specular history under pure camera rotation while yielding to translation parallax,
+  glass motion and motion of surfaces seen through the glass.
 - At 4K and scale 0.375 in the Bistro at rest, the displayed values vary over 12 frames by 0.19 % on the glasses of a
   table (0.45 % with a fixed history of 16 frames), 0.27 % on the bottles of the bar (0.67 %), 0.28 % around a near
   lamp (0.40 %) and 0.49 % around far ones (0.91 %). The tint helps on rims: at rest its history is twice as long.
@@ -1780,27 +1791,33 @@ Dynamic resolution (§7.3) remains for higher frame rates.
 | Glass, blended surfaces, particles | `glass_image`, `translucent` and `translucent_composite` at the internal extent; the outline of glass is native | §7.2 |
 | Bloom, depth of field, motion blur, UI | After `taa` | Native |
 
-**Measured** with `kagami_bench` ([bench.md](./bench.md)) on an RX 7900 XT, 4K, High, 2027-01-02:
+**Measured** with `kagami_bench` ([bench.md](./bench.md)) on an RX 7900 XT, 4K, High, 2027-01-02 (`scale 1` / `--scale auto`):
 
-| Test | fps | p95 | | Test | fps | p95 |
-| :--- | ---: | ---: | :--- | :--- | ---: | ---: |
-| `bucket` | 39.8 | 26.8 ms | | `plants` | 39.5 | 25.8 ms |
-| `glasses` | 30.7 | 35.0 ms | | `lamps` | 33.2 | 32.6 ms |
-| `mirror` | 31.0 | 33.6 ms | | `walk` | 35.7 | 29.6 ms |
-| `fans` | 39.4 | 27.0 ms | | `turn` | 35.0 | 30.3 ms |
-| `bar` | 30.2 | 33.8 ms | | `street` | 34.5 | 31.1 ms |
-| `door` | 35.8 | 28.8 ms | | `morning` | 33.4 | 30.9 ms |
-| `scooter` | 34.8 | 30.1 ms | | | | |
+| Test | `scale 1` fps | `scale 1` p95 | `auto` fps | `auto` p95 | | Test | `scale 1` fps | `scale 1` p95 | `auto` fps | `auto` p95 |
+| :--- | ---: | ---: | ---: | ---: | :--- | :--- | ---: | ---: | ---: | ---: |
+| `bucket` | 36.9 | 29.4 ms | 77.1 | 14.6 ms | | `plants` | 37.8 | 27.5 ms | 78.2 | 13.6 ms |
+| `glasses` | 29.3 | 36.5 ms | 49.3 | 21.5 ms | | `lamps` | 32.4 | 33.7 ms | 62.1 | 18.0 ms |
+| `mirror` | 29.8 | 36.5 ms | 60.9 | 17.1 ms | | `walk` | 34.9 | 30.9 ms | 64.2 | 18.3 ms |
+| `fans` | 38.4 | 27.9 ms | 79.8 | 14.5 ms | | `turn` | 34.1 | 31.5 ms | 61.9 | 17.5 ms |
+| `bar` | 30.4 | 35.1 ms | 54.3 | 19.7 ms | | `street` | 33.1 | 33.0 ms | 64.8 | 17.2 ms |
+| `door` | 34.7 | 31.0 ms | 59.0 | 18.5 ms | | `morning` | 31.8 | 33.5 ms | 62.3 | 17.1 ms |
+| `scooter` | 33.5 | 31.7 ms | 62.6 | 18.4 ms | | | | | | |
 
-It takes 7.6 GB of device memory, 6.6 GB with dynamic resolution. In `glasses` the largest passes are `translucent_quick` 10.1 ms,
-`network` 4.5 ms, `gi_shade` 3.6 ms, `direct_light` 3.3 ms, `build_tlas` 1.2 ms and `native_surface` 1.2 ms.
+It takes 7.06 GiB of device memory (`scale 1`), 6.17 GiB with dynamic resolution (`--scale auto`). In `glasses` the
+largest passes are `translucent_quick` 11.05 ms, `network` 4.61 ms, `gi_shade` 3.52 ms, `direct_light` 3.26 ms,
+`build_tlas` 1.21 ms and `native_surface` 1.20 ms. Static boiling across all 13 tests stays well below the frozen 0.8
+limit (`bucket` 0.08–0.26, `mirror` floor 0.11 / room 0.54, `glasses` front 0.44 / rear 0.43 / table 0.12, `bar`
+hanging glasses 0.47, `door` 0.12–0.16, `morning` 0.14); `fans` trail is 2.88 (limit 3.35).
 
 **Limits**
 - `Upscaler::Oidn` alone. DLSS Ray Reconstruction at a scale of 1 denoises the native extent (§7.5).
-- Glass boils a little: 0.94 to 1.05 in the units of the benchmark, against a limit of 0.8 and 2.6 to 3.2 with dynamic
-  resolution. With every ray of every pixel (Ultra at the native extent) it is 0.89 to 1.01.
+- At `scale 1`, `glasses` (29.3 fps, p95 36.5 ms) and `mirror` (29.8 fps, p95 36.5 ms) sit slightly below 30 fps, and
+  5 of 13 shots exceed p95 33.3 ms by 0.2–3.2 ms; `--scale auto` runs all 13 shots at 49.3–79.8 fps (p95 13.6–21.5 ms).
 - The light of glossy surfaces has the detail of half the extent: reflections on door handles and metal poles are softer than
-  the surface.
+  the surface, and fast sideways parallax across curved wine-glass rims can still show fine rim aliasing and reduced
+  glint energy.
+- Pretrained OIDN 3 still carries open synthetic energy, small-patch GI, moving-light/shadow lag, and static-water /
+  turning-mirror gaps tracked in GitHub issues #565 and #567–#570.
 
 ## 8. Geometry Features
 
@@ -1943,8 +1960,9 @@ The network denoises glass with the rest of the frame. What it needs from here:
   of the first surface likewise goes on through other glass. Both go through every further smooth interface and
   take what it reflects to be as bright as what lies behind.
 - *Highlights*: a pixel of curved glass holds many normals (`Surface.normalTurn`), and an exact reflection
-  finds a lamp in one frame of hundreds. From a GGX alpha of 0.02 on, the lamps' reflection is that of the rough
-  surface which these normals make up (Tokuyoshi and Kaplanyan 2019), lit by light sampling with 16 candidates.
+  finds a lamp in one frame of hundreds. Curved glass picks stochastically by Fresnel between its primary and interior
+  interfaces and merges redundant RIS light selection. From a GGX alpha of 0.02 on, the lamps' reflection is that of the
+  rough surface which these normals make up (Tokuyoshi and Kaplanyan 2019), lit by light sampling with 16 candidates.
   The mirror and glint rays then leave lamps out.
 
 ### 9.3 Particles

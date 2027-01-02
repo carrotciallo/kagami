@@ -138,8 +138,8 @@ GPU suites skip (exit code 77) without a suitable GPU; `KAGAMI_REQUIRE_GPU=1` ma
 | :--- | :--- | ---: | ---: |
 | A4 room (`--perf`) | 1440p | 0.54 | GPU p50 7.3 ms, p95 7.6 ms |
 | Stress-7b camera path, 8 GB tier | 1440p | 0.75 | GPU p50 12.3 ms, p95 13.3 ms |
-| Amazon Lumberyard Bistro, 13 fixed shots (`kagami_bench`) | 4K | native, light 0.5 | 30.2 to 39.8 fps; 10 of 13 shots p95 ≤ 33.3 ms (`glasses` 35.0, `bar` 33.8, `mirror` 33.6 ms) |
-| Amazon Lumberyard Bistro, live game without a display | 4K | 0.375 | 60.9 fps on average; 31 % of the frames take longer than 16.7 ms |
+| Amazon Lumberyard Bistro, 13 fixed shots (`kagami_bench`, `--scale 1`) | 4K | native, light 0.5 | 29.3 to 38.4 fps; 11 of 13 ≥ 30 fps (`glasses` 29.3, `mirror` 29.8); 8 of 13 p95 ≤ 33.3 ms (7.06 GiB VRAM) |
+| Amazon Lumberyard Bistro, 13 fixed shots (`kagami_bench`, `--scale auto`) | 4K | dynamic (down to 0.375) | 49.3 to 79.8 fps; all 13 p95 13.6 to 21.5 ms (6.17 GiB VRAM) |
 
 ## Capabilities
 
