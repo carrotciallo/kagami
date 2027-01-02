@@ -3,6 +3,7 @@
 // over mirrors receives E * cos * R, R the reflectances of the mirrors.
 
 #include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
 
 #include <doctest/doctest.h>
 
@@ -114,11 +115,16 @@ TEST_CASE("a flat mirror throws the sun onto a surface") {
         const double expected = kIlluminance * 0.8 * kAlbedo / std::numbers::pi *
                                 (twoMirrors ? reflectance() * reflectance() : reflectance());
         for (const renderer::Accumulation accumulation :
-             {renderer::Accumulation::Converge, renderer::Accumulation::Mean}) {
+             {renderer::Accumulation::Converge, renderer::Accumulation::Mean,
+              renderer::Accumulation::Temporal}) {
             CAPTURE(static_cast<int>(accumulation));
-            const renderer::FrameDesc frame = scene.frame(accumulation);
+            renderer::FrameDesc frame = scene.frame(accumulation);
+            frame.giBlock = 1;
             const auto r = f.render(
                 frame, {.extent = kViewExtent, .readbacks = renderer::Readback::Radiance}, 64);
+            if (accumulation == renderer::Accumulation::Temporal) {
+                renderer::RendererTestAccess::requireOidn(*f.renderer);
+            }
             const double lit = centerRadiance(r, 16);
             MESSAGE("lit " << lit / expected << " of the closed form, beside it "
                            << cornerRadiance(r) / expected);

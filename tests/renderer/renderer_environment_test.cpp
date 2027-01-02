@@ -5,6 +5,7 @@
 #include "hdr_file.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
 #include "temporal_gate.hpp"
 
 #include <doctest/doctest.h>
@@ -104,7 +105,8 @@ TEST_CASE("an environment map shows each texel in its direction") {
 }
 
 TEST_CASE("white furnace: a white environment map lights a sphere like the uniform environment") {
-    for (const Accumulation accumulation : {Accumulation::Converge, Accumulation::Mean}) {
+    for (const Accumulation accumulation :
+         {Accumulation::Converge, Accumulation::Mean, Accumulation::Temporal}) {
         const RendererFixture f;
         const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
         const renderer::MaterialId white = f.addMaterial(
@@ -118,11 +120,16 @@ TEST_CASE("white furnace: a white environment map lights a sphere like the unifo
                                         .instances = instances,
                                         .environment =
                                             upload(f, 0.0F, [](int, int) { return kWhite; }),
-                                        .accumulation = accumulation};
+                                        .accumulation = accumulation,
+                                        .giBlock = 1};
         const double mean = meanOf(f.render(
             frame, {.extent = {.width = 64, .height = 64}, .readbacks = Readback::Radiance}, 256));
         CAPTURE(static_cast<int>(accumulation));
-        MESSAGE("furnace mean " << mean);
+        if (accumulation == Accumulation::Temporal) {
+            renderer::RendererTestAccess::requireOidn(*f.renderer);
+        }
+        MESSAGE("furnace mean " << mean << ", mode " << static_cast<int>(accumulation)
+                                << ", 256 frames, native, GI block 1");
         CHECK(std::abs((mean / kWhite) - 1.0) <= 0.01); // The A5a criterion.
     }
 }
@@ -215,20 +222,28 @@ TEST_CASE("metal sends the light of an environment map into its shade as in the 
                                         .previousCamera = camera,
                                         .instances = std::span(instances).first(wall ? 2 : 1),
                                         .environment = upload(f, kRotation, radiance),
-                                        .accumulation = accumulation};
-        return meanOf(f.render(
+                                        .accumulation = accumulation,
+                                        .giBlock = 1};
+        const double mean = meanOf(f.render(
             frame, {.extent = {.width = 32, .height = 32}, .readbacks = Readback::Radiance},
             frames));
+        if (accumulation == Accumulation::Temporal) {
+            renderer::RendererTestAccess::requireOidn(*f.renderer);
+        }
+        return mean;
     };
     const double open = render(0.0F, false, Accumulation::Converge, 256);
     for (const float roughness : {0.0F, 0.3F}) {
         const double reference = render(roughness, true, Accumulation::Converge, 1024);
-        const double realtime = render(roughness, true, Accumulation::Mean, 512);
+        const double mean = render(roughness, true, Accumulation::Mean, 512);
+        const double temporal = render(roughness, true, Accumulation::Temporal, 64);
         CAPTURE(roughness);
-        MESSAGE("with / without the wall " << reference / open << ", real-time / reference "
-                                           << realtime / reference);
+        MESSAGE("with / without the wall "
+                << reference / open << ", Mean (512) / reference " << mean / reference
+                << ", OIDN (64, native, GI block 1) / reference " << temporal / reference);
         CHECK(reference > 1.3 * open); // The wall does send light to the floor.
-        CHECK(std::abs((realtime / reference) - 1.0) <= 0.05);
+        CHECK(std::abs((mean / reference) - 1.0) <= 0.05);
+        CHECK(std::abs((temporal / reference) - 1.0) <= 0.05);
     }
 }
 
