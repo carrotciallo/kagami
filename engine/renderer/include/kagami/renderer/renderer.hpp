@@ -568,7 +568,7 @@ struct FitMemory {
     Upscaler upscaler = Upscaler::Oidn;
 };
 /// Geometry, materials and anti-aliasing at the target extent under light of fewer pixels
-/// (docs/rendering.md §7.6): rays and the network run at `lightScale` per axis, in [0.375, 1].
+/// (docs/rendering.md §7.8): rays and the network run at `lightScale` per axis, in [0.375, 1].
 /// Upscaler::Oidn alone. For the rest as Upscale without a budget.
 struct NativeSurfaces {
     float lightScale = 0.5F;

@@ -200,12 +200,12 @@ Tier lightBlock<let kTier : Tier>(FrameConstants* frame, uint2 pixel, out BlockL
     light.pixel = kNoBlockLight;
     bool extended;
     GBufferPixel g = loadCoreGBuffer(frame, gParams.gbuffer, pixel, extended);
-    if (extended)
+    if (kTier == Tier.Quick && extended) // So Tier.Shade gets none, and need not look.
     {
-        if (kTier != Tier.Full)
-        {
-            return Tier.Full;
-        }
+        return Tier.Full;
+    }
+    if (kTier == Tier.Full && extended)
+    {
         extendMaterial(frame, gParams.gbuffer, pixel, g);
     }
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, g);

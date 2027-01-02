@@ -11,6 +11,7 @@ import "common/color.slang";
 import "common/environment.slang";
 import "common/geometry.slang";
 import "common/glass_paths.slang";
+import "common/material.slang";
 import "common/octahedral.slang";
 import "common/path.slang";
 import "common/random.slang";
@@ -45,6 +46,80 @@ TraceHit unpackEnd(float4 end, out float3 direction)
     hit.distance = 0.0;
     direction = unpackOctahedral(((d & 0xFFFu) << 4) | ((d >> 12) << 20));
     return hit;
+}
+
+// Emitted radiance of an opaque hit without evaluating the rest of the material or its BSDF.
+float3 quickEmission(FrameConstants* frame, float3 origin, float3 direction, bool found, float distance, bool opaque,
+                     Surface s)
+{
+    PathVertex y = {};
+    y.distance = distance;
+    if (found && opaque)
+    {
+        MaterialRecord m = frame.materials[s.material];
+        y.cacheable = s.frontFace || (m.flags & kMaterialDoubleSided) != 0;
+        y.lightProxy = (s.flags & kInstanceLightProxy) != 0;
+        if (y.cacheable && !y.lightProxy && any(m.emissive > 0.0))
+        {
+            float3 e = m.emissive;
+            if (m.emissiveTexture != 0)
+            {
+                e *= sampleTexture(m.emissiveTexture, m.sampler, s, 0.0).rgb;
+            }
+            y.material.emission = max(rec709ToRec2020(e), float3(0.0));
+        }
+    }
+    return mirrorEmission(frame, origin, direction, found, y, 0.0);
+}
+
+// seenInFrame() for a plain opaque hit (kind == Kind.Opaque, no extended material) without vertexAt() or BSDF LUTs.
+bool quickSeenInFrame(OpaqueImage image, Surface s, float3 v, out float2 place)
+{
+    FrameConstants* whole = image.frame;
+    float4 clip = mul(whole.viewProjection, float4(s.position, 1.0));
+    place = (clip.xy / clip.w * 0.5 + 0.5) * float2(whole.extent);
+    if (clip.w <= 0.0 || any(place < 0.0) || any(place >= float2(whole.extent)))
+    {
+        return false;
+    }
+    uint2 pixel = uint2(place);
+    uint2 vis = gStorageTexturesUint[image.visibility][pixel].xy;
+    if (vis.x == kInvalidInstance)
+    {
+        return false;
+    }
+    Surface seen = visBufferSurface(whole, vis, pixel);
+    float distance = length(s.position);
+    float tolerance = kSeenPixels * pixelSizeAt(whole, place, s.position) + kSeenShare * distance;
+    float3 apart = seen.position - s.position;
+    float slant = max(abs(dot(s.geometricNormal, s.position)) / max(distance, 1e-6), 0.05);
+    if (dot(seen.geometricNormal, s.geometricNormal) <= 0.5 || abs(dot(apart, s.geometricNormal)) >= tolerance ||
+        length(apart) >= tolerance / slant)
+    {
+        return false;
+    }
+    float3 toCamera = directionToViewer(whole, s.position);
+    if (dot(toCamera, v) >= kSeenAligned)
+    {
+        return true;
+    }
+    MaterialRecord m = whole.materials[s.material];
+    float3 baseColor = m.baseColorFactor.rgb;
+    if (m.baseColorTexture != 0)
+    {
+        baseColor *= sampleTexture(m.baseColorTexture, m.sampler, s, 0.0).rgb;
+    }
+    baseColor = max(rec709ToRec2020(baseColor), float3(0.0));
+    float metallic = m.metallic;
+    if (m.metalRoughTexture != 0)
+    {
+        metallic *= sampleTexture(m.metalRoughTexture, m.sampler, s, 0.0).b;
+    }
+    float3 diffuse = baseColor * (1.0 - metallic);
+    float3 f0 = lerp(float3(0.04 * m.specular), baseColor, metallic);
+    float nv = max(dot(s.normal, toCamera), kBsdfMinCos);
+    float3 specular = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
+    return luminance(specular) <= kSeenMirror * luminance(specular + diffuse);
 }
 
 // The refraction at `pixel`, and the kernel that finishes it.
@@ -92,8 +167,27 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
         uint mask = i > kMostInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
         TraceHit hit;
         bool found = traceClosest(frame, rayFrom(path.origin, path.direction), mask, 0.0, hit);
-        PathVertex y = {};
-        y.distance = hit.distance;
+        if (lamps)
+        {
+            Surface s = {};
+            bool opaque = false;
+            if (found)
+            {
+                InstanceRecord rec = frame.instances[hit.instance];
+                MaterialRecord m = frame.materials[rec.material];
+                if ((rec.flags & kInstanceLightProxy) == 0 && any(m.emissive > 0.0) &&
+                    (m.flags & kMaterialAlphaModeMask) != kAlphaModeBlend)
+                {
+                    s = surfaceAt(frame, hit, path.direction);
+                    opaque = (m.flags & kMaterialExtension) == 0;
+                }
+            }
+            mirrored = reflected * quickEmission(frame, path.origin, path.direction, found, hit.distance, opaque, s);
+            sum += mirrored;
+            path.direction = -v;
+            cross(first, glass, path, 1.0);
+            continue;
+        }
         Surface s = {};
         Kind kind = Kind.Opaque;
         Glass next = {};
@@ -101,18 +195,6 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
         {
             s = surfaceAt(frame, hit, path.direction);
             kind = kindOf(frame, s, next);
-            if (kind == Kind.Opaque)
-            {
-                y = vertexAt(frame, hit, path.direction, 0.0);
-            }
-        }
-        if (lamps)
-        {
-            mirrored = reflected * mirrorEmission(frame, path.origin, path.direction, found, y, 0.0);
-            sum += mirrored;
-            path.direction = -v;
-            cross(first, glass, path, 1.0);
-            continue;
         }
         if (kind == Kind.Other)
         {
@@ -123,13 +205,14 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
             path.throughput *= absorbed(frame, kind == Kind.Opaque ? path.volume : s.material, hit.distance);
         }
         if (kind == Kind.Opaque &&
-            (found ? seenInFrame(image, y, place) : skyInFrame(image, path.direction, place)))
+            (found ? quickSeenInFrame(image, s, -path.direction, place) : skyInFrame(image, path.direction, place)))
         {
             through = path.throughput;
             break;
         }
         place = float2(-1.0);
-        sum += path.throughput * mirrorEmission(frame, path.origin, path.direction, found, y, 0.0);
+        sum += path.throughput *
+               quickEmission(frame, path.origin, path.direction, found, hit.distance, kind == Kind.Opaque, s);
         if (!found)
         {
             shown = path.throughput *

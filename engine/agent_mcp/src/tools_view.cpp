@@ -164,7 +164,8 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     }
     float shown = 0.0F; // Dynamic.
     auto upscaler = Upscaler::Oidn;
-    if (std::holds_alternative<renderer::NoUpscale>(upscaling_)) {
+    if (std::holds_alternative<renderer::NoUpscale>(upscaling_) ||
+        std::holds_alternative<renderer::NativeSurfaces>(upscaling_)) {
         shown = 1.0F;
     } else if (const auto* upscale = std::get_if<renderer::Upscale>(&upscaling_)) {
         shown = upscale->frameBudgetMs ? 0.0F : upscale->renderScale;

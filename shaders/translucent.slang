@@ -137,11 +137,13 @@ static const uint kMaxBlendPasses = 4;
 // A negative place: none; `shown` then has the albedo of what is there. The pixel of a block that follows the
 // reflections follows that path once more, for those on its way (Glint): next to pixels without any, whole groups of
 // threads waited for them.
-float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, uint2 pixel, DiTileSample* tiles, PathVertex x,
-                           float highlightAlpha, uint share, bool ultra, inout Random random,
-                           out float pathRoughness, out float3 through, out float2 place, out float3 shown,
-                           out float3 mirrored)
+float3 translucentRadiance<let kFixedShare : bool, let kShare : uint, let kFixedUltra : bool, let kUltra : bool>(
+    FrameConstants* frame, OpaqueImage image, uint2 pixel, DiTileSample* tiles, PathVertex x, float highlightAlpha,
+    uint runtimeShare, bool runtimeUltra, inout Random random, out float pathRoughness, out float3 through,
+    out float2 place, out float3 shown, out float3 mirrored)
 {
+    uint share = kFixedShare ? kShare : runtimeShare;
+    bool ultra = kFixedUltra ? kUltra : runtimeUltra;
     bool filtered = image.frame != nullptr;
     bool sparse = share == kShareReflection; // One pixel of a block, for all reflections.
     through = float3(0.0);
@@ -329,27 +331,32 @@ float3 translucentRadiance(FrameConstants* frame, OpaqueImage image, uint2 pixel
             {
                 throughput *= volumeTransmittance(volume, y.distance);
             }
-            if (main && opaqueEnd && seenInFrame(image, y, place))
+            if (main && !sparse && opaqueEnd && seenInFrame(image, y, place))
             {
                 through = scale * throughput;
                 break;
             }
-            if (main && !found && skyInFrame(image, direction, place))
+            if (main && !sparse && !found && skyInFrame(image, direction, place))
             {
                 through = scale * throughput;
                 break;
             }
-            if (!lit && !(sharp && chain == kChainMirror && i == 0))
+            if (!(main && sparse))
             {
-                sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
-            }
-            else if (!found)
-            {
-                sum += throughput * environmentRadiance(frame, direction);
+                if (!lit && !(sharp && chain == kChainMirror && i == 0))
+                {
+                    sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
+                }
+                else if (!found)
+                {
+                    sum += throughput * environmentRadiance(frame, direction);
+                }
             }
             if (!found)
             {
-                shown = main ? throughput * shineTint(float4(environmentRadiance(frame, direction) * frame.exposure, 0.0)) : shown;
+                shown = main && !sparse
+                            ? throughput * shineTint(float4(environmentRadiance(frame, direction) * frame.exposure, 0.0))
+                            : shown;
                 break;
             }
             // Alpha-blended surfaces pass with probability 1 - alpha, as in the reference (§9.1):
@@ -496,10 +503,9 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     float3 shown;
     float3 mirrored;
     OpaqueImage none = {};
-    float3 radiance =
-        translucentRadiance(frame, none, pixel, nullptr, x, 0.0, kShareAll,
-                            (frame.flags & kFrameUltraTransmission) != 0, random, pathRoughness, through, place, shown,
-                            mirrored);
+    float3 radiance = translucentRadiance<true, kShareAll, false, false>(
+        frame, none, pixel, nullptr, x, 0.0, kShareAll, (frame.flags & kFrameUltraTransmission) != 0, random,
+        pathRoughness, through, place, shown, mirrored);
     bool refracts = x.lobes.dielectric > 0.0 && (frame.flags & kFrameIndirectLighting) != 0;
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
@@ -543,8 +549,9 @@ void clearGlass(uint target, uint2 pixel)
 // the layer, which the forward pass then blends over. Layer 0 of the dispatch follows the reflecting
 // chains, for one pixel of each block, and layer 1 the refracting ones: one thread for both would trace
 // them one after the other, and the pass ends with its longest thread.
-void resolveTranslucent(uint2 pixel, uint share, bool ultra)
+void resolveTranslucent<let kFixedShare : bool, let kShare : uint, let kUltra : bool>(uint2 pixel, uint runtimeShare)
 {
+    uint share = kFixedShare ? kShare : runtimeShare;
     FrameConstants* frame = gResolve.frame;
     bool refracts = share == kShareRefraction;
     if (any((refracts ? pixel : pixel * gResolve.block) >= frame.extent))
@@ -585,8 +592,9 @@ void resolveTranslucent(uint2 pixel, uint share, bool ultra)
     float2 place;
     float3 shown;
     float3 mirrored;
-    float3 radiance = translucentRadiance(frame, image, pixel, gResolve.tiles, x, highlightAlpha, share, ultra, random,
-                                          pathRoughness, through, place, shown, mirrored);
+    float3 radiance = translucentRadiance<kFixedShare, kShare, true, kUltra>(
+        frame, image, pixel, gResolve.tiles, x, highlightAlpha, share, kUltra, random, pathRoughness, through, place,
+        shown, mirrored);
     if (refracts)
     {
         bool shows = any(through > 0.0);
@@ -612,7 +620,7 @@ void resolveTranslucent(uint2 pixel, uint share, bool ultra)
 [numthreads(8, 8, 1)]
 void translucentUltraMain(uint3 id : SV_DispatchThreadID)
 {
-    resolveTranslucent(id.xy, id.z, true);
+    resolveTranslucent<false, kShareAll, true>(id.xy, id.z);
 }
 
 // A kernel for each half, as what the paths of every pixel do not need costs them registers. This one follows those
@@ -624,7 +632,7 @@ void glassRefractionMain(uint3 id : SV_DispatchThreadID)
     uint2 pixel;
     if (dequeue(gResolve.queue, Tier.Full, id.x, pixel))
     {
-        resolveTranslucent(pixel, kShareRefraction, false);
+        resolveTranslucent<true, kShareRefraction, false>(pixel, kShareRefraction);
     }
 }
 
@@ -633,5 +641,5 @@ void glassRefractionMain(uint3 id : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void glassReflectionMain(uint3 id : SV_DispatchThreadID)
 {
-    resolveTranslucent(id.xy, kShareReflection, false);
+    resolveTranslucent<true, kShareReflection, false>(id.xy, kShareReflection);
 }

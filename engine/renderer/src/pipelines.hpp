@@ -33,8 +33,8 @@ struct Pipelines {
     /// Most rays of these passes, and what those end on; the full kernels follow the few others
     /// (shaders/common/ray_queue.slang).
     rhi::PipelineHandle glassQuick, giQuick, specQuick, glassShade, giShade, specShade;
-    rhi::PipelineHandle glassFill;   ///< The pixels that followed no path of glassQuick.
-    rhi::PipelineHandle glassImage;  ///< Joins the parts of the glass.
+    rhi::PipelineHandle glassFill;  ///< The pixels that followed no path of glassQuick.
+    rhi::PipelineHandle glassImage; ///< Joins the parts of the glass.
     rhi::PipelineHandle translucentComposite;
     rhi::PipelineHandle networkGuides;
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).

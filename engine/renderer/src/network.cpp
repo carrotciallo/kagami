@@ -91,40 +91,39 @@ void Renderer::Impl::declareLightWays(bool valid) {
     graph.exportTexture(ids.lightWays, kSampled);
 }
 
-rg::TextureId Renderer::Impl::declareSteadyLight(rg::TextureId result, bool valid) {
+rg::TextureId Renderer::Impl::declareSteadyLight(rg::TextureId result, rg::TextureId color,
+                                                 bool valid) {
     using rg::Access;
     const auto [before, now] = importHistories(graph, steadyLight, historyParity, "steady_light");
     auto pass = graph.addPass(
         "network_steady", rhi::QueueType::Graphics,
-        [this, result, before, now, valid](rg::PassContext& c) {
+        [this, result, color, before, now, valid](rg::PassContext& c) {
             const auto& native = ids.native;
             c.commands().bindPipeline(pipelines.networkSteady);
-            c.commands().pushConstants(
-                gpu::NetworkParams{.frame = frameAddress,
-                                   .depth = storageSlot(c, ids.networkDepth),
-                                   .networkMotion = storageSlot(c, ids.networkMotion),
-                                   .result = c.device().sampledIndex(c.texture(result)),
-                                   .upscaled = networkUpscaled ? 1U : 0U,
-                                   .steadyIn = c.device().sampledIndex(c.texture(before)),
-                                   .steadyOut = storageSlot(c, now),
-                                   .steadyValid = valid ? 1U : 0U,
-                                   .shiny = c.device().sampledIndex(c.texture(ids.guides[2])),
-                                   .reactive = storageSlot(c, ids.reactive),
-                                   .distance = nativeSurfaces
-                                                   ? c.device().sampledIndex(
-                                                         c.texture(native.distance))
-                                                   : gpu::kNoSignal,
-                                   .distanceBefore = nativeSurfaces
-                                                         ? c.device().sampledIndex(
-                                                               c.texture(native.distanceBefore))
-                                                         : gpu::kNoSignal,
-                                   .nativeMotion = nativeSurfaces ? storageSlot(c, native.motion)
-                                                                  : gpu::kNoSignal});
+            c.commands().pushConstants(gpu::NetworkParams{
+                .frame = frameAddress,
+                .color = storageSlot(c, color),
+                .depth = storageSlot(c, ids.networkDepth),
+                .networkMotion = storageSlot(c, ids.networkMotion),
+                .result = c.device().sampledIndex(c.texture(result)),
+                .upscaled = networkUpscaled ? 1U : 0U,
+                .steadyIn = c.device().sampledIndex(c.texture(before)),
+                .steadyOut = storageSlot(c, now),
+                .steadyValid = valid ? 1U : 0U,
+                .shiny = c.device().sampledIndex(c.texture(ids.guides[2])),
+                .reactive = storageSlot(c, ids.reactive),
+                .distance = nativeSurfaces ? c.device().sampledIndex(c.texture(native.distance))
+                                           : gpu::kNoSignal,
+                .distanceBefore = nativeSurfaces
+                                      ? c.device().sampledIndex(c.texture(native.distanceBefore))
+                                      : gpu::kNoSignal,
+                .nativeMotion = nativeSurfaces ? storageSlot(c, native.motion) : gpu::kNoSignal});
             c.commands().dispatch((networkExtent.width + 7) / 8, (networkExtent.height + 7) / 8, 1);
         });
     pass.read(ids.scene, Access::StorageRead, kCompute);
     pass.read(ids.networkDepth, Access::StorageRead, kCompute);
     pass.read(ids.networkMotion, Access::StorageRead, kCompute);
+    pass.read(color, Access::StorageRead, kCompute);
     pass.read(result, Access::SampledRead, kCompute);
     pass.read(before, Access::SampledRead, kCompute);
     pass.read(ids.guides[2], Access::SampledRead, kCompute);
@@ -283,7 +282,7 @@ void Renderer::Impl::declareReconstruction(const CameraDesc& camera, bool valid)
         result = pass.write(result, Access::StorageWrite, kCompute);
     }
     if (neural()) {
-        result = declareSteadyLight(result, valid);
+        result = declareSteadyLight(result, color, valid);
     }
     if (nativeSurfaces) {
         declareNativeImage(result, color, valid);

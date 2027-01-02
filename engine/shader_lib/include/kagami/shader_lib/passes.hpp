@@ -399,19 +399,15 @@ struct CacheResolveParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (folded in, then cleared).
     float stagingExposure; ///< CacheUpdateParams::stagingExposure
-    float kept; ///< Share of its sample count a cell keeps from the previous frame: 1 unless instances move.
-    std::uint32_t least; ///< Samples of which `kept` takes none.
-    std::uint32_t padding;
+    float kept; ///< Share of its sample count a cell keeps from the previous frame: 1 unless emitters move.
 };
 
 static_assert(kIsGpuPod<CacheResolveParams>);
-static_assert(sizeof(CacheResolveParams) == 32 && alignof(CacheResolveParams) == 8);
+static_assert(sizeof(CacheResolveParams) == 24 && alignof(CacheResolveParams) == 8);
 static_assert(offsetof(CacheResolveParams, frame) == 0);
 static_assert(offsetof(CacheResolveParams, staging) == 8);
 static_assert(offsetof(CacheResolveParams, stagingExposure) == 16);
 static_assert(offsetof(CacheResolveParams, kept) == 20);
-static_assert(offsetof(CacheResolveParams, least) == 24);
-static_assert(offsetof(CacheResolveParams, padding) == 28);
 static_assert(sizeof(CacheResolveParams) <= kPushConstantSize);
 
 /// Indirect light that one pixel found for its block (shaders/common/pixel_pick.slang).
@@ -811,7 +807,7 @@ struct NetworkParams {
     std::uint32_t steadyIn; ///< Sampled slot of the previous frame's steadyOut.
     std::uint32_t steadyOut; ///< Rgba16Float `result`, held steady over frames (written): its extent, a: packSteady().
     std::uint32_t steadyValid; ///< 1 when `steadyIn` holds the previous frame.
-    std::uint32_t shiny; ///< Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces.
+    std::uint32_t shiny; ///< Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces, -1 for toon ones.
     std::uint32_t reactive; ///< TaauParams::reactive (read): 1 where the history of a pixel shows something else.
     std::uint32_t distance; ///< TaauParams::distance, or kNoSignal (sampled slot).
     std::uint32_t distanceBefore; ///< The same of the previous frame (sampled slot).
@@ -844,7 +840,7 @@ static_assert(offsetof(NetworkParams, nativeMotion) == 80);
 static_assert(offsetof(NetworkParams, padding) == 84);
 static_assert(sizeof(NetworkParams) <= kPushConstantSize);
 
-/// Native surfaces under light of fewer pixels (shaders/native.slang, docs/rendering.md §7.6). Storage slots unless said otherwise.
+/// Native surfaces under light of fewer pixels (shaders/native.slang, docs/rendering.md §7.8). Storage slots unless said otherwise.
 struct NativeParams {
     DeviceAddress frame; ///< Of the native extent.
     UInt2 lightExtent; ///< Internal extent, of the light.
@@ -1543,15 +1539,13 @@ inline constexpr std::array<reflect::FieldInfo, 10> kCacheUpdateParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 72, .alignment = 8, .fields = kCacheUpdateParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kCacheResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kCacheResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "stagingExposure", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
     {.name = "kept", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "least", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 32, .alignment = 8, .fields = kCacheResolveParamsFields};
+inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 24, .alignment = 8, .fields = kCacheResolveParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kBlockLightFields{{
     {.name = "light", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

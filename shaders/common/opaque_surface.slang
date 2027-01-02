@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// What the material resolves of the internal and of the native pixels share (docs/rendering.md §6.1, §7.6).
+// What the material resolves of the internal and of the native pixels share (docs/rendering.md §6.1, §7.8).
 
 import "kagami/shader_lib/scene.slang";
 import "common/bsdf.slang";

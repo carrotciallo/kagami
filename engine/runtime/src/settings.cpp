@@ -262,7 +262,7 @@ Result<Settings> parseSettings(std::string_view text) {
 
     const Group graphics(root, "graphics");
     readName(graphics, "quality", kQualities, "low, medium, high or ultra", out.quality);
-    float scale = 0.0F;
+    float scale = out.renderScale;
     graphics.read("render_scale", scale, 0.0F, 1.0F);
     out.renderScale = scale == 0.0F ? 0.0F : std::max(scale, 0.5F);
     graphics.read("frame_rate", out.frameRate, 30.0F, 240.0F);

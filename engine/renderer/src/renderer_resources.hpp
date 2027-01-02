@@ -283,6 +283,9 @@ struct EmitterTable {
     bool powerChanged = false; ///< By more than rounding.
     /// The share of the power that is in lights that changed, came or went.
     double changedShare = 0.0;
+    /// Of the light near the camera, about the share of emitters that moved or changed, 1 for the
+    /// sun.
+    double movingShare = 0.0;
     bool powerSwitched = false; ///< Far more than in the frame before: a lamp went on or off.
     /// How many equal lights and emissive instances would spread the power as evenly.
     double effectiveCount = 0.0;

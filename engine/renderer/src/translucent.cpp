@@ -187,9 +187,8 @@ void Renderer::Impl::declareRefractionTrace(Rays rays) {
     }
     constexpr std::array<std::string_view, 3> kNames{"translucent_quick", "translucent_shade",
                                                      "translucent_resolve"};
-    auto pass =
-        graph.addPass(kNames[std::to_underlying(rays)], rhi::QueueType::Graphics,
-                      [this, rays](rg::PassContext& c) { recordRefractionTrace(c, rays); });
+    auto pass = graph.addPass(kNames[std::to_underlying(rays)], rhi::QueueType::Graphics,
+                              [this, rays](rg::PassContext& c) { recordRefractionTrace(c, rays); });
     useQueue(pass, ids.rayQueues.glass, rays);
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);

@@ -56,7 +56,7 @@ enum class Access : std::uint8_t {
     DepthAttachmentWrite,
     DepthAttachmentRead, ///< Read-only depth test (DepthReadOnly; set DepthAttachment::readOnly).
     TransferSrc,
-    TransferDst, ///< Copies and fills.
+    TransferDst,  ///< Copies and fills.
     IndirectRead, ///< Arguments; with shader stages, those read the buffer as storage too.
     AccelerationStructureBuildInput, ///< Buffer: vertices, indices or instances of a build.
     AccelerationStructureScratch,    ///< Buffer: build scratch.

@@ -77,7 +77,8 @@ float3 gbufferBackPosition(float3 position, float3 geometric, float lodOffset)
     return (position - lodOffset * geometric) / (1.0 - kGBufferPullback) - lodOffset * geometric;
 }
 
-// `extended`: the material has the M6 lobes, which the G-buffer does not carry; the pixel comes without them.
+// `extended`: the material has the M6 lobes, which the G-buffer does not carry; the pixel comes without them. True in
+// kernels that do not know them, too, which leave the pixel to others.
 GBufferPixel loadCoreGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel, out bool extended)
 {
     extended = false;
@@ -125,8 +126,7 @@ GBufferPixel loadCoreGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pi
         g.toon = false;
         return g; // Without the M6 lobes.
     }
-    extended = kExtendedMaterials &&
-               (frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0;
+    extended = (frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0;
     return g;
 }
 
@@ -147,7 +147,7 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
 {
     bool extended;
     GBufferPixel g = loadCoreGBuffer(frame, slots, pixel, extended);
-    if (extended)
+    if (kExtendedMaterials && extended)
     {
         extendMaterial(frame, slots, pixel, g);
     }

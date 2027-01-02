@@ -349,6 +349,13 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
         frame.upscaling = renderer::NoUpscale{};
     }
     frame.giBlock = 2;
+    // Surfaces at the native extent under light of fewer pixels: a first frame, one with history.
+    frame.upscaling = renderer::NativeSurfaces{};
+    frame.instances = moving;
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+    frame.instances = still;
+    frame.upscaling = renderer::NoUpscale{};
 
     // Froxel fog under the atmosphere: the history frame after a reset, Mean, and
     // Converge (reference_pt traces the fog, no froxel passes).

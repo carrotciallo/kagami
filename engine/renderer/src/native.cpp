@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Surfaces of the native extent under light of fewer pixels (docs/rendering.md §7.6): their
+// Surfaces of the native extent under light of fewer pixels (docs/rendering.md §7.8): their
 // material, the light of the network on them, and temporal anti-aliasing of the image.
 
 #include "history_textures.hpp"

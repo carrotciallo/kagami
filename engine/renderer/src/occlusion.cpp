@@ -168,12 +168,12 @@ void Renderer::Impl::declareOcclusionPhase2() {
     // hiz_top reads only the pyramid: its depth slot stays 0.
     const auto hizParams = [this](rg::PassContext& c) {
         const platform::Extent extent = geometryExtent();
-        const HizLayout layout = hizLayout(extent);
+        const HizLayout levels = hizLayout(extent);
         return gpu::HizParams{.hiz = device->bufferAddress(c.buffer(ids.hiz)),
                               .depth = 0,
                               .extent = {.x = extent.width, .y = extent.height},
-                              .hizExtent = layout.extent,
-                              .hizLevels = layout.levels};
+                              .hizExtent = levels.extent,
+                              .hizLevels = levels.levels};
     };
     {
         auto pass = graph.addPass(

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Where the light comes from (docs/rendering.md §7.5): per tile of kLightWayTile squared pixels, over many frames, the
 // luminance of the light that arrives, and the same times its direction. Against them the normal of a pixel tells how
-// much of the light it gets, without noise: the relief of a surface, which a network takes for noise.
+// much of the light it gets, without noise: the relief of a surface, which a network takes for noise. So that a smooth
+// surface has none, it is that of the pixel over that of the mean normal around it, which the tiles hold too.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -54,7 +55,29 @@ struct WayState
 {
     float frames;
     float known; // 0 to 1: noise in the direction would be worse than a surface without relief.
+    float3 normal; // The mean of the surface.
 };
+
+// What a tile holds on the right: its distance to the camera, and the state.
+float4 packWayTile(float distance, WayState state)
+{
+    float3 n = state.normal;
+    float2 p = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    p = n.z < 0.0 ? (1.0 - abs(p.yx)) * select(p >= 0.0, float2(1.0), float2(-1.0)) : p;
+    return float4(distance, state.frames + 0.5 * state.known, p); // Whole frames.
+}
+
+WayState unpackWayTile(float4 tile)
+{
+    WayState state;
+    state.frames = floor(tile.y);
+    state.known = 2.0 * (tile.y - state.frames);
+    float3 n = float3(tile.zw, 1.0 - abs(tile.z) - abs(tile.w));
+    float t = saturate(-n.z);
+    n.xy += select(n.xy >= 0.0, float2(-t), float2(t));
+    state.normal = normalize(n);
+    return state;
+}
 
 // The light ways around tile coordinates `at` in a texture that holds them on the left and distance and WayState on the
 // right (shaders/light_way.slang). w: 0 if no tile there is as far from the camera.
@@ -72,12 +95,14 @@ float4 lightWayAt(uint slot, int2 tiles, float2 at, float distance, int reach, o
         {
             continue;
         }
-        float3 tile = gSampledTextures[slot].Load(int3(p + int2(tiles.x, 0), 0)).xyz;
+        float4 tile = gSampledTextures[slot].Load(int3(p + int2(tiles.x, 0), 0));
         float off = (tile.x - distance) / (kSameDistance * distance);
         float w = tile.y > 0.0 ? apart.x * apart.y * exp(-off * off) : 0.0;
+        WayState there = unpackWayTile(tile);
         sum += w * gSampledTextures[slot].Load(int3(p, 0));
-        state.frames += w * tile.y;
-        state.known += w * tile.z;
+        state.frames += w * there.frames;
+        state.known += w * there.known;
+        state.normal += w * there.normal;
         weights += w;
     }
     float scale = weights > 1e-3 ? 1.0 / weights : 0.0;

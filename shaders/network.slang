@@ -113,6 +113,7 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
     float3 mirrored = float3(0.0); // Share of the light that glass reflects.
     float3 ownOfGlass = float3(0.0);
     float3 share = mirrorShare(p.mirror, pixel); // Of its surface.
+    bool toon = gStorageTextures[p.emission][pixel].a > 0.0;
     bool glass = p.visibility != kNoSignal && gStorageTexturesUint[p.visibility][pixel].x != kInvalidInstance;
     if (glass)
     {
@@ -123,6 +124,7 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
         if (place.x >= 0.0 && place.w > 0.0)
         {
             uint2 at = uint2(place.xy);
+            toon = gStorageTextures[p.emission][at].a > 0.0;
             share = mirrorShare(p.mirror, at);
             normal = gStorageTextures[p.normal][at];
             own = through.rgb * shineTint(gStorageTextures[p.emission][at] * float4(float3(exposed), 1.0));
@@ -183,13 +185,14 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
     diffuse /= tint;
     specular /= tint;
     gStorageTextures[p.color][pixel] = float4(min(color.rgb / tint, float3(6e4)), 1.0);
-    gStorageTextures[p.tint][pixel] = float4(tint, glass ? gStorageTextures[p.mirrored][pixel].a : 1.0);
+    float counts = glass ? gStorageTextures[p.mirrored][pixel].a : 1.0;
+    gStorageTextures[p.tint][pixel] = float4(tint, toon ? -counts : counts);
     gStorageTextures[p.outNormal][pixel] = normal;
     gStorageTextures[p.outDiffuseAlbedo][pixel] = float4(diffuse, 1.0);
     // Dark stone owes much of its light to its reflections too, but those are as steady as other light.
     float stone = smoothstep(0.4, 0.6, normal.w) * (1.0 - smoothstep(0.1, 0.2, luminance(specularRough.rgb)));
     float shiny = glass ? 1.0 : smoothstep(0.2, 0.6, 1.0 - luminance(diffuse)) * (1.0 - stone);
-    gStorageTextures[p.outSpecularAlbedo][pixel] = float4(specular, shiny);
+    gStorageTextures[p.outSpecularAlbedo][pixel] = float4(specular, toon ? -1.0 : shiny);
 }
 
 static const float kSteadyFrames = 16.0;
@@ -282,17 +285,34 @@ void networkSteadyMain(uint3 id : SV_DispatchThreadID)
     float shiny = 0.0;
     float reactive = 0.0;
     float2 motion = float2(0.0);
+    bool toon = false; // The pixel.
+    float3 toonLowest = float3(1e30);
+    float3 toonHighest = float3(0.0);
     for (int i = 0; i < 9; ++i)
     {
         int2 p = clamp(nearest + int2(i % 3, i / 3) - 1, int2(0), int2(frame.extent) - 1);
         float depth = gStorageTextures[gParams.depth][p].x;
-        shiny = max(shiny, gSampledTextures[gParams.shiny].Load(int3(p, 0)).a);
+        float shines = gSampledTextures[gParams.shiny].Load(int3(p, 0)).a;
+        shiny = max(shiny, shines);
+        if (shines < 0.0)
+        {
+            float3 c = gStorageTextures[gParams.color][p].rgb;
+            toonLowest = min(toonLowest, c);
+            toonHighest = max(toonHighest, c);
+            toon = toon || i == 4;
+        }
         reactive = max(reactive, gStorageTextures[gParams.reactive][p].x);
         if (depth > closest)
         {
             closest = depth;
             motion = gStorageTextures[gParams.networkMotion][p].xy;
         }
+    }
+    if (toon) // Its key light has no noise, and the network darkens it in front of black.
+    {
+        now = clamp(now, toonLowest, toonHighest);
+        lowest = clamp(lowest, toonLowest, toonHighest);
+        highest = clamp(highest, toonLowest, toonHighest);
     }
     float2 previous = (q + motion) / float2(frame.extent) * float2(size);
     SteadyState state = {};

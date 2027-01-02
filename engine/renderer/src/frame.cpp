@@ -567,8 +567,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     updateStreaming(frame, slotIndex);
     const float previousExposure = autoExposure.previousExposure;
     const std::uint32_t savedColdCacheFrames = coldCacheFrames;
-    const std::uint32_t savedCacheFadeFrames = cacheFadeFrames;
-    const std::uint32_t savedCacheSwitchFrames = cacheSwitchFrames;
+    const float savedCacheFadeShare = cacheFadeShare;
     const bool savedClearCache = clearCache;
     const std::uint32_t savedJitterIndex = jitterIndex;
     const bool savedLampStepped = lampStepped;
@@ -578,8 +577,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         overrun = std::move(drawn.error().message);
         autoExposure.previousExposure = previousExposure;
         coldCacheFrames = savedColdCacheFrames;
-        cacheFadeFrames = savedCacheFadeFrames;
-        cacheSwitchFrames = savedCacheSwitchFrames;
+        cacheFadeShare = savedCacheFadeShare;
         clearCache = savedClearCache;
         jitterIndex = savedJitterIndex;
         lampStepped = savedLampStepped;
@@ -615,6 +613,8 @@ void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
     const bool lampSteps = std::exchange(lampStepped, among);
     lampsSwitch = emitterTable.powerSwitched || (among && !lampSteps);
     dynamicLighting |= !same || lampsSwitch;
+    movingLightShare =
+        sameSky && !lampsSwitch ? static_cast<float>(emitterTable.movingShare) : 1.0F;
     frameLightingSteps = !glides && !among;
 }
 

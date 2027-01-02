@@ -235,7 +235,7 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
     if (gResolve.kept < 1.0 && old > 0)
     {
         Random random = Random(uint2(index, 0), frame.frameIndex, kRandomCacheResolve);
-        old = max(uint(float(old) * gResolve.kept + random.next()), min(old, gResolve.least));
+        old = uint(float(old) * gResolve.kept + random.next());
     }
     if (staging.count == 0)
     {

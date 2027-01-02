@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The surfaces of a frame at the native extent under light of fewer pixels (docs/rendering.md §7.6):
+// The surfaces of a frame at the native extent under light of fewer pixels (docs/rendering.md §7.8):
 //   surface   what the material of each native pixel makes of the light: its tint, motion and plane
 //   mirrors   the same of what a flat mirror shows, in place of the mirror
 //   edges     which native pixels lie apart from others, with light that no other surface touches

@@ -105,7 +105,14 @@ bool mirrorImage(FrameConstants* frame, uint2 pixel, uint mirrorInstance, Surfac
     if (image.found)
     {
         position = image.seen.position;
-        before = beforeMotion(frame, HistorySurface(position, image.seen.geometricNormal, hit.instance)).position;
+        InstanceRecord record = frame.instances[hit.instance];
+        MeshRecord mesh = frame.meshes[record.mesh];
+        before = position; // Exactly, for a still object.
+        if (hasMoved(record, mesh))
+        {
+            float3 w = float3(1.0 - hit.barycentrics.x - hit.barycentrics.y, hit.barycentrics);
+            before += pointDisplacement(record, mesh, primitiveIndices(mesh, record.blasLod, hit.primitive), w);
+        }
         image.geometric = reflect(image.seen.geometricNormal, n);
         if (dot(image.material.normal, -direction) <= kBsdfMinCos)
         {

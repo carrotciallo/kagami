@@ -14,6 +14,7 @@ import "common/emitters.slang";
 import "common/environment.slang";
 import "common/gbuffer.slang";
 import "common/lights.slang";
+import "common/material.slang";
 import "common/mirror_lights.slang";
 import "common/random.slang";
 import "common/light_samples.slang";
@@ -161,7 +162,7 @@ void directLight<let kSmooth : bool>(uint2 pixel)
     }
     bool extended;
     GBufferPixel g = loadCoreGBuffer(frame, gParams.gbuffer, pixel, extended);
-    if (kSmooth && extended)
+    if (kExtendedMaterials && kSmooth && extended)
     {
         extendMaterial(frame, gParams.gbuffer, pixel, g);
     }

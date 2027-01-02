@@ -311,9 +311,9 @@ struct Renderer::Impl {
     std::uint32_t instanceCount = 0;
     std::uint32_t tlasInstanceCount = 0; ///< Instances in the TLAS (docs/geometry.md §5.1).
     std::uint32_t lastTriangles = 0;
-    /// Frames left in which cache cells fade, as instances move. Here it fills a padding hole.
-    std::uint32_t cacheFadeFrames = 0;
-    std::uint32_t cacheSwitchFrames = 0; ///< After a lamp went on or off: no cell holds on to its samples.
+    /// Of the light near the camera, that of emitters that moved or changed (trackLighting()).
+    float movingLightShare = 0.0F;
+    float cacheFadeShare = 0.0F; ///< The same for cacheKept(), which lets it fall off.
     std::uint64_t frameAddress = 0;
     std::uint64_t nativeAddress = 0; ///< FrameConstants of the native extent, for NativeSurfaces.
     /// What the culls and the first VisBuffer are of: the native pixels, if they have surfaces.
@@ -476,6 +476,9 @@ struct Renderer::Impl {
                        std::span<const InstanceDesc> instanceDescs,
                        std::span<const gpu::LightRecord> lights, bool sky,
                        gpu::FrameConstants& constants);
+    [[nodiscard]] double movingShare(std::span<const gpu::InstanceRecord> instanceRecords,
+                                     std::span<const InstanceDesc> instanceDescs,
+                                     std::span<const gpu::LightRecord> lights) const;
     void rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
                              std::span<const InstanceDesc> instanceDescs,
                              std::span<const gpu::LightRecord> lights);
@@ -707,7 +710,7 @@ private:
     /// Radiance cache, GI and specular rays (indirect.cpp).
     void declareCacheClear(bool table);
     /// The share of their samples that the cells of the radiance cache keep in this frame.
-    [[nodiscard]] float fadeCache(bool cleared);
+    [[nodiscard]] float cacheKept(bool cleared);
     void finishRadianceCache();
     [[nodiscard]] CacheFrame beginRadianceCache();
     void declareCacheUpdate(const CacheFrame& cache);
@@ -773,9 +776,10 @@ private:
     rg::TextureId declareNetworkGuides(rg::TextureId color);
     /// Sets ids.lightWays, for declareNetworkGuides().
     void declareLightWays(bool valid);
-    /// The network's light `result`, held steady over frames.
-    [[nodiscard]] rg::TextureId declareSteadyLight(rg::TextureId result, bool valid);
-    // NativeSurfaces (native.cpp, docs/rendering.md §7.6).
+    /// The network's light `result`, which it made of `color`, held steady over frames.
+    [[nodiscard]] rg::TextureId declareSteadyLight(rg::TextureId result, rg::TextureId color,
+                                                   bool valid);
+    // NativeSurfaces (native.cpp, docs/rendering.md §7.8).
     [[nodiscard]] Result<void> ensureNativeHistory();
     /// Sets ids.native but for its VisBuffer; after declareLightWays().
     void declareNativeSurfaces();

@@ -72,8 +72,8 @@ struct FrameIds {
         rg::BufferId surfacesIn; ///< gpu::ToonSurface per pixel.
         rg::BufferId surfacesOut;
     } toon;
-    rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
-    rg::BufferId blockLights;   ///< gpu::BlockLight per block.
+    rg::BufferId diTiles;     ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
+    rg::BufferId blockLights; ///< gpu::BlockLight per block.
     struct RayQueues {
         RayQueue gi;
         RayQueue spec;

@@ -700,12 +700,7 @@
         {
           "name": "kept",
           "type": "float",
-          "doc": "Share of its sample count a cell keeps from the previous frame: 1 unless instances move."
-        },
-        {
-          "name": "least",
-          "type": "uint32",
-          "doc": "Samples of which `kept` takes none."
+          "doc": "Share of its sample count a cell keeps from the previous frame: 1 unless emitters move."
         }
       ]
     },
@@ -1314,7 +1309,7 @@
         {"name": "steadyIn", "type": "uint32", "doc": "Sampled slot of the previous frame's steadyOut."},
         {"name": "steadyOut", "type": "uint32", "doc": "Rgba16Float `result`, held steady over frames (written): its extent, a: packSteady()."},
         {"name": "steadyValid", "type": "uint32", "doc": "1 when `steadyIn` holds the previous frame."},
-        {"name": "shiny", "type": "uint32", "doc": "Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces."},
+        {"name": "shiny", "type": "uint32", "doc": "Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces, -1 for toon ones."},
         {"name": "reactive", "type": "uint32", "doc": "TaauParams::reactive (read): 1 where the history of a pixel shows something else."},
         {"name": "distance", "type": "uint32", "doc": "TaauParams::distance, or kNoSignal (sampled slot)."},
         {"name": "distanceBefore", "type": "uint32", "doc": "The same of the previous frame (sampled slot)."},
@@ -1325,7 +1320,7 @@
       "name": "NativeParams",
       "gpu": true,
       "push_constant": true,
-      "doc": "Native surfaces under light of fewer pixels (shaders/native.slang, docs/rendering.md §7.6). Storage slots unless said otherwise.",
+      "doc": "Native surfaces under light of fewer pixels (shaders/native.slang, docs/rendering.md §7.8). Storage slots unless said otherwise.",
       "fields": [
         {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "Of the native extent."},
         {"name": "lightExtent", "type": "uint2", "doc": "Internal extent, of the light."},

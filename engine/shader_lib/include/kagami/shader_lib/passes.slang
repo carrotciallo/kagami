@@ -219,8 +219,6 @@ struct CacheResolveParams
     CacheStaging* staging;
     float stagingExposure;
     float kept;
-    uint least;
-    uint padding;
 };
 
 struct BlockLight

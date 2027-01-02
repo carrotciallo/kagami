@@ -13,9 +13,8 @@ static const float kBlendedTint = 0.5; // That of fog and of what blends over a 
 // network can make up for where the light is known badly.
 static const float kLeastFacing = 0.25;
 static const float kMostFacing = 2.0;
-static const float kUsualFacing = 2.0; // Surfaces that are lit face the light.
 
-// How the normal of a surface at `position` changes its light: x for the diffuse lobe, y for rough reflections. `uv`:
+// How the relief of a surface at `position` changes its light: x for the diffuse lobe, y for rough reflections. `uv`:
 // its place in the image, `extent` that of the internal one.
 float2 relief(FrameConstants* frame, uint slot, uint2 extent, float2 uv, float4 position, float3 normal)
 {
@@ -26,7 +25,9 @@ float2 relief(FrameConstants* frame, uint slot, uint2 extent, float2 uv, float4 
     {
         return float2(1.0);
     }
-    float2 f = float2(facing(way, normal), facing(way, reflect(-directionToViewer(frame, position.xyz), normal)));
-    f = clamp(f / kUsualFacing, kLeastFacing, kMostFacing);
-    return lerp(float2(1.0), f, state.known);
+    float3 away = -directionToViewer(frame, position.xyz);
+    float3 mean = normalize(state.normal);
+    float2 f = float2(facing(way, normal) / facing(way, mean),
+                      facing(way, reflect(away, normal)) / facing(way, reflect(away, mean)));
+    return lerp(float2(1.0), clamp(f, kLeastFacing, kMostFacing), state.known);
 }
