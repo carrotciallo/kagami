@@ -129,7 +129,8 @@ TEST_CASE("a flat mirror throws the sun onto a surface") {
             MESSAGE("lit " << lit / expected << " of the closed form, beside it "
                            << cornerRadiance(r) / expected);
             // Pretrained OIDN 3 boosts the 2-mirror patch by ~6.9% (#579); Converge/Mean keep 2%.
-            const double limit = accumulation == renderer::Accumulation::Temporal ? 0.08 : 0.02;
+            const double limit =
+                accumulation == renderer::Accumulation::Temporal && twoMirrors ? 0.08 : 0.02;
             CHECK(lit == doctest::Approx(expected).epsilon(limit));
             if (!twoMirrors) {
                 CHECK(cornerRadiance(r) < 0.02 * expected);

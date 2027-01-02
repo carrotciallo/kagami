@@ -245,8 +245,9 @@ TEST_CASE("metal sends the light of an environment map into its shade as in the 
                 << ", OIDN (64, native, GI block 1) / reference " << temporal / reference);
         CHECK(reference > 1.3 * open); // The wall does send light to the floor.
         CHECK(std::abs((mean / reference) - 1.0) <= 0.05);
-        // Pretrained OIDN 3 runs at 50% internal scale on 32x32 views (-11.9% / -5.8%, #579).
-        CHECK(std::abs((temporal / reference) - 1.0) <= 0.15);
+        // At 32x32, #579 measured -11.9% for smooth metal and -5.8% at roughness 0.3.
+        const double limit = roughness == 0.0F ? 0.15 : 0.08;
+        CHECK(std::abs((temporal / reference) - 1.0) <= limit);
     }
 }
 
