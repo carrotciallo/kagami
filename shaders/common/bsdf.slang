@@ -472,6 +472,20 @@ BsdfLobes routeSpecular(BsdfLobes b, float minRoughness, float maxRoughness, boo
     return b;
 }
 
+// Whether spec_trace lights the base GGX lobe of `b` (docs/rendering.md §5.3).
+bool tracesBase(BsdfLobes b)
+{
+    return baseRoughness(b) < kSpecTraceMaxRoughness || luminance(b.f0) > kSpecTraceReflectance;
+}
+
+// The lobes of `b` that gi_trace lights: all but those.
+BsdfLobes lobesOfGi(BsdfLobes b)
+{
+    BsdfLobes rest = routeSpecular(b, kSpecTraceMaxRoughness, 2.0, true);
+    rest.baseSpecularOn = tracesBase(b) ? 0.0 : 1.0;
+    return rest;
+}
+
 // Whether any light reaches `b` from behind its geometric surface: only diffuse transmission does.
 bool transmitsDiffuse(BsdfLobes b)
 {

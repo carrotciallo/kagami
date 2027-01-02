@@ -81,7 +81,7 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
     RendererFixture f;
     f.renderer.reset();
     unwrap(f.device->waitIdle(), "retire initial renderer");
-    const auto baseline = f.device->memoryStats();
+    auto baseline = f.device->memoryStats();
     const auto camera = cameraAt({0.0, 0.0, 2.0});
     const auto placement = placeAt({});
 
@@ -108,8 +108,12 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
     };
     const auto baselineSlots = probeDescriptorSlots();
 
-    for (const bool upscaled : {false, true}) {
+    // Each renders twice: the network, which the device keeps for the next renderer, has its memory
+    // from the first time on.
+    for (const auto& [upscaled, again] : {std::pair{false, false}, std::pair{false, true},
+                                          std::pair{true, false}, std::pair{true, true}}) {
         CAPTURE(upscaled);
+        CAPTURE(again);
         f.renderer =
             value(renderer::Renderer::create(*f.device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
                   "recreate renderer");
@@ -127,6 +131,11 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
         f.renderer.reset();
         unwrap(f.device->waitIdle(), "retire frame histories");
         const auto current = f.device->memoryStats();
+        if (!again) {
+            constexpr auto kNetwork =
+                static_cast<std::size_t>(rhi::MemoryCategory::TransientTargets);
+            baseline.categories.at(kNetwork) = current.categories.at(kNetwork);
+        }
         for (std::size_t i = 0; i < baseline.categories.size(); ++i) {
             CAPTURE(i);
             CHECK(current.categories.at(i).used == baseline.categories.at(i).used);
@@ -633,7 +642,10 @@ TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without re
         if (i == 10) {
             memory = transientBytes(stats);
         }
-        if (i == 59 || i == 119) {
+        if (i == 59) {
+            CHECK(transientBytes(stats) <= memory); // The result of the network follows the scale.
+        }
+        if (i == 119) {
             CHECK(transientBytes(stats) == memory);
         }
     }

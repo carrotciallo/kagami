@@ -7,6 +7,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
 import "common/fog.slang";
+import "common/gbuffer.slang";
 import "common/geometry.slang";
 import "common/light_shafts.slang";
 import "common/pixel_pick.slang";
@@ -40,7 +41,9 @@ void lightComposeMain(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThre
         return;
     }
     float3 indirect = frame.exposure * gatherBlockLight(frame, p.gbuffer, p.blockLights, pixel, asfloat(gNearest));
-    float4 radiance = float4(remodulate(p.signals, pixel, indirect, frame.exposure), 1.0);
+    float4 radiance = float4(remodulate(p.signals, pixel, indirect, frame.exposure) *
+                                 mirrorShare(p.gbuffer.mirror, pixel),
+                             1.0);
     float2 center = float2(pixel) + 0.5;
     float2 uv = center / float2(frame.extent);
     float3 direction = cameraRay(frame, center);
@@ -49,7 +52,7 @@ void lightComposeMain(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThre
     {
         distance = kSkyDistance;
     }
-    else if ((frame.flags & kFrameAtmosphere) != 0)
+    else if ((frame.flags & kFrameAtmosphere) != 0 && distance < kSkyInMirror)
     {
         radiance = applyAerialPerspective(frame.sky, uv, distance, radiance.rgb);
     }

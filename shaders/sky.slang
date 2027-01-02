@@ -239,8 +239,51 @@ void skyImportanceMain(uint3 id : SV_GroupThreadID)
     }
 }
 
+static const float kAerialShadowRange = 1000.0; // Metres: trace sun/sky occlusion inside scene range.
+
+bool aerialOccluded(FrameConstants* frame, float3 origin, float3 direction, float maxDist)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.02;
+    ray.TMax = maxDist;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, kTlasMaskOpaque, ray);
+    while (query.Proceed())
+    {
+    }
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+float aerialMaxViewDistance(FrameConstants* frame, uint2 tile)
+{
+    float maxHit = 0.0;
+    float2 tileScale = float2(frame.extent) / float2(kAerialPerspectiveSize);
+    for (int i = 0; i < 4; ++i)
+    {
+        float2 p = (float2(tile) + 0.25 + 0.5 * float2(i & 1, i >> 1)) * tileScale;
+        RayDesc ray;
+        ray.Origin = cameraRayOrigin(frame, p);
+        ray.Direction = cameraRay(frame, p);
+        ray.TMin = 0.01;
+        ray.TMax = kAerialShadowRange;
+        RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+        query.TraceRayInline(RaytracingAccelerationStructure(frame.tlas), RAY_FLAG_NONE, kTlasMaskOpaque, ray);
+        while (query.Proceed())
+        {
+        }
+        float dist = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : kAerialShadowRange;
+        maxHit = max(maxHit, dist);
+    }
+    return maxHit;
+}
+
 // Aerial-perspective froxels (§4.4): 32x32 screen tiles by 32 slices along the view ray at
-// distances D (s + 0.5)^2 / 32^2, with in-scattering and transmittance from the camera.
+// distances D (s + 0.5)^3 / 32^3, with in-scattering and transmittance from the camera.
+// Within scene range, direct sunlight and sky multiple-scattering are shadowed against the opaque
+// TLAS so enclosed rooms do not collect unshadowed outdoor Rayleigh haze, while open outdoor views
+// match the analytical atmosphere integral.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void aerialPerspectiveMain(uint3 id : SV_DispatchThreadID)
@@ -252,27 +295,54 @@ void aerialPerspectiveMain(uint3 id : SV_DispatchThreadID)
     FrameConstants* frame = gParams.frame;
     SkyRecord* sky = frame.sky;
     float2 pixel = (float2(id.xy) + 0.5) / float(kAerialPerspectiveSize) * float2(frame.extent);
+    float3 worldOrigin = cameraRayOrigin(frame, pixel);
     float3 d = cameraRay(frame, pixel);
     float3 p = float3(0.0, sky.viewRadius, 0.0);
     float3 sun = sky.sunDirection;
     float cosTheta = dot(d, sun);
     float phaseR = rayleighPhase(cosTheta);
     float phaseM = miePhase(cosTheta);
+    bool hasTlas = frame.tlas != 0;
+    float maxHit = hasTlas ? aerialMaxViewDistance(frame, id.xy) : kAerialShadowRange;
+    float lastSunVis = hasTlas && sun.y > 0.0 ? (aerialOccluded(frame, worldOrigin, sun, kAerialShadowRange) ? 0.0 : 1.0)
+                                              : (sun.y > 0.0 ? 1.0 : 0.0);
+    float lastSkyVis = hasTlas ? (aerialOccluded(frame, worldOrigin, float3(0.0, 1.0, 0.0), kAerialShadowRange) ? 0.0 : 1.0)
+                               : 1.0;
     float3 radiance = float3(0.0);
     float3 transmittance = float3(1.0);
     float previous = 0.0;
     for (uint slice = 0; slice < kAerialPerspectiveSize; ++slice)
     {
         float w = (float(slice) + 0.5) / float(kAerialPerspectiveSize);
-        float end = sky.aerialDistance * w * w;
+        float end = sky.aerialDistance * w * w * w;
         float dt = (end - previous) / float(kAerialSubsteps);
         for (uint k = 0; k < kAerialSubsteps; ++k)
         {
-            float3 q = p + d * (previous + (float(k) + 0.5) * dt);
+            float tKm = previous + (float(k) + 0.5) * dt;
+            float3 q = p + d * tKm;
             float r = length(q);
             Medium m = sampleMedium(r);
-            float3 scattered = (m.rayleigh * phaseR + m.mie * phaseM) * sunTransmittanceAt(sky, q, sun) +
-                               (m.rayleigh + m.mie) * multipleScattering(sky, r, dot(q, sun) / r);
+            float sunVis = lastSunVis;
+            float skyVis = lastSkyVis;
+            float tMeters = tKm * 1e3;
+            if (hasTlas)
+            {
+                if (tMeters >= kAerialShadowRange && maxHit >= kAerialShadowRange)
+                {
+                    sunVis = sun.y > 0.0 ? 1.0 : 0.0;
+                    skyVis = 1.0;
+                }
+                else if (tMeters < maxHit)
+                {
+                    float3 qWorld = worldOrigin + d * tMeters;
+                    sunVis = sun.y > 0.0 && !aerialOccluded(frame, qWorld, sun, kAerialShadowRange) ? 1.0 : 0.0;
+                    skyVis = !aerialOccluded(frame, qWorld, float3(0.0, 1.0, 0.0), kAerialShadowRange) ? 1.0 : 0.0;
+                    lastSunVis = sunVis;
+                    lastSkyVis = skyVis;
+                }
+            }
+            float3 scattered = (m.rayleigh * phaseR + m.mie * phaseM) * sunTransmittanceAt(sky, q, sun) * sunVis +
+                               (m.rayleigh + m.mie) * multipleScattering(sky, r, dot(q, sun) / r) * skyVis;
             float3 segment = exp(-m.extinction * dt);
             radiance += transmittance * (scattered - scattered * segment) / max(m.extinction, 1e-12);
             transmittance *= segment;

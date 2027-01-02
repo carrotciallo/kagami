@@ -21,6 +21,7 @@ static const uint kCacheYoungSamples = 16;
 // Fog cells (cacheFogLookup) have one level, this many above the surface cells': 0.2 m up to 8 m away.
 static const uint kCacheFogLevel = 3;
 static const uint kCacheFogAxis = 6; // In place of normalAxis; 7: the directions of the same cell.
+static const uint kCacheDirectAxis = 8; // Added to normalAxis: what the lamps, the sun and the sky light directly.
 static const uint kCacheEvictFrames = 64;
 // A new cell whose probe window is full takes the window's slot unused for longest, if no frame
 // used it for this long.
@@ -130,19 +131,25 @@ uint cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
 // ending in it repeats, so the coarser cells around it make up for the missing samples.
 bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
 {
+    return cacheSamples(frame, p, normalAxis(n), radiance) > 0;
+}
+
+// The same on `axis`, and the samples behind it, up to kCacheYoungSamples.
+uint cacheSamples(FrameConstants* frame, float3 p, uint axis, out float3 radiance)
+{
     uint base = cacheBaseLevel(frame, p);
     float3 sum = float3(0.0);
     uint samples = 0;
     for (uint i = 0; i < kCacheLevels && samples < kCacheYoungSamples; ++i)
     {
         float3 mean;
-        uint count = min(cacheLookupKey(frame, cacheKeyOnAxis(frame, p, normalAxis(n), base + i), mean),
+        uint count = min(cacheLookupKey(frame, cacheKeyOnAxis(frame, p, axis, base + i), mean),
                          kCacheYoungSamples - samples);
         sum += mean * float(count);
         samples += count;
     }
     radiance = sum / float(max(samples, 1u));
-    return samples > 0;
+    return samples;
 }
 
 // The light that the fog at `p` scatters into any one direction, averaged over directions
@@ -258,6 +265,12 @@ void cacheFogDeposit(FrameConstants* frame, CacheStaging* staging, float exposur
 // CacheUpdateParams::stagingExposure; after it, the frame's own.
 void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 n, float3 radiance)
 {
+    cacheDepositOnAxis(frame, staging, exposure, p, normalAxis(n), radiance);
+}
+
+void cacheDepositOnAxis(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, uint axis,
+                        float3 radiance)
+{
     if (!all(isfinite(radiance)))
     {
         return;
@@ -266,6 +279,6 @@ void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, 
     uint base = cacheBaseLevel(frame, p);
     for (uint i = 0; i < kCacheLevels; ++i)
     {
-        cacheDepositKey(frame, staging, cacheKeyOnAxis(frame, p, normalAxis(n), base + i), fixed);
+        cacheDepositKey(frame, staging, cacheKeyOnAxis(frame, p, axis, base + i), fixed);
     }
 }

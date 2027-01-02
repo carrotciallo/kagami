@@ -30,6 +30,10 @@ struct Pipelines {
     /// what is behind it, its reflections, and both of them for FrameDesc::ultraTransmission.
     rhi::PipelineHandle translucentPrepass;
     rhi::PipelineHandle glassRefraction, glassReflection, translucentUltra;
+    /// Most rays of these passes, and what those end on; the full kernels follow the few others
+    /// (shaders/common/ray_queue.slang).
+    rhi::PipelineHandle glassQuick, giQuick, specQuick, glassShade, giShade, specShade;
+    rhi::PipelineHandle glassFill;  ///< The pixels that followed no path of glassQuick.
     rhi::PipelineHandle glassImage; ///< Joins the parts of the glass.
     rhi::PipelineHandle translucentComposite;
     rhi::PipelineHandle networkGuides;
@@ -51,6 +55,11 @@ struct Pipelines {
     rhi::PipelineHandle networkOutput;
     rhi::PipelineHandle networkSteady;
     rhi::PipelineHandle lightWay;
+    rhi::PipelineHandle resolveMirrors;
+    rhi::PipelineHandle nativeMirrors;
+    rhi::PipelineHandle nativeEdges;
+    rhi::PipelineHandle nativeSurface; ///< NativeSurfaces frames (native.cpp).
+    rhi::PipelineHandle nativeCompose;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle compose; ///< The UI over a presented frame (frame_generation.cpp).
@@ -93,9 +102,9 @@ struct Pipelines {
     rhi::PipelineHandle tsncMipDownsample;
 
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
-    static constexpr std::size_t kPipelineCount = 79;
+    static constexpr std::size_t kPipelineCount = 91;
 #else
-    static constexpr std::size_t kPipelineCount = 77;
+    static constexpr std::size_t kPipelineCount = 89;
 #endif
 
     [[nodiscard]] std::array<rhi::PipelineHandle, kPipelineCount> all() const {
@@ -112,7 +121,14 @@ struct Pipelines {
                 translucentPrepass,
                 glassRefraction,
                 glassReflection,
+                glassQuick,
+                giQuick,
+                specQuick,
+                glassShade,
+                giShade,
+                specShade,
                 translucentUltra,
+                glassFill,
                 glassImage,
                 translucentComposite,
                 networkGuides,
@@ -174,6 +190,11 @@ struct Pipelines {
                 networkInputs,
                 networkOutput,
                 networkSteady,
+                resolveMirrors,
+                nativeMirrors,
+                nativeEdges,
+                nativeSurface,
+                nativeCompose,
                 lightWay,
 #if !defined(KAGAMI_SHIPPING) || !KAGAMI_SHIPPING
                 solid,

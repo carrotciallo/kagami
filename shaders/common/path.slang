@@ -80,6 +80,13 @@ PathVertex vertexAt(FrameConstants* frame, TraceHit hit, float3 direction, float
     return x;
 }
 
+// Whether the material of x has more to it than a kernel without extended materials knows.
+bool lacksMaterial(FrameConstants* frame, PathVertex x)
+{
+    return !kExtendedMaterials &&
+           (frame.materials[frame.instances[x.instance].material].flags & kMaterialExtension) != 0;
+}
+
 RayDesc rayFrom(float3 origin, float3 direction)
 {
     RayDesc ray;
@@ -395,12 +402,19 @@ struct IndirectPath
     float3 cellShare;  // Of `radiance`: what the start's cell would hold (cacheDeposit).
 };
 
+// What a rough surface sends back whose diffuse light is `light`: its specular lobes get the same light from around.
+// Varnished wood has next to no blue of its own, so their light comes from the luminance, not from each channel.
+float3 withSpecular(float3 light, float3 specular, float3 diffuse)
+{
+    return light + specular * (luminance(light) / luminance(diffuse));
+}
+
 // Whether x's specular light comes from its cache cell instead of a continuation ray: no lobe is
 // smooth enough for spec_trace and the diffuse albedo carries the cell's light.
 bool cacheHoldsSpecular(BsdfLobes lobes, float3 diffuse)
 {
     bool smoothCoat = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness;
-    return baseRoughness(lobes) >= kSpecTraceMaxRoughness && !smoothCoat && all(diffuse > kMinCacheDiffuse);
+    return baseRoughness(lobes) >= kSpecTraceMaxRoughness && !smoothCoat && luminance(diffuse) > kMinCacheDiffuse;
 }
 
 // The most that continueIndirect samples the specular lobes, in proportion to their albedo: of its share alone,
@@ -418,6 +432,90 @@ float continuationSpecularShare(PathVertex x)
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
     float share = specularShare(specular, x.lobes);
     return any(diffuse > 0.0) ? min(share, kSpecularContinuation * luminance(specular)) : share;
+}
+
+// `p` moved by a uniform offset of up to `radius` metres in the plane of `normal`.
+float3 jitteredLookup(float3 p, float3 normal, float radius, inout Random random)
+{
+    float3 t;
+    float3 b;
+    basis(normal, t, b);
+    float2 u = random.next2();
+    float r = radius * sqrt(u.x);
+    float phi = 2.0 * kPi * u.y;
+    return p + r * (cos(phi) * t + sin(phi) * b);
+}
+
+// All the light that x sends back, as a rough surface would, from the cells around `p` alone: one sample of hundreds of
+// lamps is most of the noise of an indirect ray, and most of its cost. False where they know too little.
+bool cachedLight(FrameConstants* frame, PathVertex x, float3 p, out float3 light)
+{
+    light = float3(0.0);
+    float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
+    if (!directLightingOn(frame) || !x.cacheable || x.lobes.dielectric > 0.0 || luminance(diffuse) <= kMinCacheDiffuse)
+    {
+        return false;
+    }
+    uint axis = normalAxis(x.geometric);
+    float3 direct;
+    float3 indirect;
+    if (cacheSamples(frame, p, axis + kCacheDirectAxis, direct) < kCacheYoungSamples ||
+        cacheSamples(frame, p, axis, indirect) == 0)
+    {
+        return false;
+    }
+    light = withSpecular(direct + indirect, specularAlbedo(x.lobes, dot(x.material.normal, x.v)), diffuse);
+    return true;
+}
+
+static const float kGlintCells = 4.0;
+
+// The light that smooth glass at `position` of normal `n` sends back towards a mirror which shows it, per share
+// reflected: the lamps, and what the cache knows of the surface. `direction` leads to the glass.
+float3 reflectedByGlass(FrameConstants* frame, float3 position, float3 n, float3 direction, float scale, float lod,
+                        inout Random random)
+{
+    float3 facing = dot(n, direction) < 0.0 ? n : -n;
+    float3 origin = offsetRayOrigin(position, facing, scale);
+    float3 back = reflect(direction, facing);
+    PathVertex x;
+    bool found = traceVertex(frame, origin, back, lod, kRayMaskAll & ~kTlasMaskTransmissive, x);
+    float3 light = mirrorEmission(frame, origin, back, found, x, 0.0);
+    if (found)
+    {
+        // No texture that is worth keeping, but the cells would show.
+        float around = kGlintCells * kCacheCellSize * exp2(float(cacheBaseLevel(frame, x.position)));
+        float3 cached;
+        cachedLight(frame, x, jitteredLookup(x.position, x.geometric, around, random), cached);
+        light += cached;
+    }
+    return light;
+}
+
+// Teaches the cells at x the direct light that it sends back, `direct`.
+void trainDirect(FrameConstants* frame, CacheStaging* staging, PathVertex x, float3 direct)
+{
+    float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
+    if (directLightingOn(frame) && x.cacheable && luminance(diffuse) > kMinCacheDiffuse)
+    {
+        float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
+        cacheDepositOnAxis(frame, staging, frame.exposure, x.position, normalAxis(x.geometric) + kCacheDirectAxis,
+                           direct * diffuse / max(diffuse + specular, 1e-6));
+    }
+}
+
+// The light from other surfaces alone that x sends back, from the cell at `p`, as if it were rough: what a reflection
+// shows of reflections. False where x has no light of its own in the cache.
+bool cachedIndirect(FrameConstants* frame, PathVertex x, float3 p, out float3 light)
+{
+    float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
+    light = float3(0.0);
+    if (!x.cacheable || luminance(diffuse) <= kMinCacheDiffuse || !cacheLookup(frame, p, x.geometric, light))
+    {
+        return false;
+    }
+    light = withSpecular(light, specularAlbedo(x.lobes, dot(x.material.normal, x.v)), diffuse);
+    return true;
 }
 
 // On a cache miss, continue the indirect path instead of stopping at the next vertex: one NEE
@@ -441,17 +539,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
     bool missing = false;
     if (x.cacheable)
     {
-        float3 p = x.position;
-        if (lookupJitter > 0.0)
-        {
-            float3 t;
-            float3 b;
-            basis(x.geometric, t, b);
-            float2 u = random.next2();
-            float r = lookupJitter * sqrt(u.x);
-            float phi = 2.0 * kPi * u.y;
-            p += r * (cos(phi) * t + sin(phi) * b);
-        }
+        float3 p = lookupJitter > 0.0 ? jitteredLookup(x.position, x.geometric, lookupJitter, random) : x.position;
         missing = lookupJitter == kSkipLookup || !cacheLookup(frame, p, x.geometric, radiance);
     }
     if (path.vertex == 1)
@@ -465,7 +553,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
     bool rough = cacheHoldsSpecular(x.lobes, diffuse);
     if (rough && !missing)
     {
-        path.radiance += path.throughput * radiance * (1.0 + specular / diffuse);
+        path.radiance += path.throughput * withSpecular(radiance, specular, diffuse);
         return false;
     }
     float share = continuationSpecularShare(x);
@@ -482,10 +570,10 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
         direction = behind ? sampleDiffuseDirection(-x.material.normal, -x.geometric, random.next2())
                            : sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
         weight = behind ? layeredTransmission(x.lobes) / back : layeredDiffuse(x.lobes) / (1.0 - back);
-        weight *= rough ? 1.0 + specular / diffuse : float3(1.0 / (1.0 - share));
+        weight = rough ? withSpecular(weight, specular, diffuse) : weight / (1.0 - share);
         if (path.vertex == 1)
         {
-            path.cellShare = rough ? 1.0 / (1.0 + specular / diffuse) : float3(1.0);
+            path.cellShare = rough ? diffuse / max(diffuse + specular, 1e-6) : float3(1.0);
         }
     }
     else
@@ -574,6 +662,16 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
                          reflectedEmitters(frame, mix, from, direction, emitters ? specularPdf : 0.0, found, x);
         if (!found)
         {
+            break;
+        }
+        if (lacksMaterial(frame, x))
+        {
+            float3 cached;
+            bool glass = frame.materialExtensions[frame.instances[x.instance].material].transmission > 0.0;
+            if (!glass && x.cacheable && cacheLookup(frame, x.position, x.geometric, cached))
+            {
+                path.radiance += path.throughput * cached;
+            }
             break;
         }
         // gatherIndirect continues from x unless it is glass or the last vertex.

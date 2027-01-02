@@ -18,6 +18,7 @@ import "common/geometry.slang";
 import "common/light_samples.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/octahedral.slang";
 import "common/random.slang";
 import "common/sampling.slang";
 import "common/signals.slang";
