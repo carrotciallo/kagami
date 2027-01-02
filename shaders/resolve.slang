@@ -7,11 +7,14 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/environment.slang";
+import "common/flat_mirror.slang";
+import "common/gbuffer.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/material.slang";
+import "common/opaque_surface.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
 
@@ -27,12 +30,19 @@ void writeSignals(uint2 pixel, float3 diffuseAlbedo, float4 specularAlbedo, floa
     gStorageTextures[s.emission][pixel] = float4(emission, 0.0);
 }
 
-// How much of the specular albedo belongs to lobes that gi_trace lights (common/indirect.slang indirectLobes).
-float indirectShare(BsdfLobes lobes, float nv, float3 albedo)
+// The G-buffer but for lodOffset, and the albedos and emission of the signals. `v`: to the camera.
+void writeSurface(FrameConstants* frame, uint2 pixel, float3 position, float3 geometric, MaterialSample m, float3 v)
 {
-    BsdfLobes b = routeSpecular(lobes, kSpecTraceMaxRoughness, 2.0, true);
-    float3 rough = b.baseSpecularOn * baseSpecularAlbedo(b, nv) + b.coatOn * coatAlbedo(b) + sheenAlbedo(b, nv);
-    return saturate(luminance(rough) / luminance(albedo));
+    GBufferSlots g = gParams.gbuffer;
+    gStorageTextures[g.position][pixel] = float4(position, viewDistance(frame, position));
+    gStorageTextures[g.normal][pixel] = float4(m.normal, specularGuideRoughness(m));
+    gStorageTextures[g.geometric][pixel] = float4(geometric, m.metallic);
+    gStorageTextures[g.albedo][pixel] = float4(m.baseColor, m.specular);
+    BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
+    float nv = dot(m.normal, v);
+    float3 specular = max(specularAlbedo(lobes, nv), float3(1e-3));
+    writeSignals(pixel, max(diffuseAlbedo(lobes), float3(1e-3)), float4(specular, indirectShare(lobes, nv, specular)),
+                 m.emission * frame.exposure);
 }
 
 // Roughness written to the G-buffer as the specular guide of the network. The specular signal of a
@@ -48,45 +58,6 @@ float specularGuideRoughness(MaterialSample m)
     return max(min(m.roughness, m.clearcoatRoughness), kMirrorRoughness);
 }
 
-// reprojectedMotion() of the surface at `pixel` (docs/rendering.md §7.1), from
-// the same ray barycentrics as visBufferSurface. The rasterizer interpolates the previous clip
-// position across the triangle, which on the 1000 m gallery floor was off by up to 0.4 px on a
-// still camera: a history was then resampled by that much every frame, which
-// blurred static shadow edges over several pixels.
-float3 analyticMotion(FrameConstants* frame, uint2 vis, uint2 pixel, Surface s)
-{
-    InstanceRecord instance = frame.instances[vis.x];
-    MeshRecord mesh = frame.meshes[instance.mesh];
-    uint3 indices = meshletTriangleIndices(mesh, vis.y >> kTriangleBits, vis.y & ((1u << kTriangleBits) - 1u));
-    float3 o0 = mesh.vertices[indices.x].position;
-    float3 p0 = transformPoint(instance.objectToWorld, o0);
-    float2 center = float2(pixel) + 0.5;
-    float3 origin = cameraRayOrigin(frame, center);
-    float3 direction = cameraRay(frame, center);
-    // The ray-plane distance stays exact for vertices far from the camera, where interpolating
-    // them by barycentrics (s.position) cancels.
-    float t = dot(p0 - origin, s.geometricNormal) / dot(direction, s.geometricNormal);
-    float3 current = isfinite(t) ? origin + direction * t : s.position;
-    float3 previous = current;
-    // Exactly zero for a still object.
-    if (hasMoved(instance, mesh))
-    {
-        float3 w = rayBarycentrics(origin, direction, p0,
-                                   transformPoint(instance.objectToWorld, mesh.vertices[indices.y].position),
-                                   transformPoint(instance.objectToWorld, mesh.vertices[indices.z].position));
-        previous += pointDisplacement(instance, mesh, indices, w);
-    }
-    return reprojectedMotion(frame, pixel, current, previous);
-}
-
-// How far, in pixels up to 1, moving waves have moved what a smooth surface reflects since the previous
-// frame (docs/rendering.md §9.7). A rough lobe averages the waves anyway, and needs its history.
-float turnedReflection(FrameConstants* frame, uint2 pixel, float3 position, MaterialSample m)
-{
-    float pixels = 2.0 * m.waveTurn * footprintDistance(frame, position) / pixelSizeAt(frame, float2(pixel), position);
-    return saturate(pixels) * (1.0 - smoothstep(kMirrorRoughness, 0.3, m.roughness));
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void resolveMain(uint3 id : SV_DispatchThreadID)
@@ -96,6 +67,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+    gStorageTexturesUint[gParams.gbuffer.mirror][id.xy] = uint4(0);
     uint2 vis = gStorageTexturesUint[gParams.visibility][id.xy].xy;
     if (vis.x == kInvalidInstance)
     {
@@ -126,14 +98,6 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         // vertices do (#216).
         m.normal = s.geometricNormal;
     }
-    gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, viewDistance(frame, s.position));
-    gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
-    BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
-    float nv = dot(m.normal, v);
-    float3 specular = max(specularAlbedo(lobes, nv), float3(1e-3));
-    writeSignals(id.xy, max(diffuseAlbedo(lobes), float3(1e-3)), float4(specular, indirectShare(lobes, nv, specular)),
-                 m.emission * frame.exposure);
-    gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
     // docs/geometry.md §4.4: the raster cluster and the BLAS LOD the instance's rays hit each lie
     // near their error from the LOD0 surface, possibly on opposite sides. meshoptimizer derives
     // both errors from area-weighted quadrics, which fall short of the farthest point: on the B3
@@ -148,8 +112,39 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     // 90 degrees, and one that faces away from a light would turn black inside the lit side (#289).
     // The interpolated vertex normal follows that surface, so it is the better geometric normal.
     float3 geometric = clusterError > 0.0 && dot(s.normal, v) > 0.0 ? s.normal : s.geometricNormal;
-    gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(geometric, m.metallic);
+    writeSurface(frame, id.xy, s.position, geometric, m, v);
     float lodOffset = kLodOffsetScale * (clusterError + mesh.blasErrors[instance.blasLod]) *
                       maxScale(instance.objectToWorld);
     gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(lodOffset, 0.0, 0.0, 0.0);
+}
+
+// After resolveMain: what flat mirrors show in place of their own surface (common/flat_mirror.slang).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void resolveMirrorsMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    uint2 pixel = id.xy;
+    if (any(pixel >= frame.extent) || gStorageTextures[gParams.gbuffer.position][pixel].w <= 0.0 ||
+        gStorageTextures[gParams.gbuffer.normal][pixel].w >= kMirrorRoughness ||
+        gStorageTextures[gParams.gbuffer.geometric][pixel].w < 1.0)
+    {
+        return;
+    }
+    uint2 vis = gStorageTexturesUint[gParams.visibility][pixel].xy;
+    Surface s = visBufferSurface(frame, vis, pixel);
+    MaterialSample m = evaluateMaterial(frame, s, gParams.textureLod);
+    MirrorImage image;
+    if (!flatMirror(s, m) || !mirrorImage(frame, pixel, vis.x, s, m, gParams.textureLod, image))
+    {
+        return;
+    }
+    if (image.found)
+    {
+        writeTextureFeedback(frame, gParams.feedback, image.seen, pixel);
+    }
+    writeSurface(frame, pixel, image.position, image.geometric, image.material, directionToViewer(frame, image.position));
+    gStorageTextures[gParams.gbuffer.lodOffset][pixel] = float4(-1.0);
+    gStorageTexturesUint[gParams.gbuffer.mirror][pixel] = packMirror(image.mirror);
+    gStorageTextures[gParams.motion][pixel] = float4(image.motion, 0.0);
 }

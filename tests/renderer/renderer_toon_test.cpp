@@ -131,7 +131,7 @@ TEST_CASE("toon gate 2: the filtered key visibility matches a converged mean") {
     const Difference moving = compare(shifted, reference, lit, everywhere);
     MESSAGE("moving occluder: rms ", moving.rms, ", p95 ", moving.p95, ", worst ", moving.worst);
     CHECK(moving.rms < 0.08);
-    CHECK(moving.p95 < 0.22); // 0.192
+    CHECK(moving.p95 < 0.17);
 }
 
 TEST_CASE("toon gate 3: the band is stable and follows a moving light") {
@@ -161,10 +161,8 @@ TEST_CASE("toon gate 3: the band is stable and follows a moving light") {
     CHECK(compare(start, still, scale, insideBall).rms > 0.2); // The band moved.
     const Difference lag = compare(moved, still, scale, insideBall);
     MESSAGE("moving light: rms ", lag.rms, ", p95 ", lag.p95, ", worst ", lag.worst);
-    // 0.136 and 0.067: the tint holds the band (docs/rendering.md §6.2), whose history lets go of
-    // the old light only once the band has left the 3x3 pixels around.
-    CHECK(lag.p95 < 0.16);
-    CHECK(lag.rms < 0.08);
+    CHECK(lag.p95 < 0.01);
+    CHECK(lag.rms < 0.02);
 }
 
 TEST_CASE("toon gate 4: a Lambert ramp matches the physical material under one and many lights") {
@@ -240,7 +238,7 @@ TEST_CASE("toon gate 5: exposure does not move the band") {
         CAPTURE(ev100);
         frame.camera.ev100 = ev100;
         frame.previousCamera = frame.camera;
-        CHECK(compare(s.render(frame, 16), reference, scale, insideBall).worst < 0.045); // 0.034
+        CHECK(compare(s.render(frame, 16), reference, scale, insideBall).worst < 0.005);
     }
     // A step of the exposure within one history.
     const auto stepped = s.animate(frame, 17, [](std::uint32_t i, renderer::FrameDesc& f) {

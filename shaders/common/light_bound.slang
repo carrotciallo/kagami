@@ -145,11 +145,16 @@ void resolveRayLightRegion(FrameConstants* frame, uint region)
 {
     // No pointer to them: storing through one crashes Intel's compiler (#231).
     uint sums = kRegionSlot + kRegionWords * region;
+    // Always rounding the loss up erases a lone count in one frame. Share the rounding
+    // threshold across sums so the lost part can never overtake the total.
+    const uint mask = (1u << kRegionDecay) - 1u;
+    uint threshold = pcgHash(region ^ pcgHash(frame.frameIndex)) & mask;
     uint n[3];
     [unroll]
     for (uint i = 0; i < 3; ++i)
     {
-        n[i] = decayed(frame.rayLightBins[sums + i], kRegionDecay);
+        uint count = frame.rayLightBins[sums + i];
+        n[i] = count - (count >> kRegionDecay) - uint((count & mask) > threshold);
         frame.rayLightBins[sums + i] = n[i];
     }
     float usual = max(float(n[0]), float(n[2]) * kLeastUsual);

@@ -252,7 +252,7 @@ TEST_CASE("a wrong field falls back alone") {
         Case{R"("dlss-rr")", R"("dlss-9")",
              [](Settings& s) { s.upscaler = kagami::renderer::Upscaler::Oidn; }},
         Case{R"("render_scale": 0.7)", R"("render_scale": "0.7")",
-             [](Settings& s) { s.renderScale = 0.0F; }},
+             [](Settings& s) { s.renderScale = 1.0F; }},
         Case{R"("music": 0.0)", R"("music": 1.5)", [](Settings& s) { s.volumes.music = 1.0F; }},
         Case{R"("zh-Hans")", "null", [](Settings& s) { s.locale.clear(); }},
         Case{"3.0", "[]", [](Settings& s) { s.values.erase("count"); }},

@@ -30,7 +30,7 @@ struct Options {
     std::uint32_t samples = 2048; ///< Of a reference; 0: none.
     renderer::QualityTier quality = renderer::QualityTier::High;
     renderer::Upscaler upscaler = renderer::Upscaler::Oidn;
-    float scale = 0.0F; ///< 0: follows `fps`.
+    float scale = 1.0F; ///< 0: follows `fps`.
     float fps = 60.0F;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     bool watch = false; ///< watch.hpp instead of run().

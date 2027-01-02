@@ -12,6 +12,7 @@ import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
+import "common/octahedral.slang";
 import "common/random.slang";
 import "common/light_samples.slang";
 import "common/sampling.slang";
@@ -177,9 +178,9 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
 }
 
 // The random numbers of draw `j` within a light, from those of its candidate: a shifted lattice.
-float2 drawOffset(float2 u, uint j)
+float2 drawOffset<let kDraws : uint>(float2 u, uint j)
 {
-    return frac(u + float2(float(j) / float(kDiCandidateDraws), 0.5 * float(j & 1)));
+    return frac(u + float2(float(j) / float(kDraws), 0.5 * float(j & 1)));
 }
 
 // The light of a tile's sample `s` at `r` without the BSDF, to choose between draws by: positive wherever
@@ -210,26 +211,26 @@ float lightProxy(FrameConstants* frame, DiSample s, DiReceiver r)
 // One light candidate at `r` from light tile `tile` of `tiles`, streamed into `stream`. Tile entries are independent draws of
 // the light-sampling distribution, so a uniform pick among them is a light-sampling candidate. `lightCount` and
 // `bsdfCount`: of all candidates of the pixel, for their MIS weights.
-void addLightCandidate(FrameConstants* frame, DiTileSample* tiles, DiReceiver r, uint tile, float lightCount, float bsdfCount,
-                       inout DiStream stream, inout Random random)
+void addLightCandidate<let kDraws : uint>(FrameConstants* frame, DiTileSample* tiles, DiReceiver r, uint tile,
+                                          float lightCount, float bsdfCount, inout DiStream stream, inout Random random)
 {
     // Resampling within resampling (Talbot 2005): the chosen entry stands for its draws with the weight
     // sum / proxy, whatever the proxy is, as long as it is positive wherever the target is. The draws are
     // neighbors in the tile, whose entries are independent: one read of the cache and one random entry
     // serve them all.
-    const uint kGroups = kDiTileSize / kDiCandidateDraws;
+    const uint kGroups = kDiTileSize / kDraws;
     DiTileSample* entries =
-        &tiles[tile * kDiTileSize + min(uint(random.next() * float(kGroups)), kGroups - 1) * kDiCandidateDraws];
+        &tiles[tile * kDiTileSize + min(uint(random.next() * float(kGroups)), kGroups - 1) * kDraws];
     float2 u = random.next2();
     float v = random.next(); // Uniform again after each choice, for the next one.
     DiSample chosen = noSample();
     float chosenPdf = 0.0;
     float chosenProxy = 0.0;
     float sum = 0.0;
-    for (uint j = 0; j < kDiCandidateDraws; ++j)
+    for (uint j = 0; j < kDraws; ++j)
     {
         float pdf;
-        DiSample s = finishLightCandidate(frame, entries[j], r.position, drawOffset(u, j), pdf);
+        DiSample s = finishLightCandidate(frame, entries[j], r.position, drawOffset<kDraws>(u, j), pdf);
         if (!(pdf > 0.0))
         {
             continue;

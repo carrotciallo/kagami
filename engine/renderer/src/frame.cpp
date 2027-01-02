@@ -40,6 +40,47 @@ constexpr double kLampAmongMany = 0.5;
     return result;
 }
 
+/// Share in [0, 1] reflecting how fast directional lights changed between `before` and `now`.
+/// Slow sunrise/sunset glides return ~0.04-0.08 so the radiance cache and steady filter stay calm
+/// instead of collapsing to 2-4 frames; fast motion or discrete steps return up to 1.0.
+[[nodiscard]] double directionalMoveShare(std::span<const LightDesc> before,
+                                          std::span<const LightDesc> now) {
+    if (before.size() != now.size()) {
+        return 1.0;
+    }
+    double totalI = 0.0;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (before[i].type == LightType::Directional || now[i].type == LightType::Directional) {
+            totalI += std::max(double{before[i].intensity}, double{now[i].intensity});
+        }
+    }
+    double worst = 0.0;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        const LightDesc& a = before[i];
+        const LightDesc& b = now[i];
+        if (a.type != LightType::Directional && b.type != LightType::Directional) {
+            continue;
+        }
+        if (a.type != b.type) {
+            return 1.0;
+        }
+        const Vec3 da = rotate(a.placement.rotation, {0, 0, -1});
+        const Vec3 db = rotate(b.placement.rotation, {0, 0, -1});
+        const double angle = std::acos(std::clamp(static_cast<double>(dot(da, db)), -1.0, 1.0));
+        // Weight intensity changes against total directional illuminance so a tiny fading moon
+        // next to a 100,000-lux sun never triggers a full-scene cache/history collapse.
+        const double shareI =
+            totalI > 0.0 ? std::max(double{a.intensity}, double{b.intensity}) / totalI : 0.0;
+        const double relI =
+            totalI > 0.0 ? std::abs(double{b.intensity} - double{a.intensity}) / totalI : 0.0;
+        if ((angle > 1e-6 && shareI > 1e-3) || relI > 1e-5) {
+            const double rate = std::max((angle / 0.035) * shareI, relI * 0.5);
+            worst = std::max(worst, std::clamp(rate, 0.12, 0.24));
+        }
+    }
+    return worst;
+}
+
 } // namespace
 
 gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context) const {
@@ -58,7 +99,8 @@ void Renderer::Impl::readAlbedos(rg::PassBuilder& pass) const {
 gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) const {
     return {storageSlot(context, ids.gbuffer[0]), storageSlot(context, ids.gbuffer[1]),
             storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3]),
-            storageSlot(context, ids.gbuffer[4]), storageSlot(context, ids.visibility)};
+            storageSlot(context, ids.gbuffer[4]), storageSlot(context, ids.visibility),
+            storageSlot(context, ids.gbuffer[5])};
 }
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
@@ -169,7 +211,8 @@ void Renderer::Impl::declareGeometry(Readback readbacks) {
                                 "gbuffer_normal"),
                    target(rhi::Format::Rgba16Float, "gbuffer_geometric"),
                    target(rhi::Format::Rgba16Float, "gbuffer_albedo"),
-                   target(rhi::Format::R16Float, "gbuffer_lod_offset")};
+                   target(rhi::Format::R16Float, "gbuffer_lod_offset"),
+                   target(rhi::Format::Rgba32Uint, "gbuffer_mirror")};
     ids.signals = {.specular = target(rhi::Format::Rgba16Float, "spec_radiance"),
                    .diffuseAlbedo = guide("diff_albedo"),
                    .specularAlbedo = guide("spec_albedo"),
@@ -177,46 +220,77 @@ void Renderer::Impl::declareGeometry(Readback readbacks) {
                    .direct = target(rhi::Format::Rgba16Float, "direct_radiance")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
 
-    declareVisBuffer("visbuffer", occlusion.active ? gpu::kCullPhase1 : gpu::kCullFrustum);
+    if (nativeSurfaces) {
+        ids.native.visibility = createNativeTarget(
+            rhi::Format::Rg32Uint, U::ColorAttachment | U::Storage, "native_visibility");
+        ids.native.depth = createNativeTarget(rhi::Format::D32Float,
+                                              U::DepthAttachment | U::Sampled, "native_depth");
+    }
+    declareVisBuffer("visbuffer", geometryTarget(), true, false);
     if (occlusion.active) {
         declareOcclusionPhase2();
     }
+    if (nativeSurfaces) {
+        declareVisBuffer("visbuffer_light",
+                         {.visibility = &ids.visibility,
+                          .depth = &ids.depth,
+                          .frame = frameAddress,
+                          .extent = frameExtent},
+                         true, occlusion.active);
+    }
 }
 
-void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase) {
-    auto pass = graph.addPass(name, rhi::QueueType::Graphics, [this, phase](rg::PassContext& c) {
-        // Phase 2 of the occlusion cull adds to phase 1's targets (docs/geometry.md §4.2).
-        const rhi::LoadOp load = phase == gpu::kCullPhase2 ? rhi::LoadOp::Load : rhi::LoadOp::Clear;
-        const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
-        const std::array colors{rhi::ColorAttachment{.texture = c.texture(ids.visibility),
-                                                     .load = load,
-                                                     .clearColor = {invalid, invalid, 0.0F, 0.0F}}};
-        const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth), .load = load};
-        c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
-                                                       .depth = &depthAttachment,
-                                                       .width = frameExtent.width,
-                                                       .height = frameExtent.height});
-        // Draws by bucket (docs/rendering.md §8.1, §8.2): opaque then alpha cutout, each
-        // back-face culled for single-sided and unculled for double-sided instances.
-        // meshlet_cull fills the list of each bucket (cull.cpp); empty buckets have no draws.
-        for (std::size_t i = 0; i < visDraws.size(); ++i) {
-            const VisDraw& draw = visDraws[i];
-            if (draw.list.slot != i) {
-                continue; // Listed with the first chunk of its bucket.
+Renderer::Impl::VisTarget Renderer::Impl::geometryTarget() {
+    return {.visibility = nativeSurfaces ? &ids.native.visibility : &ids.visibility,
+            .depth = nativeSurfaces ? &ids.native.depth : &ids.depth,
+            .frame = geometryAddress(),
+            .extent = geometryExtent()};
+}
+
+void Renderer::Impl::declareVisBuffer(std::string_view name, const VisTarget& target, bool early,
+                                      bool late) {
+    auto pass = graph.addPass(
+        name, rhi::QueueType::Graphics,
+        [this, visibility = *target.visibility, depth = *target.depth, frame = target.frame,
+         extent = target.extent, early, late](rg::PassContext& c) {
+            // Phase 2 of the occlusion cull adds to phase 1's targets (docs/geometry.md §4.2).
+            const rhi::LoadOp load = early ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+            const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
+            const std::array colors{
+                rhi::ColorAttachment{.texture = c.texture(visibility),
+                                     .load = load,
+                                     .clearColor = {invalid, invalid, 0.0F, 0.0F}}};
+            const rhi::DepthAttachment depthAttachment{.texture = c.texture(depth), .load = load};
+            c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
+                                                           .depth = &depthAttachment,
+                                                           .width = extent.width,
+                                                           .height = extent.height});
+            // Draws by bucket (docs/rendering.md §8.1, §8.2): opaque then alpha cutout, each
+            // back-face culled for single-sided and unculled for double-sided instances.
+            // meshlet_cull fills the list of each bucket (cull.cpp); empty buckets have no draws.
+            for (std::size_t i = 0; i < visDraws.size(); ++i) {
+                const VisDraw& draw = visDraws[i];
+                if (draw.list.slot != i) {
+                    continue; // Listed with the first chunk of its bucket.
+                }
+                const bool masked = draw.bucket >= visBucket(true, false);
+                const bool doubleSided = (draw.bucket % 2U) != 0U;
+                c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
+                c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
+                if (early) {
+                    drawMeshlets(c, visList(draw, false), frame);
+                }
+                if (late) {
+                    drawMeshlets(c, visList(draw, true), frame);
+                }
             }
-            const bool masked = draw.bucket >= visBucket(true, false);
-            const bool doubleSided = (draw.bucket % 2U) != 0U;
-            c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
-            c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
-            drawMeshlets(c, visList(draw, phase == gpu::kCullPhase2));
-        }
-        c.commands().endRendering();
-    });
+            c.commands().endRendering();
+        });
     pass.read(ids.scene, rg::Access::StorageRead,
               rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
     readCull(pass);
-    ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
-    ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
+    *target.visibility = pass.write(*target.visibility, rg::Access::ColorAttachmentWrite);
+    *target.depth = pass.write(*target.depth, rg::Access::DepthAttachmentWrite);
 }
 
 void Renderer::Impl::readShading(rg::PassBuilder& pass) const {
@@ -254,11 +328,8 @@ void Renderer::Impl::declareBsdfLuts() {
     }
 }
 
-void Renderer::Impl::declareResolve() {
-    auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-        c.commands().bindPipeline(pipelines.resolve);
-        c.commands().pushConstants(gpu::ResolveParams{
-            .frame = frameAddress,
+gpu::ResolveParams Renderer::Impl::resolveParams(const rg::PassContext& c) const {
+    return {.frame = frameAddress,
             .visibility = storageSlot(c, ids.visibility),
             .gbuffer = gbufferSlots(c),
             .signals = signalSlots(c),
@@ -267,7 +338,13 @@ void Renderer::Impl::declareResolve() {
             .feedback = textureFeedbackAddress(c),
             // The jittered samples of several frames hold the detail of the native pixels.
             .textureLod = std::log2(static_cast<float>(frameExtent.width) /
-                                    static_cast<float>(nativeExtent.width))});
+                                    static_cast<float>(nativeExtent.width))};
+}
+
+void Renderer::Impl::declareResolve() {
+    auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        c.commands().bindPipeline(pipelines.resolve);
+        c.commands().pushConstants(resolveParams(c));
         c.commands().dispatch(groups[0], groups[1], 1);
     });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -285,6 +362,29 @@ void Renderer::Impl::declareResolve() {
     // Analytic opaque motion and zero background motion; clear reactive for later passes.
     ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
     ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
+    writeTextureFeedback(pass);
+}
+
+void Renderer::Impl::declareMirrors() {
+    auto pass =
+        graph.addPass("resolve_mirrors", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.resolveMirrors);
+            c.commands().pushConstants(resolveParams(c));
+            c.commands().dispatch(groups[0], groups[1], 1);
+        });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+    pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+    pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+    readSky(pass);
+    auto& signals = ids.signals;
+    for (rg::TextureId* t : {&signals.specular, &signals.diffuseAlbedo, &signals.specularAlbedo,
+                             &signals.emission, &signals.direct, &ids.motion}) {
+        *t = pass.write(*t, rg::Access::StorageWrite, kCompute);
+    }
+    for (rg::TextureId& t : ids.gbuffer) {
+        t = pass.write(t, rg::Access::StorageWrite, kCompute);
+    }
     writeTextureFeedback(pass);
 }
 
@@ -335,6 +435,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
         return;
     }
+    declareMirrors();
     declareDirectAndIndirect();
 }
 
@@ -347,6 +448,8 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         taauHistory[out].written = taauHistory[out].texture.isValid();
         steadyLight[out].written = steadyLight[out].texture.isValid();
         lightWays[out].written = lightWays[out].texture.isValid();
+        colorHistory[out].written = colorHistory[out].texture.isValid();
+        nativeDepths[out].written = nativeDepths[out].texture.isValid();
     }
     taauValid = upscaled;
     if (toonPass) {
@@ -505,7 +608,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     updateStreaming(frame, slotIndex);
     const float previousExposure = autoExposure.previousExposure;
     const std::uint32_t savedColdCacheFrames = coldCacheFrames;
-    const std::uint32_t savedCacheFadeFrames = cacheFadeFrames;
+    const float savedCacheFadeShare = cacheFadeShare;
     const bool savedClearCache = clearCache;
     const std::uint32_t savedJitterIndex = jitterIndex;
     const bool savedLampStepped = lampStepped;
@@ -515,7 +618,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         overrun = std::move(drawn.error().message);
         autoExposure.previousExposure = previousExposure;
         coldCacheFrames = savedColdCacheFrames;
-        cacheFadeFrames = savedCacheFadeFrames;
+        cacheFadeShare = savedCacheFadeShare;
         clearCache = savedClearCache;
         jitterIndex = savedJitterIndex;
         lampStepped = savedLampStepped;
@@ -551,6 +654,13 @@ void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
     const bool lampSteps = std::exchange(lampStepped, among);
     lampsSwitch = emitterTable.powerSwitched || (among && !lampSteps);
     dynamicLighting |= !same || lampsSwitch;
+    double dirShare = 0.0;
+    if (!same) {
+        dirShare = glides ? directionalMoveShare(historyLights, frameLights) : 1.0;
+    }
+    movingLightShare = sameSky && !lampsSwitch
+                           ? static_cast<float>(std::max(emitterTable.movingShare, dirShare))
+                           : 1.0F;
     frameLightingSteps = !glides && !among;
 }
 
@@ -572,7 +682,9 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
 #endif
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     const bool converge = frame.accumulation == Accumulation::Converge;
-    clearCache = clearCache || frame.resetHistory || frameLightingSteps;
+    // Clear the cache on a discrete lighting step (D-b), but not on every frame of continuous
+    // animated lighting (such as sunrise), where cacheFadeShare decays it smoothly.
+    clearCache = clearCache || frame.resetHistory || (frameLightingSteps && !lightingStepped);
     // Starts over on a discrete lighting step (D-b), but not under animated lights.
     const bool resetFilters = frame.resetHistory || (frameLightingSteps && !lightingStepped);
 

@@ -30,9 +30,9 @@ static const float kMaxSampleSolidAngle = 16.0 * kPi;
 // `directional` of sampleDirect: draw an emitter from the mix instead.
 static const uint kDrawEmitter = 0xFFFFFFFFu;
 
-// Finite emitters drawn at a vertex that lights a rough surface, of which one gets the shadow ray. With a single draw
-// by power, one vertex in many caught the lamp beside it, and brought its light for all the lamps it might have drawn:
-// the few rays of a ceiling above a bar lit it in blots.
+// Finite emitters drawn at a vertex, of which one gets the shadow ray. With a single draw by power, one vertex in many
+// caught the lamp beside it, and brought its light for all the lamps it might have drawn: the few rays of a ceiling
+// above a bar lit it in blots, and the metal below it showed bright dots.
 static const uint kVertexLightDraws = 8;
 // The least cosine the choice between the draws counts a light with, so that none a transmitter shows is left out.
 static const float kDrawMinCosine = 0.05;
@@ -87,7 +87,7 @@ float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, 
     float pick = directional == kDrawEmitter ? random.next() : 0.0;
     LightSample ls;
     uint group = pick < mix.directional + mix.sky ? 0 : 1;
-    if (directional == kDrawEmitter && group == 1 && lightAlpha > 0.0)
+    if (directional == kDrawEmitter && group == 1 && !interfaceOnly)
     {
         ls = drawFiniteEmitter(frame, mix, p, n, random, kind);
     }

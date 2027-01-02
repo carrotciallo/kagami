@@ -76,7 +76,7 @@ void Renderer::Impl::declareInstanceCull(const FrameSlot& slot) {
             }
             c.commands().bindPipeline(pipelines.instanceCull);
             c.commands().pushConstants(gpu::InstanceCullParams{
-                .frame = frameAddress,
+                .frame = geometryAddress(),
                 .items = frameAddress + scene.cullItems,
                 .slots = device->bufferAddress(c.buffer(ids.drawSlots)),
                 .itemCount = cullItemCount,
@@ -102,9 +102,10 @@ MeshletList Renderer::Impl::visList(const VisDraw& draw, bool late) const {
             .capacity = draw.list.capacity};
 }
 
-gpu::VisBufferParams Renderer::Impl::meshDraw(rg::PassContext& c, const MeshletList& list) const {
+gpu::VisBufferParams Renderer::Impl::meshDraw(rg::PassContext& c, const MeshletList& list,
+                                              std::uint64_t frame) const {
     const auto lengths = device->bufferAddress(c.buffer(ids.meshlets));
-    return {.frame = frameAddress,
+    return {.frame = frame,
             .meshlets =
                 lengths + meshletLists + (std::uint64_t{list.first} * sizeof(std::uint32_t)),
             .length = lengths + (std::uint64_t{list.slot} * sizeof(std::uint32_t))};
@@ -113,7 +114,7 @@ gpu::VisBufferParams Renderer::Impl::meshDraw(rg::PassContext& c, const MeshletL
 void Renderer::Impl::cullSlot(rg::PassContext& c, std::uint32_t slot, std::uint32_t taskBase,
                               const MeshletList& list, std::uint32_t phase,
                               bool translucent) const {
-    const gpu::VisBufferParams draw = meshDraw(c, list);
+    const gpu::VisBufferParams draw = meshDraw(c, list, geometryAddress());
     const auto counter = device->bufferAddress(c.buffer(ids.drawnMeshlets));
     c.commands().pushConstants(gpu::MeshletCullParams{
         .frame = draw.frame,
@@ -167,10 +168,11 @@ void Renderer::Impl::readCull(rg::PassBuilder& pass) const {
     pass.read(ids.tasks, rg::Access::StorageRead, rg::ShaderStages::Mesh);
 }
 
-void Renderer::Impl::drawMeshlets(rg::PassContext& c, const MeshletList& list) const {
+void Renderer::Impl::drawMeshlets(rg::PassContext& c, const MeshletList& list,
+                                  std::uint64_t frame) const {
     const rhi::BufferHandle args = c.buffer(ids.meshSlots);
     const std::uint64_t at = std::uint64_t{list.slot} * sizeof(gpu::DrawSlot);
-    c.commands().pushConstants(meshDraw(c, list));
+    c.commands().pushConstants(meshDraw(c, list, frame));
     c.commands().drawMeshTasksIndirectCount(args, at, args, at + offsetof(gpu::DrawSlot, drawCount),
                                             1);
 }

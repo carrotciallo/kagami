@@ -74,6 +74,9 @@ TEST_CASE("upscalers keep the light of a scene at odd extents and across switche
                 CHECK(std::abs((mean / native) - 1.0) <= tolerance);
             }
         }
+        frame.upscaling = renderer::NativeSurfaces{};
+        CHECK(std::abs((meanRadiance(f.render(frame, target, kFrames)) / native) - 1.0) <=
+              tolerance);
         // A budget that no frame meets: dynamic resolution lowers the scale while histories live.
         for (const auto upscaler : upscalers) {
             CAPTURE(static_cast<int>(upscaler));

@@ -14,6 +14,7 @@ import "common/emitters.slang";
 import "common/environment.slang";
 import "common/gbuffer.slang";
 import "common/lights.slang";
+import "common/material.slang";
 import "common/mirror_lights.slang";
 import "common/random.slang";
 import "common/light_samples.slang";
@@ -41,7 +42,7 @@ uint reflectedCandidates(DiReceiver r)
                                                                                : 0;
 }
 
-Winner finiteWinner<let kSmooth : bool>(FrameConstants* frame, DiReceiver r, inout Random random)
+Winner finiteWinner<let kSmooth : bool>(FrameConstants* frame, DiReceiver r, uint baseTile, inout Random random)
 {
     Winner w = {};
     w.mirrorLight = kNoMirrorLight;
@@ -52,7 +53,7 @@ Winner finiteWinner<let kSmooth : bool>(FrameConstants* frame, DiReceiver r, ino
     bool metal = r.material.metallic > 0.5;
     uint candidates = metal ? kDiMetalLightCandidates : kDiLightCandidates;
     uint bsdfCandidates = kSmooth ? reflectedCandidates(r) : 0;
-    float lightCount = float(candidates * kDiCandidateDraws);
+    float lightCount = float(candidates * kDiDirectDraws);
     DiStream stream = DiStream();
     for (uint i = 0; i < bsdfCandidates; ++i)
     {
@@ -67,8 +68,11 @@ Winner finiteWinner<let kSmooth : bool>(FrameConstants* frame, DiReceiver r, ino
     }
     for (uint i = 0; i < candidates; ++i)
     {
-        uint tile = min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1);
-        addLightCandidate(frame, gParams.tiles, r, tile, lightCount, float(bsdfCandidates), stream, random);
+        // Share 2 L1-hot tile pools (2048 i.i.d. entries) per 8x8 workgroup, while each pixel independently
+        // picks its own random groups so OIDN sees zero correlated block noise.
+        uint tile = (baseTile + (i & 1u)) % kDiTileCount;
+        addLightCandidate<kDiDirectDraws>(frame, gParams.tiles, r, tile, lightCount, float(bsdfCandidates), stream,
+                                          random);
     }
     DiReservoir reservoir = stream.finish();
     if (reservoir.weight > 0.0)
@@ -152,7 +156,7 @@ float broughtBy(Winner w)
     return luminance(w.light.value) * w.weight;
 }
 
-void directLight<let kSmooth : bool>(uint2 pixel)
+void directLight<let kSmooth : bool>(uint2 pixel, uint2 groupId)
 {
     FrameConstants* frame = gParams.frame;
     if (any(pixel >= frame.extent) || (frame.flags & kFrameDirectLighting) == 0)
@@ -161,7 +165,7 @@ void directLight<let kSmooth : bool>(uint2 pixel)
     }
     bool extended;
     GBufferPixel g = loadCoreGBuffer(frame, gParams.gbuffer, pixel, extended);
-    if (kSmooth && extended)
+    if (kExtendedMaterials && kSmooth && extended)
     {
         extendMaterial(frame, gParams.gbuffer, pixel, g);
     }
@@ -171,8 +175,9 @@ void directLight<let kSmooth : bool>(uint2 pixel)
         return;
     }
     Random random = Random(pixel, frame.frameIndex, kRandomDirectLight);
-    Winner winners[kLightGroups] = {directionalWinner(frame, r, random), finiteWinner<kSmooth>(frame, r, random),
-                                    skyWinner(frame, r, random)};
+    uint baseTile = pcgHash(groupId.x + groupId.y * 4096u + frame.frameIndex * 2654435761u) % kDiTileCount;
+    Winner winners[kLightGroups] = {directionalWinner(frame, r, random),
+                                    finiteWinner<kSmooth>(frame, r, baseTile, random), skyWinner(frame, r, random)};
     float3 left = float3(broughtBy(winners[0]), broughtBy(winners[1]), broughtBy(winners[2]));
     float arrived = 0.0;
     float3 direct = float3(0.0);
@@ -212,7 +217,7 @@ void directLight<let kSmooth : bool>(uint2 pixel)
     }
     if (any(direct > 0.0))
     {
-        addDirect(gParams.signals, pixel, direct, frame.exposure, most > 0.0 ? packWay(way) : 0.0);
+        addDirect(gParams.signals, pixel, direct, frame.exposure, most > 0.0 ? packWay(reflect(way, r.mirror)) : 0.0);
     }
 }
 
@@ -220,14 +225,14 @@ void directLight<let kSmooth : bool>(uint2 pixel)
 // thread registers, together 1.3 ms at 1080p (RX 7900 XT), but only smooth and extended surfaces need them.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void directLightMain(uint3 id : SV_DispatchThreadID)
+void directLightMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID)
 {
-    directLight<false>(id.xy);
+    directLight<false>(id.xy, groupId.xy);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void directLightSmoothMain(uint3 id : SV_DispatchThreadID)
+void directLightSmoothMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID)
 {
-    directLight<true>(id.xy);
+    directLight<true>(id.xy, groupId.xy);
 }

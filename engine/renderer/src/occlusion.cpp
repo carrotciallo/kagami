@@ -50,7 +50,7 @@ Result<void> Renderer::Impl::prepareCulling(const FrameDesc& frame) {
     // docs/geometry.md §4.3: pixels per meter at 1 m over the threshold. The reference draws
     // level 0, the geometry its rays see.
     const bool lod = frame.lodPixels > 0.0F && frame.accumulation != Accumulation::Converge;
-    lodScale = lod ? static_cast<float>(frameExtent.height) /
+    lodScale = lod ? static_cast<float>(geometryExtent().height) /
                          (2.0F * std::tan(0.5F * equivalentFov(frame.camera)) * frame.lodPixels)
                    : 0.0F;
     OcclusionState& o = occlusion;
@@ -126,7 +126,7 @@ gpu::OcclusionParams Renderer::Impl::occlusionParams(rg::PassContext& c,
     if (phase == gpu::kCullFrustum) {
         return {.visibility = 0, .hiz = 0, .hizExtent = {}, .hizLevels = 0, .phase = phase};
     }
-    const HizLayout layout = hizLayout(frameExtent);
+    const HizLayout layout = hizLayout(geometryExtent());
     return {.visibility = device->bufferAddress(c.buffer(ids.visibilityWords)),
             .hiz = phase == gpu::kCullPhase2 ? device->bufferAddress(c.buffer(ids.hiz)) : 0,
             .hizExtent = layout.extent,
@@ -153,36 +153,40 @@ void Renderer::Impl::declareVisibility() {
 }
 
 void Renderer::Impl::declareOcclusionPhase2() {
+    const VisTarget target = geometryTarget();
     // hiz_top reduces level 5 in one workgroup: at most kHizTopTexels a side.
-    KAGAMI_ASSERT(frameExtent.width <= gpu::kHizTopTexels * 2 * gpu::kHizTile &&
-                      frameExtent.height <= gpu::kHizTopTexels * 2 * gpu::kHizTile,
-                  "internal extent beyond the Hi-Z build's limit");
-    const HizLayout layout = hizLayout(frameExtent);
+    KAGAMI_ASSERT(target.extent.width <= gpu::kHizTopTexels * 2 * gpu::kHizTile &&
+                      target.extent.height <= gpu::kHizTopTexels * 2 * gpu::kHizTile,
+                  "extent beyond the Hi-Z build's limit");
+    const HizLayout layout = hizLayout(target.extent);
     // Sized for the allocated extent, so that dynamic resolution keeps the graph's allocations.
-    ids.hiz =
-        graph.createBuffer(rhi::BufferDesc{.size = hizLayout(allocExtent).texels * sizeof(float),
-                                           .usage = rhi::BufferUsage::Storage,
-                                           .category = rhi::MemoryCategory::TransientTargets,
-                                           .debugName = "hiz"});
+    ids.hiz = graph.createBuffer(rhi::BufferDesc{
+        .size = hizLayout(nativeSurfaces ? nativeExtent : allocExtent).texels * sizeof(float),
+        .usage = rhi::BufferUsage::Storage,
+        .category = rhi::MemoryCategory::TransientTargets,
+        .debugName = "hiz"});
     // hiz_top reads only the pyramid: its depth slot stays 0.
-    const auto hizParams = [this, layout](rg::PassContext& c) {
+    const auto hizParams = [this](rg::PassContext& c) {
+        const platform::Extent extent = geometryExtent();
+        const HizLayout levels = hizLayout(extent);
         return gpu::HizParams{.hiz = device->bufferAddress(c.buffer(ids.hiz)),
                               .depth = 0,
-                              .extent = {.x = frameExtent.width, .y = frameExtent.height},
-                              .hizExtent = layout.extent,
-                              .hizLevels = layout.levels};
+                              .extent = {.x = extent.width, .y = extent.height},
+                              .hizExtent = levels.extent,
+                              .hizLevels = levels.levels};
     };
     {
         auto pass = graph.addPass(
-            "hiz_tiles", rhi::QueueType::Graphics, [this, layout, hizParams](rg::PassContext& c) {
+            "hiz_tiles", rhi::QueueType::Graphics,
+            [this, layout, hizParams, depth = *target.depth](rg::PassContext& c) {
                 gpu::HizParams params = hizParams(c);
-                params.depth = c.device().sampledIndex(c.texture(ids.depth));
+                params.depth = c.device().sampledIndex(c.texture(depth));
                 c.commands().bindPipeline(pipelines.hizTiles);
                 c.commands().pushConstants(params);
                 c.commands().dispatch((layout.extent.x + gpu::kHizTile - 1) / gpu::kHizTile,
                                       (layout.extent.y + gpu::kHizTile - 1) / gpu::kHizTile, 1);
             });
-        pass.read(ids.depth, rg::Access::SampledRead, kCompute);
+        pass.read(*target.depth, rg::Access::SampledRead, kCompute);
         ids.hiz = pass.write(ids.hiz, rg::Access::StorageWrite, kCompute);
     }
     if (layout.levels > kTileLevels) {
@@ -199,7 +203,7 @@ void Renderer::Impl::declareOcclusionPhase2() {
             "instance_cull_late", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.instanceCull);
                 c.commands().pushConstants(
-                    gpu::InstanceCullParams{.frame = frameAddress,
+                    gpu::InstanceCullParams{.frame = geometryAddress(),
                                             .items = frameAddress + scene.cullItems,
                                             .slots = device->bufferAddress(c.buffer(ids.drawSlots)),
                                             .itemCount = visCullItems,
@@ -216,7 +220,7 @@ void Renderer::Impl::declareOcclusionPhase2() {
         ids.tasks = pass.write(ids.tasks, rg::Access::StorageWrite, kCompute);
     }
     declareMeshletCull("meshlet_cull_late", gpu::kCullPhase2);
-    declareVisBuffer("visbuffer_late", gpu::kCullPhase2);
+    declareVisBuffer("visbuffer_late", target, false, true);
     graph.exportBuffer(ids.visibilityWords, kComputeRead);
 }
 

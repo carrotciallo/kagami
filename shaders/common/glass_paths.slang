@@ -90,6 +90,23 @@ bool nothingBehind(OpaqueImage image, float3 origin, float3 direction, uint2 pix
     return query.CommittedStatus() == COMMITTED_NOTHING;
 }
 
+// Whether the glass at `pixel` follows the path behind it in a frame in which half of the pixels do: of each two side by
+// side one, by turns, or the one of them that is glass. Each keeps its turn for two frames: by turns of one it would get
+// the samples of but one half of the pixel, as the jitter goes from side to side.
+bool followsGlass(FrameConstants* frame, uint visibility, uint2 pixel)
+{
+    uint2 other = uint2(pixel.x ^ 1, pixel.y);
+    return ((pixel.x + pixel.y + frame.frameIndex / 2) & 1) == 0 || other.x >= frame.extent.x ||
+           gStorageTexturesUint[visibility][other].x == kInvalidInstance;
+}
+
+// The pixel left, right, above or below `pixel`; itself beyond the image.
+uint2 besideGlass(FrameConstants* frame, uint2 pixel, uint i)
+{
+    int2 p = int2(pixel) + (i < 2 ? int2(int(i) * 2 - 1, 0) : int2(0, int(i) * 2 - 5));
+    return all(p >= 0) && all(p < int2(frame.extent)) ? uint2(p) : pixel;
+}
+
 // Where a path that goes through all interfaces could have been reflected: one of them, picked in proportion to the
 // light it sends on, which therefore always counts the same, `sum`. A lamp inside a room is a hundred times brighter
 // than what it lights, and glasses get as much light from its images in their walls as from what is behind them.
@@ -115,7 +132,7 @@ struct Glint
 // rough surface, whose lamps light sampling finds in every frame (Tokuyoshi and Kaplanyan 2019).
 static const float kHighlightAlpha = 0.02; // From which on; below it most lamps are larger than the lobe.
 static const float kMaxHighlightAlpha = 0.42;
-static const uint kHighlightCandidates = 16; // They cost no rays.
+static const uint kHighlightCandidates = 4; // Highlights run per traced pixel in glass_quick.
 
 // The reflection lobe of the dielectric interface at `x` alone, of GGX roughness `alpha`.
 void setHighlight(FrameConstants* frame, inout PathVertex x, float ior, float alpha)

@@ -35,7 +35,8 @@ reads. Declaration order is therefore a valid topological order and is kept for 
 attachment read/write, transfer src/dst, indirect read, acceleration-structure build
 input/scratch/read/write, present, host read). Each maps to an `rhi::StageAccess` plus, for
 textures, an `rhi::TextureLayout`; shader-stage accesses carry a stage mask (task, mesh,
-fragment, compute).
+fragment, compute). `IndirectRead` may carry stages as well: a pass that takes its group counts from a buffer
+and also reads that buffer in its shader declares both as one use.
 
 `StorageShared` is a storage write by passes that do not depend on each other's results: atomics, or texels of
 their own. Consecutive passes that use a resource this way get no barrier between them; the next other use waits
