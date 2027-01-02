@@ -106,7 +106,13 @@ struct PatchRoom {
     // still moved by 10 % from run to run.
     constexpr std::uint32_t kStarts = 48;
     constexpr std::uint32_t kEarly = 4;
+    double reference = 0.0;
+    for (const double l : truth) {
+        reference += l;
+    }
+    REQUIRE(reference > 0.0);
     double earlyError = 0.0;
+    double earlySquared = 0.0;
     for (std::uint32_t start = 1; start <= kStarts; ++start) {
         runTemporal(
             *f.device, *f.renderer, target, kEarly, [&](std::uint32_t) { return frame; },
@@ -114,14 +120,21 @@ struct PatchRoom {
                 return i == kEarly - 1 ? renderer::Readback::Radiance : renderer::Readback::None;
             },
             [&](std::uint32_t, const renderer::FrameReadback& r) {
-                earlyError += blockError(radianceLuminance(r), truth) / kStarts;
+                const auto light = radianceLuminance(r);
+                double energy = 0.0;
+                for (double l : light) {
+                    energy += l;
+                }
+                const double error = blockError(light, truth);
+                MESSAGE("sun ", sun, ", frame offset ", start * kFrames, ", frame 4 ratio ",
+                        energy / reference, ", block error ", error);
+                earlyError += error / kStarts;
+                earlySquared += error * error / kStarts;
             },
             start * kFrames);
     }
-    double reference = 0.0;
-    for (const double l : truth) {
-        reference += l;
-    }
+    MESSAGE("sun ", sun, ", frame 4 block error stddev ",
+            std::sqrt(std::max(0.0, earlySquared - earlyError * earlyError)));
     return {.ratio = sum / reference, .early = earlyError};
 }
 
