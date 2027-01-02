@@ -140,30 +140,36 @@ TEST_CASE("toon gate 7: what lies in front of a toon surface covers its outline 
                                                  .previous = placement}};
     };
     renderer::MaterialDesc veil = matte(std::nullopt);
-    veil.baseColorFactor[3] = 0.5F;
     veil.alphaMode = renderer::AlphaMode::Blend;
     const double half = kPi * (kRadius - 1.0) * 2.0;
     const auto right = [](double x, double /*y*/) { return x > 4.0; };
     const auto left = [](double x, double /*y*/) { return x < -4.0; };
     const auto edge = [](double x, double y) { return std::abs(x) < 40.0 && std::abs(y) < 150.0; };
-    for (const bool opaque : {true, false}) {
+    const auto checkCover = [&](bool opaque, float opacity) {
+        veil.baseColorFactor[3] = opacity;
         const auto others = cover(opaque ? matte(std::nullopt) : veil);
         const auto plain = image(s, flat(0.0F, 0.0F), light, 1.0F, others);
         const auto lined = image(s, flat(4.0F, 0.0F), light, 1.0F, others);
         const double covered = area(plain, lined, right) / half;
-        MESSAGE("opaque ", opaque, ": ", covered, " of the covered line, ",
-                area(plain, lined, left) / half, " of the free one, ", area(plain, lined, edge),
-                " pixels at the edge of the cover");
-        if (opaque) {
-            CHECK(std::abs(covered) < 0.1);
-        } else {
-            // 1.28 of a line whose light the cover halves: under what blends over it the network
-            // sees the line as light, not as a surface, and darkens it too much.
-            CHECK(covered > 0.3);
-            CHECK(covered < 1.4);
+        const double freeLine = area(plain, lined, left) / half;
+        CAPTURE(opaque);
+        CAPTURE(opacity);
+        REQUIRE(freeLine > 0.8);
+        MESSAGE("opacity ", opacity, ", covered ", covered, ", free ", freeLine, ", ratio ",
+                covered / freeLine, ", edge ", area(plain, lined, edge));
+        CHECK(std::abs(covered / freeLine - (1.0 - opacity)) < 0.1);
+        if (opacity == 0.5F) {
+            CHECK(covered > 0.4);
+            CHECK(covered < 0.6);
         }
-        CHECK(area(plain, lined, left) / half > 0.8);
+        if (opacity == 1.0F) {
+            CHECK(std::abs(covered) < 0.1);
+        }
         CHECK(std::abs(area(plain, lined, edge)) < 5.0);
+    };
+    checkCover(true, 1.0F);
+    for (const float opacity : {0.0F, 0.5F, 1.0F}) {
+        checkCover(false, opacity);
     }
 }
 

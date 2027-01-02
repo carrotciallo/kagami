@@ -192,10 +192,18 @@ void networkGuidesMain(uint3 id : SV_DispatchThreadID)
     float3 specular = specularRough.rgb * lerp(1.0, facingLight.y, specularRough.a) + mirrored;
     float4 color = gStorageTextures[p.color][pixel];
     // Fog, and what blends over the surface.
-    float kept = color.a * (1.0 - (p.blended != kNoSignal ? gStorageTextures[p.blended][pixel].a : 0.0));
+    float4 over = p.blended != kNoSignal ? gStorageTextures[p.blended][pixel] : float4(0.0);
+    float kept = color.a * (1.0 - over.a);
     own *= kept;
     specular *= kept;
-    diffuse = diffuse * kept + kBlendedTint * (1.0 - kept);
+    float3 cover = float3(kBlendedTint * (1.0 - kept));
+    if (!glass && over.a > 0.0 && over.a < 1.0 && gStorageTextures[p.emission][pixel].a > 0.0)
+    {
+        // Match shineTint on both sides of a toon line. The veil already includes its opacity
+        // and sits in front of the fog, so only the fog behind it loses another share.
+        cover = over.rgb * (exposed / kToonLight) + kBlendedTint * (1.0 - color.a) * (1.0 - over.a);
+    }
+    diffuse = diffuse * kept + cover;
     float3 tint = clamp(diffuse + specular + own, float3(kLeastTint), float3(6e4));
     diffuse /= tint;
     specular /= tint;
