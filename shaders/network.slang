@@ -314,12 +314,15 @@ void networkSteadyMain(uint3 id : SV_DispatchThreadID)
     float3 steady = now;
     if (gParams.steadyValid != 0 && all(previous >= 0.0) && all(previous < float2(size)))
     {
-        // Over 5x5 pixels, as edges waver too.
+        // At ±1.5 the four bilinear taps miss the centre row and column. A one-pixel shadow can
+        // cross a stationary floor unseen. At ±0.625 each axis weighs (5, 6, 5)/16, so a stripe
+        // contributes 3/8 and an isolated centre pixel 9/64. Keep the wide taps for reflections.
+        float radius = shiny > 0.0 ? 1.5 : 0.625;
         float3 around = float3(0.0);
         float3 aroundBefore = float3(0.0);
         for (int i = 0; i < 4; ++i)
         {
-            float2 corner = 3.0 * float2(i & 1, i >> 1) - 1.5;
+            float2 corner = radius * (2.0 * float2(i & 1, i >> 1) - 1.0);
             around += historyTap(gParams.result, frame.clampSampler, (float2(id.xy) + 0.5 + corner) / float2(size));
             aroundBefore += historyTap(gParams.steadyIn, frame.clampSampler, (previous + corner) / float2(size));
         }
