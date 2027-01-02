@@ -17,8 +17,9 @@ Kagami is a 3D game engine for Linux and Windows, written in **C++23** and **Sla
 
 The engine core (Phases 0–10c) is complete. Work goes on in three places:
 
-- **Picture**: the network replaced the engine's own denoiser on 2027-01-01. In dense scenes at low render scales, metal, glass and
-  the surroundings of lamps still flicker, mirrors are soft, and fast objects can leave trails ([#552](https://github.com/carrotciallo/kagami/issues/552)).
+- **Picture**: the network replaced the engine's own denoiser on 2027-01-01. Since 2027-01-02 surfaces are
+  native by default and only the light is sparse. With dynamic resolution instead, metal, glass and the surroundings of lamps
+  still flicker in dense scenes, and fast objects can leave trails ([#552](https://github.com/carrotciallo/kagami/issues/552)).
 - **Editor**: built, its acceptance is open ([guide](./docs/editor.md)).
 - **Showcase game** *Prism Atelier* ([RFC 0004](./docs/rfc/0004-showcase-game.md)): in progress, in a repository of its own.
 
@@ -122,20 +123,22 @@ GPU suites skip (exit code 77) without a suitable GPU; `KAGAMI_REQUIRE_GPU=1` ma
 
 | Step | What happens | Resolution |
 | :--- | :--- | :--- |
-| 1. Visibility | Mesh shaders with Hi-Z and cluster culling write a Visibility Buffer | internal |
+| 1. Visibility | Mesh shaders with Hi-Z and cluster culling write a Visibility Buffer | internal and native |
 | 2. Light | Shadow rays to resampled lamps, emissive meshes, sun and sky; indirect rays into a world-space radiance cache; reflections, refraction, fog | internal |
-| 3. Reconstruction | Materials are divided out, the network cleans and enlarges the light, and the materials return | internal → native |
+| 3. Reconstruction | Materials are divided out, the network cleans and enlarges the light, and the native materials return under temporal anti-aliasing | internal → native |
 | 4. Finish | Exposure, bloom, depth of field, motion blur, ACES 2.0 or AgX, UI in linear light, SDR, HDR10 or scRGB | native |
 
-- **Internal resolution**: with a frame rate to hold, it is at most half of the native width and height. The controller first sends
+- **By default** geometry, materials and outlines are native, and only rays and the network run at half of the native width and height.
+- **Dynamic resolution** holds a frame rate instead (`renderScale` 0): all but the textures is at most at half. The controller first sends
   indirect rays for larger blocks of pixels, then lowers the internal resolution down to 0.375.
 - **DLSS Ray Reconstruction** can take the network's place on NVIDIA GPUs under Linux.
 - **Reference**: the same scene can be path traced without cache and network (`--capture`). The image tests compare against that.
 
-| Measured on an RX 7900 XT, 2027-01-01 | Output | Internal scale | Time |
+| Measured on an RX 7900 XT, 2027-01-02 | Output | Internal scale | Time |
 | :--- | :--- | ---: | ---: |
 | A4 room (`--perf`) | 1440p | 0.54 | GPU p50 7.3 ms, p95 7.6 ms |
 | Stress-7b camera path, 8 GB tier | 1440p | 0.75 | GPU p50 12.3 ms, p95 13.3 ms |
+| Amazon Lumberyard Bistro, 13 fixed shots (`kagami_bench`) | 4K | native, light 0.5 | 30.2 to 39.8 fps; 10 of 13 shots p95 ≤ 33.3 ms (`glasses` 35.0, `bar` 33.8, `mirror` 33.6 ms) |
 | Amazon Lumberyard Bistro, live game without a display | 4K | 0.375 | 60.9 fps on average; 31 % of the frames take longer than 16.7 ms |
 
 ## Capabilities

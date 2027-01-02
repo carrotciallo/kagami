@@ -7,7 +7,8 @@ A change to sampling, denoising or reconstruction is judged with it, before and 
 
 ```bash
 cmake --build build/release --target kagami_bench kagami_bench_bistro # downloads 1.6 GB, then cooks for minutes
-build/release/apps/kagami_bench                                      # 3840x2160, High, dynamic resolution for 60 fps
+build/release/apps/kagami_bench                                      # 3840x2160, High, native surfaces
+build/release/apps/kagami_bench --scale auto                         # dynamic resolution for 60 fps
 build/release/apps/kagami_bench --quality ultra --scale 1 --out /tmp/kagami-bench-ultra
 build/release/apps/kagami_bench --tests bucket,mirror                # some of the tests
 build/release/apps/kagami_bench --watch                              # in a window, in real time, with live counters

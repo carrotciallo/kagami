@@ -48,21 +48,23 @@ follow Charter §13.
 | 2c | `acoustics` (async compute, with sound sources) | — | Occlusion and reflections of sound, read back ([audio.md §7](audio.md#7-ray-traced-acoustics-p3)) |
 | 2c | `sky_luts` (async compute) | LUT | Sky LUTs and the sky importance map, per their dirty triggers (§4.4) |
 | 3 | `visbuffer` | internal | `visibility`, `depth`. Opaque and masked materials only (§8) |
-| 3 | `resolve` | internal | Guide buffers and `emission` (§2.1) |
+| 3 | `resolve`, `resolve_mirrors` | internal | Guide buffers and `emission` (§2.1); what flat mirrors show takes their place (§5.3) |
+| 3 | `visbuffer` once more, `native_surface`, `native_mirrors`, `native_edges` (`NativeSurfaces`, §7.8) | native | Tint, normal, motion and distance of every native pixel |
 | 4 | `di_presample`, `direct_light` | internal | Direct light, demodulated (§4.2) |
-| 4 | `gi_trace` | one ray per block of 1, 4 or 16 pixels | Indirect diffuse, and rough indirect specular (§5.2) |
-| 4 | `spec_trace` | internal | Glossy and mirror indirect specular |
+| 4 | `gi_quick`, `gi_shade`, `gi_trace` | one ray per block of 1, 4 or 16 pixels | Indirect diffuse, and rough indirect specular (§5.2) |
+| 4 | `spec_quick`, `spec_shade`, `spec_trace` | internal | Glossy and mirror indirect specular (§5.3) |
 | 4 | `toon_visibility`, `toon_temporal`, `toon_shade` (with a toon surface in view, §4.6) | internal | Key light of toon surfaces, added to `emission` |
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI; before `cache_update` in the first frame after a reset (§4.5) |
 | 5a | `shaft_maps` (with local fog alone, §4.5) | 1024², 256² per mirror image | Where directional lights reach the fog, read by `spec_trace` and `light_compose` |
 | 5a | `light_compose` | internal | Noisy linear Rec.2020 radiance (§6.1) |
-| 5a | `translucent_prepass`, `translucent_resolve`, `glass_image`, `translucent`, `translucent_composite` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Write `reactive` |
+| 5a | `translucent_prepass`, `translucent_quick`, `translucent_shade`, `translucent_resolve`, `glass_fill`, `glass_image`, `translucent`, `translucent_composite` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Write `reactive` |
 | 5b | `light_ways` | one entry per 8×8 pixels | Where the light comes from, over 32 frames (§6.2) |
 | 5b | `network_inputs`, `network_guides` | internal | What the network reads: light by the tint, surfaces, depth and motion (§6.2) |
 | 5b | `tint_upscale` | internal → native | The tint (§7.2) |
 | 5b | `network`, `network_steady`, `network_output` | internal → 2/3 native → native | Native linear Rec.2020 radiance (§7.4) |
+| 5b | `native_compose`, `taa` (`NativeSurfaces`, in place of `network_output`) | 2/3 native → native | The light within the surfaces, times their tint, antialiased (§7.8) |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
 | 8 | `encode` | native | Swapchain image (sRGB, PQ or scRGB) |
 
@@ -1112,16 +1114,14 @@ only further bounces from the cache.
 **Update**:
 - Training segments carry the froxel fog: attenuation and the previous frame's direct and
   indirect in-scattering (§4.5, fog-lit surfaces and warm-up), or this frame's after a reset.
-- While instances move or lights glide (§6.1), and for 10 frames after, `cache_resolve` keeps 0.75 of each
-  cell's sample count per frame, randomly rounded (2026-12-23). A cell averages up to 32 samples
-  and feeds other cells, so its light lagged behind a moving blocker by dozens of frames. Over a
-  motion cycle of §6.2's moving view the error of the light went from 4.6 % to 2.6 % (RMS), and
-  32 frames after the instance stops it is 0.2 % (before: 4.9 % when it stops, and still there
-  250 frames later). `gi_trace` costs +0.24 ms on A4 while something moves, as emptier cells make
-  more paths continue. Static scenes are unchanged.
-- When lights that are switched off take more than half of the power of all finite lights with them, the deposits of the
-  frame before are dropped and the old samples of every cell count nothing: only new samples make up its light.
-- `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), or per
+- When a lamp goes on or off, every cell keeps its light as a first guess that counts for no sample, the deposits of the
+  frame before are dropped, and the cache is resolved before the rays that read it. The image of that frame takes at most one frame of history (§7.8).
+- While emitters move or change, cells keep `lerp(1, 0.75, share)` of their samples per frame, randomly rounded, where
+  `share` is the share of near-camera illumination (`power / distance²`) from emitters that moved or changed (1 for a
+  moving directional light or sky change), decaying each frame after motion stops: a full 32-sample average would lag by
+  dozens of frames, while a single distant moving emitter no longer shakes a whole static room. Until 2027-01-02 they
+  faded at 0.75 while anything moved, and a fan or distant scooter left the cells of a room with few samples and boiled.
+- `cache_update` starts one training path per 8×8 pixel tile, 12×12 in images beyond 1280×720 (a random pixel, per frame), or per
   4×4 tile for the first 8 frames after the cache was emptied, with up to 4 bounces; on a cache
   miss its last vertex continues with the same full-path miss continuation as `vertexIndirect`
   instead of depositing a one-bounce-deep tail. A light that steps in every frame (§6.1)
@@ -1229,7 +1229,12 @@ against Converge at 0.93–1.05.
 
 One path-traced ray per block of pixels (`FrameDesc::giBlock`), which ends in the radiance cache.
 
-- **`gi_trace`**: a block of 1, 2×2 or 4×4 pixels traces one ray from one of its pixels, drawn in proportion to
+- **Three kernels for one kind of ray** (`common/ray_queue.slang`). A kernel that knows every material and continuation holds so
+  many registers that few of its threads run at once, and each ray then costs dozens of times its trace. So `gi_quick`
+  finishes the rays whose light the cache knows, `gi_shade` lights the ends with plain materials behind smooth glass at most,
+  and `gi_trace` knows everything. Each queues the pixels it leaves, and an indirect dispatch takes them up with the same
+  random numbers. Reflections (`spec_*`) and refraction (`translucent_*`, §9.2) work alike.
+- **The rays**: a block of 1, 2×2 or 4×4 pixels traces one ray from one of its pixels, drawn in proportion to
   the albedo of the lobes it lights (`indirectTint`, `pickPixel`). Blocks that reflect little get their ray in fewer frames.
   - The ray is cosine-weighted. Where the base GGX lobe is too rough for `spec_trace` (§5.3) it is a
     visible-normal reflection of that lobe with probability
@@ -1290,7 +1295,14 @@ Cornell box a p95 error of 9.6, 12.1 and 13.1 %. In the Bistro at 4K, 4 instead 
 
 ### 5.3 Specular indirect and reflections
 
-- **`spec_trace`** runs on pixels with `roughness < 0.3`, base or clearcoat:
+- **Flat mirrors** (`common/flat_mirror.slang`): metal without bumps, smoother than `kMirrorRoughness`, reflects each camera
+  ray in one direction. `resolve_mirrors` traces it and puts the surface that it meets in the mirror's place: position,
+  normal and motion of its image, and its material with the share of light that the mirror sends on. Every later pass lights it as
+  if the camera saw it. So its texture is as sharp as elsewhere, and its albedo is divided out and multiplied once.
+  - Up to 4 panes of thin glass may lie between. They take their share of the light, and what they reflect themselves
+    goes to `emission`. Thick glass has no single surface behind it: such pixels go to `spec_trace`.
+  - Mirrors that curve, and mirrors seen in mirrors, go to `spec_trace` too.
+- **`spec_quick`, `spec_shade`, `spec_trace`** share the other pixels with `roughness < 0.3`, base or clearcoat (§5.2):
   - One VNDF-sampled ray (mirror pixels use the exact reflection direction).
   - The hit is shaded with full `bsdf.slang`, NEE and the cache. Glossy hits take one NEE sample.
     Mirror hits take 8 and average them (`kMirrorNeeSamples`): the network keeps what a mirror shows as sharp as a
@@ -1357,16 +1369,18 @@ is the reference path tracer (§3.3).
   Undivided, a lamp a thousand times as bright as the wall behind it spread over its edge, and the sky over the
   horizon. The tint has no noise, is accumulated at the native extent (§7.2), and is multiplied back. Fine texture is
   therefore native.
-  - **Relief** is in the tint too: how much more or less of the light a normal gets than usual (`relief`, 0.25 to 2), for
-    the network smooths what normal maps add to lit surfaces. `light_ways` keeps the mean direction of the arriving light per
-    8×8 pixels, from the strongest lamp of each pixel and the GI rays. The full light level instead of the relief alone
-    doubled the flicker and showed the tiles. A tile stays with one surface as long as it holds 8 of its pixels: with a
-    random one, tiles over thin things flickered. The relief of a new surface comes in over 3 frames where lamps light it
-    and over 16 where GI rays do, whose mean direction is noise at first.
+  - **Relief** is in the tint too: how much more or less of the light a normal gets relative to its tile's mean normal
+    (`facing(way, normal) / facing(way, mean)`, 0.25 to 2), for the network smooths what normal maps add to lit surfaces.
+    `light_ways` keeps the mean direction of the arriving light and the tile's mean normal per 8×8 pixels, from the
+    strongest lamp of each pixel and the GI rays. The full light level instead of the relief alone doubled the flicker and
+    showed the tiles. A tile stays with one surface as long as it holds 8 of its pixels: with a random one, tiles over thin
+    things flickered. The relief of a new surface comes in over 3 frames where lamps light it and over 16 where GI rays do,
+    whose mean direction is noise at first.
   - **Fog and what blends** over a surface, particles among them, have no albedo that a guide could tell. The tint
     counts them as 0.5 by the share that they cover, and the surface by the rest.
   - **Toon surfaces** have no noise either. All of them send the network the same light (0.1), and the tint holds the bands:
-    the network would let them lag behind a light that moves.
+    the network would let them lag behind a light that moves. `network_steady` clamps toon pixels to the 3×3 range of their
+    own toon inputs so the network cannot darken bright toon edges against black.
 - **What glass shows, not the glass.** Where smooth glass shows a pixel of the opaque image (§9.2), the guides are those
   of the surface there, its albedo by the share that the glass lets through, and the motion is that of its image:
   the motion of the glass plus the difference of both, carried back through the refraction by least squares over the
@@ -1463,14 +1477,16 @@ Contrast of the Bistro's interior that the image keeps, of a reference with 256 
 | By the weight of the samples | 0.14 | 0.39 | 0.67 |
 | And clipped only where something changed | 0.20 | 0.45 | 0.69 |
 
-All of it works on `c / (1 + c / 4)` of the image, continued above 60 by a logarithm of the same slope
-(`historyFromTint`), about as a display shows it. Mixed as light or as its fourth root, a pixel with a tenth of a lamp
+All of it works on `c / (1 + c / 4)` of the image, continued above 24 by a logarithm of the same slope
+(`historyFromTint`), about as a display shows it, rounded to nearest f16 before storing to `Rgba16Float` so round-toward-zero
+stores do not bias bright tints down. Mixed as light or as its fourth root, a pixel with a tenth of a lamp
 on it was as white as the lamp, and the outlines of lamp shades were staircases.
 
 ### 7.3 Scale, dynamic resolution and memory
 
 - **`Upscale`** names the scale of the internal extent (0.375 to 1, 0.5 by default), the frame budget and
-  the network. `NoUpscale` renders at the native extent; the network denoises there as well.
+  the network. `NoUpscale` renders at the native extent; the network denoises there as well. `NativeSurfaces` keeps the
+  surfaces native and the light at a fixed scale (§7.8): games start with it (`Settings::renderScale` 1).
 - **Scale range** with a budget: [0.375, nominal] per axis, in steps that keep the internal extent a multiple of 8 px.
   Internal targets are allocated at the nominal scale, so a change of scale never reallocates (§2.1).
 - **Controller** (`Upscale::frameBudgetMs`, `controlScale`):
@@ -1560,7 +1576,10 @@ is limited to what the 3×3 pixels around show, ±15 %, and gives way where the 
   moves.
 - At 4K and scale 0.375 in the Bistro at rest, the displayed values vary over 12 frames by 0.19 % on the glasses of a
   table (0.45 % with a fixed history of 16 frames), 0.27 % on the bottles of the bar (0.67 %), 0.28 % around a near
-  lamp (0.40 %) and 0.49 % around far ones (0.91 %). The tint helps on rims: at rest its history is three times as long.
+  lamp (0.40 %) and 0.49 % around far ones (0.91 %). The tint helps on rims: at rest its history is twice as long.
+- The longer history and the wide limits are for surfaces that shine: those whose light is mostly specular. Elsewhere at most
+  8 % of wavering counts, so that shadows on a wall do not trail. Dark stone is rough and reflects much, yet its light is steady:
+  it counts as a wall.
 - The price is a faint trail of light that moves slowly, some 7 frames (§6.3).
 
 **Inputs** (`network_inputs`, `network_guides`): the frame's light, normal and roughness, both albedos by the tint, reversed
@@ -1732,6 +1751,56 @@ runs of the same frame differ by the last column, because their noise differs:
 - GPU-assisted validation cannot instrument the shaders of the library: RADV crashes on the result.
   The run therefore selected the modules of the engine (`gpuav_select_instrumented_shaders`, with
   `VkValidationFeaturesEXT` in a local change of `pipelines.cpp`).
+
+### 7.8 Native surfaces under sparse light (`NativeSurfaces`, `native.cpp`, `taa`)
+
+Geometry, materials, textures and outlines of every pixel of the output, and plain temporal anti-aliasing. Only the light is
+sparse: rays and the network run at `lightScale` (0.5) per axis. This is what a render scale of 1 means with the default network.
+Dynamic resolution (§7.3) remains for higher frame rates.
+
+1. The internal frame runs as ever at `lightScale`, up to the network and `network_steady`. The light comes without materials (§6.1).
+2. `visbuffer` draws the scene again at the native extent, with a jitter of 8 places. `native_surface` evaluates the
+   materials and writes the tint, the vertex normal, the motion and the distance. `native_mirrors` puts what flat mirrors
+   show in their place (§5.3). `native_edges` marks the pixels around which a texel of the light belongs to one surface alone.
+3. `native_compose` spreads the light within the surfaces: of the 2×2 texels around a pixel, or 4×4 beside an edge, those on
+   the same plane with a like normal count. Across an edge, the light of a bright wall drew thin lines on
+   whatever stood before it. Then it multiplies by the tint.
+4. `taa` accumulates the image over 16 frames, 32 at rest. Its history is rejected where the distance of the frame before does
+   not match (`native_distance`), so that nothing trails where a fan blade has uncovered something. In the frame in which a lamp goes
+   on or off, one frame of history at most remains.
+
+**Where everything joins the image**
+
+| What | Where | Sharpness |
+| :--- | :--- | :--- |
+| Emission, the sky, lamps in mirrors, toon key light | In the tint, which both extents compute alike. What only one of them adds darkens or brightens the surface | Native; toon as the internal tint |
+| Fog, aerial perspective | Its light in `light_compose`, what it lets through in the native tint | Native edges |
+| Flat mirrors | The surface they show replaces them in both extents | Native |
+| Curved mirrors, toon surfaces | The internal tint, accumulated by `tint_upscale` | §7.2 |
+| Glass, blended surfaces, particles | `glass_image`, `translucent` and `translucent_composite` at the internal extent; the outline of glass is native | §7.2 |
+| Bloom, depth of field, motion blur, UI | After `taa` | Native |
+
+**Measured** with `kagami_bench` ([bench.md](./bench.md)) on an RX 7900 XT, 4K, High, 2027-01-02:
+
+| Test | fps | p95 | | Test | fps | p95 |
+| :--- | ---: | ---: | :--- | :--- | ---: | ---: |
+| `bucket` | 39.8 | 26.8 ms | | `plants` | 39.5 | 25.8 ms |
+| `glasses` | 30.7 | 35.0 ms | | `lamps` | 33.2 | 32.6 ms |
+| `mirror` | 31.0 | 33.6 ms | | `walk` | 35.7 | 29.6 ms |
+| `fans` | 39.4 | 27.0 ms | | `turn` | 35.0 | 30.3 ms |
+| `bar` | 30.2 | 33.8 ms | | `street` | 34.5 | 31.1 ms |
+| `door` | 35.8 | 28.8 ms | | `morning` | 33.4 | 30.9 ms |
+| `scooter` | 34.8 | 30.1 ms | | | | |
+
+It takes 7.6 GB of device memory, 6.6 GB with dynamic resolution. In `glasses` the largest passes are `translucent_quick` 10.1 ms,
+`network` 4.5 ms, `gi_shade` 3.6 ms, `direct_light` 3.3 ms, `build_tlas` 1.2 ms and `native_surface` 1.2 ms.
+
+**Limits**
+- `Upscaler::Oidn` alone. DLSS Ray Reconstruction at a scale of 1 denoises the native extent (§7.5).
+- Glass boils a little: 0.94 to 1.05 in the units of the benchmark, against a limit of 0.8 and 2.6 to 3.2 with dynamic
+  resolution. With every ray of every pixel (Ultra at the native extent) it is 0.89 to 1.01.
+- The light of glossy surfaces has the detail of half the extent: reflections on door handles and metal poles are softer than
+  the surface.
 
 ## 8. Geometry Features
 
@@ -1938,10 +2007,14 @@ grow with the sample count.
   - `translucent_prepass` draws the refracting (transmissive, not blended) instances front to back
     with the VisBuffer task and mesh stages. It writes their visibility into `translucent_visibility`
     and their depth into `depth`, so it keeps only the nearest refracting surface of each pixel.
-  - `translucent_resolve` (compute, on async compute beside the lighting passes) shades that surface.
-    `glassRefractionMain` follows the refraction of every pixel; `glassReflectionMain` traces the reflections and glints of
-    one pixel per block (§5.2), whose light the pixels of the same glass gather. `translucentUltraMain` traces
-    every path of every pixel for the Ultra tier.
+  - `translucent_quick`, `translucent_shade` and `translucent_resolve` (compute, §5.2) shade that surface.
+    `glassQuickMain` follows the refraction through smooth interfaces to what the opaque image of the frame shows, `glassShadeMain`
+    lights the ends that it does not show, and `glassRefractionMain` takes rough or coated glass and the rest.
+    `glassReflectionMain` traces the reflections and glints of one pixel per 3×3 block, whose light the pixels of the same glass
+    gather. Where these end on a surface they take its light from the radiance cache: with light samples of their own
+    they boiled three times as much. `translucentUltraMain` traces every path of every pixel for the Ultra tier.
+  - With `NativeSurfaces` every other pixel follows its refraction, in turns, and `glass_fill` gives the rest what their
+    neighbours show of the same image.
     Panes mirror lamps as sharply as they show what is behind them, so every pixel traces its own ray for these
     (`mirroredLamps`). A lamp that a second pane behind the first mirrors comes from the block and is softer.
   - `glass_image` adds the finished opaque image where the glass shows it, and the reflections.
@@ -2218,7 +2291,7 @@ lens and shutter v8, `Decal` v9 (§14), Light `camera` v10.
 ## 12. Budgets
 
 The frame budget is 8.0 ms at 2560×1440 (A4 scene, High, RX 7900 XT) and 16.7 ms at 3840×2160 in a dense scene.
-The controller of §7.3 holds it. What the stages cost is in §7.4; GPU timestamps report it
+The controller of §7.3 holds it. With native surfaces (§7.8) the budget is 33.3 ms at 3840×2160. What the stages cost is in §7.4; GPU timestamps report it
 (`kagami_mirror0 --perf`), and frame-level gates check it: `apps.mirror0.perf` (A4 frame and memory budget) and
 `runtime.gpu.perf` (the §7.3 controller). Both gate every GPU: dynamic resolution holds the frame time, and a GPU that
 was measured also has a floor for the A4 render scale (geometry.md §9). Froxel fog takes about 1 ms more.
@@ -2228,7 +2301,7 @@ was measured also has a floor for the A4 render scale (geometry.md §9). Froxel 
 | `network` with its inputs and output | 4.4 ms |
 | `direct_light` | 0.9 ms |
 | `cache_update`, `cache_resolve` | 0.8 ms |
-| `gi_trace`, `light_compose` | 0.45 ms |
+| `gi_*`, `light_compose` | 0.45 ms |
 | `build_tlas` | 0.23 ms |
 | `drt`, `resolve`, `tint_upscale`, `visbuffer` | 0.6 ms |
 | Frame | 7.3 ms |
