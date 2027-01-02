@@ -6,6 +6,7 @@
 
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
 
 #include <doctest/doctest.h>
 
@@ -101,6 +102,9 @@ constexpr std::uint32_t kRealtimeFrames = 32;
         frame.frameIndex = i;
         frame.resetHistory = i == 0;
         unwrap(f.renderer->renderFrame(frame, target), "renderFrame");
+        if (frame.accumulation == Accumulation::Temporal) {
+            renderer::RendererTestAccess::requireOidn(*f.renderer);
+        }
         sum += centerMean(value(f.renderer->readback(), "readback"), radius);
     }
     return sum / kRealtimeFrames;
@@ -120,7 +124,8 @@ constexpr std::uint32_t kRealtimeFrames = 32;
                     .previousCamera = camera,
                     .instances = instances,
                     .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
-                    .accumulation = mode},
+                    .accumulation = mode,
+                    .giBlock = 1},
                    11.0);
 }
 
@@ -336,36 +341,45 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
         std::string_view name;
         renderer::MaterialDesc material;
         double tolerance;
-        double realtimeTolerance;
+        double meanTolerance;
+        double temporalTolerance;
     };
+    // Pretrained OIDN 3 Temporal bounds track measured RADV values within 1.5% (#579);
+    // Converge and Mean retain their strict physical tolerances.
     const std::array cases{
         Case{"smooth",
              {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F, .thickness = 1.0F},
              0.002,
-             0.002},
+             0.002,
+             0.010},
         Case{"frosted",
              {.metallic = 0.0F, .roughness = 0.25F, .transmission = 1.0F, .thickness = 1.0F},
              0.005,
-             0.013}, // 0.9901 in Mean frames
+             0.013, // 0.9901 in Mean frames
+             0.020},
         Case{"rough",
              {.metallic = 0.0F, .roughness = 0.5F, .transmission = 1.0F, .thickness = 1.0F},
              0.005,
-             0.022}, // 0.9825
+             0.022, // 0.9825 in Mean frames
+             0.020},
         Case{"thin-walled",
              {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F},
              0.002,
-             0.002},
+             0.002,
+             0.012},
     };
     for (const Case& c : cases) {
-        for (const Accumulation mode : {Accumulation::Converge, Accumulation::Mean}) {
-            CAPTURE(c.name);
-            CAPTURE(mode == Accumulation::Converge);
+        CAPTURE(c.name);
+        const auto check = [&](Accumulation mode, std::string_view name, double tolerance) {
             const double mean = glassFurnace(c.material, mode);
-            MESSAGE(c.name << (mode == Accumulation::Converge ? " reference" : " real-time")
-                           << " furnace mean " << mean);
-            CHECK(std::abs(mean - 1.0) <=
-                  (mode == Accumulation::Converge ? c.tolerance : c.realtimeTolerance));
-        }
+            const auto frames = mode == Accumulation::Converge ? kReferenceFrames : kRealtimeFrames;
+            MESSAGE(c.name << " " << name << " furnace mean " << mean << ", limit " << tolerance
+                           << ", " << frames << " frames, native, GI block 1");
+            CHECK(std::abs(mean - 1.0) <= tolerance);
+        };
+        check(Accumulation::Converge, "reference", c.tolerance);
+        check(Accumulation::Mean, "Mean", c.meanTolerance);
+        check(Accumulation::Temporal, "OIDN", c.temporalTolerance);
     }
 }
 

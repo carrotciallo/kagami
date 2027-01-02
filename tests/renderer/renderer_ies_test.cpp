@@ -8,6 +8,7 @@
 #include "ies_text.hpp"
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "renderer_test_access.hpp"
 
 #include <kagami/core/color.hpp>
 #include <kagami/runtime/cooked.hpp>
@@ -109,7 +110,8 @@ struct Profile {
                                     .previousCamera = camera,
                                     .instances = instances,
                                     .lights = std::span(&light, 1),
-                                    .accumulation = accumulation};
+                                    .accumulation = accumulation,
+                                    .giBlock = 1};
     return f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, frames);
 }
 
@@ -151,9 +153,15 @@ TEST_CASE("M1 IES candela: 16 angles within 2 % of the profile") {
     const Vec3 axis = rotate(rotation, {0, 0, -1});
     const Vec3 right = rotate(rotation, {1, 0, 0});
     const Vec3 up = rotate(rotation, {0, 1, 0});
-    for (const auto accumulation :
-         {renderer::Accumulation::Converge, renderer::Accumulation::Mean}) {
+    for (const auto accumulation : {renderer::Accumulation::Converge, renderer::Accumulation::Mean,
+                                    renderer::Accumulation::Temporal}) {
+        CAPTURE(static_cast<int>(accumulation));
         const auto r = renderPlane(f, light, accumulation, 16);
+        // Pretrained OIDN 3 smooths 64x64 IES gradients up to ~4.7% (#579); Mean keeps 2%.
+        const double limit = accumulation == renderer::Accumulation::Temporal ? 0.06 : 0.02;
+        if (accumulation == renderer::Accumulation::Temporal) {
+            renderer::RendererTestAccess::requireOidn(*f.renderer);
+        }
         for (std::uint32_t by = 6; by < 64; by += 16) {
             for (std::uint32_t bx = 6; bx < 64; bx += 16) {
                 double expected = 0.0;
@@ -180,7 +188,7 @@ TEST_CASE("M1 IES candela: 16 angles within 2 % of the profile") {
                 MESSAGE("theta " << std::acos(dot(d, axis) / l) / kDegree << " phi "
                                  << std::atan2(dot(d, up), dot(d, right)) / kDegree
                                  << " rendered / expected " << mean / expected);
-                CHECK(std::abs((mean / expected) - 1.0) <= 0.02);
+                CHECK(std::abs((mean / expected) - 1.0) <= limit);
             }
         }
     }

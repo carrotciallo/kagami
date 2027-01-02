@@ -17,6 +17,12 @@
 namespace kagami::renderer {
 
 struct RendererTestAccess {
+    /// An unfiltered fallback frame cannot establish the quality of OIDN.
+    static void requireOidn(const Renderer& renderer) {
+        REQUIRE(renderer.impl_->neural());
+        REQUIRE(renderer.impl_->networkUpscaled);
+    }
+
     /// The finest level of `id` in GPU memory; 0 is the whole image.
     [[nodiscard]] static std::uint32_t topLevel(const Renderer& renderer, ImageId id) {
         const auto* image = renderer.impl_->images.get(id);
