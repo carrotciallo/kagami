@@ -1574,8 +1574,9 @@ image of the light alone.
 
 **Steady light** (`network_steady`): the network's result wavers by some percent, and by far more beside glass, metal and
 lamps, where it seems to boil. A history of 16 to 48 frames takes that out, longer where the light has wavered more. It
-is limited to what the 3×3 pixels around show, ±15 %, and gives way where the light of 5×5 pixels has changed by 6 to
-18 %, as a shadow or a lamp does; both limits grow with the wavering.
+is limited to what the 3×3 pixels around show, ±15 %, and gives way where nearby light has changed by 6 to 18 %,
+as a shadow or a lamp does. Both limits grow with the wavering. Four bilinear taps at ±0.625 pixels include the centre
+row and column on matte surfaces. Near reflections they stay at ±1.5 pixels to average over a wider area.
 - *Wavering or change*: each pixel keeps the mean of the differences from its history, with their sign, and that of their
   sizes. Wavering goes both ways; light that moves stays on one side, and the history shrinks to 2 frames. Size alone
   cannot tell them apart: wider limits without this made shadows trail by twice as many frames. When a directional light
