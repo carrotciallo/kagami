@@ -100,10 +100,7 @@ TEST_CASE("toon gate 7: outlines keep their width at every render scale and in m
                 area(plain, image(s, flat(width, 0.0F), light, scale), kEverywhere) /
                 (2.0 * kPi * (kRadius - (0.5 * pixels)));
             MESSAGE("scale ", scale.value_or(0.0F), ": ", measured, " of ", pixels, " pixels");
-            // Below the native extent a line of a pixel keeps 0.68 to 0.81 of it: the network's
-            // light, which falls over the edge of the ball, is narrower there.
-            const double tolerance = scale.value_or(1.0F) < 1.0F ? 0.4 : 0.2;
-            CHECK(std::abs(measured - pixels) < tolerance * std::max(pixels, 1.0));
+            CHECK(std::abs(measured - pixels) < 0.2 * std::max(pixels, 1.0));
         }
     }
 
@@ -140,30 +137,35 @@ TEST_CASE("toon gate 7: what lies in front of a toon surface covers its outline 
                                                  .previous = placement}};
     };
     renderer::MaterialDesc veil = matte(std::nullopt);
-    veil.baseColorFactor[3] = 0.5F;
     veil.alphaMode = renderer::AlphaMode::Blend;
     const double half = kPi * (kRadius - 1.0) * 2.0;
     const auto right = [](double x, double /*y*/) { return x > 4.0; };
     const auto left = [](double x, double /*y*/) { return x < -4.0; };
     const auto edge = [](double x, double y) { return std::abs(x) < 40.0 && std::abs(y) < 150.0; };
-    for (const bool opaque : {true, false}) {
-        const auto others = cover(opaque ? matte(std::nullopt) : veil);
+    const auto check = [&](const renderer::MaterialDesc& material, double opacity) {
+        const auto others = cover(material);
         const auto plain = image(s, flat(0.0F, 0.0F), light, 1.0F, others);
         const auto lined = image(s, flat(4.0F, 0.0F), light, 1.0F, others);
         const double covered = area(plain, lined, right) / half;
-        MESSAGE("opaque ", opaque, ": ", covered, " of the covered line, ",
-                area(plain, lined, left) / half, " of the free one, ", area(plain, lined, edge),
-                " pixels at the edge of the cover");
-        if (opaque) {
+        const double freeLine = area(plain, lined, left) / half;
+        const double seam = area(plain, lined, edge);
+        REQUIRE(freeLine > 0.8);
+        MESSAGE("opacity ", opacity, ", covered ", covered, ", free ", freeLine, ", ratio ",
+                covered / freeLine, ", seam ", seam);
+        CHECK(std::abs((covered / freeLine) - (1.0 - opacity)) < 0.1);
+        if (opacity == 1.0) {
             CHECK(std::abs(covered) < 0.1);
-        } else {
-            // 1.28 of a line whose light the cover halves: under what blends over it the network
-            // sees the line as light, not as a surface, and darkens it too much.
-            CHECK(covered > 0.3);
-            CHECK(covered < 1.4);
         }
-        CHECK(area(plain, lined, left) / half > 0.8);
-        CHECK(std::abs(area(plain, lined, edge)) < 5.0);
+        if (opacity == 0.5) {
+            CHECK(covered > 0.4);
+            CHECK(covered < 0.6);
+        }
+        CHECK(std::abs(seam) < 5.0);
+    };
+    check(matte(std::nullopt), 1.0);
+    for (const float opacity : {0.0F, 0.5F, 1.0F}) {
+        veil.baseColorFactor[3] = opacity;
+        check(veil, opacity);
     }
 }
 

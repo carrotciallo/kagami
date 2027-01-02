@@ -157,23 +157,28 @@ TEST_CASE("waves in motion keep their reflections sharp") {
     constexpr std::uint32_t kFrames = 32;
     constexpr double kStep = 1.0 / 60.0;
     // The last frame shows the water as the reference does.
-    renderer::FrameDesc frame = pool.frame(Accumulation::Temporal);
-    const double end = frame.time;
-    renderer::FrameTarget target{.extent = kExtent};
-    for (std::uint32_t i = 0; i < kFrames; ++i) {
-        const std::uint32_t left = kFrames - 1 - i;
-        unwrap(f.device->beginFrame(), "beginFrame");
-        frame.frameIndex = i;
-        frame.resetHistory = i == 0;
-        frame.time = end - (left * kStep);
-        frame.timeStep = kStep;
-        target.readbacks = left == 0 ? Readback::Display : Readback::None;
-        unwrap(f.renderer->renderFrame(frame, target), "renderFrame");
-    }
-    const auto shown = displayBytes(value(f.renderer->readback(), "readback"));
-    const double flip = meanFlip(reference, shown, kExtent.width, kExtent.height);
-    MESSAGE("mean FLIP " << flip);
-    CHECK(flip <= 0.07); // 0.065
+    const auto moving = [&](double timeStep) {
+        renderer::FrameDesc frame = pool.frame(Accumulation::Temporal);
+        const double end = frame.time;
+        renderer::FrameTarget target{.extent = kExtent};
+        for (std::uint32_t i = 0; i < kFrames; ++i) {
+            const std::uint32_t left = kFrames - 1 - i;
+            unwrap(f.device->beginFrame(), "beginFrame");
+            frame.frameIndex = i;
+            frame.resetHistory = i == 0;
+            frame.time = end - (left * kStep);
+            frame.timeStep = timeStep;
+            target.readbacks = left == 0 ? Readback::Display : Readback::None;
+            unwrap(f.renderer->renderFrame(frame, target), "renderFrame");
+        }
+        const auto shown = displayBytes(value(f.renderer->readback(), "readback"));
+        return meanFlip(reference, shown, kExtent.width, kExtent.height);
+    };
+    const double flip = moving(kStep);
+    const double averaged = moving(0.0);
+    MESSAGE("mean FLIP " << flip << ", with the history of still water " << averaged);
+    CHECK(flip <= 0.07); // 0.062
+    CHECK(flip < 0.9 * averaged);
 }
 
 } // namespace kagami::test

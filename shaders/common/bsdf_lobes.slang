@@ -25,6 +25,8 @@ static const float kSkyGlossyRoughness = 0.3;
 // §5.3: the specular lobe of rougher pixels comes from the GI sample; smoother ones trace their own.
 // Rough hits on secondary paths likewise take their specular light from the cache.
 static const float kSpecTraceMaxRoughness = 0.3;
+// But a surface that reflects more than this head on, a metal, has hardly any other light: always its own rays.
+static const float kSpecTraceReflectance = 0.2;
 
 // ---- Material decomposition ----
 

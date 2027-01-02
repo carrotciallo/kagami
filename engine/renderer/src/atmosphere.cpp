@@ -315,6 +315,9 @@ void Renderer::Impl::declareSky() {
                       {gpu::kAerialPerspectiveSize / 8, gpu::kAerialPerspectiveSize / 8});
     ap.read(ids.skyTransmittance, rg::Access::SampledRead, kCompute);
     ap.read(ids.skyMultiScattering, rg::Access::SampledRead, kCompute);
+    if (ids.tlas.isValid()) {
+        ap.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+    }
     ids.aerialScattering = ap.write(ids.aerialScattering, rg::Access::StorageWrite, kCompute);
     ids.aerialTransmittance = ap.write(ids.aerialTransmittance, rg::Access::StorageWrite, kCompute);
 }

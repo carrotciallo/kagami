@@ -202,7 +202,8 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     }
     constexpr renderer::FrameTarget kInitial{.extent = kExtent, .readbacks = Readback::Display};
     const auto initialFrame = frame;
-    constexpr platform::Extent kLarge{.width = 1024, .height = 1024};
+    // So large that the headroom below covers the network of the small frames, which goes first.
+    constexpr platform::Extent kLarge{.width = 2048, .height = 2048};
     const auto persistent = resize ? persistentBytes(f, frame, kLarge, kBudget) : 0;
     // Every frame slot holds its graph block and readback buffer before the budget is pinned.
     (void)f.render(frame, kInitial, rhi::kFramesInFlight);

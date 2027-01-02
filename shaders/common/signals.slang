@@ -72,7 +72,7 @@ float3 shineTint(float4 shine)
 // is as white as the lamp, and the lamp's edge a staircase. Above kTintKnee it is a logarithm of the same slope, as the
 // light of a lamp has to come back.
 static const float kTintWhite = 4.0;
-static const float kTintKnee = 60.0;
+static const float kTintKnee = 24.0;
 static const float kTintTop = kTintKnee / (1.0 + kTintKnee / kTintWhite);
 static const float kTintSlope = kTintKnee / ((1.0 + kTintKnee / kTintWhite) * (1.0 + kTintKnee / kTintWhite));
 

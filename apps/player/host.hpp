@@ -50,6 +50,8 @@ struct Host {
     std::unique_ptr<PlaySession> session;
 
     rhi::SwapchainHandle swapchain;
+    std::optional<rhi::DisplayEncoding> loggedEncoding;
+    std::optional<platform::DisplayColorInfo> loggedDisplay;
     runtime::Settings applied;
     runtime::Settings kept;
     std::filesystem::path settingsPath;

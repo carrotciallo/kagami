@@ -9,6 +9,7 @@ import "common/color.slang";
 import "common/geometry.slang";
 import "common/light_samples.slang";
 import "common/light_way.slang";
+import "common/octahedral.slang";
 import "common/pixel_pick.slang";
 import "common/sampling.slang";
 
@@ -16,12 +17,13 @@ import "common/sampling.slang";
 
 static const float kLeastCosine = 0.15;  // Light from beside the surface counts as if it came at least as steeply.
 static const float kMostOfUsual = 8.0;   // Times the light of earlier frames that one sample may bring.
-static const float kMostWayFrames = 32.0;
+static const float kMostWayFrames = 64.0;
+static const float kMostNormalFrames = 32.0;
 // What a frame adds to WayState::known: lamps tell the direction at once, single rays from all around do not.
-static const float kKnownByLamps = 0.34;
-static const float kKnownByRays = 0.0625;
+static const float kKnownByLamps = 0.10;
+static const float kKnownByRays = 0.04;
 static const int kTilePixels = int(kLightWayTile * kLightWayTile);
-static const int kKept = 8; // So many pixels of the surface of the previous frame, and the tile stays with it.
+static const int kKept = 4; // So many pixels of the surface of the previous frame, and the tile stays with it.
 
 bool sameSurface(float a, float b)
 {
@@ -133,6 +135,7 @@ void lightWayMain(uint3 id : SV_DispatchThreadID)
     float most = state.frames >= 4.0 ? kMostOfUsual * before.w : 6e4;
     float4 direct = float4(0.0);
     float pixels = 0.0;
+    float3 normals = float3(0.0);
     for (uint i = 0; i < kLightWayTile * kLightWayTile; ++i)
     {
         pixel = corner + uint2(i % kLightWayTile, i / kLightWayTile);
@@ -142,15 +145,20 @@ void lightWayMain(uint3 id : SV_DispatchThreadID)
         }
         float4 light = gStorageTextures[p.direct][pixel];
         float away = gStorageTextures[p.gbuffer.position][pixel].w;
-        bool metal = gStorageTextures[p.gbuffer.geometric][pixel].a > 0.5; // Reflects lamps, not their light.
-        if (metal || !sameSurface(away, distance))
+        if (!sameSurface(away, distance))
+        {
+            continue;
+        }
+        float3 normal = gStorageTextures[p.gbuffer.normal][pixel].xyz;
+        normals += normal;
+        if (gStorageTextures[p.gbuffer.geometric][pixel].a > 0.5) // Metal reflects lamps, not their light.
         {
             continue;
         }
         pixels += 1.0;
         if (light.a > 0.0)
         {
-            direct += arriving(light.rgb, unpackWay(light.a), gStorageTextures[p.gbuffer.normal][pixel].xyz, most);
+            direct += arriving(light.rgb, unpackWay(light.a), normal, most);
         }
     }
     float4 indirect = float4(0.0);
@@ -175,12 +183,16 @@ void lightWayMain(uint3 id : SV_DispatchThreadID)
         indirect += arriving(block.light * frame.exposure, unpackOctahedral(block.way),
                              gStorageTextures[p.gbuffer.normal][at].xyz, most);
     }
+    // Like the light, a mean over frames: of a rough surface the samples of each frame find another one.
+    float3 mean = normalize(normals);
+    float3 turned = lerp(state.normal, mean, 1.0 / (min(state.frames, kMostNormalFrames - 1.0) + 1.0));
+    state.normal = state.frames >= 1.0 && dot(turned, turned) > 1e-4 ? turned : mean;
     float4 now = direct / max(pixels, 1.0) + indirect / max(rays, 1.0);
     bool found = pixels + rays > 0.0;
     float4 way = before;
     if (found)
     {
-        state.frames = min(state.frames + 1.0, kMostWayFrames);
+        state.frames = min(round(state.frames) + 1.0, kMostWayFrames);
         way = lerp(before, now, 1.0 / state.frames);
         float steady = (direct.w / max(pixels, 1.0)) / max(now.w, 1e-6);
         state.known = min(state.known + lerp(kKnownByRays, kKnownByLamps, steady), 1.0);
@@ -189,7 +201,8 @@ void lightWayMain(uint3 id : SV_DispatchThreadID)
     {
         way = float4(0.0);
         state = {};
+        state.normal = float3(0.0, 0.0, 1.0);
     }
     gStorageTextures[p.wayOut][id.xy] = way;
-    gStorageTextures[p.wayOut][id.xy + uint2(tiles.x, 0)] = float4(distance, state.frames, state.known, 0.0);
+    gStorageTextures[p.wayOut][id.xy + uint2(tiles.x, 0)] = packWayTile(distance, state);
 }

@@ -70,8 +70,17 @@ void Renderer::Impl::updateExposure(const FrameDesc& frame, std::uint32_t slotIn
         std::array<std::uint32_t, gpu::kExposureBins> bins{};
         std::memcpy(bins.data(), device->mappedBytes(e.histograms[slotIndex]).data(), sizeof(bins));
         if (const auto target = detail::histogramEv(bins)) {
+            constexpr double kExposureDeadband = 0.035;
             const bool snap = !e.ev100 || e.applied != written;
-            e.ev100 = snap ? *target : detail::adaptEv(*e.ev100, *target, frame.deltaSeconds);
+            if (snap) {
+                e.ev100 = target;
+            } else if (std::abs(*target - *e.ev100) > kExposureDeadband) {
+                // Adapt toward the near edge of the deadband so static-shot histogram jitter
+                // does not breathe globally and crossing the threshold never steps.
+                const double goal =
+                    *target + (*target > *e.ev100 ? -kExposureDeadband : kExposureDeadband);
+                e.ev100 = detail::adaptEv(*e.ev100, goal, frame.deltaSeconds);
+            }
             e.applied = written;
         }
     }

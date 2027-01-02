@@ -3,7 +3,7 @@
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv, which callers pass to kagami::renderer::RendererDesc.
 
 # Only the four BSDF-heavy passes get a second material class (docs/rendering.md §3.1).
-set(_lighting direct_light.slang cache.slang gi_trace.slang spec_trace.slang)
+set(_lighting direct_light.slang cache.slang gi_trace.slang spec_trace.slang glass_quick.slang)
 kagami_add_slang_spirv(kagami_base_lighting
     SOURCES ${_lighting}
     LINK common/base.slang
@@ -28,6 +28,7 @@ kagami_add_slang_spirv(kagami_shaders
         di_presample.slang
         light_compose.slang
         accumulate.slang
+        glass_fill.slang
         translucent.slang
         translucent_composite.slang
         taau.slang
@@ -45,6 +46,7 @@ kagami_add_slang_spirv(kagami_shaders
         motion_blur.slang
         tsnc_decode.slang
         network.slang
+        native.slang
         light_way.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 

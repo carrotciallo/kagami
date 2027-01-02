@@ -758,6 +758,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     // table has a buffer of its own (FrameSlot::emitters).
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
+    const std::uint64_t nativeAt = offset; // The constants of NativeSurfaces.
+    offset = alignUp(offset + sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
         const std::uint64_t at = offset;
         offset = alignUp(offset + std::max<std::uint64_t>(bytes, 1), kSectionAlignment);
@@ -832,19 +834,26 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     // docs/rendering.md §7.1: shift the projection by -jitter internal pixels, so pixel p samples
     // the unjittered point p + 0.5 + jitter; the inverse shifts back. prevViewProjection stays
     // unjittered for motion.
-    const float jx = -2.0F * jitter.x / static_cast<float>(extent.width);
-    const float jy = -2.0F * jitter.y / static_cast<float>(extent.height);
-    const Mat4 shift{{{{1, 0, 0, jx}, {0, 1, 0, jy}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
-    const Mat4 unshift{{{{1, 0, 0, -jx}, {0, 1, 0, -jy}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
-    const Mat4 vp = shift * viewProjection(frame.camera, origin, aspect);
-    constants.viewProjection = toGpu(vp);
+    const Mat4 unjittered = viewProjection(frame.camera, origin, aspect);
+    const Mat4 inverse = inverseViewProjection(frame.camera, aspect);
+    const auto setPixels = [&](gpu::FrameConstants& of, platform::Extent pixels, gpu::Float2 by) {
+        const float jx = -2.0F * by.x / static_cast<float>(pixels.width);
+        const float jy = -2.0F * by.y / static_cast<float>(pixels.height);
+        const Mat4 shift{{{{1, 0, 0, jx}, {0, 1, 0, jy}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
+        const Mat4 unshift{{{{1, 0, 0, -jx}, {0, 1, 0, -jy}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
+        const Mat4 vp = shift * unjittered;
+        of.viewProjection = toGpu(vp);
+        of.inverseViewProjection = toGpu(inverse * unshift);
+        of.frustumPlanes = frustumPlanes(vp);
+        of.extent = {pixels.width, pixels.height};
+        of.jitter = by;
+    };
+    setPixels(constants, extent, jitter);
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
     constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
     writeCacheCell(origin, constants);
-    constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     constants.eye = homogeneousEye(frame.camera);
     constants.orthographicDistance = orthographicDistance(frame.camera);
-    constants.frustumPlanes = frustumPlanes(vp);
     const std::uint64_t base = device->bufferAddress(slot.scene);
     constants.instances = base + layout.instances;
     constants.traceInstances = base + traceInstancesAt;
@@ -862,8 +871,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.mirrors = base + mirrorsAt;
     constants.mirrorLights = base + mirrorLightsAt;
     constants.fogVolumes = base + fogVolumesAt;
-    constants.extent = {extent.width, extent.height};
-    constants.jitter = jitter;
     constants.nativeExtent = {nativeExtent.width, nativeExtent.height};
     constants.prevInternalExtent = {prevInternalExtent.width, prevInternalExtent.height};
     constants.cameraHeight = static_cast<float>(origin.y);
@@ -884,6 +891,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
 
     const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
     std::memcpy(bytes.data(), &constants, sizeof(constants));
+    if (nativeSurfaces) {
+        setPixels(constants, nativeExtent, nativeJitter);
+        std::memcpy(bytes.subspan(nativeAt).data(), &constants, sizeof(constants));
+    }
     writeSection(bytes, layout.instances, std::span<const gpu::InstanceRecord>(instances));
     writeSection(bytes, layout.meshes, std::span<const gpu::MeshRecord>(meshRecords));
     writeSection(bytes, layout.materials, std::span<const gpu::MaterialRecord>(materialRecords));
@@ -913,6 +924,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     instanceCount = instanceCount32;
     tlasInstanceCount = static_cast<std::uint32_t>(tlasInstances.size());
     frameAddress = base;
+    nativeAddress = base + nativeAt;
     return {};
 }
 

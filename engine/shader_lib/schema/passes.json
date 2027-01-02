@@ -27,6 +27,7 @@
     {"name": "kAcousticBins", "type": "uint32", "value": 150, "doc": "Time bins of the reflected energy."},
     {"name": "kAcousticBinSeconds", "type": "float", "value": 0.01},
     {"name": "kLightWayTile", "type": "uint32", "value": 8, "doc": "Side of a tile of LightWayParams, pixels."},
+    {"name": "kRayQueueHeader", "type": "uint32", "value": 9, "doc": "Words before the rays of a queue (shaders/common/ray_queue.slang)."},
     {"name": "kNoBlockLight", "type": "uint32", "value": 4294967295, "doc": "BlockLight::pixel of a block without a ray."},
     {"name": "kTsncMaxLatents", "type": "uint32", "value": 5, "doc": "Maximum BC1 latent planes in one TSNC neural texture set."},
     {"name": "kTsncMaxMaps", "type": "uint32", "value": 4, "doc": "Maximum RGBA8 target images unpacked from one TSNC neural texture set."},
@@ -461,6 +462,11 @@
           "name": "visibility",
           "type": "uint32",
           "doc": "Rg32Uint VisBuffer the G-buffer was resolved from; loadGBuffer re-evaluates extended materials through it (docs/rendering.md \u00a73.1)."
+        },
+        {
+          "name": "mirror",
+          "type": "uint32",
+          "doc": "Rgba32Uint: packMirror() (common/gbuffer.slang) where a flat mirror shows the surface, whose lodOffset is then negative; 0 elsewhere."
         }
       ]
     },
@@ -694,7 +700,7 @@
         {
           "name": "kept",
           "type": "float",
-          "doc": "Share of its sample count a cell keeps from the previous frame: 1 unless instances move."
+          "doc": "Share of its sample count a cell keeps from the previous frame: 1 unless emitters move."
         }
       ]
     },
@@ -734,7 +740,8 @@
           "pointee": "CacheStaging",
           "doc": "CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing."
         },
-        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "One per block of FrameConstants::giBlock squared pixels (written)."}
+        {"name": "blockLights", "type": "address", "pointee": "BlockLight", "doc": "One per block of FrameConstants::giBlock squared pixels (written)."},
+        {"name": "queue", "type": "address", "pointee": "uint", "doc": "The rays that the quick kernel left (shaders/common/ray_queue.slang)."}
       ]
     },
     {
@@ -771,7 +778,8 @@
           "type": "address",
           "pointee": "ShaftTexel",
           "doc": "With kFrameLightShafts: the shaft maps."
-        }
+        },
+        {"name": "queue", "type": "address", "pointee": "uint", "doc": "As GiTraceParams::queue."}
       ]
     },
     {
@@ -1268,13 +1276,16 @@
         {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
         {"name": "radiance", "type": "uint32", "doc": "Internal image (storage slot)."},
         {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels (storage slot)."},
-        {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
+        {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot), or kNoSignal where the alpha of `motion` has it."},
         {"name": "depth", "type": "uint32", "doc": "Internal reversed depth of what `motion` is of (sampled slot); 0 is the sky."},
         {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): rgb, history length in a."},
         {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
         {"name": "output", "type": "uint32", "doc": "Native image (storage slot), or kNoSignal where the history is all that is read."},
         {"name": "historyValid", "type": "uint32", "doc": "0 restarts every pixel (resetHistory or a new history)."},
-        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."}
+        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."},
+        {"name": "distance", "type": "uint32", "doc": "NativeParams::depth (sampled slot), to find what something has uncovered; kNoSignal: it is not looked for."},
+        {"name": "distanceBefore", "type": "uint32", "doc": "With `distance`: that of the previous frame (sampled slot)."},
+        {"name": "exposure", "type": "float", "doc": "Of `radiance`, which `output` lacks."}
       ]
     },
     {
@@ -1298,8 +1309,40 @@
         {"name": "steadyIn", "type": "uint32", "doc": "Sampled slot of the previous frame's steadyOut."},
         {"name": "steadyOut", "type": "uint32", "doc": "Rgba16Float `result`, held steady over frames (written): its extent, a: packSteady()."},
         {"name": "steadyValid", "type": "uint32", "doc": "1 when `steadyIn` holds the previous frame."},
-        {"name": "shiny", "type": "uint32", "doc": "Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces."},
-        {"name": "reactive", "type": "uint32", "doc": "TaauParams::reactive (read): 1 where the history of a pixel shows something else."}
+        {"name": "shiny", "type": "uint32", "doc": "Sampled slot of NetworkGuidesParams::outSpecularAlbedo, a: 1 for glass, metal and lamps, 0 for matte surfaces, -1 for toon ones."},
+        {"name": "reactive", "type": "uint32", "doc": "TaauParams::reactive (read): 1 where the history of a pixel shows something else."},
+        {"name": "distance", "type": "uint32", "doc": "TaauParams::distance, or kNoSignal (sampled slot)."},
+        {"name": "distanceBefore", "type": "uint32", "doc": "The same of the previous frame (sampled slot)."},
+        {"name": "nativeMotion", "type": "uint32", "doc": "NativeParams::motion, with `distance`."}
+      ]
+    },
+    {
+      "name": "NativeParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Native surfaces under light of fewer pixels (shaders/native.slang, docs/rendering.md §7.8). Storage slots unless said otherwise.",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "Of the native extent."},
+        {"name": "lightExtent", "type": "uint2", "doc": "Internal extent, of the light."},
+        {"name": "lightJitter", "type": "float2", "doc": "FrameConstants::jitter of the internal pixels."},
+        {"name": "visibility", "type": "uint32", "doc": "Native VisBuffer."},
+        {"name": "glass", "type": "uint32", "doc": "Native VisBuffer of the nearest refracting surfaces, or kNoSignal."},
+        {"name": "raster", "type": "uint32", "doc": "Native reversed depth, glass included (sampled slot)."},
+        {"name": "way", "type": "uint32", "doc": "LightWayParams::wayOut (sampled slot)."},
+        {"name": "texel", "type": "float", "doc": "Native pixels across one of the light of the network."},
+        {"name": "normal", "type": "uint32", "doc": "Rgba16Float normal of the vertices, 0 for the sky; a: 1 where the light around is all of one surface."},
+        {"name": "tint", "type": "uint32", "doc": "Rgba16Float, as NetworkGuidesParams::tint."},
+        {"name": "motion", "type": "uint32", "doc": "Rgba16Float reprojectedMotion(), native pixels; a: TaauParams::reactive."},
+        {"name": "depth", "type": "uint32", "doc": "R32Float distance along the view, 0 for the sky; negative where the pixel takes the tint of `tintHistory`."},
+        {"name": "exposure", "type": "float", "doc": "NetworkParams::exposure."},
+        {"name": "upscaled", "type": "uint32", "doc": "NetworkParams::upscaled."},
+        {"name": "light", "type": "uint32", "doc": "NetworkParams::result, held steady (sampled slot)."},
+        {"name": "color", "type": "uint32", "doc": "NetworkParams::color, for a frame without `light`."},
+        {"name": "networkMotion", "type": "uint32", "doc": "NetworkParams::networkMotion."},
+        {"name": "reactive", "type": "uint32", "doc": "Internal reactive mask."},
+        {"name": "blended", "type": "uint32", "doc": "NetworkGuidesParams::blended, or kNoSignal."},
+        {"name": "tintHistory", "type": "uint32", "doc": "TaauParams::historyOut of the tint."},
+        {"name": "output", "type": "uint32", "doc": "Rgba16Float image of this frame (written), exposed."}
       ]
     },
     {
@@ -1353,14 +1396,16 @@
         {"name": "outDiffuseAlbedo", "type": "uint32", "doc": "As `diffuseAlbedo`."},
         {"name": "outSpecularAlbedo", "type": "uint32", "doc": "As `specularAlbedo`, a: NetworkParams::shiny."},
         {"name": "color", "type": "uint32", "doc": "NetworkParams::color (read, and written divided by `tint`)."},
-        {"name": "tint", "type": "uint32", "doc": "Rgba16Float sum of both albedos and the emission (written)."},
+        {"name": "tint", "type": "uint32", "doc": "Rgba16Float sum of both albedos and the emission (written); alpha is how much the pixel counts in its history."},
         {"name": "depth", "type": "uint32", "doc": "NetworkParams::depth (written where there is glass)."},
         {"name": "networkMotion", "type": "uint32", "doc": "NetworkParams::networkMotion (likewise)."},
         {"name": "blended", "type": "uint32", "doc": "Premultiplied light and coverage of what blends over the surfaces (read), or kNoSignal."},
         {"name": "specular", "type": "uint32", "doc": "SignalSlots::specular (read)."},
         {"name": "image", "type": "uint32", "doc": "SpecTraceParams::image (read), or kNoSignal."},
         {"name": "exposure", "type": "float", "doc": "NetworkParams::exposure."},
-        {"name": "way", "type": "uint32", "doc": "Sampled slot of LightWayParams::wayOut (read)."}
+        {"name": "way", "type": "uint32", "doc": "Sampled slot of LightWayParams::wayOut (read)."},
+        {"name": "mirror", "type": "uint32", "doc": "GBufferSlots::mirror (read)."},
+        {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (read-modify-write): raised where moving glass mirrors bright lamps."}
       ]
     },
     {
@@ -1600,7 +1645,9 @@
         {"name": "through", "type": "uint32", "doc": "Rgba16Float (written): what the glass lets pass of the opaque image at `place`, or where that is none the albedo that the pixel shows; alpha is the share of the light that the glass reflects."},
         {"name": "place", "type": "uint32", "doc": "Rgba32Float (written): the pixel whose surface the glass shows, negative for none; z is the distance of the glass, and w is 1 where the glass is smooth."},
         {"name": "block", "type": "uint32", "doc": "Edge of the blocks of which one pixel follows the reflections."},
-        {"name": "mirrored", "type": "uint32", "doc": "Storage slot of the lamps that panes mirror, part of `translucent`, in exposed radiance; holds nothing where there is no such surface."}
+        {"name": "mirrored", "type": "uint32", "doc": "Storage slot of the lamps that panes mirror, part of `translucent`, in exposed radiance; holds nothing where there is no such surface. Alpha: NetworkGuidesParams::tint."},
+        {"name": "stride", "type": "uint32", "doc": "glass_quick: 2 follows the refraction at one of each two pixels side by side (common/glass_paths.slang followsGlass), 1 at each."},
+        {"name": "queue", "type": "address", "pointee": "uint", "doc": "As GiTraceParams::queue, of refracting pixels."}
       ]
     },
     {

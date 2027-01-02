@@ -567,7 +567,13 @@ struct FitMemory {
     std::optional<float> frameBudgetMs;
     Upscaler upscaler = Upscaler::Oidn;
 };
-using Upscaling = std::variant<NoUpscale, Upscale, FitMemory>;
+/// Geometry, materials and anti-aliasing at the target extent under light of fewer pixels
+/// (docs/rendering.md §7.8): rays and the network run at `lightScale` per axis, in [0.375, 1].
+/// Upscaler::Oidn alone. For the rest as Upscale without a budget.
+struct NativeSurfaces {
+    float lightScale = 0.5F;
+};
+using Upscaling = std::variant<NoUpscale, Upscale, FitMemory, NativeSurfaces>;
 
 struct FrameDesc {
     CameraDesc camera;

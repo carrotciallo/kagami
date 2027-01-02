@@ -28,7 +28,7 @@ struct Settings {
     bool frameGeneration = false; ///< Where the GPU and the build have it.
 
     renderer::QualityTier quality = renderer::QualityTier::High;
-    float renderScale = 0.0F; ///< In [0.5, 1], or 0: what holds `frameRate`.
+    float renderScale = 1.0F; ///< In [0.5, 1], or 0: what holds `frameRate`.
     float frameRate = 60.0F;  ///< In [30, 240].
     renderer::Upscaler upscaler = renderer::Upscaler::Oidn;
 

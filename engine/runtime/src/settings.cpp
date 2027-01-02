@@ -172,6 +172,9 @@ renderer::Upscaling upscalingOf(float renderScale, float frameRate,
     // Of the time of a frame: the budget of the graphics queue leaves room for the spread of the
     // frames (docs/rendering.md §7.3).
     constexpr float kFrameShare = 0.855F;
+    if (renderScale == 1.0F && upscaler == renderer::Upscaler::Oidn) {
+        return renderer::NativeSurfaces{};
+    }
     if (renderScale != 0.0F) {
         return renderer::Upscale{.renderScale = renderScale, .upscaler = upscaler};
     }
@@ -259,7 +262,7 @@ Result<Settings> parseSettings(std::string_view text) {
 
     const Group graphics(root, "graphics");
     readName(graphics, "quality", kQualities, "low, medium, high or ultra", out.quality);
-    float scale = 0.0F;
+    float scale = out.renderScale;
     graphics.read("render_scale", scale, 0.0F, 1.0F);
     out.renderScale = scale == 0.0F ? 0.0F : std::max(scale, 0.5F);
     graphics.read("frame_rate", out.frameRate, 30.0F, 240.0F);

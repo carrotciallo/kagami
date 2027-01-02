@@ -15,6 +15,11 @@
 namespace kagami::renderer {
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
+struct RayQueue { ///< Renderer::Impl::createRayQueue().
+    rg::BufferId buffer;
+    std::uint32_t rays = 0; ///< At most.
+};
+
 struct FrameIds {
     rg::BufferId scene;
     rg::BufferId drawSlots;       ///< FrameSlot::drawSlots (cull.cpp).
@@ -35,8 +40,21 @@ struct FrameIds {
     rg::TextureId depth;
     rg::TextureId motion;
     rg::TextureId reactive;
-    std::array<rg::TextureId, 5> gbuffer; ///< position, normal, geometric, albedo, lodOffset
-    struct Signals {                      ///< gpu::SignalSlots.
+    /// NativeSurfaces frames (native.cpp): what the culls test and draw, at the native extent.
+    struct Native {
+        rg::TextureId visibility;
+        rg::TextureId depth;
+        rg::TextureId glass; ///< As refraction.visibility.
+        rg::TextureId normal;
+        rg::TextureId tint;
+        rg::TextureId motion;
+        rg::TextureId color;
+        rg::TextureId distanceBefore; ///< gpu::NativeParams::depth of the previous frame.
+        rg::TextureId distance;
+    } native;
+    /// position, normal, geometric, albedo, lodOffset, mirror
+    std::array<rg::TextureId, 6> gbuffer;
+    struct Signals { ///< gpu::SignalSlots.
         rg::TextureId specular;
         rg::TextureId diffuseAlbedo;
         rg::TextureId specularAlbedo;
@@ -54,8 +72,13 @@ struct FrameIds {
         rg::BufferId surfacesIn; ///< gpu::ToonSurface per pixel.
         rg::BufferId surfacesOut;
     } toon;
-    rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
-    rg::BufferId blockLights;   ///< gpu::BlockLight per block.
+    rg::BufferId diTiles;     ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
+    rg::BufferId blockLights; ///< gpu::BlockLight per block.
+    struct RayQueues {
+        RayQueue gi;
+        RayQueue spec;
+        RayQueue glass;
+    } rayQueues;
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
     rg::BufferId shafts;        ///< gpu::ShaftTexel, the shaft maps of the frame.
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
