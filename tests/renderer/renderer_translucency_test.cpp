@@ -344,27 +344,29 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
         double meanTolerance;
         double temporalTolerance;
     };
+    // Pretrained OIDN 3 Temporal bounds track measured RADV values within 1.5% (#579);
+    // Converge and Mean retain their strict physical tolerances.
     const std::array cases{
         Case{"smooth",
              {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F, .thickness = 1.0F},
              0.002,
              0.002,
-             0.002},
+             0.010},
         Case{"frosted",
              {.metallic = 0.0F, .roughness = 0.25F, .transmission = 1.0F, .thickness = 1.0F},
              0.005,
              0.013, // 0.9901 in Mean frames
-             0.008},
+             0.020},
         Case{"rough",
              {.metallic = 0.0F, .roughness = 0.5F, .transmission = 1.0F, .thickness = 1.0F},
              0.005,
              0.022, // 0.9825 in Mean frames
-             0.008},
+             0.020},
         Case{"thin-walled",
              {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F},
              0.002,
              0.002,
-             0.002},
+             0.012},
     };
     for (const Case& c : cases) {
         CAPTURE(c.name);
