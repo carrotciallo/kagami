@@ -122,7 +122,7 @@ struct PatchRoom {
             [&](std::uint32_t, const renderer::FrameReadback& r) {
                 const auto light = radianceLuminance(r);
                 double energy = 0.0;
-                for (double l : light) {
+                for (const double l : light) {
                     energy += l;
                 }
                 const double error = blockError(light, truth);
@@ -134,7 +134,7 @@ struct PatchRoom {
             start * kFrames);
     }
     MESSAGE("sun ", sun, ", frame 4 block error stddev ",
-            std::sqrt(std::max(0.0, earlySquared - earlyError * earlyError)));
+            std::sqrt(std::max(0.0, earlySquared - (earlyError * earlyError))));
     return {.ratio = sum / reference, .early = earlyError};
 }
 
