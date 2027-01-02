@@ -157,7 +157,7 @@ TEST_CASE("toon gate 7: what lies in front of a toon surface covers its outline 
         REQUIRE(freeLine > 0.8);
         MESSAGE("opacity ", opacity, ", covered ", covered, ", free ", freeLine, ", ratio ",
                 covered / freeLine, ", edge ", area(plain, lined, edge));
-        CHECK(std::abs(covered / freeLine - (1.0 - opacity)) < 0.1);
+        CHECK(std::abs((covered / freeLine) - (1.0 - opacity)) < 0.1);
         if (opacity == 0.5F) {
             CHECK(covered > 0.4);
             CHECK(covered < 0.6);
