@@ -128,7 +128,8 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
     uint2 vis = gStorageTexturesUint[gParams.visibility][pixel].xy;
     Surface first = visBufferSurface(frame, vis, pixel);
     Glass glass;
-    if (kindOf(frame, first, glass) != Kind.Glass || (frame.flags & kFrameIndirectLighting) == 0)
+    if (kindOf(frame, first, glass) != Kind.Glass || (frame.flags & kFrameIndirectLighting) == 0 ||
+        any(frame.materials[first.material].emissive > 0.0))
     {
         return Tier.Full;
     }
@@ -144,10 +145,23 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
     float3 shown = float3(1.0);
     float2 end = float2(viewDistance(frame, first.position), 1.0);
     Tier tier = Tier.Quick;
-    // The lamps that it mirrors, unless it is so curved that their light is a highlight (glassReflectionMain).
+    // The lamps that it mirrors, or for curved glass its widened primary and interior highlights (per traced
+    // pixel, so glassReflectionMain's sparse blocks do not blink highlights by block^2).
+    float highlightAlpha = min(sqrt(first.normalTurn / kPi), kMaxHighlightAlpha);
+    bool highlights = nv > kBsdfMinCos && highlightAlpha >= kHighlightAlpha && directLightingOn(frame);
+    Random random = Random(pixel, frame.frameIndex, kRandomTranslucentResolve);
+    float glintSum = 0.0;
+    float3 glintPos = float3(0.0);
+    float3 glintGeo = float3(0.0);
+    float3 glintNorm = float3(0.0);
+    float3 glintV = float3(0.0);
+    float glintScale = 0.0;
+    float glintIor = 1.5;
+    float3 glintThroughput = float3(0.0);
+    float glintReflectance = 1.0;
     float3 away = reflect(-v, glass.normal);
-    bool mirrorsLamps = nv > kBsdfMinCos && sqrt(first.normalTurn / kPi) < kHighlightAlpha &&
-                   dot(away, first.geometricNormal) > 0.0;
+    bool mirrorsLamps = nv > kBsdfMinCos && highlightAlpha < kHighlightAlpha &&
+                        dot(away, first.geometricNormal) > 0.0;
     Path path = {};
     path.direction = -v;
     path.throughput = float3(1.0);
@@ -221,6 +235,31 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
         }
         if (kind == Kind.Glass)
         {
+            if (highlights)
+            {
+                float3 iv = -path.direction;
+                float3 inorm = dot(next.normal, iv) > kBsdfMinCos ? next.normal : s.geometricNormal;
+                bool inside = next.filled && !s.frontFace;
+                float eta = inside ? 1.0 / next.ior : next.ior;
+                float f = fresnelDielectric(saturate(dot(inorm, iv)), eta);
+                if (f < 0.99999 && f > 0.0)
+                {
+                    float3 refl = path.throughput * (next.transmission * f);
+                    float w = luminance(refl);
+                    glintSum += w;
+                    if (random.next() * glintSum < w)
+                    {
+                        glintPos = s.position;
+                        glintGeo = s.geometricNormal;
+                        glintNorm = inorm;
+                        glintV = iv;
+                        glintScale = s.vertexScale;
+                        glintIor = next.ior;
+                        glintThroughput = refl;
+                        glintReflectance = max(next.transmission * f, 1e-4);
+                    }
+                }
+            }
             cross(s, next, path, 1.0);
             shown = path.throughput; // For the last interface: black, in its tint.
             continue;
@@ -231,8 +270,27 @@ Tier refraction(FrameConstants* frame, uint2 pixel)
         place = packEnd(hit, path.direction, end);
         break;
     }
+    if (highlights)
+    {
+        // Stochastically pick one interface (primary or interior glint) by Fresnel weight so each curved glass
+        // pixel runs one highlight risDirect instead of two.
+        float wPrimary = max(reflected, 1e-4);
+        float wTotal = wPrimary + glintSum;
+        bool primary = glintSum <= 0.0 || random.next() * wTotal < wPrimary;
+        PathVertex h = {};
+        h.position = primary ? first.position : glintPos;
+        h.geometric = primary ? first.geometricNormal : glintGeo;
+        h.v = primary ? v : glintV;
+        h.vertexScale = primary ? first.vertexScale : glintScale;
+        h.material.normal = primary ? glass.normal : glintNorm;
+        setHighlight(frame, h, primary ? glass.ior : glintIor, highlightAlpha);
+        float3 weight = primary ? float3(wTotal / wPrimary)
+                                : glintThroughput * (wTotal / max(luminance(glintThroughput), 1e-12)) / glintReflectance;
+        sum += weight * risDirect(frame, gParams.tiles, h, true, random);
+    }
     bool shows = any(through > 0.0);
-    gStorageTextures[gParams.guide][pixel] = float4(glass.normal, 0.0);
+    // A negative guide roughness marks smooth curved glass for motion reconstruction. A pane has zero turn.
+    gStorageTextures[gParams.guide][pixel] = float4(glass.normal, first.normalTurn > 1e-9 ? -1.0 : 0.0);
     gStorageTextures[gParams.mirrored][pixel] = float4(min(mirrored * frame.exposure, float3(6e4)), 1.0);
     gStorageTextures[gParams.through][pixel] = float4(min(shows ? through : shown, float3(6e4)), reflected);
     gStorageTextures[gParams.place][pixel] = float4(place, end);

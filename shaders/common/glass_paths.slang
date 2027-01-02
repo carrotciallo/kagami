@@ -132,7 +132,7 @@ struct Glint
 // rough surface, whose lamps light sampling finds in every frame (Tokuyoshi and Kaplanyan 2019).
 static const float kHighlightAlpha = 0.02; // From which on; below it most lamps are larger than the lobe.
 static const float kMaxHighlightAlpha = 0.42;
-static const uint kHighlightCandidates = 16; // They cost no rays.
+static const uint kHighlightCandidates = 4; // Highlights run per traced pixel in glass_quick.
 
 // The reflection lobe of the dielectric interface at `x` alone, of GGX roughness `alpha`.
 void setHighlight(FrameConstants* frame, inout PathVertex x, float ior, float alpha)

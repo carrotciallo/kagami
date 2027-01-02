@@ -958,7 +958,7 @@ struct NetworkGuidesParams {
     float exposure; ///< NetworkParams::exposure.
     std::uint32_t way; ///< Sampled slot of LightWayParams::wayOut (read).
     std::uint32_t mirror; ///< GBufferSlots::mirror (read).
-    std::uint32_t padding;
+    std::uint32_t reactive; ///< Internal R8Unorm reactive mask (read-modify-write): raised where moving glass mirrors bright lamps.
 };
 
 static_assert(kIsGpuPod<NetworkGuidesParams>);
@@ -989,7 +989,7 @@ static_assert(offsetof(NetworkGuidesParams, image) == 92);
 static_assert(offsetof(NetworkGuidesParams, exposure) == 96);
 static_assert(offsetof(NetworkGuidesParams, way) == 100);
 static_assert(offsetof(NetworkGuidesParams, mirror) == 104);
-static_assert(offsetof(NetworkGuidesParams, padding) == 108);
+static_assert(offsetof(NetworkGuidesParams, reactive) == 108);
 static_assert(sizeof(NetworkGuidesParams) <= kPushConstantSize);
 
 /// Froxel fog passes (shaders/froxel_fog.slang, docs/rendering.md §4.5).
@@ -1838,7 +1838,7 @@ inline constexpr std::array<reflect::FieldInfo, 27> kNetworkGuidesParamsFields{{
     {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 96, .size = 4, .count = 0},
     {.name = "way", .kind = reflect::FieldKind::UInt32, .offset = 100, .size = 4, .count = 0},
     {.name = "mirror", .kind = reflect::FieldKind::UInt32, .offset = 104, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 108, .size = 4, .count = 0},
+    {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 108, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kNetworkGuidesParamsInfo{.name = "NetworkGuidesParams", .size = 112, .alignment = 8, .fields = kNetworkGuidesParamsFields};
 

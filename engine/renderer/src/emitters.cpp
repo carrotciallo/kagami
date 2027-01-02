@@ -267,18 +267,32 @@ double Renderer::Impl::movingShare(std::span<const gpu::InstanceRecord> instance
     };
     for (const gpu::LightRecord& light : lights) {
         const bool moves = light.changed != 0;
-        if (moves && light.type == static_cast<std::uint32_t>(gpu::LightType::Directional)) {
-            return 1.0;
+        if (light.type == static_cast<std::uint32_t>(gpu::LightType::Directional)) {
+            continue; // Directional glide/step rate is folded in by trackLighting().
         }
         add(lightPower(light), {light.position.x, light.position.y, light.position.z}, moves);
     }
     for (std::size_t i = 0; i < emitterTable.instances.size(); ++i) {
         const std::uint32_t instance = emitterTable.instances[i].instance;
         const gpu::InstanceRecord& record = instanceRecords[instance];
+        const MeshResource& mesh = *meshes.get(instanceDescs[instance].mesh);
         const auto& rows = record.objectToWorld.rows;
+        const Vec3 center = linearPart(record.objectToWorld, mesh.boundsCenter) +
+                            Vec3{rows[0].w, rows[1].w, rows[2].w};
+        bool moves = false;
+        if ((record.flags & gpu::kInstanceMoving) != 0) {
+            if (mesh.skin) {
+                moves = true;
+            } else {
+                const auto& prev = record.prevObjectToWorld.rows;
+                const Vec3 prevCenter = linearPart(record.prevObjectToWorld, mesh.boundsCenter) +
+                                        Vec3{prev[0].w, prev[1].w, prev[2].w};
+                moves = length(center - prevCenter) > 1e-4F;
+            }
+        }
         add(emitterPower(materials.get(instanceDescs[instance].material)->record,
                          emitterTable.areas[i]),
-            {rows[0].w, rows[1].w, rows[2].w}, (record.flags & gpu::kInstanceMoving) != 0);
+            center, moves);
     }
     return all > 0.0 ? moving / all : 0.0;
 }
@@ -421,11 +435,21 @@ std::uint64_t lightKey(const LightDesc& l) {
 bool lightsGlide(std::span<const LightDesc> before, std::span<const LightDesc> now) {
     constexpr float kMaxDistance = 0.1F; // Meters per frame.
     constexpr float kMaxAngle = 5.0F * kPi / 180.0F;
+    constexpr float kMaxIntensityRatio = 1.25F;
     // |q0 . q1| is the cosine of half the angle between two rotations.
     const float minDot = std::cos(0.5F * kMaxAngle);
     return std::ranges::equal(before, now, [&](const LightDesc& a, const LightDesc& b) {
         LightDesc moved = a;
         moved.placement = b.placement;
+        const float smallStep = a.type == LightType::Directional ? 500.0F : 0.5F;
+        const bool smoothIntensity = a.intensity == b.intensity ||
+                                     std::abs(b.intensity - a.intensity) <= smallStep ||
+                                     (a.intensity > 0.0F && b.intensity > 0.0F &&
+                                      std::max(a.intensity, b.intensity) <=
+                                          kMaxIntensityRatio * std::min(a.intensity, b.intensity));
+        if (smoothIntensity) {
+            moved.intensity = b.intensity;
+        }
         const Vec3 step = toCameraRelative(b.placement.position, a.placement.position);
         const Quat& p = a.placement.rotation;
         const Quat& q = b.placement.rotation;

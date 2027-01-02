@@ -310,14 +310,16 @@ float3 sampleSkyDirection(SkyRecord* sky, float2 u)
 
 // Aerial perspective (§4.4) between the camera and a surface `distance` meters away at screen
 // position `uv`: the surface radiance times the transmittance, plus the in-scattered light.
-// Froxel slice s ends at aerialDistance * ((s + 0.5) / N)^2, so sqrt(distance / aerialDistance)
-// is the slice texture coordinate; nearer than the first slice end, the froxel fades out. The mean
-// transmittance in w.
+// Froxel slice s ends at aerialDistance * ((s + 0.5) / N)^3, so cbrt(distance / aerialDistance)
+// is the slice texture coordinate; nearer than the first slice end (~0.12 m), fade linearly with
+// distance. The mean transmittance in w.
 float4 applyAerialPerspective(SkyRecord* sky, float2 uv, float distance, float3 radiance)
 {
-    float w = sqrt(distance * 1e-3 / sky.aerialDistance);
+    float dKm = distance * 1e-3;
     float first = 0.5 / float(kAerialPerspectiveSize);
-    float fade = saturate(w / first);
+    float firstKm = sky.aerialDistance * first * first * first;
+    float w = pow(max(dKm / sky.aerialDistance, 0.0), 1.0 / 3.0);
+    float fade = saturate(dKm / max(firstKm, 1e-9));
     float3 uvw = float3(uv, max(w, first));
     SamplerState s = gSamplers[NonUniformResourceIndex(sky.sampler)];
     float3 scattering = gSampledTextures3D[NonUniformResourceIndex(sky.aerialScattering)].SampleLevel(s, uvw, 0.0).rgb;

@@ -105,8 +105,9 @@ float4 lightWayAt(uint slot, int2 tiles, float2 at, float distance, int reach, o
         state.normal += w * there.normal;
         weights += w;
     }
-    float scale = weights > 1e-3 ? 1.0 / weights : 0.0;
+    float scale = weights > 1e-4 ? 1.0 / weights : 0.0;
+    float confidence = smoothstep(0.02, 0.25, weights);
     state.frames *= scale;
-    state.known *= scale;
+    state.known *= scale * confidence;
     return sum * scale;
 }

@@ -45,12 +45,14 @@ void glassFillMain(uint3 id : SV_DispatchThreadID)
             continue;
         }
         float4 there = gStorageTextures[p.place][from];
+        float4 gThere = gStorageTextures[p.guide][from];
         if (count == 0.0)
         {
             first = there;
         }
         else if ((first.x >= 0.0) != (there.x >= 0.0) || first.w != there.w ||
-                 any(abs(first.xy - there.xy) > kSameImage))
+                 any(abs(first.xy - there.xy) > kSameImage) ||
+                 dot(normalize(guide.xyz), gThere.xyz) < 0.92)
         {
             continue;
         }
@@ -58,7 +60,7 @@ void glassFillMain(uint3 id : SV_DispatchThreadID)
         place += there;
         through += gStorageTextures[p.through][from];
         light += gStorageTextures[p.translucent][from];
-        guide += gStorageTextures[p.guide][from];
+        guide += gThere;
         mirrored += gStorageTextures[p.mirrored][from].rgb;
     }
     if (count == 0.0) // Of another glass, for lack of its own.

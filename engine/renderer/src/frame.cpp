@@ -40,6 +40,47 @@ constexpr double kLampAmongMany = 0.5;
     return result;
 }
 
+/// Share in [0, 1] reflecting how fast directional lights changed between `before` and `now`.
+/// Slow sunrise/sunset glides return ~0.04-0.08 so the radiance cache and steady filter stay calm
+/// instead of collapsing to 2-4 frames; fast motion or discrete steps return up to 1.0.
+[[nodiscard]] double directionalMoveShare(std::span<const LightDesc> before,
+                                          std::span<const LightDesc> now) {
+    if (before.size() != now.size()) {
+        return 1.0;
+    }
+    double totalI = 0.0;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (before[i].type == LightType::Directional || now[i].type == LightType::Directional) {
+            totalI += std::max(double{before[i].intensity}, double{now[i].intensity});
+        }
+    }
+    double worst = 0.0;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        const LightDesc& a = before[i];
+        const LightDesc& b = now[i];
+        if (a.type != LightType::Directional && b.type != LightType::Directional) {
+            continue;
+        }
+        if (a.type != b.type) {
+            return 1.0;
+        }
+        const Vec3 da = rotate(a.placement.rotation, {0, 0, -1});
+        const Vec3 db = rotate(b.placement.rotation, {0, 0, -1});
+        const double angle = std::acos(std::clamp(static_cast<double>(dot(da, db)), -1.0, 1.0));
+        // Weight intensity changes against total directional illuminance so a tiny fading moon
+        // next to a 100,000-lux sun never triggers a full-scene cache/history collapse.
+        const double shareI =
+            totalI > 0.0 ? std::max(double{a.intensity}, double{b.intensity}) / totalI : 0.0;
+        const double relI =
+            totalI > 0.0 ? std::abs(double{b.intensity} - double{a.intensity}) / totalI : 0.0;
+        if ((angle > 1e-6 && shareI > 1e-3) || relI > 1e-5) {
+            const double rate = std::max((angle / 0.035) * shareI, relI * 0.5);
+            worst = std::max(worst, std::clamp(rate, 0.12, 0.24));
+        }
+    }
+    return worst;
+}
+
 } // namespace
 
 gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context) const {
@@ -613,8 +654,13 @@ void Renderer::Impl::trackLighting(const EnvironmentDesc& environment) {
     const bool lampSteps = std::exchange(lampStepped, among);
     lampsSwitch = emitterTable.powerSwitched || (among && !lampSteps);
     dynamicLighting |= !same || lampsSwitch;
-    movingLightShare =
-        sameSky && !lampsSwitch ? static_cast<float>(emitterTable.movingShare) : 1.0F;
+    double dirShare = 0.0;
+    if (!same) {
+        dirShare = glides ? directionalMoveShare(historyLights, frameLights) : 1.0;
+    }
+    movingLightShare = sameSky && !lampsSwitch
+                           ? static_cast<float>(std::max(emitterTable.movingShare, dirShare))
+                           : 1.0F;
     frameLightingSteps = !glides && !among;
 }
 
@@ -636,7 +682,9 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
 #endif
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     const bool converge = frame.accumulation == Accumulation::Converge;
-    clearCache = clearCache || frame.resetHistory || frameLightingSteps;
+    // Clear the cache on a discrete lighting step (D-b), but not on every frame of continuous
+    // animated lighting (such as sunrise), where cacheFadeShare decays it smoothly.
+    clearCache = clearCache || frame.resetHistory || (frameLightingSteps && !lightingStepped);
     // Starts over on a discrete lighting step (D-b), but not under animated lights.
     const bool resetFilters = frame.resetHistory || (frameLightingSteps && !lightingStepped);
 

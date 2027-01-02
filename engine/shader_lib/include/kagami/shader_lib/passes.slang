@@ -513,7 +513,7 @@ struct NetworkGuidesParams
     float exposure;
     uint way;
     uint mirror;
-    uint padding;
+    uint reactive;
 };
 
 struct FogParams

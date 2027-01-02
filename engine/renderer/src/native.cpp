@@ -144,6 +144,7 @@ void Renderer::Impl::declareNativeImage(rg::TextureId light, rg::TextureId color
                     .frame = nativeAddress,
                     .lightExtent = {frameExtent.width, frameExtent.height},
                     .lightJitter = jitter,
+                    .visibility = storageSlot(c, from.visibility),
                     .normal = storageSlot(c, from.normal),
                     .tint = storageSlot(c, from.tint),
                     .motion = storageSlot(c, from.motion),
@@ -160,8 +161,8 @@ void Renderer::Impl::declareNativeImage(rg::TextureId light, rg::TextureId color
                 c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
             });
         pass.read(ids.scene, Access::StorageRead, kCompute);
-        for (const auto input : {n.normal, n.tint, n.distance, color, ids.networkMotion,
-                                 ids.reactive, ids.taauHistoryOut}) {
+        for (const auto input : {n.visibility, n.normal, n.tint, n.distance, color,
+                                 ids.networkMotion, ids.reactive, ids.taauHistoryOut}) {
             pass.read(input, Access::StorageRead, kCompute);
         }
         if (ids.blended.isValid()) {

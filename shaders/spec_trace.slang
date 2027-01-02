@@ -70,22 +70,36 @@ float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex 
 // What a mirror at `pixel` shows, for the network: where the image of its hit is and how it moves. The image is as far
 // behind a flat mirror as the hit is in front, and nearer behind a convex one, by the curvature of the normals around
 // the pixel (the mirror equation). `mirror` and `hit`: what the camera ray and its reflection meet, `t` metres apart.
-float4 reflectedImage(FrameConstants* frame, uint2 pixel, DiReceiver r, HistorySurface mirror, HistorySurface hit,
-                      float t)
+// Returns false on thin or sharply curved chrome (where the reflection has no coherent image parallax across pixels,
+// and overwriting depth/motion with it would break network_steady).
+bool reflectedImage(FrameConstants* frame, uint2 pixel, DiReceiver r, HistorySurface mirror, HistorySurface hit,
+                    float t, out float4 outImage)
 {
+    outImage = float4(0.0);
     float curvature = 0.0;
+    float ownDepth = length(r.position);
     for (uint axis = 0; axis < 2; ++axis)
     {
         int2 step = axis == 0 ? int2(1, 0) : int2(0, 1);
         int2 next = int2(pixel) + step;
         next = all(next < int2(frame.extent)) ? next : max(int2(pixel) - step, int2(0));
         float4 position = gStorageTextures[gParams.gbuffer.position][next];
-        if (position.w > 0.0)
+        if (position.w <= 0.0 || abs(position.w - ownDepth) > 0.05 * max(ownDepth, 1e-3))
         {
-            float3 apart = position.xyz - r.position;
-            float3 turn = gStorageTextures[gParams.gbuffer.normal][next].xyz - r.material.normal;
-            curvature += 0.5 * dot(turn, apart) / max(dot(apart, apart), 1e-12);
+            return false;
         }
+        float3 nNext = gStorageTextures[gParams.gbuffer.normal][next].xyz;
+        if (dot(nNext, r.material.normal) < 0.98)
+        {
+            return false;
+        }
+        float3 apart = position.xyz - r.position;
+        float3 turn = nNext - r.material.normal;
+        curvature += 0.5 * dot(turn, apart) / max(dot(apart, apart), 1e-12);
+    }
+    if (abs(curvature) > 2.0)
+    {
+        return false;
     }
     float behind = t / max(1.0 + 2.0 * curvature * t, 0.2);
     float3 image = r.position - r.v * behind;
@@ -95,7 +109,8 @@ float4 reflectedImage(FrameConstants* frame, uint2 pixel, DiReceiver r, HistoryS
     float3 then = hitBefore - 2.0 * dot(hitBefore - mirrorBefore.position, mirrorBefore.normal) * mirrorBefore.normal;
     float3 before = image + (then - now) * (behind / t);
     float distance = length(image - cameraRayOrigin(frame, float2(pixel) + 0.5));
-    return float4(reprojectedMotion(frame, pixel, image, before), min(distance, kFarImage));
+    outImage = float4(reprojectedMotion(frame, pixel, image, before), min(distance, kFarImage));
+    return true;
 }
 
 // The reflection at `pixel`, and the kernel that finishes it.
@@ -204,16 +219,17 @@ Tier reflection<let kTier : Tier>(FrameConstants* frame, uint2 pixel)
         }
     }
     x.mirrorSide = x.mirrorSide && !mirror; // DI left the mirror lobe out.
-    // Where every ray goes to the mirror, what shines in it has no noise and counts as the surface's own.
-    float3 shine = chance >= 1.0 ? radiance : float3(0.0);
-    radiance -= shine;
     bool shows = mirror && chance >= 1.0 && gParams.image != kNoSignal && all(r.mirror == 0.0);
     if (shows)
     {
         uint instance = gStorageTexturesUint[gParams.gbuffer.visibility][pixel].x;
-        gStorageTextures[gParams.image][pixel] =
-            reflectedImage(frame, pixel, r, HistorySurface(r.position, lobeNormal, instance), hit,
-                           max(length(hit.position - r.position), 1e-3));
+        float4 mirrorImg;
+        shows = reflectedImage(frame, pixel, r, HistorySurface(r.position, lobeNormal, instance), hit,
+                               max(length(hit.position - r.position), 1e-3), mirrorImg);
+        if (shows)
+        {
+            gStorageTextures[gParams.image][pixel] = mirrorImg;
+        }
     }
     bool shade = found;
     if (kTier == Tier.Full && found && x.lobes.dielectric > 0.0)
@@ -263,7 +279,6 @@ Tier reflection<let kTier : Tier>(FrameConstants* frame, uint2 pixel)
                                    : missRadiance(frame, away));
     }
     float distance = found ? length(x.position - origin) : kSkyDistance;
-    shine *= fogTransmittance(frame, origin, direction, distance);
     if (mirror && (frame.flags & kFrameLightShafts) != 0)
     {
         // The shafts in a mirror come from their maps, as in light_compose: read from the froxels, they were
@@ -283,10 +298,6 @@ Tier reflection<let kTier : Tier>(FrameConstants* frame, uint2 pixel)
     if (all(isfinite(value)))
     {
         addSpecular(gParams.signals, pixel, value, frame.exposure, shows ? 1.0 : 0.0);
-        if (any(shine > 0.0))
-        {
-            addEmission(gParams.signals, pixel, weight * shine, frame.exposure);
-        }
     }
     return kTier;
 }

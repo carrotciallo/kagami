@@ -179,6 +179,14 @@ float3 translucentRadiance<let kFixedShare : bool, let kShare : uint, let kFixed
             radiance += mirrored;
         }
     }
+    // Primary highlights of curved clear glass run per traced pixel (here or in glassQuickMain), leaving
+    // glassReflectionMain's sparse blocks with only the dimmer inter-reflections.
+    if (steady && highlights && !sparse && nv > kBsdfMinCos)
+    {
+        PathVertex h = x;
+        setHighlight(frame, h, x.material.ior, highlightAlpha);
+        radiance += (x.lightProxy ? float3(0.0) : x.material.emission) + risDirect(frame, tiles, h, true, random);
+    }
     uint most = !filtered                    ? kMaxRefractionInterfaces
                 : share == kShareRefraction ? kFilteredInterfaces
                                             : kFilteredReflectedInterfaces;
@@ -186,7 +194,7 @@ float3 translucentRadiance<let kFixedShare : bool, let kShare : uint, let kFixed
     uint endChain = kChainRefraction + refractionPaths;
     if (steady)
     {
-        endChain = !sparse ? kChainGlint : highlights ? kChainHighlight + 1 : kChainHighlight;
+        endChain = !sparse ? kChainGlint : kChainHighlight;
     }
     else if (sparse)
     {
@@ -207,7 +215,7 @@ float3 translucentRadiance<let kFixedShare : bool, let kShare : uint, let kFixed
         bool highlight = highlights && (chain == kChainSurface || (steady && chain == kChainHighlight));
         if (highlight && chain == kChainSurface)
         {
-            if (nv <= kBsdfMinCos)
+            if (steady || nv <= kBsdfMinCos)
             {
                 continue;
             }
@@ -482,6 +490,18 @@ float3 translucentRadiance<let kFixedShare : bool, let kShare : uint, let kFixed
             shown = throughput * (v.material.baseColor + shineTint(float4(v.material.emission * frame.exposure, 0.0)));
         }
         radiance += scale * sum;
+    }
+    if (steady && highlights && !sparse && glint.sum > 0.0)
+    {
+        PathVertex gh = x;
+        gh.position = glint.position;
+        gh.geometric = glint.geometric;
+        gh.v = glint.v;
+        gh.vertexScale = glint.vertexScale;
+        gh.material.normal = glint.normal;
+        setHighlight(frame, gh, glint.ior, highlightAlpha);
+        float3 gWeight = glint.throughput * (glint.sum / max(luminance(glint.throughput), 1e-12)) / glint.reflectance;
+        radiance += gWeight * risDirect(frame, tiles, gh, true, random);
     }
     return radiance;
 }

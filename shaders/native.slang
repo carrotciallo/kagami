@@ -12,6 +12,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/emitters.slang";
 import "common/environment.slang";
 import "common/flat_mirror.slang";
@@ -53,11 +54,21 @@ float keptByFog(FrameConstants* frame, float2 uv, float3 direction, float distan
 
 NativeSurface skySurface(FrameConstants* frame, uint2 pixel)
 {
+    float2 uv = (float2(pixel) + 0.5) / float2(frame.extent);
     float3 d = cameraRay(frame, float2(pixel) + 0.5);
     float3 background = environmentRadiance(frame, d) + directionalDisks(frame, d);
     NativeSurface n = {};
-    float kept = keptByFog(frame, (float2(pixel) + 0.5) / float2(frame.extent), d, kSkyDistance);
-    n.tint = shineTint(float4(background * gParams.exposure, 0.0)) * kept + kBlendedTint * (1.0 - kept);
+    if ((frame.flags & kFrameLightShafts) == 0)
+    {
+        // Sky has no MC noise: keep its exact exposed radiance so OIDN cannot bleed antenna/roof halos onto it.
+        background = applyFroxelFog(frame, uv, d, kSkyDistance, background).rgb;
+        n.tint = max(background, float3(0.0)) * gParams.exposure;
+    }
+    else
+    {
+        float kept = keptByFog(frame, uv, d, kSkyDistance);
+        n.tint = shineTint(float4(background * gParams.exposure, 0.0)) * kept + kBlendedTint * (1.0 - kept);
+    }
     n.motion = skyMotion(frame, pixel);
     return n;
 }
@@ -78,8 +89,10 @@ float3 tintOf(FrameConstants* frame, uint2 pixel, float3 position, MaterialSampl
     float2 uv = (float2(pixel) + 0.5) / float2(frame.extent);
     float2 facingLight = relief(frame, gParams.way, gParams.lightExtent, uv, float4(position, distance), m.normal);
     float kept = keptByFog(frame, uv, -v, distance);
-    return (max(diffuseAlbedo(lobes), float3(1e-3)) * facingLight.x +
-            specular * lerp(1.0, facingLight.y, indirectShare(lobes, nv, specular)) +
+    float3 diffuse = max(diffuseAlbedo(lobes), float3(1e-3));
+    float dielectric = smoothstep(0.005, 0.03, luminance(diffuse));
+    return (diffuse * facingLight.x +
+            specular * lerp(1.0, facingLight.y, indirectShare(lobes, nv, specular) * dielectric) +
             shineTint(float4(m.emission * gParams.exposure, 0.0))) * share * kept + kBlendedTint * (1.0 - kept);
 }
 
@@ -95,7 +108,7 @@ NativeSurface opaqueSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
     n.normal = s.normal;
     n.tint = tintOf(frame, pixel, s.position, m, float3(1.0));
     n.motion = analyticMotion(frame, vis, pixel, s);
-    bool mirror = min(m.roughness, m.clearcoat > 0.0 ? m.clearcoatRoughness : 1.0) < kMirrorRoughness;
+    bool mirror = flatMirror(s, m);
     float depth = depthOf(frame, s.position);
     n.depth = mirror || toonShaded(frame, vis.x) ? -depth : depth;
     n.reactive = turnedReflection(frame, pixel, s.position, m);
@@ -105,7 +118,8 @@ NativeSurface opaqueSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
 void writeNative(uint2 pixel, NativeSurface n)
 {
     gStorageTextures[gParams.normal][pixel] = float4(n.normal, 0.0);
-    gStorageTextures[gParams.tint][pixel] = float4(clamp(n.tint, float3(kLeastTint), float3(6e4)), 1.0);
+    float3 minTint = n.depth == 0.0 ? float3(0.0) : float3(kLeastTint);
+    gStorageTextures[gParams.tint][pixel] = float4(clamp(n.tint, minTint, float3(6e4)), 1.0);
     gStorageTextures[gParams.motion][pixel] = float4(n.motion, n.reactive);
     gStorageTextures[gParams.depth][pixel] = float4(n.depth);
 }
@@ -245,13 +259,15 @@ float3 lightOn(FrameConstants* frame, uint2 pixel, float3 normal, float depth)
     float2 perTexel = float2(frame.extent) / float2(size);
     float2 t = (float2(pixel) + 0.5) / perTexel - 0.5;
     float3 centre = pointAt(frame, float2(pixel) + 0.5, abs(depth));
-    float3 sum = float3(0.0);
-    float weights = 0.0;
+    uint ownVis = gStorageTexturesUint[gParams.visibility][pixel].x;
+    float3 bestResult = float3(0.0);
+    bool foundClean = false;
     for (int reach = 1; reach <= 2; ++reach)
     {
-        sum = float3(0.0);
-        weights = 0.0;
+        float3 sum = float3(0.0);
+        float weights = 0.0;
         float worst = 1.0;
+        bool hasClean = false;
         for (int i = 0; i < 4 * reach * reach; ++i)
         {
             int2 texel = clamp(int2(floor(t)) + 1 - reach + int2(i % (2 * reach), i / (2 * reach)), int2(0), int2(size) - 1);
@@ -262,22 +278,36 @@ float3 lightOn(FrameConstants* frame, uint2 pixel, float3 normal, float depth)
             if (depth != 0.0 && d != 0.0)
             {
                 float3 apart = pointAt(frame, float2(at) + 0.5, abs(d)) - centre;
-                same = abs(dot(apart, normal)) < kSamePlane * abs(depth) && (d < 0.0) == (depth < 0.0);
+                // At grazing silhouettes normal is nearly perpendicular to view, so dot(apart, normal) alone
+                // misses depth jumps to a background wall behind a curved metal rim or antenna.
+                bool sameInstance = gStorageTexturesUint[gParams.visibility][at].x == ownVis;
+                same = abs(dot(apart, normal)) < kSamePlane * abs(depth) &&
+                       (sameInstance || abs(abs(d) - abs(depth)) < 0.05 * abs(depth)) && (d < 0.0) == (depth < 0.0);
             }
-            float share = !same ? kOtherShare : n.w > 0.0 ? 1.0 : kTouchedShare;
-            worst = min(worst, share);
-            share *= depth != 0.0 && same ? pow(max(dot(n.xyz, normal), 0.0), kNormalPower) + kOtherShare : 1.0;
+            float aligned = depth != 0.0 ? pow(max(dot(n.xyz, normal), 0.0), kNormalPower) : 1.0;
+            // Same-surface texels (even touched or sharply curved, such as thin chrome tubes) must always outweigh
+            // wrong-surface background texels.
+            float baseShare = !same ? kOtherShare : (n.w > 0.0 ? 1.0 : kTouchedShare);
+            float share = !same ? kOtherShare : baseShare * lerp(0.05, 1.0, aligned);
+            worst = min(worst, baseShare);
+            hasClean = hasClean || (same && n.w > 0.0);
             float2 b = max(1.0 - abs(float2(texel) - t) / float(reach), 0.0);
             float w = b.x * b.y * share;
             sum += light.Load(int3(texel, 0)).rgb * w;
             weights += w;
+        }
+        float3 candidate = sum / max(weights, 1e-12);
+        if (reach == 1 || (hasClean && !foundClean))
+        {
+            bestResult = candidate;
+            foundClean = hasClean;
         }
         if (worst == 1.0)
         {
             break;
         }
     }
-    return sum / max(weights, 1e-12);
+    return bestResult;
 }
 
 [shader("compute")]
@@ -296,10 +326,15 @@ void nativeComposeMain(uint3 id : SV_DispatchThreadID)
     float2 scale = float2(frame.extent) / float2(gParams.lightExtent);
     uint2 near = uint2(clamp(int2(floor((float2(pixel) + 0.5 + frame.jitter) / scale - gParams.lightJitter)), int2(0),
                              int2(gParams.lightExtent) - 1));
-    float3 light = gParams.upscaled != 0 ? lightOn(frame, pixel, normal, depth)
-                                         : gStorageTextures[gParams.color][near].rgb;
     float3 tint = gStorageTextures[gParams.tint][pixel].rgb;
     bool blends = gParams.blended != kNoSignal && gStorageTextures[gParams.blended][near].a > 0.0;
+    if (depth == 0.0 && !blends && (frame.flags & kFrameLightShafts) == 0)
+    {
+        gStorageTextures[gParams.output][pixel] = float4(min(tint, float3(6e4)), 1.0);
+        return;
+    }
+    float3 light = gParams.upscaled != 0 ? lightOn(frame, pixel, normal, depth)
+                                         : gStorageTextures[gParams.color][near].rgb;
     if (depth < 0.0 || blends)
     {
         tint = tintFromHistory(gStorageTextures[gParams.tintHistory][pixel].rgb);

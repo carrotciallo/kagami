@@ -387,31 +387,40 @@ void Renderer::Impl::declareTaau(bool valid) {
     // The image that a mirror shows is behind the frame of the mirror, whose motion counts at its
     // edge.
     const rg::TextureId depth = reconstructs ? ids.networkDepth : ids.depth;
-    auto pass =
-        graph.addPass(reconstructs ? "tint_upscale" : "taau", rhi::QueueType::Graphics,
-                      [this, valid, source, motion, depth](rg::PassContext& c) {
-                          c.commands().bindPipeline(pipelines.taau);
-                          c.commands().pushConstants(gpu::TaauParams{
-                              .frame = frameAddress,
-                              .radiance = storageSlot(c, source),
-                              .motion = storageSlot(c, motion),
-                              .reactive = storageSlot(c, ids.reactive),
-                              .depth = c.device().sampledIndex(c.texture(depth)),
-                              .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
-                              .historyOut = storageSlot(c, ids.taauHistoryOut),
-                              .output = reconstructs ? gpu::kNoSignal : storageSlot(c, ids.output),
-                              .historyValid = valid ? 1U : 0U,
-                              .maxHistory = taauMaxHistory,
-                              .distance = gpu::kNoSignal,
-                              .distanceBefore = gpu::kNoSignal,
-                              .exposure = 1.0F});
-                          c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-                      });
+    const bool useNativeDistance = reconstructs && nativeSurfaces;
+    auto pass = graph.addPass(
+        reconstructs ? "tint_upscale" : "taau", rhi::QueueType::Graphics,
+        [this, valid, source, motion, depth, useNativeDistance](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.taau);
+            c.commands().pushConstants(gpu::TaauParams{
+                .frame = frameAddress,
+                .radiance = storageSlot(c, source),
+                .motion = storageSlot(c, motion),
+                .reactive = storageSlot(c, ids.reactive),
+                .depth = c.device().sampledIndex(c.texture(depth)),
+                .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
+                .historyOut = storageSlot(c, ids.taauHistoryOut),
+                .output = reconstructs ? gpu::kNoSignal : storageSlot(c, ids.output),
+                .historyValid = valid ? 1U : 0U,
+                .maxHistory = taauMaxHistory,
+                .distance = useNativeDistance
+                                ? c.device().sampledIndex(c.texture(ids.native.distance))
+                                : gpu::kNoSignal,
+                .distanceBefore = useNativeDistance ? c.device().sampledIndex(
+                                                          c.texture(ids.native.distanceBefore))
+                                                    : gpu::kNoSignal,
+                .exposure = 1.0F});
+            c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+        });
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     for (const rg::TextureId t : {source, motion, ids.reactive}) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
     pass.read(depth, rg::Access::SampledRead, kCompute);
+    if (useNativeDistance) {
+        pass.read(ids.native.distance, rg::Access::SampledRead, kCompute);
+        pass.read(ids.native.distanceBefore, rg::Access::SampledRead, kCompute);
+    }
     pass.read(ids.taauHistoryIn, rg::Access::SampledRead, kCompute);
     ids.taauHistoryOut = pass.write(ids.taauHistoryOut, rg::Access::StorageWrite, kCompute);
     if (!reconstructs) {

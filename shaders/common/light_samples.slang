@@ -31,6 +31,7 @@ static const uint kDiLightCandidates = 4;
 // Entries of the light tile that each light candidate is resampled from, by their light at the receiver
 // without its BSDF, as half of a closed emitter faces away.
 static const uint kDiCandidateDraws = 4;
+static const uint kDiDirectDraws = 8; // Per-pixel independent draws from L1-resident tile pool (32 diffuse, 64 metal).
 // Diffuse transmission and grazing highlights also take light from below the shading normal.
 static const float kDiProxyMinCosine = 0.05;
 static const uint kDiSkyCandidates = 4; // Of the sky's own sample (direct_light)
@@ -40,7 +41,7 @@ static const float kDiBsdfCandidateMaxRoughness = 0.25;
 // the BSDF, and seldom are the lamp that it reflects.
 static const float kDiBsdfCandidateMaxMetalRoughness = 0.7;
 static const uint kDiMetalBsdfCandidates = 2;
-static const uint kDiMetalLightCandidates = 16; // They cost no rays.
+static const uint kDiMetalLightCandidates = 8; // 8 x 16 = 128 draws, half the BSDF evals.
 // --- Receivers ---
 
 // The surface a sample lights: `v` points to the camera.

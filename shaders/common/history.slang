@@ -38,11 +38,53 @@ static const float kSameDistance = 0.05;
 bool uncovered(uint distances, uint distancesBefore, int2 pixel, int2 previous, int2 extent, float3 motion)
 {
     float distance = gSampledTextures[distances].Load(int3(pixel, 0)).x;
-    if (distance <= 0.0)
+    // What does not move may be thin and missed by the samples of some frames, but hides nothing behind it.
+    bool still = dot(motion.xy, motion.xy) < 0.25;
+    int2 center = clamp(previous, int2(0), extent - 1);
+    if (distance == 0.0)
     {
+        // Sky uncovered when a foreground lamp, wire or object moves away.
+        if (!still && gSampledTextures[distancesBefore].Load(int3(center, 0)).x != 0.0)
+        {
+            return true;
+        }
+        for (int i = 0; i < 9; ++i)
+        {
+            int2 p = clamp(previous + int2(i % 3, i / 3) - 1, int2(0), extent - 1);
+            if (gSampledTextures[distancesBefore].Load(int3(p, 0)).x == 0.0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (distance < 0.0)
+    {
+        // Glass or mirror uncovered from behind a nearer opaque occluder (e.g. wooden door mullions while walking).
+        // Ignore background opaque surfaces behind thin glass rims (there > -distance) so moving wine glasses keep
+        // their temporal history instead of resetting every frame.
+        if (still)
+        {
+            return false;
+        }
+        float glassDist = -distance;
+        for (int i = 0; i < 4; ++i)
+        {
+            int2 p = clamp(center + int2(i & 1, i >> 1) - 1, int2(0), extent - 1);
+            float there = gSampledTextures[distancesBefore].Load(int3(p, 0)).x;
+            if (there > 0.0 && there < glassDist * 1.005)
+            {
+                return true;
+            }
+        }
         return false;
     }
     float before = distance + motion.z;
+    float centerThere = abs(gSampledTextures[distancesBefore].Load(int3(center, 0)).x);
+    if (!still && centerThere > 0.0 && centerThere < before * (1.0 - kSameDistance))
+    {
+        return true;
+    }
     float least = 1e30;
     bool nearer = true;
     for (int i = 0; i < 9; ++i)
@@ -52,7 +94,5 @@ bool uncovered(uint distances, uint distancesBefore, int2 pixel, int2 previous, 
         least = min(least, abs(there - before));
         nearer = nearer && there > 0.0 && there < before;
     }
-    // What does not move may be thin and missed by the samples of some frames, but hides nothing behind it.
-    bool still = dot(motion.xy, motion.xy) < 0.25;
     return least > kSameDistance * before && (!still || nearer);
 }

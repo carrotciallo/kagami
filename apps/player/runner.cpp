@@ -30,6 +30,18 @@ constexpr std::uint32_t kWarmFrames = 16;
     return host.progress.has_value() || host.warmFrames > 0;
 }
 
+[[nodiscard]] std::string_view displaySourceName(platform::DisplayColorSource source) noexcept {
+    switch (source) {
+    case platform::DisplayColorSource::Default:
+        return "default";
+    case platform::DisplayColorSource::Wayland:
+        return "wayland";
+    case platform::DisplayColorSource::Dxgi:
+        return "dxgi";
+    }
+    return "default";
+}
+
 [[nodiscard]] Result<runtime::SaveFile> currentSave(const Host& host) {
     const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
     return host.session->world().saveState().transform([&](runtime::SavedState&& state) {
@@ -330,6 +342,15 @@ void chooseWait(Host& host, std::uint64_t cpuNs) {
                                            : renderer::DrtPreset::Matched;
     const renderer::DisplayTransform transform =
         renderer::drtPreset(preset, renderer::DrtLook::Aces, display.peakNits, display.primaries);
+    if (host.loggedEncoding != info.encoding || host.loggedDisplay != display) {
+        host.loggedEncoding = info.encoding;
+        host.loggedDisplay = display;
+        logInfo("display: {} {}x{}, display peak {:.0f} nits (source={}), drt peak {:.0f} nits, "
+                "paper white {:.0f} nits",
+                rhi::toString(info.encoding), info.extent.width, info.extent.height,
+                display.peakNits, displaySourceName(display.source), transform.peakNits,
+                host.applied.paperWhiteNits);
+    }
     host.device->setHdrMetadata(host.swapchain, renderer::hdrMetadata(transform));
     renderer::FrameTarget target{.swapchain = host.swapchain,
                                  .swapchainImage = (*acquired)->texture,

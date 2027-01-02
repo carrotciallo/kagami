@@ -99,6 +99,13 @@ rg::TextureId Renderer::Impl::declareSteadyLight(rg::TextureId result, rg::Textu
         "network_steady", rhi::QueueType::Graphics,
         [this, result, color, before, now, valid](rg::PassContext& c) {
             const auto& native = ids.native;
+            std::uint32_t steadyValid = 0;
+            if (valid) {
+                steadyValid = movingLightShare <= 0.25F ? 3U : 1U;
+                if (movingLightShare <= 0.0F) {
+                    steadyValid = 2U;
+                }
+            }
             c.commands().bindPipeline(pipelines.networkSteady);
             c.commands().pushConstants(gpu::NetworkParams{
                 .frame = frameAddress,
@@ -109,7 +116,7 @@ rg::TextureId Renderer::Impl::declareSteadyLight(rg::TextureId result, rg::Textu
                 .upscaled = networkUpscaled ? 1U : 0U,
                 .steadyIn = c.device().sampledIndex(c.texture(before)),
                 .steadyOut = storageSlot(c, now),
-                .steadyValid = valid ? 1U : 0U,
+                .steadyValid = steadyValid,
                 .shiny = c.device().sampledIndex(c.texture(ids.guides[2])),
                 .reactive = storageSlot(c, ids.reactive),
                 .distance = nativeSurfaces ? c.device().sampledIndex(c.texture(native.distance))
@@ -178,7 +185,8 @@ rg::TextureId Renderer::Impl::declareNetworkGuides(rg::TextureId color) {
                                       .image = gpu::kNoSignal,
                                       .exposure = networkExposure,
                                       .way = c.device().sampledIndex(c.texture(ids.lightWays)),
-                                      .mirror = storageSlot(c, ids.gbuffer[5])};
+                                      .mirror = storageSlot(c, ids.gbuffer[5]),
+                                      .reactive = storageSlot(c, ids.reactive)};
                                   if (ids.blended.isValid()) {
                                       params.blended = storageSlot(c, ids.blended);
                                   }
@@ -220,6 +228,7 @@ rg::TextureId Renderer::Impl::declareNetworkGuides(rg::TextureId color) {
     ids.tint = pass.write(ids.tint, Access::StorageWrite, kCompute);
     ids.networkDepth = pass.write(ids.networkDepth, Access::StorageWrite, kCompute);
     ids.networkMotion = pass.write(ids.networkMotion, Access::StorageWrite, kCompute);
+    ids.reactive = pass.write(ids.reactive, Access::StorageWrite, kCompute);
     return pass.write(color, Access::StorageWrite, kCompute);
 }
 
@@ -282,7 +291,7 @@ void Renderer::Impl::declareReconstruction(const CameraDesc& camera, bool valid)
         result = pass.write(result, Access::StorageWrite, kCompute);
     }
     if (neural()) {
-        result = declareSteadyLight(result, color, valid);
+        result = declareSteadyLight(result, color, valid && !lampsSwitch);
     }
     if (nativeSurfaces) {
         declareNativeImage(result, color, valid);

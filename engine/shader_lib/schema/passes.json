@@ -1404,7 +1404,8 @@
         {"name": "image", "type": "uint32", "doc": "SpecTraceParams::image (read), or kNoSignal."},
         {"name": "exposure", "type": "float", "doc": "NetworkParams::exposure."},
         {"name": "way", "type": "uint32", "doc": "Sampled slot of LightWayParams::wayOut (read)."},
-        {"name": "mirror", "type": "uint32", "doc": "GBufferSlots::mirror (read)."}
+        {"name": "mirror", "type": "uint32", "doc": "GBufferSlots::mirror (read)."},
+        {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (read-modify-write): raised where moving glass mirrors bright lamps."}
       ]
     },
     {

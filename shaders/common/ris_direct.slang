@@ -59,10 +59,11 @@ float3 risDirect(FrameConstants* frame, DiTileSample* tiles, PathVertex x, bool 
         r.material = x.material;
         r.lobes = x.lobes;
         DiStream stream = DiStream();
+        uint tile = min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1);
         for (uint i = 0; i < lightCandidates; ++i)
         {
-            uint tile = min(uint(random.next() * float(kDiTileCount)), kDiTileCount - 1);
-            addLightCandidate(frame, tiles, r, tile, float(lightCandidates * kDiCandidateDraws), 0.0, stream, random);
+            addLightCandidate<kDiCandidateDraws>(frame, tiles, r, tile, float(lightCandidates * kDiCandidateDraws), 0.0,
+                                                 stream, random);
         }
         if (stream.weightSum > 0.0)
         {

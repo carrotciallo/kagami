@@ -35,8 +35,8 @@ static const float kCacheMinReach = 4.0; // Shortest ray that ends in the cache,
 // luminance, is dropped. Diffuse receivers keep every sample: their outliers carry energy, and
 // dropping them darkened narrow gaps by 6 %.
 static const float kFireflyGlossyShare = 0.5;
-static const float kFireflyRatio = 64.0;
-static const float kFireflyMinExposed = 4.0;
+static const float kFireflyRatio = 16.0;
+static const float kFireflyMinExposed = 2.0;
 static const float kLeastDiffuse = 0.002; // Albedo of what is not metal.
 
 struct GiRay

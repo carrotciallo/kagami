@@ -17,13 +17,13 @@ import "common/sampling.slang";
 
 static const float kLeastCosine = 0.15;  // Light from beside the surface counts as if it came at least as steeply.
 static const float kMostOfUsual = 8.0;   // Times the light of earlier frames that one sample may bring.
-static const float kMostWayFrames = 32.0;
-static const float kMostNormalFrames = 8.0;
+static const float kMostWayFrames = 64.0;
+static const float kMostNormalFrames = 32.0;
 // What a frame adds to WayState::known: lamps tell the direction at once, single rays from all around do not.
-static const float kKnownByLamps = 0.34;
-static const float kKnownByRays = 0.0625;
+static const float kKnownByLamps = 0.10;
+static const float kKnownByRays = 0.04;
 static const int kTilePixels = int(kLightWayTile * kLightWayTile);
-static const int kKept = 8; // So many pixels of the surface of the previous frame, and the tile stays with it.
+static const int kKept = 4; // So many pixels of the surface of the previous frame, and the tile stays with it.
 
 bool sameSurface(float a, float b)
 {
